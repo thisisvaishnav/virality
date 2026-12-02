@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import type { CaptionTimeline } from "../../caption/types.ts";
@@ -33,20 +33,20 @@ export class VideoCutError extends Error {
 
 let cachedHasSubtitlesFilter: boolean | null = null;
 
-export async function hasSubtitlesFilter(): Promise<boolean> {
+async function hasSubtitlesFilter(): Promise<boolean> {
   if (cachedHasSubtitlesFilter !== null) {
     return cachedHasSubtitlesFilter;
   }
   try {
     const { stdout } = await execFileAsync("ffmpeg", ["-hide_banner", "-filters"]);
-    cachedHasSubtitlesFilter = /\bsubtitles\b/.test(stdout);
+    cachedHasSubtitlesFilter = /^\s*[T.][S.]\s+subtitles\s+/m.test(stdout);
   } catch {
     cachedHasSubtitlesFilter = false;
   }
   return cachedHasSubtitlesFilter;
 }
 
-export async function resolveCaptionMode(
+async function resolveCaptionMode(
   requested: CaptionRenderMode,
   checkSubtitlesFilter: () => Promise<boolean> = hasSubtitlesFilter,
 ): Promise<Exclude<CaptionRenderMode, "auto">> {
@@ -71,14 +71,17 @@ export async function resolveCaptionMode(
   }
 }
 
-export function escapeSubtitlesFilterPath(filePath: string): string {
+function escapeSubtitlesFilterPath(filePath: string): string {
   // FFmpeg parses filtergraph strings in two passes: avfilter_graph_parse (level 2 single-quoted
-  // literal) and av_opt_set (level 1 option token), so level-1 escapes must survive level-2 quoting.
+  // literal) and av_opt_set/av_get_token (level 1 option token, which trims unescaped edge whitespace).
   const level1 = filePath
     .replace(/\\/g, "\\\\")
     .replace(/:/g, "\\:")
     .replace(/=/g, "\\=")
-    .replace(/'/g, "\\'");
+    .replace(/'/g, "\\'")
+    .replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, (ws) =>
+      ws.replace(/[ \t\n\r]/g, (ch) => `\\${ch}`),
+    );
   return `'${level1.replace(/'/g, "'\\''")}'`;
 }
 
@@ -186,13 +189,20 @@ async function resolveTargetDimensions(
 
 export interface FfmpegVideoCutterOptions {
   readonly hasSubtitlesFilter?: () => Promise<boolean>;
+  readonly runFfmpeg?: (args: readonly string[]) => Promise<void>;
 }
 
 export class FfmpegVideoCutter implements VideoCutter {
   private readonly checkSubtitlesFilter: () => Promise<boolean>;
+  private readonly executeFfmpeg: (args: readonly string[]) => Promise<void>;
 
   constructor(options: FfmpegVideoCutterOptions = {}) {
     this.checkSubtitlesFilter = options.hasSubtitlesFilter ?? hasSubtitlesFilter;
+    this.executeFfmpeg =
+      options.runFfmpeg ??
+      (async (args) => {
+        await execFileAsync("ffmpeg", [...args]);
+      });
   }
 
   async cut(
@@ -209,7 +219,10 @@ export class FfmpegVideoCutter implements VideoCutter {
       { requested: opts.captionMode },
     );
 
-    await mkdir(opts.outDir, { recursive: true });
+    const resolvedMediaPath = resolve(mediaPath);
+    const resolvedOutDir = resolve(opts.outDir);
+
+    await mkdir(resolvedOutDir, { recursive: true });
 
     if (clips.length === 0) {
       return [];
@@ -217,7 +230,7 @@ export class FfmpegVideoCutter implements VideoCutter {
 
     const aspect: VideoAspectMode = opts.aspect ?? "portrait";
     const framing: PortraitFraming = opts.framing ?? "crop";
-    const { width, height } = await resolveTargetDimensions(mediaPath, aspect);
+    const { width, height } = await resolveTargetDimensions(resolvedMediaPath, aspect);
 
     const cutOne = async (clip: RefinedClip): Promise<RenderedClip> => {
       const clipStartPerf = performance.now();
@@ -232,9 +245,9 @@ export class FfmpegVideoCutter implements VideoCutter {
       const fadeOutSec = (clip.postRollFadeMs / 1000).toFixed(3);
       const fadeOutStartSec = Math.max(0, (durationMs - clip.postRollFadeMs) / 1000).toFixed(3);
 
-      const outVideoPath = join(opts.outDir, `${clip.id}.mp4`);
-      const outSrtPath = join(opts.outDir, `${clip.id}.srt`);
-      const outVttPath = join(opts.outDir, `${clip.id}.vtt`);
+      const outVideoPath = join(resolvedOutDir, `${clip.id}.mp4`);
+      const outSrtPath = join(resolvedOutDir, `${clip.id}.srt`);
+      const outVttPath = join(resolvedOutDir, `${clip.id}.vtt`);
 
       const srtContent = await scope.measure(
         "clip.cut",
@@ -254,7 +267,7 @@ export class FfmpegVideoCutter implements VideoCutter {
 
       const audioFilter = `afade=t=in:st=0:d=${fadeInSec},afade=t=out:st=${fadeOutStartSec}:d=${fadeOutSec}`;
       const args = buildFfmpegCutArgs({
-        mediaPath,
+        mediaPath: resolvedMediaPath,
         outVideoPath,
         outSrtPath,
         language: timeline.language,
@@ -272,7 +285,7 @@ export class FfmpegVideoCutter implements VideoCutter {
         "cut.ffmpegEncode",
         async () => {
           try {
-            await execFileAsync("ffmpeg", args);
+            await this.executeFfmpeg(args);
           } catch (err) {
             throw new VideoCutError(`ffmpeg failed for ${clip.id}: ${String(err)}`);
           }
