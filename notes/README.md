@@ -1,6 +1,6 @@
 # Virality pipeline notes, decisions, and benchmarks
 
-This document records the corpus investigation, design decisions, per-function telemetry, and benchmark results for the `virality` short-clip pipeline. All raw benchmark output lives in [benchmarks.json](file:///Users/bombermac/opensource/virality/notes/benchmarks.json).
+This document records the corpus investigation, design decisions, per-function telemetry, and benchmark results for the `virality` short-clip pipeline. All raw benchmark output lives in [benchmarks.json](benchmarks.json).
 
 ## Corpus flow and pipeline outputs
 
@@ -38,7 +38,7 @@ Live probes against `https://www.youtube.com/watch?v=3FGRgi9QxwY` and the macOS 
 
 ## Benchmark results
 
-All saved benchmark measurements in [benchmarks.json](file:///Users/bombermac/opensource/virality/notes/benchmarks.json) ran on branch `feat/viral-portrait-pipeline` (prior to post-review hardening commits `09c2754` and `271816e`) on macOS (`darwin` `arm64`, 8 CPU cores, Node `v22.14.0`, host 1-minute load average `6.59` during the live benchmark run). Reproduce offline and real-`ffmpeg` checks with `pnpm benchmark` or include YouTube and LLM calls with `pnpm benchmark -- --iterations 5 --live --cache ./.cache/media --out notes/benchmarks.json`.
+All saved benchmark measurements in [benchmarks.json](benchmarks.json) ran on branch `feat/viral-portrait-pipeline` (prior to post-review hardening commits `09c2754`, `271816e`, and `ef1f176`) on macOS (`darwin` `arm64`, 8 CPU cores, Node `v22.14.0`, host 1-minute load average `6.59` during the live benchmark run). Reproduce offline and real-`ffmpeg` checks with `pnpm benchmark` or include YouTube and LLM calls with `pnpm benchmark -- --iterations 5 --live --cache ./.cache/media --out notes/benchmarks.json`.
 
 ### Segmentation speed and accuracy
 
@@ -82,6 +82,6 @@ Total wall-clock pipeline time for 3 portrait `720x1280` clips using `auto` (`Hy
 ## Verification results
 
 1. TypeScript strict checks (`npx tsc --noEmit --noUnusedLocals --noUnusedParameters` and `pnpm typecheck`): exited `0`.
-2. Automated tests (`pnpm test`): `47/47` passed across `20` suites (`0` failed, `0` skipped, `8342.35ms` at code commit `271816e`, plus re-verified after final docs commit), covering URL and XML parsing, unpunctuated `srv3` cue splitting, sub-ms telemetry aggregation, viral heuristic and hybrid segmentation, `yt-dlp` and `uvx` fallback and coalescing, real `ffmpeg` `720x1280` `crop`, `blur-pad`, and video-only portrait encoding, boundary `resolve()` and two-level `escapeSubtitlesFilterPath` verification via `FfmpegVideoCutter.cut()` and real `ffmpeg` filtergraphs across `'`, `:`, `,`, `[`, `]`, `;`, space, `=`, `\`, edge whitespace, and relative colon paths, explicit `"burn"` guard without `libass`, HTTP `206` byte-range streaming, path traversal checks, and malformed raw TCP requests.
+2. Automated tests (`pnpm test`): `47/47` passed across `20` suites (`0` failed, `0` skipped, verified at code commit `ef1f176` and re-verified on `HEAD` after this docs update), covering URL and XML parsing, unpunctuated `srv3` cue splitting, sub-ms telemetry aggregation, viral heuristic and hybrid segmentation, `yt-dlp` and `uvx` fallback and coalescing, real `ffmpeg` `720x1280` `crop`, `blur-pad`, and video-only portrait encoding, boundary `resolve()` and two-level `escapeSubtitlesFilterPath` verification via `FfmpegVideoCutter.cut()` and real `ffmpeg` filtergraphs across `'`, `:`, `,`, `[`, `]`, `;`, space, `=`, `\`, spaced directory names (`"  lead-and-trail  "`, `" spaced-rel it's:ok "`), and bare relative colon paths (`"rel:src/source.mp4"`, `"rel:out it's;x"`), 2-/3-column `ffmpeg -filters` detection, explicit `"burn"` guard without `libass`, HTTP `206` byte-range streaming, path traversal checks, and malformed raw TCP requests.
 3. Live headless Chrome browser check against `createAppServer()` at commit `5e849e1` (post `271816e` and `2ce5cfc`): verified the initial empty-state `"Run Benchmark"` prompt, switched workspace tabs (`all`, `clips`, `telemetry`), clicked **Run Benchmark** (`POST /api/benchmarks/run` with `2` segmentation rows, `2` encoder rows, and `12` function rows), ran **Use Example** + **Cut Viral Portrait Clips** on `https://www.youtube.com/watch?v=3FGRgi9QxwY` (`auto` hybrid segmenter, `blur-pad` framing, `maxClips=3`, `17,843.4ms` total) producing 3 vertical `720x1280` (`268x478`) `<video>` cards (`readyState === 4`), verified active WebVTT `<track>` subtitle cues rendered during seeked playback, switched telemetry pills between `Live Run` (`18` function rows, `3` per-clip rows) and `Saved Synthetic Pipeline` (`12` rows), and visually inspected screenshots.
 4. Host `ffmpeg` (`8.0.1`) lacks `libass`, so `"auto"` caption mode resolves to `"soft"` (`mov_text` plus `.vtt` and `.srt` tracks), explicit `"burn"` fails fast with `VideoCutError`, and end-to-end `subtitles=` burn rendering remains unexecuted on a `libass` build.
