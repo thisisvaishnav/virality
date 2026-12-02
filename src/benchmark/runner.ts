@@ -8,7 +8,7 @@ import { InHouseInnertubeProvider } from "../caption/providers/innertube-android
 import type { CaptionProvider } from "../caption/providers/port.ts";
 import { CaptionService } from "../caption/service.ts";
 import type { CaptionTimeline, VideoId } from "../caption/types.ts";
-import { parseVideoId } from "../caption/video-id.ts";
+import { isVideoId, parseVideoId } from "../caption/video-id.ts";
 import { FfmpegVideoCutter } from "../clip/cutter/ffmpeg.ts";
 import type { ClipSegmenter } from "../clip/ports.ts";
 import { FfmpegSilenceBoundaryRefiner } from "../clip/refiner/ffmpeg-silence.ts";
@@ -26,6 +26,7 @@ import { createClipId, type ClipProposal, type RefinedClip } from "../clip/types
 import { probeDurationMs, probeVideoStream } from "../media/ffprobe.ts";
 import type { MediaAsset, MediaProvider } from "../media/port.ts";
 import { YouTubeYtDlpMediaProvider } from "../media/youtube-ytdlp.ts";
+import { isRecord } from "../shared.ts";
 import { roundMs } from "../telemetry/collector.ts";
 import type { PipelineTelemetry } from "../telemetry/types.ts";
 import {
@@ -194,7 +195,7 @@ export async function benchmarkSegmenters(
       const errBefore = acc.entry.getCallErrorCount?.() ?? 0;
       const start = performance.now();
       try {
-        const proposals = await acc.entry.segmenter.propose(scaleTimeline, corpus.options);
+        await acc.entry.segmenter.propose(scaleTimeline, corpus.options);
         const elapsed = performance.now() - start;
         const callErrors = (acc.entry.getCallErrorCount?.() ?? 0) - errBefore;
         if (callErrors > 0) {
@@ -666,10 +667,6 @@ export async function runBenchmarks(opts: RunBenchmarksOptions = {}): Promise<Be
   return report;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -690,7 +687,7 @@ function isHostEnvironmentInfo(value: unknown): value is HostEnvironmentInfo {
 }
 
 function isSegmenterMode(value: unknown): value is SegmenterBenchmarkMode {
-  return value === "local" || value === "live-llm" || value === "simulated-llm";
+  return value === "local" || value === "live-llm";
 }
 
 function isSegmenterBenchmarkRow(value: unknown): value is SegmenterBenchmarkRow {
@@ -734,10 +731,55 @@ function isEncoderBenchmarkRow(value: unknown): value is EncoderBenchmarkRow {
   );
 }
 
+function isClipCutMetric(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["clipId"] === "string" &&
+    isFiniteNumber(value["clipDurationMs"]) &&
+    isFiniteNumber(value["cutAndCaptionMs"])
+  );
+}
+
+function isFunctionTimingMetric(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["fn"] === "string" &&
+    typeof value["stage"] === "string" &&
+    isFiniteNumber(value["durationMs"]) &&
+    (value["status"] === "ok" || value["status"] === "error")
+  );
+}
+
+function isFunctionTimingSummary(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["fn"] === "string" &&
+    typeof value["stage"] === "string" &&
+    isFiniteNumber(value["calls"]) &&
+    isFiniteNumber(value["totalMs"]) &&
+    isFiniteNumber(value["avgMs"]) &&
+    isFiniteNumber(value["minMs"]) &&
+    isFiniteNumber(value["maxMs"]) &&
+    isFiniteNumber(value["pctOfTotal"])
+  );
+}
+
+function isTelemetryEvent(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["timestampIso"] === "string" &&
+    typeof value["stage"] === "string" &&
+    (value["status"] === "ok" || value["status"] === "error") &&
+    isFiniteNumber(value["durationMs"]) &&
+    typeof value["videoId"] === "string"
+  );
+}
+
 function isPipelineTelemetry(value: unknown): value is PipelineTelemetry {
   if (!isRecord(value)) return false;
   return (
     typeof value["videoId"] === "string" &&
+    isVideoId(value["videoId"]) &&
     isFiniteNumber(value["captionFetchMs"]) &&
     isFiniteNumber(value["segmentationMs"]) &&
     isFiniteNumber(value["mediaAcquisitionMs"]) &&
@@ -745,9 +787,13 @@ function isPipelineTelemetry(value: unknown): value is PipelineTelemetry {
     isFiniteNumber(value["videoCutAndCaptionMs"]) &&
     isFiniteNumber(value["totalMs"]) &&
     Array.isArray(value["perClip"]) &&
+    value["perClip"].every(isClipCutMetric) &&
     Array.isArray(value["events"]) &&
+    value["events"].every(isTelemetryEvent) &&
     Array.isArray(value["functions"]) &&
-    Array.isArray(value["functionSummary"])
+    value["functions"].every(isFunctionTimingMetric) &&
+    Array.isArray(value["functionSummary"]) &&
+    value["functionSummary"].every(isFunctionTimingSummary)
   );
 }
 

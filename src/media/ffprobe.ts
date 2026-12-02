@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { isRecord } from "../shared.ts";
 import { NOOP_TELEMETRY_SCOPE } from "../telemetry/collector.ts";
 import type { TelemetryScope } from "../telemetry/types.ts";
 import { MediaAcquisitionError } from "./port.ts";
@@ -10,10 +11,6 @@ export interface VideoStreamInfo {
   readonly width: number;
   readonly height: number;
   readonly codecName: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function parseVideoStreamJson(raw: string, filePath: string): VideoStreamInfo {

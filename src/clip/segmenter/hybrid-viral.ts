@@ -1,9 +1,10 @@
 import type { CaptionTimeline } from "../../caption/types.ts";
+import { isRecord } from "../../shared.ts";
 import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
 import type { TelemetryScope } from "../../telemetry/types.ts";
 import type { ClipSegmenter } from "../ports.ts";
 import { createClipId, type ClipOptions, type ClipProposal } from "../types.ts";
-import { isRecord, type LlmClient } from "./llm-semantic.ts";
+import { type LlmClient } from "./llm-semantic.ts";
 import { type CandidateClipSpan, ViralHeuristicSegmenter } from "./viral-heuristic.ts";
 
 interface RerankedPick {
@@ -113,18 +114,13 @@ function toClipProposals(
 export class HybridViralSegmenter implements ClipSegmenter {
   private readonly client: LlmClient;
   private readonly heuristic: ViralHeuristicSegmenter;
-  private readonly fallback?: ClipSegmenter;
 
   constructor(
     client: LlmClient,
     heuristic: ViralHeuristicSegmenter = new ViralHeuristicSegmenter(),
-    fallback?: ClipSegmenter,
   ) {
     this.client = client;
     this.heuristic = heuristic;
-    if (fallback !== undefined) {
-      this.fallback = fallback;
-    }
   }
 
   async propose(
@@ -145,9 +141,6 @@ export class HybridViralSegmenter implements ClipSegmenter {
     );
 
     if (candidates.length === 0) {
-      if (this.fallback !== undefined && this.fallback !== this.heuristic) {
-        return this.fallback.propose(timeline, opts, telemetry);
-      }
       return [];
     }
 
@@ -179,31 +172,18 @@ export class HybridViralSegmenter implements ClipSegmenter {
         },
       );
     } catch {
-      return this.fallbackProposals(timeline, opts, candidates, telemetry);
+      return toClipProposals(timeline, selectStrictNonOverlapping(candidates, opts.maxClips));
     }
 
     const llmPicks = parseHybridPicks(raw, candidates);
     if (llmPicks.length === 0) {
-      return this.fallbackProposals(timeline, opts, candidates, telemetry);
+      return toClipProposals(timeline, selectStrictNonOverlapping(candidates, opts.maxClips));
     }
 
-    const validPicks = selectStrictNonOverlapping(
-      [...llmPicks, ...candidates],
-      opts.maxClips,
-    );
+    const cleanBackfill = candidates.filter((c) => c.signals.introOutroPenalty === 0);
+    const backfillPool = cleanBackfill.length > 0 ? cleanBackfill : candidates;
+    const validPicks = selectStrictNonOverlapping([...llmPicks, ...backfillPool], opts.maxClips);
 
     return toClipProposals(timeline, validPicks);
-  }
-
-  private async fallbackProposals(
-    timeline: CaptionTimeline,
-    opts: ClipOptions,
-    candidates: readonly CandidateClipSpan[],
-    telemetry?: TelemetryScope,
-  ): Promise<ClipProposal[]> {
-    if (this.fallback !== undefined && this.fallback !== this.heuristic) {
-      return this.fallback.propose(timeline, opts, telemetry);
-    }
-    return toClipProposals(timeline, selectStrictNonOverlapping(candidates, opts.maxClips));
   }
 }

@@ -12,9 +12,6 @@ import type {
   TelemetryStatus,
 } from "./types.ts";
 
-/**
- * Rounds a high-resolution millisecond delta to microsecond (0.001ms) precision.
- */
 export function roundMs(dt: number): number {
   return Math.max(0, Math.round(dt * 1000) / 1000);
 }

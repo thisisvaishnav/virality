@@ -18,7 +18,6 @@
         --accent-soft: rgba(99, 142, 255, 0.14);
         --good: #34d399;
         --good-soft: rgba(52, 211, 153, 0.14);
-        --warn: #fbbf24;
         --err: #f87171;
         --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       }
@@ -263,12 +262,6 @@
         color: var(--text);
       }
 
-      .pill.good {
-        border-color: rgba(52, 211, 153, 0.35);
-        background: var(--good-soft);
-        color: var(--good);
-      }
-
       .clips-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(260px, 300px));
@@ -383,7 +376,6 @@
         background: var(--accent-soft);
       }
 
-      /* Telemetry & Benchmarks */
       .telemetry-switcher {
         display: flex;
         flex-wrap: wrap;
@@ -902,10 +894,10 @@
             return `
               <article class="clip-card">
                 <div class="video-frame">
-                  <video controls playsinline preload="metadata">
+                  <video controls playsinline preload="auto" onloadedmetadata="if (this.currentTime === 0 && this.duration > 0.2) this.currentTime = 0.08;">
                     <source src="${safeVideoUrl}" type="video/mp4" />
                     ${
-                      safeVttUrl
+                      safeVttUrl && clip.captionModeApplied !== "burn"
                         ? `<track kind="subtitles" srclang="${escapeHtml(data.language || "en")}" label="Captions" src="${safeVttUrl}" default />`
                         : ""
                     }
@@ -1181,11 +1173,14 @@
       async function loadInitialBenchmarks() {
         try {
           const res = await fetch("/api/benchmarks");
-          if (!res.ok) return;
+          if (!res.ok) {
+            benchmarkStatus.textContent = `Could not load saved benchmarks (HTTP ${res.status}).`;
+            return;
+          }
           const payload = await res.json();
           applyBenchmarkData(payload);
-        } catch {
-          // Keep non-fatal fallback if initial load fails
+        } catch (err) {
+          benchmarkStatus.textContent = `Could not load saved benchmarks: ${err instanceof Error ? err.message : String(err)}`;
         }
       }
 
@@ -1217,6 +1212,7 @@
 
           const data = await res.json();
           if (!res.ok) {
+            clipStatus.textContent = "";
             showError(errorBox, data.error || "Failed to cut clips");
             return;
           }
@@ -1253,6 +1249,7 @@
           });
           const data = await res.json();
           if (!res.ok) {
+            benchmarkStatus.textContent = "";
             showError(benchmarkError, data.error || "Benchmark run failed");
             return;
           }

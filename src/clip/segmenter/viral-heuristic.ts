@@ -195,6 +195,7 @@ function analyzeUnit(
   const explicitMetricCount = countMatches(EXPLICIT_METRIC_REGEX, trimmed);
   if (explicitMetricCount > 0) hookBase += 0.12;
   if (hasUnresolvedStart) hookBase -= 0.5;
+  if (startsLowercase) hookBase -= 0.4;
   if (hasIntro) hookBase -= 0.4;
   hookBase = clamp01(hookBase);
 
@@ -353,16 +354,13 @@ function evaluateSpan(
   const spanPlainNumbers = prefix.plainNumbers[endIdx + 1]! - prefix.plainNumbers[startIdx]!;
   const spanFillers = prefix.fillers[endIdx + 1]! - prefix.fillers[startIdx]!;
 
-  // 1. Hook score (opener)
   const hookScore = startUnit.hookBase;
 
-  // 2. Payoff / closure (closer + span metrics boost if closer lacks one)
   let payoffScore = endUnit.payoffBase;
   if (endUnit.explicitMetricCount === 0 && spanExplicitMetrics > 0) {
     payoffScore = payoffScore + 0.1 > 1 ? 1 : payoffScore + 0.1;
   }
 
-  // 3. Information density & speech pacing
   const wordsPerSec = totalWords / Math.max(durationMs / 1000, 0.001);
   let rateScore: number;
   if (wordsPerSec >= 2.0 && wordsPerSec <= 3.8) {
@@ -376,7 +374,6 @@ function evaluateSpan(
   const fillerPenalty = Math.min(0.45, spanFillers * 0.12);
   const densityScore = clamp01(rateScore + metricBoost - fillerPenalty);
 
-  // 4. Boundary cleanliness
   let boundaryScore = 0;
   if (startUnit.prevEndedSentence) boundaryScore += 0.35;
   if (startUnit.hasCleanPreGap) boundaryScore += 0.2;
@@ -387,11 +384,9 @@ function evaluateSpan(
   if (endUnit.hasDanglingEnd) boundaryScore -= 0.35;
   boundaryScore = clamp01(boundaryScore);
 
-  // 5. Duration sweet spot
   const durationDiff = Math.abs(durationMs - targetDurationMs);
   const durationScore = clamp01(Math.max(0.15, 1 - 0.85 * (durationDiff / halfDurationRange)));
 
-  // 6. Intro / outro penalty
   let penalty = 0;
   if (startUnit.hasIntro) penalty += 0.6;
   if (prefix.intros[endIdx + 1]! - prefix.intros[startIdx + 1]! > 0) penalty += 0.35;
@@ -496,6 +491,7 @@ function selectTopNonOverlapping(
   scored: readonly CompactScoredSpan[],
   limit: number,
   mode: "strict" | "iou",
+  strictSeedLimit = 0,
 ): CompactScoredSpan[] {
   const buckets: CompactScoredSpan[][] = Array.from({ length: SCORE_BUCKETS }, () => []);
   for (let i = 0; i < scored.length; i++) {
@@ -504,29 +500,44 @@ function selectTopNonOverlapping(
     buckets[bucketIdx]!.push(span);
   }
 
-  const chosen: CompactScoredSpan[] = [];
-  for (let b = SCORE_BUCKETS - 1; b >= 0 && chosen.length < limit; b--) {
-    const bucket = buckets[b]!;
-    if (bucket.length === 0) continue;
-
+  for (const bucket of buckets) {
     if (bucket.length > 1) {
       bucket.sort((x, y) => y.score - x.score || x.startMs - y.startMs || x.endMs - y.endMs);
     }
+  }
 
-    for (let i = 0; i < bucket.length && chosen.length < limit; i++) {
-      const cand = bucket[i]!;
-      const conflict =
-        mode === "strict"
+  const chosen: CompactScoredSpan[] = [];
+  const chosenKeys = new Set<string>();
+  const addPass = (strictOnly: boolean, passLimit: number): void => {
+    for (let b = SCORE_BUCKETS - 1; b >= 0 && chosen.length < passLimit; b--) {
+      const bucket = buckets[b]!;
+      for (let i = 0; i < bucket.length && chosen.length < passLimit; i++) {
+        const cand = bucket[i]!;
+        const key = `${cand.startIdx}:${cand.endIdx}`;
+        if (chosenKeys.has(key)) continue;
+        const conflict = strictOnly
           ? chosen.some((c) => cand.startMs < c.endMs && cand.endMs > c.startMs)
           : chosen.some(
               (c) => computeIoU(cand.startMs, cand.endMs, c.startMs, c.endMs) > MAX_CANDIDATE_IOU,
             );
-      if (!conflict) {
-        chosen.push(cand);
+        if (!conflict) {
+          chosen.push(cand);
+          chosenKeys.add(key);
+        }
       }
     }
+  };
+
+  if (mode === "strict") {
+    addPass(true, limit);
+    return chosen;
   }
 
+  // Ensure every top non-overlapping region reaches Stage 2 before adding IoU variants.
+  if (strictSeedLimit > 0) {
+    addPass(true, Math.min(limit, strictSeedLimit));
+  }
+  addPass(false, limit);
   return chosen;
 }
 
@@ -603,7 +614,12 @@ export class ViralHeuristicSegmenter implements ClipSegmenter {
       "clip.segment",
       "segment.selectNonOverlapping",
       () =>
-        selectTopNonOverlapping(scored, limit, mode).map((cand) =>
+        selectTopNonOverlapping(
+          scored,
+          limit,
+          mode,
+          mode === "iou" ? Math.min(limit, opts.maxClips) : 0,
+        ).map((cand) =>
           this.hydrateCandidate(units, prefix, cand, targetDurationMs, halfDurationRange),
         ),
       {

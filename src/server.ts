@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -17,7 +18,6 @@ import {
   InvalidVideoUrlError,
   RateLimitedError,
   UpstreamSchemaChangedError,
-  type CaptionTimeline,
   type VideoId,
 } from "./caption/types.ts";
 import { isVideoId, parseVideoId } from "./caption/video-id.ts";
@@ -38,12 +38,14 @@ import type {
 } from "./clip/types.ts";
 import { MediaAcquisitionError, type MediaProvider } from "./media/port.ts";
 import { YouTubeYtDlpMediaProvider } from "./media/youtube-ytdlp.ts";
+import { extractTranscriptForSpan, isRecord } from "./shared.ts";
 import { JsonLineTelemetrySink } from "./telemetry/collector.ts";
 import type { PipelineTelemetry, TelemetrySink } from "./telemetry/types.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = join(__dirname, "ui", "index.html");
 const CLIP_FILENAME_REGEX = /^[a-zA-Z0-9._-]+\.(mp4|vtt|srt)$/;
+const RUN_ID_REGEX = /^[a-f0-9]{8,24}$/;
 
 export interface ServerDependencies {
   readonly captionProvider?: CaptionProvider;
@@ -87,10 +89,6 @@ type ByteRangeResult =
   | { readonly kind: "satisfiable"; readonly start: number; readonly end: number }
   | { readonly kind: "unsatisfiable" };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function formatMs(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
   const hours = Math.floor(totalSec / 3600);
@@ -99,14 +97,6 @@ function formatMs(ms: number): string {
   const millis = ms % 1000;
   const mmss = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
   return hours > 0 ? `${hours}:${mmss}` : mmss;
-}
-
-function extractSpanTranscript(timeline: CaptionTimeline, startMs: number, endMs: number): string {
-  return timeline.cues
-    .filter((cue) => cue.endMs > startMs && cue.startMs < endMs)
-    .map((cue) => cue.text)
-    .join(" ")
-    .trim();
 }
 
 function parsePositiveNumber(
@@ -160,7 +150,7 @@ function parseEnumField<T extends string>(
 function parseCommonClipRequest(
   body: unknown,
   defaults: { readonly maxSec: number; readonly maxClipsCap: number },
-): ParsedCommonRequest {
+): { readonly parsed: ParsedCommonRequest; readonly record: Record<string, unknown> } {
   if (!isRecord(body) || typeof body["youtubeUrl"] !== "string" || body["youtubeUrl"].trim() === "") {
     throw new BadRequestError("Missing required 'youtubeUrl' string");
   }
@@ -182,27 +172,27 @@ function parseCommonClipRequest(
   const language = typeof rawLang === "string" && rawLang.trim().length > 0 ? rawLang.trim() : "en";
 
   return {
-    videoId,
-    minDurationMs: Math.round(minSec * 1000),
-    maxDurationMs: Math.round(maxSec * 1000),
-    maxClips,
-    language,
-    segmenterMode: parseSegmenterField(body["segmenter"]),
+    parsed: {
+      videoId,
+      minDurationMs: Math.round(minSec * 1000),
+      maxDurationMs: Math.round(maxSec * 1000),
+      maxClips,
+      language,
+      segmenterMode: parseSegmenterField(body["segmenter"]),
+    },
+    record: body,
   };
 }
 
 function parseClipsRequest(body: unknown): ParsedClipsRequest {
-  const common = parseCommonClipRequest(body, { maxSec: 75, maxClipsCap: 12 });
-  if (!isRecord(body)) {
-    throw new BadRequestError("Invalid request body");
-  }
+  const { parsed, record } = parseCommonClipRequest(body, { maxSec: 75, maxClipsCap: 12 });
 
   return {
-    ...common,
-    aspect: parseEnumField(body["aspect"], "aspect", ["portrait", "landscape"] as const, "portrait"),
-    framing: parseEnumField(body["framing"], "framing", ["crop", "blur-pad"] as const, "crop"),
+    ...parsed,
+    aspect: parseEnumField(record["aspect"], "aspect", ["portrait", "landscape"] as const, "portrait"),
+    framing: parseEnumField(record["framing"], "framing", ["crop", "blur-pad"] as const, "crop"),
     captionMode: parseEnumField(
-      body["captionMode"],
+      record["captionMode"],
       "captionMode",
       ["auto", "soft", "burn", "sidecar"] as const,
       "auto",
@@ -226,6 +216,7 @@ function parseBenchmarkRunRequest(body: unknown): ParsedBenchmarkRunRequest {
 function serializeRenderedClip(
   clip: RenderedClip,
   videoId: VideoId,
+  runId: string,
   defaultAspect: VideoAspectMode,
 ) {
   const mp4Name = basename(clip.filePath);
@@ -246,9 +237,9 @@ function serializeRenderedClip(
     width: clip.width ?? null,
     height: clip.height ?? null,
     captionModeApplied: clip.captionModeApplied,
-    videoUrl: `/api/media/clips/${videoId}/${mp4Name}`,
-    vttUrl: vttName ? `/api/media/clips/${videoId}/${vttName}` : null,
-    srtUrl: `/api/media/clips/${videoId}/${srtName}`,
+    videoUrl: `/api/media/clips/${videoId}/${runId}/${mp4Name}`,
+    vttUrl: vttName ? `/api/media/clips/${videoId}/${runId}/${vttName}` : null,
+    srtUrl: `/api/media/clips/${videoId}/${runId}/${srtName}`,
   };
 }
 
@@ -384,8 +375,12 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 function mapErrorStatus(err: unknown): { status: number; message: string } {
-  if (err instanceof BadRequestError || err instanceof InvalidVideoUrlError) {
-    return { status: 400, message: err.message };
+  if (
+    err instanceof BadRequestError ||
+    err instanceof InvalidVideoUrlError ||
+    isErrnoCode(err, ["ERR_INVALID_URL"])
+  ) {
+    return { status: 400, message: err instanceof Error ? err.message : "Invalid request" };
   }
   if (err instanceof CaptionsDisabledError) {
     return { status: 422, message: err.message };
@@ -427,21 +422,21 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
   let lastRunTelemetry: PipelineTelemetry | null = null;
 
   return createServer(async (req, res) => {
-    const method = req.method ?? "GET";
-    const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-    const pathname = parsedUrl.pathname;
+    try {
+      const method = req.method ?? "GET";
+      const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      const pathname = parsedUrl.pathname;
 
-    if (method === "GET" && pathname === "/") {
-      const html = await readFile(INDEX_HTML_PATH, "utf8");
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(html);
-      return;
-    }
+      if (method === "GET" && pathname === "/") {
+        const html = await readFile(INDEX_HTML_PATH, "utf8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(html);
+        return;
+      }
 
-    if (method === "POST" && pathname === "/api/plan") {
-      try {
+      if (method === "POST" && pathname === "/api/plan") {
         const body = await readJsonBody(req);
-        const parsed = parseCommonClipRequest(body, { maxSec: 90, maxClipsCap: 20 });
+        const { parsed } = parseCommonClipRequest(body, { maxSec: 90, maxClipsCap: 20 });
 
         const service = new ClipService({
           captionService,
@@ -473,21 +468,17 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
             durationSec: Number(((p.endMs - p.startMs) / 1000).toFixed(1)),
             score: p.score,
             reason: p.reason,
-            transcript: extractSpanTranscript(plan.timeline, p.startMs, p.endMs),
+            transcript: extractTranscriptForSpan(plan.timeline, p.startMs, p.endMs),
           })),
           telemetry: plan.telemetry,
         });
-      } catch (err) {
-        const mapped = mapErrorStatus(err);
-        sendJson(res, mapped.status, { error: mapped.message });
+        return;
       }
-      return;
-    }
 
-    if (method === "POST" && pathname === "/api/clips") {
-      try {
+      if (method === "POST" && pathname === "/api/clips") {
         const body = await readJsonBody(req);
         const parsed = parseClipsRequest(body);
+        const runId = randomBytes(6).toString("hex");
 
         const service = new ClipService({
           captionService,
@@ -500,7 +491,7 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
 
         const result = await service.createClips({
           urlOrId: parsed.videoId,
-          outDir: join(clipsDir, parsed.videoId),
+          outDir: join(clipsDir, parsed.videoId, runId),
           options: {
             minDurationMs: parsed.minDurationMs,
             maxDurationMs: parsed.maxDurationMs,
@@ -520,120 +511,114 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
           isAutoGenerated: result.timeline.isAutoGenerated,
           cueCount: result.timeline.cues.length,
           clips: result.clips.map((clip) =>
-            serializeRenderedClip(clip, result.videoId, parsed.aspect),
+            serializeRenderedClip(clip, result.videoId, runId, parsed.aspect),
           ),
           telemetry: result.telemetry,
         });
-      } catch (err) {
-        const mapped = mapErrorStatus(err);
-        sendJson(res, mapped.status, { error: mapped.message });
-      }
-      return;
-    }
-
-    if ((method === "GET" || method === "HEAD") && pathname.startsWith("/api/media/clips/")) {
-      const rest = pathname.slice("/api/media/clips/".length);
-      const parts = rest.split("/");
-      if (parts.length !== 2) {
-        sendJson(res, 400, { error: "Invalid clip media path" });
         return;
       }
 
-      let rawVideoId: string;
-      let rawFilename: string;
-      try {
-        rawVideoId = decodeURIComponent(parts[0]!);
-        rawFilename = decodeURIComponent(parts[1]!);
-      } catch {
-        sendJson(res, 400, { error: "Malformed URL encoding in clip path" });
-        return;
-      }
+      if ((method === "GET" || method === "HEAD") && pathname.startsWith("/api/media/clips/")) {
+        const rest = pathname.slice("/api/media/clips/".length);
+        const parts = rest.split("/");
+        if (parts.length !== 3) {
+          sendJson(res, 400, { error: "Invalid clip media path" });
+          return;
+        }
 
-      if (!isVideoId(rawVideoId) || !CLIP_FILENAME_REGEX.test(rawFilename)) {
-        sendJson(res, 400, { error: "Invalid clip identifier or filename" });
-        return;
-      }
+        let rawVideoId: string;
+        let rawRunId: string;
+        let rawFilename: string;
+        try {
+          rawVideoId = decodeURIComponent(parts[0]!);
+          rawRunId = decodeURIComponent(parts[1]!);
+          rawFilename = decodeURIComponent(parts[2]!);
+        } catch {
+          sendJson(res, 400, { error: "Malformed URL encoding in clip path" });
+          return;
+        }
 
-      const clipsRoot = resolve(clipsDir);
-      const filePath = resolve(clipsRoot, rawVideoId, rawFilename);
-      if (!filePath.startsWith(`${clipsRoot}${sep}`)) {
-        sendJson(res, 400, { error: "Invalid clip path" });
-        return;
-      }
+        if (
+          !isVideoId(rawVideoId) ||
+          !RUN_ID_REGEX.test(rawRunId) ||
+          !CLIP_FILENAME_REGEX.test(rawFilename)
+        ) {
+          sendJson(res, 400, { error: "Invalid clip identifier or filename" });
+          return;
+        }
 
-      let fileStat;
-      try {
-        fileStat = await stat(filePath);
-      } catch (err) {
-        if (isErrnoCode(err, ["ENOENT", "ENOTDIR"])) {
+        const clipsRoot = resolve(clipsDir);
+        const filePath = resolve(clipsRoot, rawVideoId, rawRunId, rawFilename);
+        if (!filePath.startsWith(`${clipsRoot}${sep}`)) {
+          sendJson(res, 400, { error: "Invalid clip path" });
+          return;
+        }
+
+        let fileStat;
+        try {
+          fileStat = await stat(filePath);
+        } catch (err) {
+          if (isErrnoCode(err, ["ENOENT", "ENOTDIR"])) {
+            sendJson(res, 404, { error: "Clip file not found" });
+            return;
+          }
+          throw err;
+        }
+
+        if (!fileStat.isFile()) {
           sendJson(res, 404, { error: "Clip file not found" });
           return;
         }
-        const mapped = mapErrorStatus(err);
-        sendJson(res, mapped.status, { error: mapped.message });
-        return;
-      }
 
-      if (!fileStat.isFile()) {
-        sendJson(res, 404, { error: "Clip file not found" });
-        return;
-      }
+        const totalSize = fileStat.size;
+        const contentType = getClipMediaContentType(rawFilename);
+        const byteRange = parseByteRange(req.headers.range, totalSize);
 
-      const totalSize = fileStat.size;
-      const contentType = getClipMediaContentType(rawFilename);
-      const byteRange = parseByteRange(req.headers.range, totalSize);
-
-      if (byteRange.kind === "unsatisfiable") {
-        res.writeHead(416, {
-          "Content-Range": `bytes */${totalSize}`,
-          "Accept-Ranges": "bytes",
-        });
-        res.end();
-        return;
-      }
-
-      if (byteRange.kind === "satisfiable") {
-        const chunkLength = byteRange.end - byteRange.start + 1;
-        res.writeHead(206, {
-          "Content-Type": contentType,
-          "Content-Range": `bytes ${byteRange.start}-${byteRange.end}/${totalSize}`,
-          "Accept-Ranges": "bytes",
-          "Content-Length": chunkLength,
-        });
-        if (method === "HEAD") {
+        if (byteRange.kind === "unsatisfiable") {
+          res.writeHead(416, {
+            "Content-Range": `bytes */${totalSize}`,
+            "Accept-Ranges": "bytes",
+          });
           res.end();
           return;
         }
-        await streamFileToResponse(filePath, { start: byteRange.start, end: byteRange.end }, res);
+
+        if (byteRange.kind === "satisfiable") {
+          const chunkLength = byteRange.end - byteRange.start + 1;
+          res.writeHead(206, {
+            "Content-Type": contentType,
+            "Content-Range": `bytes ${byteRange.start}-${byteRange.end}/${totalSize}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": chunkLength,
+          });
+          if (method === "HEAD") {
+            res.end();
+            return;
+          }
+          await streamFileToResponse(filePath, { start: byteRange.start, end: byteRange.end }, res);
+          return;
+        }
+
+        res.writeHead(200, {
+          "Content-Type": contentType,
+          "Accept-Ranges": "bytes",
+          "Content-Length": totalSize,
+        });
+        if (method === "HEAD" || totalSize === 0) {
+          res.end();
+          return;
+        }
+        await streamFileToResponse(filePath, undefined, res);
         return;
       }
 
-      res.writeHead(200, {
-        "Content-Type": contentType,
-        "Accept-Ranges": "bytes",
-        "Content-Length": totalSize,
-      });
-      if (method === "HEAD" || totalSize === 0) {
-        res.end();
-        return;
-      }
-      await streamFileToResponse(filePath, undefined, res);
-      return;
-    }
-
-    if (method === "GET" && pathname === "/api/benchmarks") {
-      try {
+      if (method === "GET" && pathname === "/api/benchmarks") {
         const report = await loadSavedBenchmarkReport(benchmarksPath);
         sendJson(res, 200, { report, lastTelemetry: lastRunTelemetry });
-      } catch (err) {
-        const mapped = mapErrorStatus(err);
-        sendJson(res, mapped.status, { error: mapped.message });
+        return;
       }
-      return;
-    }
 
-    if (method === "POST" && pathname === "/api/benchmarks/run") {
-      try {
+      if (method === "POST" && pathname === "/api/benchmarks/run") {
         const body = await readJsonBody(req, true);
         const parsed = parseBenchmarkRunRequest(body);
         const report = await runBenchmarks({
@@ -654,14 +639,18 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
         }
 
         sendJson(res, 200, { report });
-      } catch (err) {
+        return;
+      }
+
+      sendJson(res, 404, { error: "Not found" });
+    } catch (err) {
+      if (!res.headersSent) {
         const mapped = mapErrorStatus(err);
         sendJson(res, mapped.status, { error: mapped.message });
+      } else if (!res.destroyed) {
+        res.destroy();
       }
-      return;
     }
-
-    sendJson(res, 404, { error: "Not found" });
   });
 }
 

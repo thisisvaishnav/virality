@@ -9,7 +9,7 @@ export interface HostEnvironmentInfo {
   readonly loadAvg1m: number;
 }
 
-export type SegmenterBenchmarkMode = "local" | "live-llm" | "simulated-llm";
+export type SegmenterBenchmarkMode = "local" | "live-llm";
 
 export interface SegmenterBenchmarkRow {
   readonly name: string;

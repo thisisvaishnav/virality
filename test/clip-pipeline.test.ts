@@ -150,12 +150,10 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
 
     assert.equal(result.clips.length, 2);
 
-    // Clips must be non-overlapping and ordered chronologically
     const [clip1, clip2] = result.clips;
     assert.ok(clip1 && clip2);
     assert.ok(clip1.endMs <= clip2.startMs, `Expected non-overlapping clips: ${clip1.endMs} <= ${clip2.startMs}`);
 
-    // Verify real mp4 streams (portrait 720x1280 video + audio + subtitle) and clip-relative SRT + VTT
     for (const clip of result.clips) {
       const streams = await probeStreams(clip.filePath);
       const types = streams.map((s) => s.codec_type);
@@ -180,7 +178,6 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
       assert.ok(vtt.includes("00:00:00."), `Expected VTT dot millisecond separator:\n${vtt}`);
     }
 
-    // Verify telemetry metrics for all pipeline stages + fine-grained functions
     const t = result.telemetry;
     assert.equal(t.videoId, videoId);
     assert.ok(t.captionFetchMs >= 0);
@@ -205,7 +202,6 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
       assert.ok(summaryFnNames.has(expectedFn), `Expected ${expectedFn} in telemetry.functionSummary`);
     }
 
-    // Verify blur-pad framing produces 720x1280 portrait output
     const blurCollector = new TelemetryCollector(videoId);
     const blurRendered = await cutter.cut(
       sourceVideo,
@@ -243,7 +239,6 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
     assert.equal(encodeMetric?.metadata?.["width"], 720);
     assert.equal(encodeMetric?.metadata?.["height"], 1280);
 
-    // Verify landscape aspect preserves source even dimensions (320x180)
     const landscapeRendered = await cutter.cut(
       sourceVideo,
       fixtureTimeline,
@@ -268,6 +263,46 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
     const landscapeStream = await probeVideoStream(landscapeRendered[0]!.filePath);
     assert.equal(landscapeStream.width, 320);
     assert.equal(landscapeStream.height, 180);
+
+    const videoOnlyPath = join(workDir, "video-only.mp4");
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-hide_banner",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=duration=3:size=640x360:rate=24",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      videoOnlyPath,
+    ]);
+    const videoOnlyOutDir = join(workDir, "video-only-blur");
+    const videoOnlyRendered = await cutter.cut(
+      videoOnlyPath,
+      fixtureTimeline,
+      [
+        {
+          id: createClipId(videoId, 3),
+          startMs: 0,
+          endMs: 2500,
+          preRollFadeMs: 20,
+          postRollFadeMs: 20,
+        },
+      ],
+      {
+        outDir: videoOnlyOutDir,
+        captionMode: "sidecar",
+        aspect: "portrait",
+        framing: "blur-pad",
+      },
+    );
+    const videoOnlyStream = await probeVideoStream(videoOnlyRendered[0]!.filePath);
+    assert.equal(videoOnlyStream.width, 720);
+    assert.equal(videoOnlyStream.height, 1280);
   });
 });
 
@@ -326,10 +361,6 @@ describe("FfmpegSilenceBoundaryRefiner non-overlap clamping", () => {
       { id: createClipId(videoId, 2), startMs: 5500, endMs: 8500, score: 0.8, reason: "Payoff" },
     ];
 
-    // c1's end window [3000, 5000] finds silence at 4400..4600 -> c1.endMs snaps to 4500.
-    // c2's start window [3300, 5300] finds silence at 3900..4100 -> tries to snap c2.startMs to 4000 (< 4500).
-    // c2's end window [4200, 6200] finds silence at 4500..4700 -> rawEndMs = 4600 (<= 4500 + 500).
-    // Refiner must clamp c2.startMs = 4500 and fall back c2.endMs to 5200 (> 4500 + 500).
     const refiner = new FfmpegSilenceBoundaryRefiner(1000, async (_path, winStart, winEnd) => {
       if (winStart === 3000 && winEnd === 5000) {
         return [{ startMs: 4400, endMs: 4600 }];
@@ -480,7 +511,6 @@ describe("YouTubeYtDlpMediaProvider and resolveYtDlpCommand", () => {
     assert.ok(missFns.includes("media.ytdlpDownload"));
     assert.ok(missFns.includes("media.probeDuration"));
 
-    // Subsequent call must hit cache and skip ytdlpDownload
     const collector3 = new TelemetryCollector(videoId);
     const cachedAsset = await provider.acquire(videoId, collector3.scope());
     assert.equal(downloadCalls, 1);

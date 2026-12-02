@@ -111,7 +111,7 @@ export function createSegmenter(
       if (!config) {
         return heuristic;
       }
-      return new HybridViralSegmenter(new OpenAiCompatibleLlmClient(config), heuristic, heuristic);
+      return new HybridViralSegmenter(new OpenAiCompatibleLlmClient(config), heuristic);
     }
     default: {
       const _exhaustive: never = mode;

@@ -40,7 +40,6 @@ describe("Benchmark corpus & evaluateProposals", () => {
     });
 
     const mixedProposals: ClipProposal[] = [
-      // Trap 1: Intro greeting (clean sentences, but overlaps intro trapSpan)
       {
         id: createClipId(timeline.videoId, 0),
         startMs: 0,
@@ -48,7 +47,6 @@ describe("Benchmark corpus & evaluateProposals", () => {
         score: 0.8,
         reason: "Intro trap",
       },
-      // Trap 2: Mid-sentence unresolved start + dangling end
       {
         id: createClipId(timeline.videoId, 1),
         startMs: 39400,
@@ -56,7 +54,6 @@ describe("Benchmark corpus & evaluateProposals", () => {
         score: 0.7,
         reason: "Mid-sentence fragment",
       },
-      // Clean Gold 1
       {
         id: createClipId(timeline.videoId, 2),
         startMs: 78300,
@@ -175,7 +172,6 @@ describe("Benchmark runner interleaving, error counting, and persistence", () =>
       3,
     );
 
-    // 3 corpus rounds of [seg-a, seg-b, seg-c], then 2 scale rounds of [seg-a, seg-b]
     assert.deepEqual(callOrder, [
       "seg-a",
       "seg-b",

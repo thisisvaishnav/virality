@@ -82,6 +82,28 @@ describe("parseTimedtextXml", () => {
     assert.ok(cues[0]!.endMs > cues[0]!.startMs);
     assert.ok(cues[0]!.endMs <= cues[1]!.startMs);
   });
+
+  it("caps cue spans on continuous unpunctuated srv3 word streams so downstream segmenters still find clips", () => {
+    const paragraphs: string[] = [];
+    for (let p = 0; p < 18; p++) {
+      const startMs = p * 5000;
+      const words: string[] = [];
+      for (let w = 0; w < 10; w++) {
+        words.push(`<s t="${w * 500}">word${p * 10 + w}</s>`);
+      }
+      paragraphs.push(`<p t="${startMs}" d="5500">${words.join("")}</p>`);
+    }
+    const xml = `<timedtext><body>${paragraphs.join("")}</body></timedtext>`;
+    const cues = parseTimedtextXml(xml);
+
+    assert.ok(cues.length >= 10, `Expected unpunctuated 90s stream to split into >=10 cues, got ${cues.length}`);
+    for (let i = 0; i < cues.length; i++) {
+      assert.ok(cues[i]!.endMs - cues[i]!.startMs <= 11_000);
+      if (i > 0) {
+        assert.ok(cues[i - 1]!.endMs <= cues[i]!.startMs);
+      }
+    }
+  });
 });
 
 describe("CaptionService", () => {

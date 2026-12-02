@@ -180,7 +180,6 @@ export function evaluateProposals(
 }
 
 const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
-  // Intro greeting trap (0..38800ms, ~38.8s fluent intro right near duration midpoint)
   {
     text: "Welcome back to episode 14 of the systems engineering breakdown with your hosts.",
     startMs: 0,
@@ -202,7 +201,6 @@ const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
     endMs: 38800,
   },
 
-  // Mid-sentence unresolved pronoun + dangling fragment trap (39400..77600ms, ~38.2s)
   {
     text: "and they kept restarting every background worker whenever the queue backed up",
     startMs: 39400,
@@ -224,7 +222,6 @@ const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
     endMs: 77600,
   },
 
-  // Gold viral span 1: Question hook + stats + complete payoff (78300..107100ms, ~28.8s)
   {
     text: "Why do 90% of AI video clippers cut speakers off mid-sentence?",
     startMs: 78300,
@@ -246,7 +243,6 @@ const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
     endMs: 107100,
   },
 
-  // Short transitional bridge (107800..121800ms)
   {
     text: "That brings us to the second bottleneck where media downloading dominates pipeline latency.",
     startMs: 107800,
@@ -258,7 +254,6 @@ const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
     endMs: 121800,
   },
 
-  // Gold viral span 2: Topic-shift hook + portrait parallelism nugget (122500..150900ms, ~28.4s)
   {
     text: "Here is the biggest mistake teams make when building 9:16 portrait video pipelines.",
     startMs: 122500,
@@ -280,7 +275,6 @@ const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
     endMs: 150900,
   },
 
-  // Gold viral span 3: Story hook + prefix-sum speedup payoff (151600..179600ms, ~28.0s)
   {
     text: "Stop trusting fixed silence thresholds when guests speak rapidly without pausing.",
     startMs: 151600,
@@ -302,7 +296,6 @@ const DEFAULT_CORPUS_CUES: readonly CaptionCue[] = [
     endMs: 179600,
   },
 
-  // Outro CTA trap (180300..219100ms, ~38.8s)
   {
     text: "That wraps up today's architecture breakdown from start to finish with all benchmark numbers.",
     startMs: 180300,

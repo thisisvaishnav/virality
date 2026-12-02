@@ -1,4 +1,5 @@
 import type { CaptionTimeline } from "../../caption/types.ts";
+import { isRecord } from "../../shared.ts";
 import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
 import type { TelemetryScope } from "../../telemetry/types.ts";
 import type { ClipSegmenter } from "../ports.ts";
@@ -22,10 +23,6 @@ export interface OpenAiCompatibleConfig {
   readonly baseUrl?: string;
   readonly model?: string;
   readonly timeoutMs?: number;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 export class OpenAiCompatibleLlmClient implements LlmClient {

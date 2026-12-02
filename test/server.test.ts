@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import type { CaptionProvider } from "../src/caption/providers/port.ts";
@@ -299,11 +299,40 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
     assert.ok(data.telemetry.functionSummary.length > 0);
     assert.ok(data.telemetry.perClip.length >= 1);
 
-    const diskStream = await probeVideoStream(
-      join(clipsDir, "3FGRgi9QxwY", basename(first.videoUrl)),
-    );
+    const diskRelative = first.videoUrl.replace("/api/media/clips/", "");
+    const diskStream = await probeVideoStream(join(clipsDir, diskRelative));
     assert.equal(diskStream.width, 720);
     assert.equal(diskStream.height, 1280);
+
+    const [runA, runB] = await Promise.all([
+      fetch(`${baseUrl}/api/clips`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          minSec: 3,
+          maxSec: 6,
+          maxClips: 1,
+          segmenter: "viral",
+        }),
+      }),
+      fetch(`${baseUrl}/api/clips`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          minSec: 3,
+          maxSec: 6,
+          maxClips: 1,
+          segmenter: "viral",
+        }),
+      }),
+    ]);
+    assert.equal(runA.status, 200);
+    assert.equal(runB.status, 200);
+    const payloadA = (await runA.json()) as { clips: Array<{ videoUrl: string }> };
+    const payloadB = (await runB.json()) as { clips: Array<{ videoUrl: string }> };
+    assert.notEqual(payloadA.clips[0]?.videoUrl, payloadB.clips[0]?.videoUrl);
 
     lastRenderedClip = {
       videoUrl: first.videoUrl,
@@ -358,21 +387,43 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
     assert.ok(srtBody.includes("-->"));
   });
 
-  it("rejects path traversal and missing clip files with 400 or 404", async () => {
-    const encodedTraversal = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/..%2F..%2Fserver.ts`);
+  it("rejects path traversal, malformed URLs, and missing clip files cleanly", async () => {
+    const encodedTraversal = await fetch(
+      `${baseUrl}/api/media/clips/3FGRgi9QxwY/abcdef12/..%2F..%2Fserver.ts`,
+    );
     assert.equal(encodedTraversal.status, 400);
 
-    const badVideoId = await fetch(`${baseUrl}/api/media/clips/not-a-valid-id/clip.mp4`);
+    const badVideoId = await fetch(`${baseUrl}/api/media/clips/not-a-valid-id/abcdef12/clip.mp4`);
     assert.equal(badVideoId.status, 400);
 
-    const badExt = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/secret.txt`);
+    const badRunId = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/bad-run/clip.mp4`);
+    assert.equal(badRunId.status, 400);
+
+    const badExt = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/abcdef123456/secret.txt`);
     assert.equal(badExt.status, 400);
 
     const normalizedTraversal = await fetch(`${baseUrl}/api/media/clips/../server.ts`);
     assert.equal(normalizedTraversal.status, 404);
 
-    const missingFile = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/missing-clip.mp4`);
+    const missingFile = await fetch(
+      `${baseUrl}/api/media/clips/3FGRgi9QxwY/abcdef123456/missing-clip.mp4`,
+    );
     assert.equal(missingFile.status, 404);
+
+    const addr = server.address() as AddressInfo;
+    const rawHead = await new Promise<string>((resolvePromise, rejectPromise) => {
+      const sock = connect(addr.port, "127.0.0.1", () => {
+        sock.write("GET http://[bad HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+      });
+      let out = "";
+      sock.setEncoding("utf8");
+      sock.on("data", (chunk) => {
+        out += chunk;
+      });
+      sock.on("end", () => resolvePromise(out));
+      sock.on("error", rejectPromise);
+    });
+    assert.ok(rawHead.startsWith("HTTP/1.1 400 "), `Expected 400 response, got:\n${rawHead}`);
   });
 
   it("serves saved report + lastTelemetry on GET /api/benchmarks and runs via POST /api/benchmarks/run", async () => {

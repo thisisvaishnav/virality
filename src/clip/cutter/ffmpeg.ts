@@ -109,7 +109,7 @@ function buildFfmpegCutArgs(params: BuildFfmpegArgsParams): string[] {
       overlayTail,
     ].join(";");
 
-    args.push("-filter_complex", filterGraph, "-map", "[vout]", "-map", "0:a");
+    args.push("-filter_complex", filterGraph, "-map", "[vout]", "-map", "0:a?");
     if (embedSoftSubtitles) {
       args.push("-map", "1:0");
     }

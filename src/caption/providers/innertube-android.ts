@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared.ts";
 import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
 import type { TelemetryScope } from "../../telemetry/types.ts";
 import {
@@ -35,6 +36,10 @@ const SENTENCE_END_REGEX = /[.!?]["')\]]*$/;
 const NON_SPEECH_MARKER_REGEX =
   /\[(?:music|applause|laughter|cheering|singing|clapping|silence|noise|inaudible|foreign|sighs?|gasps?|coughs?|groans?|chuckles?|snorts?|screaming|crying|background\s+music|sound\s+effects?|sfx)\]/gi;
 const WORD_PAUSE_BREAK_MS = 900;
+const SOFT_PAUSE_BREAK_MS = 350;
+const SOFT_PAUSE_MIN_WORDS = 8;
+const MAX_UNPUNCTUATED_WORDS = 18;
+const MAX_UNPUNCTUATED_DURATION_MS = 10_000;
 const MIN_CUE_DURATION_MS = 50;
 
 const ENTITY_MAP: Readonly<Record<string, string>> = {
@@ -61,10 +66,6 @@ function cleanSpeechText(raw: string): string {
     .replace(/[♪♫]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function extractTracks(payload: unknown): RawCaptionTrack[] {
@@ -111,6 +112,7 @@ function groupWordTokensToCues(rawTokens: readonly WordToken[]): CaptionCue[] {
   if (rawTokens.length === 0) return [];
 
   const tokens = [...rawTokens].sort((a, b) => a.startMs - b.startMs);
+  const hasPunctuation = tokens.some((t) => SENTENCE_END_REGEX.test(t.text));
   const cues: CaptionCue[] = [];
   let groupStart = 0;
   let prevCueEndMs: number | null = null;
@@ -118,14 +120,25 @@ function groupWordTokensToCues(rawTokens: readonly WordToken[]): CaptionCue[] {
   for (let i = 0; i < tokens.length; i++) {
     const curr = tokens[i]!;
     const next = tokens[i + 1];
+    const groupWordCount = i - groupStart + 1;
+    const firstWord = tokens[groupStart]!;
+    const groupSpanMs = curr.startMs - firstWord.startMs;
+    const nextGapMs = next ? next.startMs - curr.startMs : 0;
+
+    const unpunctuatedCapReached =
+      !hasPunctuation &&
+      ((groupWordCount >= SOFT_PAUSE_MIN_WORDS && nextGapMs >= SOFT_PAUSE_BREAK_MS) ||
+        groupWordCount >= MAX_UNPUNCTUATED_WORDS ||
+        groupSpanMs >= MAX_UNPUNCTUATED_DURATION_MS);
+
     const shouldBreak =
       next === undefined ||
       SENTENCE_END_REGEX.test(curr.text) ||
-      next.startMs - curr.startMs >= WORD_PAUSE_BREAK_MS;
+      nextGapMs >= WORD_PAUSE_BREAK_MS ||
+      unpunctuatedCapReached;
 
     if (!shouldBreak) continue;
 
-    const firstWord = tokens[groupStart]!;
     const startMs =
       prevCueEndMs !== null ? Math.max(firstWord.startMs, prevCueEndMs) : firstWord.startMs;
 
@@ -162,7 +175,6 @@ export function parseTimedtextXml(xml: string): CaptionCue[] {
   let sawSrv3Paragraph = false;
   let sawWordTokens = false;
 
-  // Format 1: srv3 `<p t="ms" d="ms">...</p>` (with optional nested `<s t="offsetMs">...</s>`)
   const srv3Regex = /<p\b([^>]*)>([\s\S]*?)<\/p>/g;
   const wordRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
   for (const match of xml.matchAll(srv3Regex)) {
