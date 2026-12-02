@@ -33,7 +33,7 @@ export class VideoCutError extends Error {
 
 let cachedHasSubtitlesFilter: boolean | null = null;
 
-async function hasSubtitlesFilter(): Promise<boolean> {
+export async function hasSubtitlesFilter(): Promise<boolean> {
   if (cachedHasSubtitlesFilter !== null) {
     return cachedHasSubtitlesFilter;
   }
@@ -46,17 +46,40 @@ async function hasSubtitlesFilter(): Promise<boolean> {
   return cachedHasSubtitlesFilter;
 }
 
-async function resolveCaptionMode(
+export async function resolveCaptionMode(
   requested: CaptionRenderMode,
+  checkSubtitlesFilter: () => Promise<boolean> = hasSubtitlesFilter,
 ): Promise<Exclude<CaptionRenderMode, "auto">> {
-  if (requested !== "auto") {
-    return requested;
+  switch (requested) {
+    case "soft":
+    case "sidecar":
+      return requested;
+    case "auto":
+      return (await checkSubtitlesFilter()) ? "burn" : "soft";
+    case "burn": {
+      if (!(await checkSubtitlesFilter())) {
+        throw new VideoCutError(
+          "Cannot burn captions: ffmpeg on this host lacks the 'subtitles' (libass) filter; use captionMode 'auto' or 'soft'",
+        );
+      }
+      return "burn";
+    }
+    default: {
+      const _exhaustive: never = requested;
+      return _exhaustive;
+    }
   }
-  return (await hasSubtitlesFilter()) ? "burn" : "soft";
 }
 
-function escapeSubtitlesFilterPath(filePath: string): string {
-  return filePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
+export function escapeSubtitlesFilterPath(filePath: string): string {
+  // FFmpeg parses filtergraph strings in two passes: avfilter_graph_parse (level 2 single-quoted
+  // literal) and av_opt_set (level 1 option token), so level-1 escapes must survive level-2 quoting.
+  const level1 = filePath
+    .replace(/\\/g, "\\\\")
+    .replace(/:/g, "\\:")
+    .replace(/=/g, "\\=")
+    .replace(/'/g, "\\'");
+  return `'${level1.replace(/'/g, "'\\''")}'`;
 }
 
 interface BuildFfmpegArgsParams {
@@ -92,7 +115,7 @@ function buildFfmpegCutArgs(params: BuildFfmpegArgsParams): string[] {
 
   const burnSubtitlesFilter =
     params.mode === "burn" && params.hasSubtitles
-      ? `subtitles='${escapeSubtitlesFilterPath(params.outSrtPath)}'`
+      ? `subtitles=${escapeSubtitlesFilterPath(params.outSrtPath)}`
       : null;
 
   if (params.aspect === "portrait" && params.framing === "blur-pad") {
@@ -161,7 +184,17 @@ async function resolveTargetDimensions(
   };
 }
 
+export interface FfmpegVideoCutterOptions {
+  readonly hasSubtitlesFilter?: () => Promise<boolean>;
+}
+
 export class FfmpegVideoCutter implements VideoCutter {
+  private readonly checkSubtitlesFilter: () => Promise<boolean>;
+
+  constructor(options: FfmpegVideoCutterOptions = {}) {
+    this.checkSubtitlesFilter = options.hasSubtitlesFilter ?? hasSubtitlesFilter;
+  }
+
   async cut(
     mediaPath: string,
     timeline: CaptionTimeline,
@@ -169,14 +202,14 @@ export class FfmpegVideoCutter implements VideoCutter {
     opts: CutExecutionOptions,
   ): Promise<RenderedClip[]> {
     const scope: TelemetryScope = opts.telemetry ?? NOOP_TELEMETRY_SCOPE;
-    await mkdir(opts.outDir, { recursive: true });
-
     const mode = await scope.measure(
       "clip.cut",
       "cut.resolveCaptionMode",
-      () => resolveCaptionMode(opts.captionMode),
+      () => resolveCaptionMode(opts.captionMode, this.checkSubtitlesFilter),
       { requested: opts.captionMode },
     );
+
+    await mkdir(opts.outDir, { recursive: true });
 
     if (clips.length === 0) {
       return [];
