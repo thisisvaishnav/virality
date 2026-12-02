@@ -39,7 +39,7 @@ async function hasSubtitlesFilter(): Promise<boolean> {
   }
   try {
     const { stdout } = await execFileAsync("ffmpeg", ["-hide_banner", "-filters"]);
-    cachedHasSubtitlesFilter = /^\s*[T.][S.]\s+subtitles\s+/m.test(stdout);
+    cachedHasSubtitlesFilter = /^\s*[T.][S.][C.]?\s+subtitles\s+/m.test(stdout);
   } catch {
     cachedHasSubtitlesFilter = false;
   }

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { promisify } from "node:util";
 import type { CaptionProvider } from "../src/caption/providers/port.ts";
@@ -527,7 +527,7 @@ describe("YouTubeYtDlpMediaProvider and resolveYtDlpCommand", () => {
 
 async function hostSupportsSubtitlesFilter(): Promise<boolean> {
   const { stdout } = await execFileAsync("ffmpeg", ["-hide_banner", "-filters"]);
-  return /^\s*[T.][S.]\s+subtitles\s+/m.test(stdout);
+  return /^\s*[T.][S.][C.]?\s+subtitles\s+/m.test(stdout);
 }
 
 function extractSubtitlesFilterArg(args: readonly string[], flag: "-vf" | "-filter_complex"): string {
@@ -681,14 +681,27 @@ describe("FfmpegVideoCutter subtitle filter escaping and burn guard (real ffmpeg
     const prevCwd = process.cwd();
     try {
       process.chdir(escapingWorkDir);
-      const relOutDir = "./a:b-rel it's;x";
-      const relRendered = await burnDryCutter.cut("./source.mp4", timeline, [clip], {
+      await mkdir("rel:src", { recursive: true });
+      await copyFile(sourceVideo, join("rel:src", "source.mp4"));
+
+      const relOutDir = "rel:out it's;x";
+      const relRendered = await burnDryCutter.cut("rel:src/source.mp4", timeline, [clip], {
         outDir: relOutDir,
         captionMode: "burn",
       });
       const [firstRel] = relRendered;
       assert.ok(firstRel);
+      assert.ok(isAbsolute(firstRel.filePath));
+      const inputFlagIdx = capturedArgs.indexOf("-i");
+      assert.notEqual(inputFlagIdx, -1);
+      const resolvedInputArg = capturedArgs[inputFlagIdx + 1];
+      assert.ok(resolvedInputArg && isAbsolute(resolvedInputArg));
+      const outputArg = capturedArgs[capturedArgs.length - 1];
+      assert.ok(outputArg && isAbsolute(outputArg));
+
       const relEscapedToken = extractSubtitlesFilterArg(capturedArgs, "-vf");
+      assert.ok(isAbsolute(firstRel.captionFilePath));
+      assert.ok(!relEscapedToken.startsWith("'rel:"));
       await copyFile(sampleMp4, firstRel.captionFilePath);
 
       await assert.doesNotReject(() =>
@@ -712,12 +725,13 @@ describe("FfmpegVideoCutter subtitle filter escaping and burn guard (real ffmpeg
 
       const spaceRelCutter = new FfmpegVideoCutter();
       const spaceRelOut = " spaced-rel it's:ok ";
-      const realRelRendered = await spaceRelCutter.cut("./source.mp4", timeline, [clip], {
+      const realRelRendered = await spaceRelCutter.cut("rel:src/source.mp4", timeline, [clip], {
         outDir: spaceRelOut,
         captionMode: "soft",
       });
       const [firstRealRel] = realRelRendered;
       assert.ok(firstRealRel);
+      assert.ok(isAbsolute(firstRealRel.filePath));
       const relStream = await probeVideoStream(firstRealRel.filePath);
       assert.equal(relStream.width, 720);
       assert.equal(relStream.height, 1280);
@@ -808,11 +822,11 @@ describe("FfmpegVideoCutter subtitle filter escaping and burn guard (real ffmpeg
       assert.equal(autoRendered[0]?.captionModeApplied, "soft");
     }
 
-    const dryCalls: Array<{ mode: string; args: readonly string[] }> = [];
+    const dryCalls: Array<readonly string[]> = [];
     const noLibassCutter = new FfmpegVideoCutter({
       hasSubtitlesFilter: async () => false,
       runFfmpeg: async (args) => {
-        dryCalls.push({ mode: "noLibass", args });
+        dryCalls.push(args);
       },
     });
     await assert.rejects(
@@ -842,7 +856,7 @@ describe("FfmpegVideoCutter subtitle filter escaping and burn guard (real ffmpeg
     const withLibassCutter = new FfmpegVideoCutter({
       hasSubtitlesFilter: async () => true,
       runFfmpeg: async (args) => {
-        dryCalls.push({ mode: "withLibass", args });
+        dryCalls.push(args);
       },
     });
     const autoBurn = await withLibassCutter.cut(sourceVideo, timeline, [clip], {
@@ -864,7 +878,17 @@ describe("FfmpegVideoCutter subtitle filter escaping and burn guard (real ffmpeg
       captionMode: "sidecar",
     }))[0]?.captionModeApplied, "sidecar");
 
-    const softCall = dryCalls.find((c) => c.mode === "withLibass" && c.args.includes("mov_text"));
-    assert.ok(softCall, "Expected soft caption mode to request mov_text codec");
+    assert.equal(dryCalls.length, 7);
+    const hasSubtitlesVf = (args: readonly string[]) =>
+      args[args.indexOf("-vf") + 1]?.includes("subtitles=") ?? false;
+
+    const [noAuto, noSoft, noSidecar, yesAuto, yesBurn, yesSoft, yesSidecar] = dryCalls;
+    assert.ok(noAuto && noAuto.includes("mov_text") && !hasSubtitlesVf(noAuto));
+    assert.ok(noSoft && noSoft.includes("mov_text") && !hasSubtitlesVf(noSoft));
+    assert.ok(noSidecar && !noSidecar.includes("mov_text") && !hasSubtitlesVf(noSidecar));
+    assert.ok(yesAuto && hasSubtitlesVf(yesAuto) && !yesAuto.includes("mov_text"));
+    assert.ok(yesBurn && hasSubtitlesVf(yesBurn) && !yesBurn.includes("mov_text"));
+    assert.ok(yesSoft && yesSoft.includes("mov_text") && !hasSubtitlesVf(yesSoft));
+    assert.ok(yesSidecar && !yesSidecar.includes("mov_text") && !hasSubtitlesVf(yesSidecar));
   });
 });
