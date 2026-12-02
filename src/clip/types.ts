@@ -11,12 +11,19 @@ export function createClipId(videoId: VideoId, index: number): ClipId {
 
 export type CaptionRenderMode = "auto" | "burn" | "soft" | "sidecar";
 
+export type VideoAspectMode = "portrait" | "landscape";
+
+export type PortraitFraming = "crop" | "blur-pad";
+
 export interface ClipOptions {
   readonly minDurationMs: number;
   readonly maxDurationMs: number;
   readonly maxClips: number;
   readonly language?: string;
   readonly captionMode?: CaptionRenderMode;
+  readonly aspect?: VideoAspectMode;
+  readonly framing?: PortraitFraming;
+  readonly concurrency?: number;
 }
 
 export interface ClipProposal {
@@ -39,10 +46,17 @@ export interface RenderedClip {
   readonly id: ClipId;
   readonly filePath: string;
   readonly captionFilePath: string;
+  readonly vttFilePath?: string;
   readonly captionModeApplied: Exclude<CaptionRenderMode, "auto">;
+  readonly aspect?: VideoAspectMode;
+  readonly width?: number;
+  readonly height?: number;
   readonly startMs: number;
   readonly endMs: number;
   readonly durationMs: number;
+  readonly score?: number;
+  readonly reason?: string;
+  readonly transcript?: string;
 }
 
 export interface ClipPipelineResult {
