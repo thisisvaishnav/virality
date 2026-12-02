@@ -3,19 +3,18 @@ import { fileURLToPath } from "node:url";
 import { InHouseInnertubeProvider } from "./caption/providers/innertube-android.ts";
 import { CaptionService } from "./caption/service.ts";
 import { FfmpegVideoCutter } from "./clip/cutter/ffmpeg.ts";
-import type { ClipSegmenter } from "./clip/ports.ts";
 import { FfmpegSilenceBoundaryRefiner } from "./clip/refiner/ffmpeg-silence.ts";
 import {
-  LlmSemanticSegmenter,
-  OpenAiCompatibleLlmClient,
-} from "./clip/segmenter/llm-semantic.ts";
-import { PauseSemanticSegmenter } from "./clip/segmenter/pause-semantic.ts";
+  createSegmenter,
+  parseSegmenterMode,
+  type SegmenterMode,
+} from "./clip/segmenter/factory.ts";
 import { ClipService } from "./clip/service.ts";
-import type { CaptionRenderMode } from "./clip/types.ts";
+import type { CaptionRenderMode, PortraitFraming, VideoAspectMode } from "./clip/types.ts";
 import { YouTubeYtDlpMediaProvider } from "./media/youtube-ytdlp.ts";
 import { JsonLineTelemetrySink } from "./telemetry/collector.ts";
 
-interface CliArgs {
+export interface CliArgs {
   readonly youtubeUrl: string;
   readonly outDir: string;
   readonly cacheDir: string;
@@ -24,7 +23,9 @@ interface CliArgs {
   readonly maxClips: number;
   readonly language: string;
   readonly captionMode: CaptionRenderMode;
-  readonly segmenterMode: "auto" | "llm" | "pause";
+  readonly segmenterMode: SegmenterMode;
+  readonly aspect: VideoAspectMode;
+  readonly framing: PortraitFraming;
 }
 
 function parsePositiveInt(flag: string, value: string | undefined): number {
@@ -42,11 +43,18 @@ function parseCaptionMode(value: string | undefined): CaptionRenderMode {
   throw new Error(`Invalid --caption-mode: ${value ?? "<missing>"}`);
 }
 
-function parseSegmenterMode(value: string | undefined): "auto" | "llm" | "pause" {
-  if (value === "auto" || value === "llm" || value === "pause") {
+function parseAspectMode(value: string | undefined): VideoAspectMode {
+  if (value === "portrait" || value === "landscape") {
     return value;
   }
-  throw new Error(`Invalid --segmenter: ${value ?? "<missing>"}`);
+  throw new Error(`Invalid --aspect: ${value ?? "<missing>"}`);
+}
+
+function parseFramingMode(value: string | undefined): PortraitFraming {
+  if (value === "crop" || value === "blur-pad") {
+    return value;
+  }
+  throw new Error(`Invalid --framing: ${value ?? "<missing>"}`);
 }
 
 export function parseCliArgs(argv: readonly string[]): CliArgs {
@@ -58,7 +66,9 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
   let maxClips = 5;
   let language = "en";
   let captionMode: CaptionRenderMode = "auto";
-  let segmenterMode: "auto" | "llm" | "pause" = "auto";
+  let segmenterMode: SegmenterMode = "auto";
+  let aspect: VideoAspectMode = "portrait";
+  let framing: PortraitFraming = "crop";
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -99,6 +109,12 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       case "--segmenter":
         segmenterMode = parseSegmenterMode(next);
         break;
+      case "--aspect":
+        aspect = parseAspectMode(next);
+        break;
+      case "--framing":
+        framing = parseFramingMode(next);
+        break;
       default:
         throw new Error(`Unknown flag: ${arg}`);
     }
@@ -106,8 +122,12 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 
   if (!youtubeUrl) {
     throw new Error(
-      "Usage: virality <youtube-url> [--out ./clips] [--min-sec 20] [--max-sec 90] [--max-clips 5] [--lang en] [--caption-mode auto|burn|soft|sidecar] [--segmenter auto|llm|pause]",
+      "Usage: virality <youtube-url> [--out ./clips] [--min-sec 20] [--max-sec 90] [--max-clips 5] [--lang en] [--caption-mode auto|burn|soft|sidecar] [--segmenter auto|hybrid|viral|llm|pause] [--aspect portrait|landscape] [--framing crop|blur-pad]",
     );
+  }
+
+  if (maxSec < minSec) {
+    throw new Error(`--max-sec (${maxSec}) must be >= --min-sec (${minSec})`);
   }
 
   return {
@@ -120,32 +140,9 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     language,
     captionMode,
     segmenterMode,
+    aspect,
+    framing,
   };
-}
-
-function buildSegmenter(mode: "auto" | "llm" | "pause"): ClipSegmenter {
-  const pauseSegmenter = new PauseSemanticSegmenter();
-  if (mode === "pause") {
-    return pauseSegmenter;
-  }
-
-  const apiKey = process.env["LLM_API_KEY"] ?? process.env["OPENAI_API_KEY"];
-  if (!apiKey) {
-    if (mode === "llm") {
-      throw new Error("--segmenter llm requires LLM_API_KEY or OPENAI_API_KEY to be set");
-    }
-    return pauseSegmenter;
-  }
-
-  const baseUrl = process.env["LLM_BASE_URL"];
-  const model = process.env["LLM_MODEL"];
-  const client = new OpenAiCompatibleLlmClient({
-    apiKey,
-    ...(baseUrl !== undefined ? { baseUrl } : {}),
-    ...(model !== undefined ? { model } : {}),
-  });
-
-  return new LlmSemanticSegmenter(client, mode === "auto" ? pauseSegmenter : undefined);
 }
 
 async function main(): Promise<void> {
@@ -154,7 +151,7 @@ async function main(): Promise<void> {
   const service = new ClipService({
     captionService: new CaptionService(new InHouseInnertubeProvider()),
     mediaProvider: new YouTubeYtDlpMediaProvider({ cacheDir: args.cacheDir }),
-    segmenter: buildSegmenter(args.segmenterMode),
+    segmenter: createSegmenter(args.segmenterMode),
     refiner: new FfmpegSilenceBoundaryRefiner(),
     cutter: new FfmpegVideoCutter(),
     telemetrySink: new JsonLineTelemetrySink(process.stderr),
@@ -169,6 +166,8 @@ async function main(): Promise<void> {
       maxClips: args.maxClips,
       language: args.language,
       captionMode: args.captionMode,
+      aspect: args.aspect,
+      framing: args.framing,
     },
   });
 

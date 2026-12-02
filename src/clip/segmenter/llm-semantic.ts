@@ -1,4 +1,6 @@
 import type { CaptionTimeline } from "../../caption/types.ts";
+import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
+import type { TelemetryScope } from "../../telemetry/types.ts";
 import type { ClipSegmenter } from "../ports.ts";
 import { createClipId, type ClipOptions, type ClipProposal } from "../types.ts";
 
@@ -22,7 +24,7 @@ export interface OpenAiCompatibleConfig {
   readonly timeoutMs?: number;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
@@ -140,59 +142,85 @@ export class LlmSemanticSegmenter implements ClipSegmenter {
     }
   }
 
-  async propose(timeline: CaptionTimeline, opts: ClipOptions): Promise<ClipProposal[]> {
+  async propose(
+    timeline: CaptionTimeline,
+    opts: ClipOptions,
+    telemetry?: TelemetryScope,
+  ): Promise<ClipProposal[]> {
     if (timeline.cues.length === 0) return [];
+    const scope = telemetry ?? NOOP_TELEMETRY_SCOPE;
 
-    const indexedLines = timeline.cues
-      .map((cue, idx) => `[${idx} | ${cue.startMs}-${cue.endMs}] ${cue.text}`)
-      .join("\n");
+    const { systemPrompt, userPrompt } = scope.measureSync(
+      "clip.segment",
+      "llm.buildPrompt",
+      () => {
+        const indexedLines = timeline.cues
+          .map((cue, idx) => `[${idx} | ${cue.startMs}-${cue.endMs}] ${cue.text}`)
+          .join("\n");
 
-    const systemPrompt = [
-      "You are a video editor selecting self-contained, high-retention short clips from a transcript.",
-      "Pick spans that start on a strong hook/question/topic shift and end on a complete payoff/conclusion.",
-      "Never start mid-sentence or end before the payoff.",
-      `Each clip must be between ${opts.minDurationMs}ms and ${opts.maxDurationMs}ms.`,
-      `Return up to ${opts.maxClips} non-overlapping clips as JSON:`,
-      '{"clips":[{"startCueIndex":number,"endCueIndex":number,"score":number,"reason":string}]}',
-    ].join(" ");
+        const sys = [
+          "You are a video editor selecting self-contained, high-retention short clips from a transcript.",
+          "Pick spans that start on a strong hook/question/topic shift and end on a complete payoff/conclusion.",
+          "Never start mid-sentence or end before the payoff.",
+          `Each clip must be between ${opts.minDurationMs}ms and ${opts.maxDurationMs}ms.`,
+          `Return up to ${opts.maxClips} non-overlapping clips as JSON:`,
+          '{"clips":[{"startCueIndex":number,"endCueIndex":number,"score":number,"reason":string}]}',
+        ].join(" ");
 
-    const userPrompt = `Transcript cues (index | startMs-endMs):\n${indexedLines}`;
+        const user = `Transcript cues (index | startMs-endMs):\n${indexedLines}`;
+        return { systemPrompt: sys, userPrompt: user };
+      },
+      { cueCount: timeline.cues.length },
+    );
 
     let raw: unknown;
     try {
-      raw = await this.client.completeJson(systemPrompt, userPrompt);
+      raw = await scope.measure(
+        "clip.segment",
+        "llm.completeJson",
+        () => this.client.completeJson(systemPrompt, userPrompt),
+        { provider: this.client.name },
+      );
     } catch (err) {
       if (this.fallback) {
-        return this.fallback.propose(timeline, opts);
+        return this.fallback.propose(timeline, opts, telemetry);
       }
       throw err;
     }
 
-    const parsed = parseLlmSpans(raw, timeline.cues.length)
-      .map((span) => {
-        const startMs = timeline.cues[span.startCueIndex]!.startMs;
-        const endMs = timeline.cues[span.endCueIndex]!.endMs;
-        return { startMs, endMs, score: span.score, reason: span.reason };
-      })
-      .filter((span) => {
-        const duration = span.endMs - span.startMs;
-        return duration >= opts.minDurationMs && duration <= opts.maxDurationMs;
-      })
-      .sort((a, b) => b.score - a.score);
+    const selected = scope.measureSync(
+      "clip.segment",
+      "llm.selectNonOverlapping",
+      () => {
+        const parsed = parseLlmSpans(raw, timeline.cues.length)
+          .map((span) => {
+            const startMs = timeline.cues[span.startCueIndex]!.startMs;
+            const endMs = timeline.cues[span.endCueIndex]!.endMs;
+            return { startMs, endMs, score: span.score, reason: span.reason };
+          })
+          .filter((span) => {
+            const duration = span.endMs - span.startMs;
+            return duration >= opts.minDurationMs && duration <= opts.maxDurationMs;
+          })
+          .sort((a, b) => b.score - a.score);
 
-    const selected: typeof parsed = [];
-    for (const candidate of parsed) {
-      if (selected.length >= opts.maxClips) break;
-      const overlaps = selected.some(
-        (chosen) => candidate.startMs < chosen.endMs && candidate.endMs > chosen.startMs,
-      );
-      if (!overlaps) {
-        selected.push(candidate);
-      }
-    }
+        const chosenSpans: typeof parsed = [];
+        for (const candidate of parsed) {
+          if (chosenSpans.length >= opts.maxClips) break;
+          const overlaps = chosenSpans.some(
+            (chosen) => candidate.startMs < chosen.endMs && candidate.endMs > chosen.startMs,
+          );
+          if (!overlaps) {
+            chosenSpans.push(candidate);
+          }
+        }
+        return chosenSpans;
+      },
+      { maxClips: opts.maxClips },
+    );
 
     if (selected.length === 0 && this.fallback) {
-      return this.fallback.propose(timeline, opts);
+      return this.fallback.propose(timeline, opts, telemetry);
     }
 
     selected.sort((a, b) => a.startMs - b.startMs);
