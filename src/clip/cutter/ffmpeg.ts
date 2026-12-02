@@ -4,11 +4,24 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import type { CaptionTimeline } from "../../caption/types.ts";
+import { probeVideoStream } from "../../media/ffprobe.ts";
+import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
+import type { TelemetryScope } from "../../telemetry/types.ts";
 import type { CutExecutionOptions, VideoCutter } from "../ports.ts";
-import type { CaptionRenderMode, RefinedClip, RenderedClip } from "../types.ts";
-import { buildClipSrt } from "./srt.ts";
+import type {
+  CaptionRenderMode,
+  PortraitFraming,
+  RefinedClip,
+  RenderedClip,
+  VideoAspectMode,
+} from "../types.ts";
+import { buildClipSrt, buildClipVtt } from "./srt.ts";
 
 const execFileAsync = promisify(execFile);
+
+const PORTRAIT_WIDTH = 720;
+const PORTRAIT_HEIGHT = 1280;
+const DEFAULT_CUT_CONCURRENCY = 3;
 
 export class VideoCutError extends Error {
   readonly code = "VideoCutError" as const;
@@ -46,6 +59,108 @@ function escapeSubtitlesFilterPath(filePath: string): string {
   return filePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
 
+interface BuildFfmpegArgsParams {
+  readonly mediaPath: string;
+  readonly outVideoPath: string;
+  readonly outSrtPath: string;
+  readonly language: string;
+  readonly startSec: string;
+  readonly durationSec: string;
+  readonly audioFilter: string;
+  readonly mode: Exclude<CaptionRenderMode, "auto">;
+  readonly hasSubtitles: boolean;
+  readonly aspect: VideoAspectMode;
+  readonly framing: PortraitFraming;
+}
+
+function buildFfmpegCutArgs(params: BuildFfmpegArgsParams): string[] {
+  const args: string[] = [
+    "-y",
+    "-hide_banner",
+    "-ss",
+    params.startSec,
+    "-t",
+    params.durationSec,
+    "-i",
+    params.mediaPath,
+  ];
+
+  const embedSoftSubtitles = params.mode === "soft" && params.hasSubtitles;
+  if (embedSoftSubtitles) {
+    args.push("-i", params.outSrtPath);
+  }
+
+  const burnSubtitlesFilter =
+    params.mode === "burn" && params.hasSubtitles
+      ? `subtitles='${escapeSubtitlesFilterPath(params.outSrtPath)}'`
+      : null;
+
+  if (params.aspect === "portrait" && params.framing === "blur-pad") {
+    const fgScale =
+      `scale='if(gte(iw/ih\\,9/16)\\,${PORTRAIT_WIDTH}\\,-2)':` +
+      `'if(gte(iw/ih\\,9/16)\\,-2\\,${PORTRAIT_HEIGHT})':flags=lanczos`;
+    const overlayTail = burnSubtitlesFilter
+      ? `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,${burnSubtitlesFilter}[vout]`
+      : "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[vout]";
+    const filterGraph = [
+      "[0:v]split=2[bg_src][fg_src]",
+      `[bg_src]scale=${PORTRAIT_WIDTH}:${PORTRAIT_HEIGHT}:force_original_aspect_ratio=increase,crop=${PORTRAIT_WIDTH}:${PORTRAIT_HEIGHT},boxblur=20:5[bg]`,
+      `[fg_src]${fgScale}[fg]`,
+      overlayTail,
+    ].join(";");
+
+    args.push("-filter_complex", filterGraph, "-map", "[vout]", "-map", "0:a");
+    if (embedSoftSubtitles) {
+      args.push("-map", "1:0");
+    }
+  } else {
+    const baseVf =
+      params.aspect === "portrait"
+        ? `crop=min(iw\\,ih*9/16):min(ih\\,iw*16/9),scale=${PORTRAIT_WIDTH}:${PORTRAIT_HEIGHT}:flags=lanczos,setsar=1`
+        : "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1";
+    const vf = burnSubtitlesFilter ? `${baseVf},${burnSubtitlesFilter}` : baseVf;
+    args.push("-vf", vf);
+  }
+
+  args.push(
+    "-af",
+    params.audioFilter,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "20",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "128k",
+  );
+
+  if (embedSoftSubtitles) {
+    args.push("-c:s", "mov_text", "-metadata:s:s:0", `language=${params.language}`);
+  }
+
+  args.push("-movflags", "+faststart", params.outVideoPath);
+  return args;
+}
+
+async function resolveTargetDimensions(
+  mediaPath: string,
+  aspect: VideoAspectMode,
+): Promise<{ readonly width: number; readonly height: number }> {
+  if (aspect === "portrait") {
+    return { width: PORTRAIT_WIDTH, height: PORTRAIT_HEIGHT };
+  }
+  const source = await probeVideoStream(mediaPath);
+  return {
+    width: Math.max(2, Math.floor(source.width / 2) * 2),
+    height: Math.max(2, Math.floor(source.height / 2) * 2),
+  };
+}
+
 export class FfmpegVideoCutter implements VideoCutter {
   async cut(
     mediaPath: string,
@@ -53,13 +168,31 @@ export class FfmpegVideoCutter implements VideoCutter {
     clips: readonly RefinedClip[],
     opts: CutExecutionOptions,
   ): Promise<RenderedClip[]> {
+    const scope: TelemetryScope = opts.telemetry ?? NOOP_TELEMETRY_SCOPE;
     await mkdir(opts.outDir, { recursive: true });
-    const mode = await resolveCaptionMode(opts.captionMode);
-    const rendered: RenderedClip[] = [];
 
-    for (const clip of clips) {
+    const mode = await scope.measure(
+      "clip.cut",
+      "cut.resolveCaptionMode",
+      () => resolveCaptionMode(opts.captionMode),
+      { requested: opts.captionMode },
+    );
+
+    if (clips.length === 0) {
+      return [];
+    }
+
+    const aspect: VideoAspectMode = opts.aspect ?? "portrait";
+    const framing: PortraitFraming = opts.framing ?? "crop";
+    const { width, height } = await resolveTargetDimensions(mediaPath, aspect);
+
+    const cutOne = async (clip: RefinedClip): Promise<RenderedClip> => {
       const clipStartPerf = performance.now();
       const durationMs = clip.endMs - clip.startMs;
+      if (durationMs <= 0) {
+        throw new VideoCutError(`Invalid non-positive clip duration for ${clip.id}: ${durationMs}ms`);
+      }
+
       const startSec = (clip.startMs / 1000).toFixed(3);
       const durationSec = (durationMs / 1000).toFixed(3);
       const fadeInSec = (clip.preRollFadeMs / 1000).toFixed(3);
@@ -68,70 +201,85 @@ export class FfmpegVideoCutter implements VideoCutter {
 
       const outVideoPath = join(opts.outDir, `${clip.id}.mp4`);
       const outSrtPath = join(opts.outDir, `${clip.id}.srt`);
-      const srtContent = buildClipSrt(timeline.cues, clip.startMs, clip.endMs);
-      await writeFile(outSrtPath, srtContent, "utf8");
+      const outVttPath = join(opts.outDir, `${clip.id}.vtt`);
 
-      const audioFilter = `afade=t=in:st=0:d=${fadeInSec},afade=t=out:st=${fadeOutStartSec}:d=${fadeOutSec}`;
-      const args: string[] = [
-        "-y",
-        "-hide_banner",
-        "-ss",
-        startSec,
-        "-t",
-        durationSec,
-        "-i",
-        mediaPath,
-      ];
-
-      if (mode === "soft" && srtContent.length > 0) {
-        args.push("-i", outSrtPath);
-      }
-
-      if (mode === "burn" && srtContent.length > 0) {
-        args.push("-vf", `subtitles='${escapeSubtitlesFilterPath(outSrtPath)}'`);
-      }
-
-      args.push(
-        "-af",
-        audioFilter,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
+      const srtContent = await scope.measure(
+        "clip.cut",
+        "cut.buildSubtitles",
+        async () => {
+          const srt = buildClipSrt(timeline.cues, clip.startMs, clip.endMs);
+          const vtt = buildClipVtt(timeline.cues, clip.startMs, clip.endMs);
+          await Promise.all([
+            writeFile(outSrtPath, srt, "utf8"),
+            writeFile(outVttPath, vtt, "utf8"),
+          ]);
+          return srt;
+        },
+        { cueCount: timeline.cues.length },
+        clip.id,
       );
 
-      if (mode === "soft" && srtContent.length > 0) {
-        args.push("-c:s", "mov_text", "-metadata:s:s:0", `language=${timeline.language}`);
-      }
+      const audioFilter = `afade=t=in:st=0:d=${fadeInSec},afade=t=out:st=${fadeOutStartSec}:d=${fadeOutSec}`;
+      const args = buildFfmpegCutArgs({
+        mediaPath,
+        outVideoPath,
+        outSrtPath,
+        language: timeline.language,
+        startSec,
+        durationSec,
+        audioFilter,
+        mode,
+        hasSubtitles: srtContent.length > 0,
+        aspect,
+        framing,
+      });
 
-      args.push("-movflags", "+faststart", outVideoPath);
-
-      try {
-        await execFileAsync("ffmpeg", args);
-      } catch (err) {
-        throw new VideoCutError(`ffmpeg failed for ${clip.id}: ${String(err)}`);
-      }
+      await scope.measure(
+        "clip.cut",
+        "cut.ffmpegEncode",
+        async () => {
+          try {
+            await execFileAsync("ffmpeg", args);
+          } catch (err) {
+            throw new VideoCutError(`ffmpeg failed for ${clip.id}: ${String(err)}`);
+          }
+        },
+        { aspect, framing, width, height },
+        clip.id,
+      );
 
       const clipMetricMs = Math.round(performance.now() - clipStartPerf);
       const renderedClip: RenderedClip = {
         id: clip.id,
         filePath: outVideoPath,
         captionFilePath: outSrtPath,
+        vttFilePath: outVttPath,
         captionModeApplied: mode,
+        aspect,
+        width,
+        height,
         startMs: clip.startMs,
         endMs: clip.endMs,
         durationMs,
       };
       opts.onClipComplete?.(renderedClip, clipMetricMs);
-      rendered.push(renderedClip);
+      return renderedClip;
+    };
+
+    const concurrency = Math.max(1, Math.min(opts.concurrency ?? DEFAULT_CUT_CONCURRENCY, clips.length));
+    const rendered = new Array<RenderedClip>(clips.length);
+    let nextIndex = 0;
+
+    async function worker(): Promise<void> {
+      while (true) {
+        const idx = nextIndex++;
+        if (idx >= clips.length) return;
+        const clip = clips[idx]!;
+        rendered[idx] = await cutOne(clip);
+      }
     }
 
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
     return rendered;
   }
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -10,13 +10,18 @@ import { CaptionService } from "../src/caption/service.ts";
 import type { CaptionTimeline, VideoId } from "../src/caption/types.ts";
 import { parseVideoId } from "../src/caption/video-id.ts";
 import { FfmpegVideoCutter } from "../src/clip/cutter/ffmpeg.ts";
-import { buildClipSrt } from "../src/clip/cutter/srt.ts";
+import { buildClipSrt, buildClipVtt } from "../src/clip/cutter/srt.ts";
 import { FfmpegSilenceBoundaryRefiner } from "../src/clip/refiner/ffmpeg-silence.ts";
 import { PauseSemanticSegmenter } from "../src/clip/segmenter/pause-semantic.ts";
 import { ClipService } from "../src/clip/service.ts";
-import { probeDurationMs } from "../src/media/ffprobe.ts";
-import type { MediaAsset, MediaProvider } from "../src/media/port.ts";
-import { InMemoryTelemetrySink } from "../src/telemetry/collector.ts";
+import { createClipId, type ClipProposal } from "../src/clip/types.ts";
+import { probeDurationMs, probeVideoStream } from "../src/media/ffprobe.ts";
+import { MediaAcquisitionError, type MediaAsset, type MediaProvider } from "../src/media/port.ts";
+import {
+  YouTubeYtDlpMediaProvider,
+  resolveYtDlpCommand,
+} from "../src/media/youtube-ytdlp.ts";
+import { InMemoryTelemetrySink, TelemetryCollector } from "../src/telemetry/collector.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -43,10 +48,12 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
     }
   });
 
-  it("cuts multiple natural clips, adds clip-relative captions, and records telemetry", async () => {
+  it("cuts multiple natural portrait 9:16 clips, writes srt+vtt captions, supports blur-pad & landscape, and records telemetry", async () => {
     workDir = await mkdtemp(join(tmpdir(), "virality-test-"));
     const sourceVideo = join(workDir, "source.mp4");
     const outDir = join(workDir, "clips");
+    const blurOutDir = join(workDir, "clips-blur");
+    const landscapeOutDir = join(workDir, "clips-landscape");
     const videoId = parseVideoId("https://www.youtube.com/watch?v=3FGRgi9QxwY");
 
     // Generate a real 10s video with audio tones separated by silence at 4.0-5.0s:
@@ -120,12 +127,13 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
     };
 
     const telemetrySink = new InMemoryTelemetrySink();
+    const cutter = new FfmpegVideoCutter();
     const service = new ClipService({
       captionService: new CaptionService(captionProvider),
       mediaProvider,
       segmenter: new PauseSemanticSegmenter(400),
       refiner: new FfmpegSilenceBoundaryRefiner(1000),
-      cutter: new FfmpegVideoCutter(),
+      cutter,
       telemetrySink,
     });
 
@@ -147,7 +155,7 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
     assert.ok(clip1 && clip2);
     assert.ok(clip1.endMs <= clip2.startMs, `Expected non-overlapping clips: ${clip1.endMs} <= ${clip2.startMs}`);
 
-    // Verify real mp4 streams (video + audio + subtitle) and clip-relative SRT
+    // Verify real mp4 streams (portrait 720x1280 video + audio + subtitle) and clip-relative SRT + VTT
     for (const clip of result.clips) {
       const streams = await probeStreams(clip.filePath);
       const types = streams.map((s) => s.codec_type);
@@ -155,11 +163,24 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
       assert.ok(types.includes("audio"));
       assert.ok(types.includes("subtitle"), `Expected embedded subtitle stream in ${clip.filePath}`);
 
+      assert.equal(clip.aspect, "portrait");
+      assert.equal(clip.width, 720);
+      assert.equal(clip.height, 1280);
+      const videoStream = await probeVideoStream(clip.filePath);
+      assert.equal(videoStream.width, 720);
+      assert.equal(videoStream.height, 1280);
+      assert.equal(videoStream.codecName, "h264");
+
       const srt = await readFile(clip.captionFilePath, "utf8");
       assert.ok(srt.includes("00:00:00,"), `Expected clip-relative SRT starting near 0s:\n${srt}`);
+
+      assert.ok(clip.vttFilePath, "Expected vttFilePath to be populated");
+      const vtt = await readFile(clip.vttFilePath, "utf8");
+      assert.ok(vtt.startsWith("WEBVTT\n\n"), `Expected WebVTT header:\n${vtt}`);
+      assert.ok(vtt.includes("00:00:00."), `Expected VTT dot millisecond separator:\n${vtt}`);
     }
 
-    // Verify telemetry metrics for all pipeline stages + per-clip cut/caption timing
+    // Verify telemetry metrics for all pipeline stages + fine-grained functions
     const t = result.telemetry;
     assert.equal(t.videoId, videoId);
     assert.ok(t.captionFetchMs >= 0);
@@ -170,11 +191,88 @@ describe("Shape B ClipPipeline (real ffmpeg)", () => {
     assert.ok(t.totalMs >= t.videoCutAndCaptionMs);
     assert.equal(t.perClip.length, 2);
     assert.ok(telemetrySink.events.some((e) => e.stage === "pipeline.total" && e.status === "ok"));
+
+    const fnNames = new Set(t.functions.map((f) => f.fn));
+    const summaryFnNames = new Set(t.functionSummary.map((s) => s.fn));
+    for (const expectedFn of [
+      "refine.detectSilenceWindow",
+      "refine.snapBoundaries",
+      "cut.resolveCaptionMode",
+      "cut.buildSubtitles",
+      "cut.ffmpegEncode",
+    ]) {
+      assert.ok(fnNames.has(expectedFn), `Expected ${expectedFn} in telemetry.functions`);
+      assert.ok(summaryFnNames.has(expectedFn), `Expected ${expectedFn} in telemetry.functionSummary`);
+    }
+
+    // Verify blur-pad framing produces 720x1280 portrait output
+    const blurCollector = new TelemetryCollector(videoId);
+    const blurRendered = await cutter.cut(
+      sourceVideo,
+      fixtureTimeline,
+      [
+        {
+          id: clip1.id,
+          startMs: clip1.startMs,
+          endMs: clip1.endMs,
+          preRollFadeMs: 20,
+          postRollFadeMs: 20,
+        },
+      ],
+      {
+        outDir: blurOutDir,
+        captionMode: "auto",
+        aspect: "portrait",
+        framing: "blur-pad",
+        telemetry: blurCollector.scope(),
+      },
+    );
+    assert.equal(blurRendered.length, 1);
+    const blurClip = blurRendered[0]!;
+    const blurStream = await probeVideoStream(blurClip.filePath);
+    assert.equal(blurStream.width, 720);
+    assert.equal(blurStream.height, 1280);
+    assert.equal(blurStream.codecName, "h264");
+    assert.ok(blurClip.vttFilePath);
+    const blurVtt = await readFile(blurClip.vttFilePath, "utf8");
+    assert.ok(blurVtt.startsWith("WEBVTT\n\n"));
+
+    const blurSummary = blurCollector.summarize();
+    const encodeMetric = blurSummary.functions.find((f) => f.fn === "cut.ffmpegEncode");
+    assert.equal(encodeMetric?.metadata?.["framing"], "blur-pad");
+    assert.equal(encodeMetric?.metadata?.["width"], 720);
+    assert.equal(encodeMetric?.metadata?.["height"], 1280);
+
+    // Verify landscape aspect preserves source even dimensions (320x180)
+    const landscapeRendered = await cutter.cut(
+      sourceVideo,
+      fixtureTimeline,
+      [
+        {
+          id: clip1.id,
+          startMs: clip1.startMs,
+          endMs: clip1.endMs,
+          preRollFadeMs: 20,
+          postRollFadeMs: 20,
+        },
+      ],
+      {
+        outDir: landscapeOutDir,
+        captionMode: "sidecar",
+        aspect: "landscape",
+      },
+    );
+    assert.equal(landscapeRendered[0]?.aspect, "landscape");
+    assert.equal(landscapeRendered[0]?.width, 320);
+    assert.equal(landscapeRendered[0]?.height, 180);
+    const landscapeStream = await probeVideoStream(landscapeRendered[0]!.filePath);
+    assert.equal(landscapeStream.width, 320);
+    assert.equal(landscapeStream.height, 180);
   });
 });
 
-describe("buildClipSrt", () => {
-  it("slices overlapping cues and shifts timestamps to clip-relative", () => {
+describe("buildClipSrt and buildClipVtt", () => {
+  it("slices overlapping cues and shifts timestamps to clip-relative SRT", () => {
     const srt = buildClipSrt(
       [
         { text: "Before", startMs: 0, endMs: 1000 },
@@ -185,5 +283,211 @@ describe("buildClipSrt", () => {
       5000,
     );
     assert.equal(srt.trim(), "1\n00:00:00,500 --> 00:00:02,000\nInside");
+  });
+
+  it("formats valid WebVTT with dot separators and avoids overlapping cue timestamps", () => {
+    const vtt = buildClipVtt(
+      [
+        { text: "Lead in", startMs: 1500, endMs: 2500 },
+        { text: "First line", startMs: 2500, endMs: 4200 },
+        { text: "Overlapping second", startMs: 3800, endMs: 5500 },
+      ],
+      2000,
+      5000,
+    );
+
+    assert.equal(
+      vtt,
+      [
+        "WEBVTT",
+        "",
+        "00:00:00.000 --> 00:00:00.500",
+        "Lead in",
+        "",
+        "00:00:00.500 --> 00:00:02.200",
+        "First line",
+        "",
+        "00:00:02.200 --> 00:00:03.000",
+        "Overlapping second",
+        "",
+      ].join("\n"),
+    );
+
+    assert.equal(buildClipVtt([], 0, 3000), "WEBVTT\n\n");
+  });
+});
+
+describe("FfmpegSilenceBoundaryRefiner non-overlap clamping", () => {
+  it("clamps startMs to previousClip.endMs and preserves >500ms duration without overlaps", async () => {
+    const videoId = parseVideoId("3FGRgi9QxwY");
+    const proposals: ClipProposal[] = [
+      { id: createClipId(videoId, 0), startMs: 0, endMs: 4000, score: 0.9, reason: "Hook" },
+      { id: createClipId(videoId, 1), startMs: 4300, endMs: 5200, score: 0.85, reason: "Follow-up" },
+      { id: createClipId(videoId, 2), startMs: 5500, endMs: 8500, score: 0.8, reason: "Payoff" },
+    ];
+
+    // c1's end window [3000, 5000] finds silence at 4400..4600 -> c1.endMs snaps to 4500.
+    // c2's start window [3300, 5300] finds silence at 3900..4100 -> tries to snap c2.startMs to 4000 (< 4500).
+    // c2's end window [4200, 6200] finds silence at 4500..4700 -> rawEndMs = 4600 (<= 4500 + 500).
+    // Refiner must clamp c2.startMs = 4500 and fall back c2.endMs to 5200 (> 4500 + 500).
+    const refiner = new FfmpegSilenceBoundaryRefiner(1000, async (_path, winStart, winEnd) => {
+      if (winStart === 3000 && winEnd === 5000) {
+        return [{ startMs: 4400, endMs: 4600 }];
+      }
+      if (winStart === 3300 && winEnd === 5300) {
+        return [{ startMs: 3900, endMs: 4100 }];
+      }
+      if (winStart === 4200 && winEnd === 6200) {
+        return [{ startMs: 4500, endMs: 4700 }];
+      }
+      return [];
+    });
+
+    const collector = new TelemetryCollector(videoId);
+    const refined = await refiner.refine("unused.mp4", 10_000, proposals, collector.scope());
+
+    assert.equal(refined.length, 3);
+    const [c1, c2, c3] = refined;
+    assert.ok(c1 && c2 && c3);
+    assert.equal(c1.endMs, 4500);
+    assert.equal(c2.startMs, 4500);
+    assert.equal(c2.endMs, 5200);
+    assert.ok(c2.endMs > c2.startMs + 500, `Expected c2 duration > 500ms, got ${c2.startMs}..${c2.endMs}`);
+    assert.ok(c2.endMs <= c3.startMs, `Expected c2 (${c2.endMs}) <= c3 (${c3.startMs})`);
+
+    const summary = collector.summarize();
+    assert.ok(
+      summary.functions.some((f) => f.fn === "refine.detectSilenceWindow" && f.clipId === c1.id),
+    );
+    assert.ok(summary.functions.some((f) => f.fn === "refine.snapBoundaries" && f.clipId === c2.id));
+  });
+
+  it("handles tight proposals without creating overlaps or negative durations", async () => {
+    const videoId = parseVideoId("3FGRgi9QxwY");
+    const proposals: ClipProposal[] = [
+      { id: createClipId(videoId, 0), startMs: 0, endMs: 4000, score: 0.9, reason: "Hook" },
+      { id: createClipId(videoId, 1), startMs: 4000, endMs: 4700, score: 0.85, reason: "Tight bridge" },
+      { id: createClipId(videoId, 2), startMs: 5000, endMs: 8500, score: 0.8, reason: "Payoff" },
+    ];
+
+    const refiner = new FfmpegSilenceBoundaryRefiner(1000, async (_path, winStart, winEnd) => {
+      if (winStart <= 4500 && winEnd >= 4600) {
+        return [{ startMs: 4400, endMs: 4600 }];
+      }
+      return [];
+    });
+
+    const refined = await refiner.refine("unused.mp4", 10_000, proposals);
+    assert.equal(refined.length, 3);
+    const [c1, c2, c3] = refined;
+    assert.ok(c1 && c2 && c3);
+    assert.equal(c1.endMs, 4500);
+    assert.equal(c2.startMs, 4500);
+    assert.ok(c2.endMs > c2.startMs && c2.endMs <= c3.startMs);
+  });
+});
+
+describe("YouTubeYtDlpMediaProvider and resolveYtDlpCommand", () => {
+  let mediaTestDir = "";
+
+  after(async () => {
+    if (mediaTestDir) {
+      await rm(mediaTestDir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back from yt-dlp to uvx yt-dlp and throws MediaAcquisitionError if neither exists", async () => {
+    const calls: string[] = [];
+    const cmd = await resolveYtDlpCommand({
+      probe: async (executable, args) => {
+        calls.push(`${executable} ${args.join(" ")}`);
+        if (executable === "yt-dlp") {
+          throw new Error("ENOENT");
+        }
+      },
+    });
+
+    assert.deepEqual(cmd, { executable: "uvx", baseArgs: ["yt-dlp"] });
+    assert.deepEqual(calls, ["yt-dlp --version", "uvx yt-dlp --version"]);
+
+    await assert.rejects(
+      () =>
+        resolveYtDlpCommand({
+          probe: async () => {
+            throw new Error("missing");
+          },
+        }),
+      (err: unknown) => err instanceof MediaAcquisitionError,
+    );
+  });
+
+  it("coalesces concurrent acquire calls, uses 720p H.264 selector + fast flags, and records media telemetry", async () => {
+    mediaTestDir = await mkdtemp(join(tmpdir(), "virality-media-test-"));
+    const sampleMp4 = join(mediaTestDir, "sample.mp4");
+    const cacheDir = join(mediaTestDir, "cache");
+    const videoId = parseVideoId("3FGRgi9QxwY");
+
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-hide_banner",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=duration=2:size=320x180:rate=24",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      sampleMp4,
+    ]);
+
+    let downloadCalls = 0;
+    let capturedArgs: readonly string[] = [];
+    const provider = new YouTubeYtDlpMediaProvider({
+      cacheDir,
+      resolveCommand: async () => ({ executable: "uvx", baseArgs: ["yt-dlp"] }),
+      runCommand: async (_executable, args) => {
+        downloadCalls += 1;
+        capturedArgs = args;
+        const outIdx = args.indexOf("-o");
+        const target = outIdx >= 0 ? args[outIdx + 1] : undefined;
+        assert.ok(target);
+        await new Promise((r) => setTimeout(r, 40));
+        await copyFile(sampleMp4, target);
+      },
+    });
+
+    const collector1 = new TelemetryCollector(videoId);
+    const collector2 = new TelemetryCollector(videoId);
+    const [asset1, asset2] = await Promise.all([
+      provider.acquire(videoId, collector1.scope()),
+      provider.acquire(videoId, collector2.scope()),
+    ]);
+
+    assert.equal(downloadCalls, 1, "Concurrent acquire calls for same videoId must coalesce");
+    assert.equal(asset1.filePath, asset2.filePath);
+    assert.ok(asset1.durationMs >= 1900);
+
+    assert.ok(capturedArgs.includes("--no-warnings"));
+    assert.ok(capturedArgs.includes("--concurrent-fragments"));
+    assert.equal(capturedArgs[capturedArgs.indexOf("--concurrent-fragments") + 1], "4");
+    const fmt = capturedArgs[capturedArgs.indexOf("-f") + 1] ?? "";
+    assert.ok(fmt.includes("height<=720") && fmt.includes("vcodec^=avc1"));
+
+    const missFns = collector1.summarize().functions.map((f) => f.fn);
+    assert.ok(missFns.includes("media.cacheCheck"));
+    assert.ok(missFns.includes("media.resolveDownloader"));
+    assert.ok(missFns.includes("media.ytdlpDownload"));
+    assert.ok(missFns.includes("media.probeDuration"));
+
+    // Subsequent call must hit cache and skip ytdlpDownload
+    const collector3 = new TelemetryCollector(videoId);
+    const cachedAsset = await provider.acquire(videoId, collector3.scope());
+    assert.equal(downloadCalls, 1);
+    assert.equal(cachedAsset.filePath, asset1.filePath);
+    const hitFns = collector3.summarize().functions.map((f) => f.fn);
+    assert.ok(hitFns.includes("media.cacheCheck"));
+    assert.ok(hitFns.includes("media.probeDuration"));
+    assert.ok(!hitFns.includes("media.ytdlpDownload"));
   });
 });
