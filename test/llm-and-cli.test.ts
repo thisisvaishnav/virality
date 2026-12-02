@@ -348,6 +348,26 @@ describe("HybridViralSegmenter", () => {
     assert.ok(fromThrow[0]!.endMs <= fromThrow[1]!.startMs);
     assert.ok(fromEmpty[0]!.endMs <= fromEmpty[1]!.startMs);
   });
+
+  it("backfills remaining clip slots with non-overlapping heuristic candidates when LLM picks fewer than maxClips", async () => {
+    const singlePickClient: LlmClient = {
+      name: "single-pick-llm",
+      async completeJson() {
+        return {
+          picks: [{ candidate: 0, score: 0.99, reason: "Top LLM pick" }],
+        };
+      },
+    };
+
+    const proposals = await new HybridViralSegmenter(singlePickClient).propose(
+      VIRAL_MIXED_TIMELINE,
+      { minDurationMs: 20_000, maxDurationMs: 45_000, maxClips: 2 },
+    );
+
+    assert.equal(proposals.length, 2);
+    assert.ok(proposals[0]!.endMs <= proposals[1]!.startMs);
+    assert.ok(proposals.some((p) => p.reason === "Top LLM pick"));
+  });
 });
 
 describe("Segmenter factory & resolveLlmConfigFromEnv", () => {

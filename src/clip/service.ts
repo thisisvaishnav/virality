@@ -168,12 +168,12 @@ export class ClipService {
     urlOrId: string,
     options: ClipOptions,
   ): Promise<PreparedProposals> {
-    const parsedVideoId = parseVideoId(urlOrId);
-    const collector = new TelemetryCollector(parsedVideoId, this.deps.telemetrySink);
+    const parseStart = performance.now();
+    const videoId = parseVideoId(urlOrId);
+    const parseDurationMs = performance.now() - parseStart;
+    const collector = new TelemetryCollector(videoId, this.deps.telemetrySink);
+    collector.recordTiming("pipeline.total", "clip.parseVideoId", parseDurationMs);
     const scope = collector.scope();
-    const videoId = collector.measureSync("pipeline.total", "clip.parseVideoId", () =>
-      parseVideoId(urlOrId),
-    );
 
     // 1. Fetch transcription + timestamps first (fail-fast before downloading video).
     const timeline = await collector.measure(

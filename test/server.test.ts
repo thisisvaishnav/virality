@@ -1,12 +1,68 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { promisify } from "node:util";
 import type { CaptionProvider } from "../src/caption/providers/port.ts";
-import type { CaptionTimeline, VideoId } from "../src/caption/types.ts";
+import {
+  CaptionsDisabledError,
+  RateLimitedError,
+  type CaptionTimeline,
+  type VideoId,
+} from "../src/caption/types.ts";
+import { parseVideoId } from "../src/caption/video-id.ts";
+import { probeDurationMs, probeVideoStream } from "../src/media/ffprobe.ts";
+import { MediaAcquisitionError, type MediaAsset, type MediaProvider } from "../src/media/port.ts";
 import { createAppServer } from "../src/server.ts";
 import { NoopTelemetrySink } from "../src/telemetry/collector.ts";
 
+const execFileAsync = promisify(execFile);
+
+async function generateTwoBeatSourceVideo(outPath: string): Promise<void> {
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-hide_banner",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc=duration=10:size=1280x720:rate=24",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=4",
+    "-f",
+    "lavfi",
+    "-i",
+    "anullsrc=channel_layout=mono:sample_rate=44100:d=1",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=520:duration=5",
+    "-filter_complex",
+    "[1:a][2:a][3:a]concat=n=3:v=0:a=1[aout]",
+    "-map",
+    "0:v",
+    "-map",
+    "[aout]",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-shortest",
+    outPath,
+  ]);
+}
+
 describe("UI HTTP server", () => {
+  let tempDir = "";
+
   const stubProvider: CaptionProvider = {
     name: "stub",
     async fetch(videoId: VideoId, language: string): Promise<CaptionTimeline> {
@@ -24,13 +80,17 @@ describe("UI HTTP server", () => {
     },
   };
 
-  const server = createAppServer({
-    captionProvider: stubProvider,
-    telemetrySink: new NoopTelemetrySink(),
-  });
+  let server: ReturnType<typeof createAppServer>;
   let baseUrl = "";
 
   before(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "virality-plan-server-"));
+    server = createAppServer({
+      captionProvider: stubProvider,
+      telemetrySink: new NoopTelemetrySink(),
+      clipsDir: join(tempDir, "clips"),
+      benchmarksPath: join(tempDir, "benchmarks.json"),
+    });
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", () => {
         const addr = server.address() as AddressInfo;
@@ -44,17 +104,24 @@ describe("UI HTTP server", () => {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
+    if (tempDir) {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 
-  it("serves the UI HTML on GET /", async () => {
-    const res = await fetch(`${baseUrl}/`);
+  it("serves the upgraded UI HTML on GET /", async () => {
+    const res = await fetch(`${baseUrl}/?view=all`);
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.ok(html.includes("Virality — Cut Timestamp Planner"));
+    assert.ok(html.includes("Virality"));
+    assert.ok(html.includes('id="clips-section"'));
+    assert.ok(html.includes('id="telemetry-section"'));
+    assert.ok(html.includes("Cut Viral Portrait Clips"));
+    assert.ok(html.includes("Telemetry &amp; Benchmarks"));
   });
 
-  it("returns cut timestamps and telemetry on POST /api/plan", async () => {
-    const res = await fetch(`${baseUrl}/api/plan`, {
+  it("returns cut timestamps and function telemetry on POST /api/plan", async () => {
+    const res = await fetch(`${baseUrl}/api/plan?trace=1`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -70,21 +137,361 @@ describe("UI HTTP server", () => {
     const data = (await res.json()) as {
       videoId: string;
       proposals: Array<{ startMs: number; endMs: number; startFormatted: string; endFormatted: string }>;
-      telemetry: { captionFetchMs: number; segmentationMs: number; totalMs: number };
+      telemetry: {
+        captionFetchMs: number;
+        segmentationMs: number;
+        totalMs: number;
+        functions: unknown[];
+        functionSummary: unknown[];
+      };
     };
 
     assert.equal(data.videoId, "3FGRgi9QxwY");
     assert.equal(data.proposals.length, 2);
     assert.ok(data.proposals[0]!.startFormatted.length > 0);
     assert.ok(data.telemetry.totalMs >= 0);
+    assert.ok(Array.isArray(data.telemetry.functions) && data.telemetry.functions.length > 0);
+    assert.ok(
+      Array.isArray(data.telemetry.functionSummary) && data.telemetry.functionSummary.length > 0,
+    );
   });
 
-  it("rejects non-YouTube URLs with 400", async () => {
-    const res = await fetch(`${baseUrl}/api/plan`, {
+  it("rejects non-YouTube URLs and malformed JSON with 400", async () => {
+    const badUrlRes = await fetch(`${baseUrl}/api/plan`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ youtubeUrl: "https://vimeo.com/123456" }),
     });
-    assert.equal(res.status, 400);
+    assert.equal(badUrlRes.status, 400);
+
+    const badJsonRes = await fetch(`${baseUrl}/api/plan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not-json",
+    });
+    assert.equal(badJsonRes.status, 400);
+  });
+});
+
+describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", () => {
+  let tempDir = "";
+  let sourceVideo = "";
+  let clipsDir = "";
+  let benchmarksPath = "";
+  let server: ReturnType<typeof createAppServer>;
+  let baseUrl = "";
+
+  let lastRenderedClip: {
+    videoUrl: string;
+    vttUrl: string;
+    srtUrl: string;
+  } | null = null;
+
+  before(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "virality-clips-server-"));
+    sourceVideo = join(tempDir, "source.mp4");
+    clipsDir = join(tempDir, "clips");
+    benchmarksPath = join(tempDir, "benchmarks.json");
+    await generateTwoBeatSourceVideo(sourceVideo);
+
+    const captionProvider: CaptionProvider = {
+      name: "fixture",
+      async fetch(videoId: VideoId, language: string): Promise<CaptionTimeline> {
+        return {
+          videoId,
+          language,
+          isAutoGenerated: false,
+          cues: [
+            { text: "Why do most short clips lose viewers?", startMs: 200, endMs: 1900 },
+            { text: "Because they skip the hook and cut mid-sentence.", startMs: 2000, endMs: 3900 },
+            { text: "Here is how to snap cuts cleanly to silence.", startMs: 5100, endMs: 7400 },
+            { text: "Every portrait 9:16 export renders in seconds.", startMs: 7500, endMs: 9600 },
+          ],
+        };
+      },
+    };
+
+    const mediaProvider: MediaProvider = {
+      name: "fixture-file",
+      async acquire(videoId: VideoId, telemetry): Promise<MediaAsset> {
+        const durationMs = await probeDurationMs(sourceVideo, telemetry);
+        return {
+          videoId,
+          filePath: sourceVideo,
+          durationMs,
+        };
+      },
+    };
+
+    server = createAppServer({
+      captionProvider,
+      mediaProvider,
+      telemetrySink: new NoopTelemetrySink(),
+      clipsDir,
+      benchmarksPath,
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    if (tempDir) {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("cuts real 720x1280 portrait clips via POST /api/clips and returns functionSummary telemetry", async () => {
+    const res = await fetch(`${baseUrl}/api/clips`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+        minSec: 3,
+        maxSec: 6,
+        maxClips: 2,
+        segmenter: "viral",
+        aspect: "portrait",
+        framing: "crop",
+        captionMode: "auto",
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as {
+      videoId: string;
+      cueCount: number;
+      clips: Array<{
+        id: string;
+        width: number;
+        height: number;
+        aspect: string;
+        durationSec: number;
+        videoUrl: string;
+        vttUrl: string | null;
+        srtUrl: string;
+      }>;
+      telemetry: {
+        totalMs: number;
+        perClip: unknown[];
+        functionSummary: Array<{ fn: string; totalMs: number }>;
+      };
+    };
+
+    assert.equal(data.videoId, "3FGRgi9QxwY");
+    assert.ok(data.clips.length >= 1);
+    const first = data.clips[0]!;
+    assert.equal(first.width, 720);
+    assert.equal(first.height, 1280);
+    assert.equal(first.aspect, "portrait");
+    assert.ok(first.durationSec > 0);
+    assert.ok(first.videoUrl.startsWith("/api/media/clips/3FGRgi9QxwY/"));
+    assert.ok(first.vttUrl && first.vttUrl.startsWith("/api/media/clips/3FGRgi9QxwY/"));
+    assert.ok(first.srtUrl.startsWith("/api/media/clips/3FGRgi9QxwY/"));
+    assert.ok(data.telemetry.functionSummary.length > 0);
+    assert.ok(data.telemetry.perClip.length >= 1);
+
+    const diskStream = await probeVideoStream(
+      join(clipsDir, "3FGRgi9QxwY", basename(first.videoUrl)),
+    );
+    assert.equal(diskStream.width, 720);
+    assert.equal(diskStream.height, 1280);
+
+    lastRenderedClip = {
+      videoUrl: first.videoUrl,
+      vttUrl: first.vttUrl,
+      srtUrl: first.srtUrl,
+    };
+  });
+
+  it("streams clip MP4 with GET, HEAD, 206 Range requests, and serves VTT/SRT sidecars", async () => {
+    assert.ok(lastRenderedClip !== null);
+
+    const headRes = await fetch(`${baseUrl}${lastRenderedClip.videoUrl}`, { method: "HEAD" });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get("content-type"), "video/mp4");
+    assert.equal(headRes.headers.get("accept-ranges"), "bytes");
+    const totalLength = Number(headRes.headers.get("content-length"));
+    assert.ok(Number.isFinite(totalLength) && totalLength > 100);
+
+    const fullRes = await fetch(`${baseUrl}${lastRenderedClip.videoUrl}`);
+    assert.equal(fullRes.status, 200);
+    assert.equal(fullRes.headers.get("content-type"), "video/mp4");
+    const fullBytes = Buffer.from(await fullRes.arrayBuffer());
+    assert.equal(fullBytes.length, totalLength);
+    assert.equal(fullBytes.subarray(4, 8).toString("ascii"), "ftyp");
+
+    const rangeRes = await fetch(`${baseUrl}${lastRenderedClip.videoUrl}`, {
+      headers: { Range: "bytes=0-63" },
+    });
+    assert.equal(rangeRes.status, 206);
+    assert.equal(rangeRes.headers.get("accept-ranges"), "bytes");
+    assert.equal(rangeRes.headers.get("content-range"), `bytes 0-63/${totalLength}`);
+    assert.equal(rangeRes.headers.get("content-length"), "64");
+    const partialBytes = Buffer.from(await rangeRes.arrayBuffer());
+    assert.equal(partialBytes.length, 64);
+    assert.deepEqual(partialBytes, fullBytes.subarray(0, 64));
+
+    const badRangeRes = await fetch(`${baseUrl}${lastRenderedClip.videoUrl}`, {
+      headers: { Range: `bytes=${totalLength + 500}-` },
+    });
+    assert.equal(badRangeRes.status, 416);
+
+    const vttRes = await fetch(`${baseUrl}${lastRenderedClip.vttUrl}`);
+    assert.equal(vttRes.status, 200);
+    assert.ok(vttRes.headers.get("content-type")?.includes("text/vtt"));
+    const vttBody = await vttRes.text();
+    assert.ok(vttBody.startsWith("WEBVTT"));
+
+    const srtRes = await fetch(`${baseUrl}${lastRenderedClip.srtUrl}`);
+    assert.equal(srtRes.status, 200);
+    assert.ok(srtRes.headers.get("content-type")?.includes("text/plain"));
+    const srtBody = await srtRes.text();
+    assert.ok(srtBody.includes("-->"));
+  });
+
+  it("rejects path traversal and missing clip files with 400 or 404", async () => {
+    const encodedTraversal = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/..%2F..%2Fserver.ts`);
+    assert.equal(encodedTraversal.status, 400);
+
+    const badVideoId = await fetch(`${baseUrl}/api/media/clips/not-a-valid-id/clip.mp4`);
+    assert.equal(badVideoId.status, 400);
+
+    const badExt = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/secret.txt`);
+    assert.equal(badExt.status, 400);
+
+    const normalizedTraversal = await fetch(`${baseUrl}/api/media/clips/../server.ts`);
+    assert.equal(normalizedTraversal.status, 404);
+
+    const missingFile = await fetch(`${baseUrl}/api/media/clips/3FGRgi9QxwY/missing-clip.mp4`);
+    assert.equal(missingFile.status, 404);
+  });
+
+  it("serves saved report + lastTelemetry on GET /api/benchmarks and runs via POST /api/benchmarks/run", async () => {
+    const beforeRun = await fetch(`${baseUrl}/api/benchmarks`);
+    assert.equal(beforeRun.status, 200);
+    const beforePayload = (await beforeRun.json()) as {
+      report: unknown;
+      lastTelemetry: { videoId: string } | null;
+    };
+    assert.equal(beforePayload.report, null);
+    assert.equal(beforePayload.lastTelemetry?.videoId, "3FGRgi9QxwY");
+
+    const runRes = await fetch(`${baseUrl}/api/benchmarks/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        iterations: 1,
+        includeEncoding: true,
+        includeLive: false,
+      }),
+    });
+    assert.equal(runRes.status, 200);
+    const runPayload = (await runRes.json()) as {
+      report: {
+        segmentation: Array<{ name: string }>;
+        encoding: Array<{ name: string; verifiedDimensions: string; errors: number }>;
+      };
+    };
+
+    assert.ok(runPayload.report.segmentation.some((row) => row.name === "pause"));
+    assert.ok(runPayload.report.segmentation.some((row) => row.name === "viral"));
+    assert.ok(
+      runPayload.report.encoding.some(
+        (row) => row.name === "portrait-seq-1" && row.verifiedDimensions === "720x1280",
+      ),
+    );
+    assert.ok(
+      runPayload.report.encoding.some(
+        (row) => row.name === "portrait-par-3" && row.verifiedDimensions === "720x1280",
+      ),
+    );
+
+    const afterRun = await fetch(`${baseUrl}/api/benchmarks`);
+    assert.equal(afterRun.status, 200);
+    const afterPayload = (await afterRun.json()) as {
+      report: { segmentation: unknown[]; encoding: unknown[] } | null;
+    };
+    assert.ok(afterPayload.report !== null);
+    assert.ok(afterPayload.report.segmentation.length >= 2);
+    assert.ok(afterPayload.report.encoding.length >= 2);
+  });
+
+  it("maps domain errors to expected HTTP status codes", async () => {
+    const sampleId = parseVideoId("3FGRgi9QxwY");
+    const cases: Array<{ err: Error; expectedStatus: number }> = [
+      { err: new CaptionsDisabledError(sampleId, "en"), expectedStatus: 422 },
+      { err: new RateLimitedError("slow down"), expectedStatus: 429 },
+      { err: new MediaAcquisitionError("yt-dlp failed"), expectedStatus: 502 },
+    ];
+
+    for (const testCase of cases) {
+      const errorServer = createAppServer({
+        captionProvider: {
+          name: "error-caption",
+          async fetch() {
+            if (testCase.err instanceof MediaAcquisitionError) {
+              return {
+                videoId: sampleId,
+                language: "en",
+                isAutoGenerated: false,
+                cues: [{ text: "One quick cue to pass segmentation.", startMs: 0, endMs: 4000 }],
+              };
+            }
+            throw testCase.err;
+          },
+        },
+        mediaProvider: {
+          name: "error-media",
+          async acquire() {
+            throw testCase.err;
+          },
+        },
+        telemetrySink: new NoopTelemetrySink(),
+        clipsDir,
+        benchmarksPath,
+      });
+
+      await new Promise<void>((resolve) => {
+        errorServer.listen(0, "127.0.0.1", () => resolve());
+      });
+
+      try {
+        const addr = errorServer.address() as AddressInfo;
+        const res = await fetch(`http://127.0.0.1:${addr.port}/api/clips`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+            minSec: 2,
+            maxSec: 6,
+            segmenter: "pause",
+          }),
+        });
+        assert.equal(res.status, testCase.expectedStatus);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          errorServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    }
+
+    const badAspectRes = await fetch(`${baseUrl}/api/clips`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+        aspect: "square",
+      }),
+    });
+    assert.equal(badAspectRes.status, 400);
   });
 });

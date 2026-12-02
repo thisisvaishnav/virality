@@ -160,6 +160,17 @@ export class TelemetryCollector {
     this.perClipMetrics.push(metric);
   }
 
+  recordTiming(
+    stage: TelemetryStage,
+    fnName: string,
+    durationMs: number,
+    status: TelemetryStatus = "ok",
+    metadata?: Readonly<Record<string, string | number | boolean>>,
+    clipId?: string,
+  ): void {
+    this.recordFunction(stage, fnName, status, roundMs(durationMs), metadata, clipId);
+  }
+
   summarize(): PipelineTelemetry {
     const captionFetchMs = this.stageDurations.get("caption.fetch") ?? 0;
     const segmentationMs = this.stageDurations.get("clip.segment") ?? 0;

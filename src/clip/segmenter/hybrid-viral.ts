@@ -182,14 +182,15 @@ export class HybridViralSegmenter implements ClipSegmenter {
       return this.fallbackProposals(timeline, opts, candidates, telemetry);
     }
 
-    const validPicks = selectStrictNonOverlapping(
-      parseHybridPicks(raw, candidates),
-      opts.maxClips,
-    );
-
-    if (validPicks.length === 0) {
+    const llmPicks = parseHybridPicks(raw, candidates);
+    if (llmPicks.length === 0) {
       return this.fallbackProposals(timeline, opts, candidates, telemetry);
     }
+
+    const validPicks = selectStrictNonOverlapping(
+      [...llmPicks, ...candidates],
+      opts.maxClips,
+    );
 
     return toClipProposals(timeline, validPicks);
   }
