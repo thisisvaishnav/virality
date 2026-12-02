@@ -20,7 +20,7 @@ Live probes against `https://www.youtube.com/watch?v=3FGRgi9QxwY` and the macOS 
 
 1. Rolling `srv3` captions broke sentence boundaries. Real YouTube auto-generated `srv3` XML uses overlapping `<p t="ms" d="ms">` display blocks that end one sentence and start the next inside the same element while carrying word-level `<s t="offsetMs">word</s>` offsets. Stripping `<s>` tags caused `PauseSemanticSegmenter` to start clips mid-sentence (for example, `"speed. To give all of these models..."` and `"credentials. Under the hood..."`) and created negative inter-cue gaps (`-1715ms`).
 2. `PauseSemanticSegmenter` lacked virality signals. It scored spans only by midpoint duration proximity, end punctuation, words per second, and `?` in the opening unit. It frequently selected podcast greetings and outro calls to action.
-3. Full-transcript `LlmSemanticSegmenter` was slow on long transcripts and dropped clips. Sending all raw cues failed when `OPENAI_BASE_URL` or `GEMINI_API_KEY` was set instead of `LLM_BASE_URL` (the environment's OpenRouter key returned HTTP 402 at `openai.com` or `openrouter.ai`, while `GEMINI_API_KEY` with `gemini-3.5-flash-lite` succeeded). On `3FGRgi9QxwY`, raw full-transcript LLM prompting took `2.30s` and returned only 2 of 5 requested clips because out-of-range durations were filtered out after generation.
+3. Full-transcript `LlmSemanticSegmenter` was slow on long transcripts and dropped clips. Sending all raw cues failed when `OPENAI_BASE_URL` or `GEMINI_API_KEY` was set instead of `LLM_BASE_URL` (the environment's OpenRouter key via `OPENAI_BASE_URL` returned HTTP 402, while `GEMINI_API_KEY` with `gemini-3.5-flash-lite` succeeded). On `3FGRgi9QxwY`, raw full-transcript LLM prompting took `2.30s` and returned only 2 of 5 requested clips because out-of-range durations were filtered out after generation.
 4. `yt-dlp` binary lookup failed on hosts where only `uvx` was installed, and direct `googlevideo.com` adaptive streams returned HTTP 403 after the first 1 MB without PO tokens. Default `yt-dlp` selectors also pulled slow AV1 streams instead of H.264 720p.
 5. `ffmpeg` on this host (`8.0.1`) lacks `libass` (`subtitles` filter) and `drawtext`. Because `"auto"` caption mode fell back to `mov_text` soft subtitles, HTML5 `<video>` tags in the browser needed matching WebVTT `<track>` sidecars to display captions on screen.
 
@@ -38,7 +38,7 @@ Live probes against `https://www.youtube.com/watch?v=3FGRgi9QxwY` and the macOS 
 
 ## Benchmark results
 
-All benchmarks below ran after the final code edit on commit `feat/viral-portrait-pipeline` on macOS (`darwin` `arm64`, 8 CPU cores, Node `v22.14.0`, host 1-minute load average `6.59` during the live benchmark run). Reproduce offline and real-`ffmpeg` checks with `pnpm benchmark` or include YouTube and LLM calls with `pnpm benchmark -- --iterations 5 --live --cache ./.cache/media --out notes/benchmarks.json`.
+All saved benchmark measurements in [benchmarks.json](file:///Users/bombermac/opensource/virality/notes/benchmarks.json) ran on branch `feat/viral-portrait-pipeline` (prior to post-review hardening commits `09c2754` and `271816e`) on macOS (`darwin` `arm64`, 8 CPU cores, Node `v22.14.0`, host 1-minute load average `6.59` during the live benchmark run). Reproduce offline and real-`ffmpeg` checks with `pnpm benchmark` or include YouTube and LLM calls with `pnpm benchmark -- --iterations 5 --live --cache ./.cache/media --out notes/benchmarks.json`.
 
 ### Segmentation speed and accuracy
 
@@ -51,7 +51,7 @@ Corpus: `youtube-systems-podcast-v1` (labeled viral hooks, intro greeting trap, 
 | `llm` | `live-llm` | 3 | 1181.787 | 949.389 to 1855.594 | skipped | 100% | 100% | 100% | 0 | HTTPS round-trip to `gemini-3.5-flash-lite` |
 | `hybrid` | `live-llm` | 3 | 1269.300 | 1253.697 to 1668.636 | 843.945 | 100% | 100% | 100% | 0 | Stage 1 local pre-filter plus Stage 2 `gemini-3.5-flash-lite` top-K rerank |
 
-At 1,500 cues, `ViralHeuristicSegmenter` ran `4.56x` faster than `PauseSemanticSegmenter` (`4.908ms` vs `22.373ms`) while raising intro/outro avoidance from `33.3%` to `100%` and viral hit rate from `66.7%` to `100%`. Earlier multi-round live probes observed occasional transient single-round remote Gemini API failures (`1` error out of `3` rounds), confirming why local `ViralHeuristicSegmenter` fallback in `HybridViralSegmenter` and `"auto"` mode is required for reliability.
+At 1,500 cues, `ViralHeuristicSegmenter` ran `4.56x` faster than `PauseSemanticSegmenter` (`4.908ms` vs `22.373ms`) while raising intro/outro avoidance from `33.3%` to `100%` and viral hit rate from `66.7%` to `100%`. Earlier multi-round live probes observed occasional transient single-round remote Gemini API failures, confirming why local `ViralHeuristicSegmenter` fallback in `HybridViralSegmenter` and `"auto"` mode is required for reliability.
 
 ### Portrait encoding concurrency (`720x1280` H.264)
 
@@ -62,7 +62,7 @@ Target: 3 clips cut from a synthetic `1280x720` H.264 source video, interleaved 
 | `portrait-seq-1` | 1 | `portrait` (`crop`, `720x1280`) | 553.067 | 549.695 to 555.603 | 1.00x | Serialized `ffmpeg` spawn, filter, `libx264`, and `aac` mux |
 | `portrait-par-3` | 3 | `portrait` (`crop`, `720x1280`) | 443.295 | 438.832 to 450.198 | 1.25x | 3 concurrent `ffmpeg` workers sharing 8 CPU cores with multi-threaded `libx264` |
 
-On longer real YouTube clips (`3FGRgi9QxwY`, 3 clips totaling 133s of video), cumulative `cut.ffmpegEncode` CPU/wall work across 3 clips was `18,842.486ms` while bounded-concurrency wall-clock `clip.cut` time was `7,449.826ms` (`2.53x` concurrency throughput gain).
+On longer real YouTube clips (`3FGRgi9QxwY`, 3 clips totaling `146.6s` of video: `25.6s`, `64.5s`, and `56.5s`), cumulative `cut.ffmpegEncode` CPU/wall work across 3 clips was `18,842.486ms` while bounded-concurrency wall-clock `clip.cut` time was `7,449.826ms` (`2.53x` concurrency throughput gain).
 
 ### Per-function pipeline telemetry (`3FGRgi9QxwY`, cached source MP4)
 
