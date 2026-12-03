@@ -557,6 +557,45 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
         return;
       }
 
+      if (method === "GET" && pathname.startsWith("/assets/")) {
+        const assetsRoot = resolve(__dirname, "ui", "assets");
+        const relPath = decodeURIComponent(pathname.slice("/assets/".length));
+        const filePath = resolve(assetsRoot, relPath);
+        if (!filePath.startsWith(assetsRoot + sep)) {
+          sendJson(res, 400, { error: "Invalid asset path" });
+          return;
+        }
+        const ext = extname(filePath).toLowerCase();
+        const mimeTypes: Record<string, string> = {
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".png": "image/png",
+          ".svg": "image/svg+xml",
+          ".webp": "image/webp",
+        };
+        const contentType = mimeTypes[ext];
+        if (!contentType) {
+          sendJson(res, 404, { error: "Not found" });
+          return;
+        }
+        try {
+          const data = await readFile(filePath);
+          res.writeHead(200, {
+            "Content-Type": contentType,
+            "Content-Length": data.byteLength,
+            "Cache-Control": "public, max-age=3600",
+          });
+          res.end(data);
+        } catch (err) {
+          if (isErrnoCode(err, ["ENOENT"])) {
+            sendJson(res, 404, { error: "Not found" });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/plan") {
         const body = await readJsonBody(req);
         const { parsed } = parseCommonClipRequest(body, { maxSec: 90, maxClipsCap: 20 });
