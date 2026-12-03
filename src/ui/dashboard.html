@@ -21,7 +21,8 @@
   --ease:cubic-bezier(.22,1,.36,1);
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;scroll-padding-top:80px}
+html{scroll-padding-top:80px}
+html:not(.lenis){scroll-behavior:smooth}
 body{
   margin:0;
   font-family:Geist,system-ui,sans-serif;
@@ -262,7 +263,7 @@ textarea{resize:vertical;min-height:64px}
 .empty-state p{color:var(--muted);max-width:560px}
 
 .editing{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:32px;align-items:start}
-.stage-col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.stage-col{display:flex;flex-direction:column;gap:12px;min-width:0;position:sticky;top:24px}
 .stage{
   position:relative;
   isolation:isolate;
@@ -384,6 +385,7 @@ textarea{resize:vertical;min-height:64px}
   .wrap{width:calc(100% - 48px)}
   .workspace{grid-template-columns:1fr;gap:24px;padding-bottom:48px}
   .editing{grid-template-columns:1fr;gap:24px}
+  .stage-col{position:static}
   .card{padding:24px}
   .section-band,.section-plain{padding-block:48px}
 }
@@ -419,7 +421,7 @@ textarea{resize:vertical;min-height:64px}
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute"><defs><symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol></defs></svg>
 <a class="skip button-sm" href="#main">Skip to content</a>
 
-<header class="head">
+<header class="head" id="top">
   <nav class="wrap nav" aria-label="Main navigation">
     <a class="brand" href="/" aria-label="Virality home"><span class="brand-icon" aria-hidden="true"><i class="mark"></i></span>Virality</a>
     <div class="navlinks">
@@ -607,7 +609,7 @@ textarea{resize:vertical;min-height:64px}
             <span class="body-5">Timed captions</span>
             <button class="btn-ghost button-sm" type="button" id="addCue">Add caption cue</button>
           </div>
-          <div id="cueList" class="cue-list"></div>
+          <div id="cueList" class="cue-list" data-lenis-prevent></div>
           <div class="export-actions">
             <button class="btn button-md" type="button" id="export">Export MP4 <svg aria-hidden="true"><use href="#arrow"/></svg></button>
           </div>
@@ -643,7 +645,7 @@ textarea{resize:vertical;min-height:64px}
   <a class="brand" href="/" aria-label="Virality home"><span class="brand-icon" aria-hidden="true"><i class="mark"></i></span>Virality</a>
   <div class="footer-links">
     <a class="button-sm" href="/">Back to home</a>
-    <a class="button-sm" href="#main">Back to top ↑</a>
+    <a class="button-sm" href="#top">Back to top ↑</a>
   </div>
 </footer>
 
@@ -668,8 +670,8 @@ const state = {
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lenis = null;
-if (!reducedMotion) {
-  if (window.Lenis) lenis = new Lenis({ autoRaf: true, anchors: true, duration: 1.15 });
+if (window.Lenis) lenis = new Lenis({ autoRaf: true, anchors: true, duration: 1.15 });
+if (!(lenis?.prefersReducedMotion ?? reducedMotion)) {
   const observer = new IntersectionObserver(entries => {
     for (const entry of entries) {
       if (entry.isIntersecting) {
@@ -686,7 +688,8 @@ if (!reducedMotion) {
 
 function scrollInto(element) {
   if (!element) return;
-  if (lenis && !reducedMotion) {
+  if (lenis) {
+    lenis.resize();
     lenis.scrollTo(element, { offset: -16 });
   } else {
     element.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
@@ -1243,6 +1246,14 @@ $('export').onclick = async () => {
     setExportLoading(false);
   }
 };
+
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const prefill = params.get('url');
+  if (prefill && $('link')) {
+    $('link').value = prefill;
+  }
+})();
 </script>
 </body>
 </html>
