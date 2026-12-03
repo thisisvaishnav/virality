@@ -13,5 +13,8 @@
   "devDependencies": {
     "@types/node": "^22.15.0",
     "typescript": "^5.8.0"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80"
   }
 }

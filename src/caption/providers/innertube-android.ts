@@ -1,4 +1,4 @@
-import { isRecord } from "../../shared.ts";
+import { distributeSpanByWeight, isRecord } from "../../shared.ts";
 import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
 import type { TelemetryScope } from "../../telemetry/types.ts";
 import {
@@ -165,11 +165,81 @@ function groupWordTokensToCues(rawTokens: readonly WordToken[]): CaptionCue[] {
   return cues;
 }
 
-/**
- * Parses YouTube timedtext XML (`<text start=".." dur="..">` or `<p t=".." d="..">`) into integer ms cues.
- * When `<p>` elements contain word-level `<s>` tokens, groups words into non-overlapping sentence cues.
- */
-export function parseTimedtextXml(xml: string): CaptionCue[] {
+function wordTokensToWords(rawTokens: readonly WordToken[]): CaptionCue[] {
+  if (rawTokens.length === 0) return [];
+
+  const tokens = [...rawTokens].sort((a, b) => a.startMs - b.startMs);
+  const expanded: WordToken[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    const parts = token.text.split(/\s+/).filter((part) => part.length > 0);
+    if (parts.length === 0) continue;
+
+    if (parts.length === 1) {
+      expanded.push({ text: parts[0]!, startMs: token.startMs, pEndMs: token.pEndMs });
+      continue;
+    }
+
+    let nextDistinctStartMs: number | undefined;
+    for (let k = i + 1; k < tokens.length; k++) {
+      if (tokens[k]!.startMs > token.startMs) {
+        nextDistinctStartMs = tokens[k]!.startMs;
+        break;
+      }
+    }
+
+    let spanEndMs: number;
+    if (nextDistinctStartMs !== undefined) {
+      const candidateEnd =
+        token.pEndMs > token.startMs
+          ? Math.min(token.pEndMs, nextDistinctStartMs)
+          : nextDistinctStartMs;
+      spanEndMs = Math.max(token.startMs + parts.length, candidateEnd);
+    } else {
+      const fallbackEnd = token.startMs + Math.max(MIN_CUE_DURATION_MS, parts.length);
+      spanEndMs = Math.max(fallbackEnd, token.pEndMs);
+    }
+
+    expanded.push(
+      ...distributeSpanByWeight(parts, token.startMs, spanEndMs).map((cue) => ({
+        text: cue.text,
+        startMs: cue.startMs,
+        pEndMs: cue.endMs,
+      })),
+    );
+  }
+
+  const words: CaptionCue[] = [];
+  let prevEndMs: number | null = null;
+
+  for (let i = 0; i < expanded.length; i++) {
+    const curr = expanded[i]!;
+    const next = expanded[i + 1];
+    const startMs = prevEndMs !== null ? Math.max(curr.startMs, prevEndMs) : curr.startMs;
+
+    let endMs: number;
+    if (next) {
+      if (next.startMs > startMs) {
+        endMs =
+          curr.pEndMs > startMs
+            ? Math.min(curr.pEndMs, next.startMs)
+            : Math.min(next.startMs, startMs + MIN_CUE_DURATION_MS);
+      } else {
+        endMs = startMs + 1;
+      }
+    } else {
+      endMs = curr.pEndMs > startMs ? curr.pEndMs : startMs + MIN_CUE_DURATION_MS;
+    }
+
+    words.push({ text: curr.text, startMs, endMs });
+    prevEndMs = endMs;
+  }
+
+  return words;
+}
+
+function parseTimedtextInternal(xml: string): { readonly cues: CaptionCue[]; readonly words: CaptionCue[] } {
   const plainCues: CaptionCue[] = [];
   const wordTokens: WordToken[] = [];
   let sawSrv3Paragraph = false;
@@ -216,10 +286,13 @@ export function parseTimedtextXml(xml: string): CaptionCue[] {
   }
 
   if (sawWordTokens) {
-    return groupWordTokensToCues(wordTokens);
+    return {
+      cues: groupWordTokensToCues(wordTokens),
+      words: wordTokensToWords(wordTokens),
+    };
   }
   if (plainCues.length > 0 || sawSrv3Paragraph) {
-    return plainCues;
+    return { cues: plainCues, words: [] };
   }
 
   // Format 2: standard `<text start="sec" dur="sec">...</text>`
@@ -239,7 +312,25 @@ export function parseTimedtextXml(xml: string): CaptionCue[] {
     }
   }
 
-  return cues;
+  return { cues, words: [] };
+}
+
+/**
+ * Parses YouTube timedtext XML (`<text start=".." dur="..">` or `<p t=".." d="..">`) into sentence-grouped cues
+ * and, when srv3 `<s>` word tokens exist, non-overlapping single-word cues.
+ */
+export function parseTimedtextWithWords(
+  xml: string,
+): { readonly cues: CaptionCue[]; readonly words: CaptionCue[] } {
+  return parseTimedtextInternal(xml);
+}
+
+/**
+ * Parses YouTube timedtext XML (`<text start=".." dur="..">` or `<p t=".." d="..">`) into integer ms cues.
+ * When `<p>` elements contain word-level `<s>` tokens, groups words into non-overlapping sentence cues.
+ */
+export function parseTimedtextXml(xml: string): CaptionCue[] {
+  return parseTimedtextInternal(xml).cues;
 }
 
 export class InHouseInnertubeProvider implements CaptionProvider {
@@ -321,10 +412,10 @@ export class InHouseInnertubeProvider implements CaptionProvider {
       { language: selected.languageCode, isAsr: selected.kind === "asr" },
     );
 
-    const cues = scope.measureSync(
+    const { cues, words } = scope.measureSync(
       "caption.fetch",
       "innertube.parseTimedtextXml",
-      () => parseTimedtextXml(xml),
+      () => parseTimedtextWithWords(xml),
       { xmlBytes: xml.length },
     );
 
@@ -333,6 +424,7 @@ export class InHouseInnertubeProvider implements CaptionProvider {
       language: selected.languageCode,
       isAutoGenerated: selected.kind === "asr",
       cues,
+      ...(words.length > 0 ? { words } : {}),
     };
   }
 }
