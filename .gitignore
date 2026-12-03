@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.cache/
+clips/
 .env
 .env.*
 *.log

@@ -7,10 +7,14 @@
     "start": "node --experimental-strip-types src/cli.ts",
     "ui": "node --experimental-strip-types src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/**/*.test.ts"
+    "test": "node --experimental-strip-types --test test/**/*.test.ts",
+    "benchmark": "node --experimental-strip-types src/benchmark/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "typescript": "^5.8.0"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80"
   }
 }

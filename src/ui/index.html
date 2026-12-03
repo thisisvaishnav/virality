@@ -3,59 +3,158 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Virality — YouTube Cut Timestamps</title>
+    <title>Virality — Viral Portrait Clips &amp; Telemetry</title>
     <style>
       :root {
-        --bg: #0b0e14;
-        --panel: #131822;
-        --border: #232b3b;
-        --text: #e6edf7;
-        --muted: #8b98b1;
-        --accent: #5b8cff;
-        --accent-hover: #739dff;
+        --bg: #090c12;
+        --panel: #111621;
+        --panel-alt: #161d2b;
+        --border: #232d40;
+        --border-strong: #32405a;
+        --text: #edf2fb;
+        --muted: #93a1ba;
+        --accent: #638eff;
+        --accent-hover: #7ea3ff;
+        --accent-soft: rgba(99, 142, 255, 0.14);
         --good: #34d399;
+        --good-soft: rgba(52, 211, 153, 0.14);
         --err: #f87171;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       }
-      * { box-sizing: border-box; }
+
+      * {
+        box-sizing: border-box;
+      }
+
       body {
         margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        background: var(--bg);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        background: radial-gradient(circle at top right, #121a2d 0%, var(--bg) 52%);
         color: var(--text);
         line-height: 1.5;
+        min-height: 100vh;
       }
-      main {
-        max-width: 880px;
+
+      .app-shell {
+        max-width: 1220px;
         margin: 0 auto;
-        padding: 32px 20px 64px;
+        padding: 28px 20px 72px;
       }
+
+      .app-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 24px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--border);
+      }
+
       h1 {
         margin: 0 0 6px;
-        font-size: 26px;
-        letter-spacing: -0.02em;
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
       }
+
+      h2 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+      }
+
+      h3 {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
       .subtitle {
-        margin: 0 0 24px;
+        margin: 0;
         color: var(--muted);
         font-size: 14px;
       }
+
+      .tabs {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 4px;
+      }
+
+      .tab-btn {
+        background: transparent;
+        color: var(--muted);
+        border: 0;
+        border-radius: 7px;
+        padding: 8px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+
+      .tab-btn:hover {
+        color: var(--text);
+      }
+
+      .tab-btn.active {
+        background: var(--accent);
+        color: #fff;
+      }
+
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+      }
+
+      .section-block[hidden] {
+        display: none;
+      }
+
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+
+      .section-kicker {
+        font-size: 12px;
+        color: var(--muted);
+        margin: 2px 0 0;
+      }
+
       .card {
         background: var(--panel);
         border: 1px solid var(--border);
-        border-radius: 12px;
+        border-radius: 14px;
         padding: 20px;
-        margin-bottom: 20px;
+        margin-bottom: 18px;
       }
+
       label {
         display: block;
-        font-size: 12px;
-        font-weight: 600;
+        font-size: 11px;
+        font-weight: 700;
         color: var(--muted);
         margin-bottom: 6px;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.05em;
       }
-      input, select {
+
+      input,
+      select {
         width: 100%;
         padding: 10px 12px;
         background: var(--bg);
@@ -64,22 +163,38 @@
         color: var(--text);
         font-size: 14px;
       }
-      input:focus, select:focus {
+
+      input:focus,
+      select:focus {
         outline: 2px solid var(--accent);
         border-color: transparent;
       }
+
       .url-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 10px;
         margin-bottom: 16px;
       }
-      .url-row input { flex: 1; }
-      .grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-        gap: 12px;
-        margin-bottom: 16px;
+
+      .url-row input {
+        flex: 1 1 320px;
       }
+
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+
+      .actions-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
       button {
         padding: 10px 18px;
         border: 0;
@@ -91,176 +206,995 @@
         cursor: pointer;
         white-space: nowrap;
       }
-      button:hover:not(:disabled) { background: var(--accent-hover); }
-      button:disabled { opacity: 0.6; cursor: wait; }
+
+      button:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      button:disabled {
+        opacity: 0.65;
+        cursor: wait;
+      }
+
       .secondary-btn {
         background: transparent;
-        border: 1px solid var(--border);
-        color: var(--muted);
-      }
-      .secondary-btn:hover:not(:disabled) {
-        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--border-strong);
         color: var(--text);
       }
+
+      .secondary-btn:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.05);
+      }
+
+      .status-text {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
       .error {
         background: rgba(248, 113, 113, 0.12);
-        border: 1px solid rgba(248, 113, 113, 0.35);
+        border: 1px solid rgba(248, 113, 113, 0.4);
         color: var(--err);
         padding: 12px 14px;
-        border-radius: 8px;
+        border-radius: 10px;
         font-size: 14px;
         margin-bottom: 16px;
         display: none;
       }
-      .telemetry {
+
+      .pill-row {
         display: flex;
         flex-wrap: wrap;
-        gap: 10px;
+        gap: 8px;
         margin-bottom: 16px;
       }
+
       .pill {
-        background: var(--panel);
+        background: var(--panel-alt);
         border: 1px solid var(--border);
         border-radius: 999px;
         padding: 5px 12px;
         font-size: 12px;
         color: var(--muted);
       }
-      .pill strong { color: var(--text); }
+
+      .pill strong {
+        color: var(--text);
+      }
+
+      .clips-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(260px, 300px));
+        gap: 18px;
+      }
+
       .clip-card {
         background: var(--panel);
         border: 1px solid var(--border);
-        border-radius: 12px;
-        padding: 16px 18px;
-        margin-bottom: 12px;
+        border-radius: 14px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
       }
-      .clip-header {
+
+      .video-frame {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 9 / 16;
+        background: #04060a;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+
+      .video-frame video {
+        width: 100%;
+        height: 100%;
+        display: block;
+        object-fit: contain;
+        background: #000;
+      }
+
+      .clip-top-row {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
-        margin-bottom: 8px;
+        gap: 6px;
       }
-      .timestamp {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 16px;
+
+      .rank-badge {
+        font-family: var(--mono);
+        font-size: 12px;
         font-weight: 700;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--accent-soft);
+        color: var(--accent-hover);
+      }
+
+      .score-badge {
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 700;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--good-soft);
         color: var(--good);
       }
-      .meta {
-        font-size: 12px;
+
+      .clip-specs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-family: var(--mono);
+        font-size: 11px;
         color: var(--muted);
       }
+
       .reason {
         font-size: 13px;
-        color: var(--accent-hover);
-        margin-bottom: 6px;
-      }
-      .transcript {
-        font-size: 14px;
         color: var(--text);
+        font-weight: 500;
+      }
+
+      .transcript {
+        font-size: 12px;
+        color: var(--muted);
         background: var(--bg);
         border: 1px solid var(--border);
         border-radius: 8px;
-        padding: 10px 12px;
+        padding: 9px 10px;
+        max-height: 96px;
+        overflow-y: auto;
       }
-      a { color: var(--accent-hover); text-decoration: none; }
-      a:hover { text-decoration: underline; }
+
+      .clip-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: auto;
+        padding-top: 4px;
+      }
+
+      .action-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 5px 9px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--accent-hover);
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .action-link:hover {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+
+      .telemetry-switcher {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .source-btn {
+        padding: 6px 11px;
+        font-size: 12px;
+        border-radius: 999px;
+        background: var(--panel-alt);
+        border: 1px solid var(--border);
+        color: var(--muted);
+      }
+
+      .source-btn.active {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--text);
+      }
+
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+
+      .kpi-card {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+
+      .kpi-label {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+
+      .kpi-value {
+        margin-top: 4px;
+        font-family: var(--mono);
+        font-size: 19px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .waterfall-bar {
+        display: flex;
+        height: 10px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        margin-bottom: 8px;
+      }
+
+      .wf-seg {
+        height: 100%;
+        min-width: 2px;
+      }
+
+      .wf-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .wf-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: middle;
+      }
+
+      th {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      td.mono,
+      th.mono {
+        font-family: var(--mono);
+      }
+
+      .bar-cell {
+        min-width: 130px;
+      }
+
+      .bar-track {
+        width: 100%;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--bg);
+        overflow: hidden;
+        margin-top: 4px;
+      }
+
+      .bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--accent), var(--good));
+      }
+
+      .muted {
+        color: var(--muted);
+      }
+
+      .notes-list {
+        margin: 12px 0 0;
+        padding-left: 18px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .empty-state {
+        padding: 16px;
+        border: 1px dashed var(--border-strong);
+        border-radius: 10px;
+        color: var(--muted);
+        font-size: 13px;
+        background: rgba(255, 255, 255, 0.015);
+      }
+
+      @media (max-width: 640px) {
+        .clips-grid {
+          grid-template-columns: 1fr;
+        }
+      }
     </style>
   </head>
   <body>
-    <main>
-      <h1>Virality — Cut Timestamp Planner</h1>
-      <p class="subtitle">
-        Paste a YouTube link to extract captions and find natural start/end timestamps for short clips.
-      </p>
-
-      <form id="plan-form" class="card">
-        <label for="youtube-url">YouTube Link</label>
-        <div class="url-row">
-          <input
-            id="youtube-url"
-            type="url"
-            required
-            placeholder="https://www.youtube.com/watch?v=3FGRgi9QxwY"
-          />
-          <button type="button" id="example-btn" class="secondary-btn">Use Example</button>
+    <div class="app-shell">
+      <header class="app-header">
+        <div>
+          <h1>Virality</h1>
+          <p class="subtitle">
+            9:16 portrait viral video clipping with per-function telemetry and reproducible benchmarks.
+          </p>
         </div>
 
-        <div class="grid">
-          <div>
-            <label for="min-sec">Min Sec</label>
-            <input id="min-sec" type="number" min="5" max="300" value="20" />
-          </div>
-          <div>
-            <label for="max-sec">Max Sec</label>
-            <input id="max-sec" type="number" min="10" max="600" value="90" />
-          </div>
-          <div>
-            <label for="max-clips">Max Clips</label>
-            <input id="max-clips" type="number" min="1" max="20" value="5" />
-          </div>
-          <div>
-            <label for="language">Language</label>
-            <input id="language" type="text" value="en" />
-          </div>
-          <div>
-            <label for="segmenter">Segmenter</label>
-            <select id="segmenter">
-              <option value="auto" selected>Auto (LLM if key set)</option>
-              <option value="pause">Pause + Punctuation</option>
-              <option value="llm">LLM Semantic</option>
-            </select>
-          </div>
-        </div>
+        <nav class="tabs" role="tablist" aria-label="Workspace sections">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-view="all">
+            All Views
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-view="clips">
+            Viral Portrait Clips
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-view="telemetry">
+            Telemetry &amp; Benchmarks
+          </button>
+        </nav>
+      </header>
 
-        <button type="submit" id="submit-btn">Get Cut Timestamps</button>
-      </form>
+      <main>
+        <section id="clips-section" class="section-block" aria-labelledby="clips-heading">
+          <div class="section-header">
+            <div>
+              <h2 id="clips-heading">Viral Portrait Clips</h2>
+              <p class="section-kicker">
+                Extract timedtext captions, select viral hooks, snap to silence, and encode playable 9:16 MP4 clips.
+              </p>
+            </div>
+          </div>
 
-      <div id="error-box" class="error"></div>
-      <div id="results"></div>
-    </main>
+          <form id="clip-form" class="card">
+            <label for="youtube-url">YouTube Link or Video ID</label>
+            <div class="url-row">
+              <input
+                id="youtube-url"
+                type="text"
+                inputmode="url"
+                required
+                placeholder="https://www.youtube.com/watch?v=3FGRgi9QxwY"
+              />
+              <button type="button" id="example-btn" class="secondary-btn">Use Example</button>
+            </div>
+
+            <div class="form-grid">
+              <div>
+                <label for="min-sec">Min Sec</label>
+                <input id="min-sec" type="number" min="3" max="300" value="20" />
+              </div>
+              <div>
+                <label for="max-sec">Max Sec</label>
+                <input id="max-sec" type="number" min="5" max="600" value="75" />
+              </div>
+              <div>
+                <label for="max-clips">Max Clips</label>
+                <input id="max-clips" type="number" min="1" max="12" value="5" />
+              </div>
+              <div>
+                <label for="language">Language</label>
+                <input id="language" type="text" value="en" />
+              </div>
+              <div>
+                <label for="segmenter">Segmenter</label>
+                <select id="segmenter">
+                  <option value="auto" selected>Auto (Hybrid / Viral)</option>
+                  <option value="hybrid">Hybrid Viral + LLM</option>
+                  <option value="viral">Viral Heuristic</option>
+                  <option value="llm">LLM Semantic</option>
+                  <option value="pause">Pause + Punctuation</option>
+                </select>
+              </div>
+              <div>
+                <label for="framing">Framing</label>
+                <select id="framing">
+                  <option value="crop" selected>9:16 Center Crop</option>
+                  <option value="blur-pad">9:16 Blur-Pad</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button type="submit" id="submit-btn">Cut Viral Portrait Clips</button>
+              <span id="clip-status" class="status-text" aria-live="polite"></span>
+            </div>
+          </form>
+
+          <div id="error-box" class="error" role="alert"></div>
+          <div id="clips-results"></div>
+        </section>
+
+        <section id="telemetry-section" class="section-block" aria-labelledby="telemetry-heading">
+          <div class="section-header">
+            <div>
+              <h2 id="telemetry-heading">Telemetry &amp; Benchmarks</h2>
+              <p class="section-kicker">
+                Per-function timing waterfall, clip encode throughput, and segmenter vs portrait encoder benchmarks.
+              </p>
+            </div>
+            <div class="actions-row">
+              <div id="telemetry-sources" class="telemetry-switcher"></div>
+              <label
+                style="display:inline-flex;align-items:center;gap:6px;margin:0;text-transform:none;font-size:12px;letter-spacing:0;cursor:pointer;"
+              >
+                <input id="bench-include-live" type="checkbox" style="width:auto;margin:0;" />
+                Include Live YouTube + LLM
+              </label>
+              <button type="button" id="run-benchmark-btn" class="secondary-btn">
+                Run Benchmark
+              </button>
+            </div>
+          </div>
+
+          <div id="benchmark-error" class="error" role="alert"></div>
+
+          <div class="card">
+            <div class="section-header" style="margin-bottom: 12px;">
+              <h3>Pipeline Stage Waterfall &amp; Per-Function Timing</h3>
+              <span id="telemetry-source-label" class="pill">No telemetry loaded</span>
+            </div>
+
+            <div id="telemetry-kpis" class="kpi-grid"></div>
+            <div id="telemetry-waterfall"></div>
+
+            <div class="table-wrap" style="margin-top: 16px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Function</th>
+                    <th>Stage</th>
+                    <th class="mono">Calls</th>
+                    <th class="mono">Total (ms)</th>
+                    <th class="mono">Avg (ms)</th>
+                    <th class="mono">Min / Max (ms)</th>
+                    <th class="bar-cell">% of Total</th>
+                  </tr>
+                </thead>
+                <tbody id="function-timing-body">
+                  <tr>
+                    <td colspan="7" class="muted">
+                      Cut clips or load a saved benchmark report to inspect per-function latencies.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div style="margin-top: 20px;">
+              <h3>Per-Clip Encode Throughput</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Clip ID</th>
+                      <th class="mono">Clip Duration</th>
+                      <th class="mono">Encode + Caption Time</th>
+                      <th class="mono">Realtime Speedup</th>
+                    </tr>
+                  </thead>
+                  <tbody id="per-clip-body">
+                    <tr>
+                      <td colspan="4" class="muted">No clip cut metrics yet.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-header" style="margin-bottom: 12px;">
+              <h3>Benchmarks Comparison</h3>
+              <div id="benchmark-host-badge" class="pill-row" style="margin-bottom: 0;"></div>
+            </div>
+
+            <div id="benchmark-status" class="status-text" style="margin-bottom: 12px;" aria-live="polite"></div>
+
+            <h3>Segmentation Accuracy vs Speed</h3>
+            <div class="table-wrap" style="margin-bottom: 20px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Segmenter</th>
+                    <th>Mode</th>
+                    <th class="mono">Median (ms)</th>
+                    <th class="mono">Min–Max (ms)</th>
+                    <th class="mono">1500-Cue Scale (ms)</th>
+                    <th class="mono">Clean Boundary %</th>
+                    <th class="mono">Intro/Outro-Free %</th>
+                    <th class="mono">Viral Hit Rate %</th>
+                    <th class="mono">Errors</th>
+                    <th>Limiter</th>
+                  </tr>
+                </thead>
+                <tbody id="seg-bench-body">
+                  <tr>
+                    <td colspan="10" class="muted">Loading saved benchmark report...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Portrait Encoder Concurrency (9:16 720x1280)</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Config</th>
+                    <th>Verified</th>
+                    <th class="mono">Median (ms)</th>
+                    <th class="mono">Range (ms)</th>
+                    <th class="mono">Output (KB)</th>
+                    <th class="mono">Errors</th>
+                    <th>Limiter</th>
+                  </tr>
+                </thead>
+                <tbody id="enc-bench-body">
+                  <tr>
+                    <td colspan="7" class="muted">Loading saved benchmark report...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <ul id="benchmark-notes" class="notes-list"></ul>
+          </div>
+        </section>
+      </main>
+    </div>
 
     <script>
-      const form = document.getElementById("plan-form");
+      const EXAMPLE_URL = "https://www.youtube.com/watch?v=3FGRgi9QxwY";
+
+      const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+      const clipsSection = document.getElementById("clips-section");
+      const telemetrySection = document.getElementById("telemetry-section");
+
+      const form = document.getElementById("clip-form");
       const urlInput = document.getElementById("youtube-url");
       const exampleBtn = document.getElementById("example-btn");
       const submitBtn = document.getElementById("submit-btn");
+      const clipStatus = document.getElementById("clip-status");
       const errorBox = document.getElementById("error-box");
-      const resultsEl = document.getElementById("results");
+      const clipsResults = document.getElementById("clips-results");
 
-      exampleBtn.addEventListener("click", () => {
-        urlInput.value = "https://www.youtube.com/watch?v=3FGRgi9QxwY";
-      });
+      const runBenchmarkBtn = document.getElementById("run-benchmark-btn");
+      const benchIncludeLiveInput = document.getElementById("bench-include-live");
+      const benchmarkError = document.getElementById("benchmark-error");
+      const benchmarkStatus = document.getElementById("benchmark-status");
+      const telemetrySourcesEl = document.getElementById("telemetry-sources");
+      const telemetrySourceLabel = document.getElementById("telemetry-source-label");
+      const telemetryKpis = document.getElementById("telemetry-kpis");
+      const telemetryWaterfall = document.getElementById("telemetry-waterfall");
+      const functionTimingBody = document.getElementById("function-timing-body");
+      const perClipBody = document.getElementById("per-clip-body");
+      const benchmarkHostBadge = document.getElementById("benchmark-host-badge");
+      const segBenchBody = document.getElementById("seg-bench-body");
+      const encBenchBody = document.getElementById("enc-bench-body");
+      const benchmarkNotes = document.getElementById("benchmark-notes");
 
-      function showError(msg) {
-        errorBox.textContent = msg;
-        errorBox.style.display = "block";
-      }
+      const telemetrySnapshots = {
+        live: null,
+        youtube: null,
+        synthetic: null,
+      };
+      let activeTelemetryKey = "live";
 
-      function clearError() {
-        errorBox.textContent = "";
-        errorBox.style.display = "none";
-      }
-
-      function escapeHtml(str) {
-        return str
+      function escapeHtml(value) {
+        return String(value ?? "")
           .replaceAll("&", "&amp;")
           .replaceAll("<", "&lt;")
           .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;");
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+
+      function formatPct(rate) {
+        if (typeof rate !== "number" || !Number.isFinite(rate)) return "—";
+        return `${Math.round(rate * 100)}%`;
+      }
+
+      function formatMsNum(val) {
+        if (typeof val !== "number" || !Number.isFinite(val)) return "—";
+        if (val >= 100) return val.toFixed(1);
+        if (val >= 1) return val.toFixed(2);
+        return val === 0 ? "0" : val.toFixed(3);
+      }
+
+      function setActiveTab(view) {
+        for (const btn of tabButtons) {
+          const isMatch = btn.dataset.view === view;
+          btn.classList.toggle("active", isMatch);
+          btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+        }
+        clipsSection.hidden = view === "telemetry";
+        telemetrySection.hidden = view === "clips";
+      }
+
+      for (const btn of tabButtons) {
+        btn.addEventListener("click", () => {
+          setActiveTab(btn.dataset.view || "all");
+        });
+      }
+
+      exampleBtn.addEventListener("click", () => {
+        urlInput.value = EXAMPLE_URL;
+      });
+
+      function showError(el, msg) {
+        el.textContent = msg;
+        el.style.display = "block";
+      }
+
+      function clearError(el) {
+        el.textContent = "";
+        el.style.display = "none";
+      }
+
+      function renderClipsResponse(data) {
+        const t = data.telemetry;
+        const summaryPills = [
+          `Video: <strong>${escapeHtml(data.videoId)}</strong>`,
+          `Captions: <strong>${Number(data.cueCount)} cues (${data.isAutoGenerated ? "auto" : "manual"})</strong>`,
+          `Clips Cut: <strong>${data.clips.length}</strong>`,
+          `Total Time: <strong>${formatMsNum(t.totalMs)} ms</strong>`,
+        ]
+          .map((html) => `<span class="pill">${html}</span>`)
+          .join("");
+
+        if (!Array.isArray(data.clips) || data.clips.length === 0) {
+          clipsResults.innerHTML = `
+            <div class="pill-row">${summaryPills}</div>
+            <div class="empty-state">
+              No clips matched the requested Min/Max duration bounds. Try lowering Min Sec or raising Max Sec.
+            </div>
+          `;
+          return;
+        }
+
+        const cards = data.clips
+          .map((clip, idx) => {
+            const safeVideoUrl = escapeHtml(clip.videoUrl);
+            const safeVttUrl = clip.vttUrl ? escapeHtml(clip.vttUrl) : "";
+            const safeSrtUrl = clip.srtUrl ? escapeHtml(clip.srtUrl) : "";
+            const jumpSec = Math.max(0, Math.floor((clip.startMs || 0) / 1000));
+            const ytLink = `https://www.youtube.com/watch?v=${encodeURIComponent(data.videoId)}&t=${jumpSec}s`;
+            const resText =
+              clip.width && clip.height
+                ? `${clip.width}x${clip.height} · ${clip.aspect === "portrait" ? "9:16" : clip.aspect}`
+                : escapeHtml(clip.aspect || "portrait");
+            const scoreNum = typeof clip.score === "number" ? clip.score.toFixed(2) : "0.00";
+
+            return `
+              <article class="clip-card">
+                <div class="video-frame">
+                  <video controls playsinline preload="auto" onloadedmetadata="if (this.currentTime === 0 && this.duration > 0.2) this.currentTime = 0.08;">
+                    <source src="${safeVideoUrl}" type="video/mp4" />
+                    ${
+                      safeVttUrl && clip.captionModeApplied !== "burn"
+                        ? `<track kind="subtitles" srclang="${escapeHtml(data.language || "en")}" label="Captions" src="${safeVttUrl}" default />`
+                        : ""
+                    }
+                  </video>
+                </div>
+
+                <div class="clip-top-row">
+                  <span class="rank-badge">#${idx + 1}</span>
+                  <span class="score-badge">Score ${scoreNum}</span>
+                </div>
+
+                <div class="clip-specs">
+                  <span>${escapeHtml(resText)}</span>
+                  <span>·</span>
+                  <span>${clip.durationSec}s</span>
+                  <span>·</span>
+                  <span>${escapeHtml(clip.startFormatted)} → ${escapeHtml(clip.endFormatted)}</span>
+                </div>
+
+                <div class="reason">${escapeHtml(clip.reason || "High-retention segment")}</div>
+                <div class="transcript">${escapeHtml(clip.transcript || "(No caption transcript in span)")}</div>
+
+                <div class="clip-actions">
+                  <a class="action-link" href="${safeVideoUrl}" download="${escapeHtml(clip.id)}.mp4">Download MP4</a>
+                  ${safeVttUrl ? `<a class="action-link" href="${safeVttUrl}" download="${escapeHtml(clip.id)}.vtt">VTT</a>` : ""}
+                  ${safeSrtUrl ? `<a class="action-link" href="${safeSrtUrl}" download="${escapeHtml(clip.id)}.srt">SRT</a>` : ""}
+                  <a class="action-link" href="${ytLink}" target="_blank" rel="noopener">YouTube ↗</a>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+
+        clipsResults.innerHTML = `
+          <div class="pill-row">${summaryPills}</div>
+          <div class="clips-grid">${cards}</div>
+        `;
+      }
+
+      function renderTelemetrySourcePills() {
+        const defs = [
+          { key: "live", label: "Live Run" },
+          { key: "youtube", label: "Saved Live YouTube" },
+          { key: "synthetic", label: "Saved Synthetic Pipeline" },
+        ].filter((item) => telemetrySnapshots[item.key] !== null);
+
+        telemetrySourcesEl.innerHTML = defs
+          .map(
+            (item) =>
+              `<button type="button" class="source-btn ${activeTelemetryKey === item.key ? "active" : ""}" data-source="${item.key}">${item.label}</button>`,
+          )
+          .join("");
+
+        for (const btn of telemetrySourcesEl.querySelectorAll(".source-btn")) {
+          btn.addEventListener("click", () => {
+            activeTelemetryKey = btn.dataset.source;
+            renderTelemetrySourcePills();
+            renderTelemetryPanel(telemetrySnapshots[activeTelemetryKey], btn.textContent);
+          });
+        }
+      }
+
+      function renderTelemetryPanel(telemetry, labelText) {
+        if (!telemetry) {
+          telemetrySourceLabel.textContent = "No telemetry loaded";
+          telemetryKpis.innerHTML = "";
+          telemetryWaterfall.innerHTML = "";
+          functionTimingBody.innerHTML =
+            '<tr><td colspan="7" class="muted">Cut clips or load a saved benchmark report to inspect per-function latencies.</td></tr>';
+          perClipBody.innerHTML =
+            '<tr><td colspan="4" class="muted">No clip cut metrics yet.</td></tr>';
+          return;
+        }
+
+        telemetrySourceLabel.innerHTML = `${escapeHtml(labelText)} · Video <strong>${escapeHtml(telemetry.videoId)}</strong>`;
+
+        const stages = [
+          { label: "Caption Fetch", value: telemetry.captionFetchMs, color: "#638eff" },
+          { label: "Segmentation", value: telemetry.segmentationMs, color: "#a78bfa" },
+          { label: "Media Acquire", value: telemetry.mediaAcquisitionMs, color: "#fbbf24" },
+          { label: "Silence Refine", value: telemetry.boundaryRefinementMs, color: "#2dd4bf" },
+          { label: "Parallel Cut", value: telemetry.videoCutAndCaptionMs, color: "#34d399" },
+        ];
+
+        const kpiItems = [
+          { label: "Total Pipeline", value: `${formatMsNum(telemetry.totalMs)} ms` },
+          ...stages.map((s) => ({ label: s.label, value: `${formatMsNum(s.value)} ms` })),
+        ];
+
+        telemetryKpis.innerHTML = kpiItems
+          .map(
+            (k) => `
+              <div class="kpi-card">
+                <div class="kpi-label">${escapeHtml(k.label)}</div>
+                <div class="kpi-value">${escapeHtml(k.value)}</div>
+              </div>
+            `,
+          )
+          .join("");
+
+        const stageTotal = Math.max(
+          0.001,
+          stages.reduce((sum, s) => sum + Math.max(0, s.value || 0), 0),
+        );
+        const wfSegs = stages
+          .filter((s) => s.value > 0)
+          .map((s) => {
+            const pct = (s.value / stageTotal) * 100;
+            return `<div class="wf-seg" style="width:${pct.toFixed(2)}%;background:${s.color}" title="${escapeHtml(s.label)}: ${formatMsNum(s.value)} ms"></div>`;
+          })
+          .join("");
+
+        const wfLegend = stages
+          .map(
+            (s) =>
+              `<span><span class="wf-dot" style="background:${s.color}"></span>${escapeHtml(s.label)}: ${formatMsNum(s.value)} ms</span>`,
+          )
+          .join("");
+
+        telemetryWaterfall.innerHTML = `
+          <div class="waterfall-bar">${wfSegs}</div>
+          <div class="wf-legend">${wfLegend}</div>
+        `;
+
+        const summaries = Array.isArray(telemetry.functionSummary)
+          ? [...telemetry.functionSummary].sort((a, b) => b.totalMs - a.totalMs)
+          : [];
+
+        if (summaries.length === 0) {
+          functionTimingBody.innerHTML =
+            '<tr><td colspan="7" class="muted">No function-level timings recorded.</td></tr>';
+        } else {
+          functionTimingBody.innerHTML = summaries
+            .map((row) => {
+              const rawPct = Math.max(0, Number(row.pctOfTotal) || 0);
+              const barPct = Math.min(100, rawPct);
+              return `
+                <tr>
+                  <td class="mono">${escapeHtml(row.fn)}</td>
+                  <td class="mono muted">${escapeHtml(row.stage)}</td>
+                  <td class="mono">${row.calls}</td>
+                  <td class="mono">${formatMsNum(row.totalMs)}</td>
+                  <td class="mono">${formatMsNum(row.avgMs)}</td>
+                  <td class="mono">${formatMsNum(row.minMs)} / ${formatMsNum(row.maxMs)}</td>
+                  <td class="bar-cell">
+                    <div class="mono" style="font-size:12px;">${rawPct.toFixed(1)}%</div>
+                    <div class="bar-track"><div class="bar-fill" style="width:${barPct.toFixed(1)}%"></div></div>
+                  </td>
+                </tr>
+              `;
+            })
+            .join("");
+        }
+
+        const perClip = Array.isArray(telemetry.perClip) ? telemetry.perClip : [];
+        if (perClip.length === 0) {
+          perClipBody.innerHTML =
+            '<tr><td colspan="4" class="muted">No per-clip encode metrics (plan-only or 0 clips).</td></tr>';
+        } else {
+          perClipBody.innerHTML = perClip
+            .map((row) => {
+              const speedup =
+                row.cutAndCaptionMs > 0
+                  ? `${(row.clipDurationMs / row.cutAndCaptionMs).toFixed(1)}x`
+                  : "—";
+              return `
+                <tr>
+                  <td class="mono">${escapeHtml(row.clipId)}</td>
+                  <td class="mono">${(row.clipDurationMs / 1000).toFixed(1)}s</td>
+                  <td class="mono">${formatMsNum(row.cutAndCaptionMs)} ms</td>
+                  <td class="mono">${escapeHtml(speedup)}</td>
+                </tr>
+              `;
+            })
+            .join("");
+        }
+      }
+
+      function renderBenchmarkReport(report) {
+        if (!report) {
+          benchmarkHostBadge.innerHTML = '<span class="pill">No saved benchmark report</span>';
+          segBenchBody.innerHTML =
+            '<tr><td colspan="10" class="muted">No saved benchmark report found. Click "Run Benchmark" to generate one.</td></tr>';
+          encBenchBody.innerHTML =
+            '<tr><td colspan="7" class="muted">No encoder benchmark rows yet.</td></tr>';
+          benchmarkNotes.innerHTML = "";
+          return;
+        }
+
+        const h = report.host;
+        benchmarkHostBadge.innerHTML = [
+          `<span class="pill">Host: <strong>${h.cpuCount} CPUs (${escapeHtml(h.platform)}/${escapeHtml(h.arch)})</strong></span>`,
+          `<span class="pill">Node: <strong>${escapeHtml(h.nodeVersion)}</strong></span>`,
+          `<span class="pill">Load 1m: <strong>${h.loadAvg1m}</strong></span>`,
+          `<span class="pill">Corpus: <strong>${escapeHtml(report.corpusName)}</strong></span>`,
+        ].join("");
+
+        if (!Array.isArray(report.segmentation) || report.segmentation.length === 0) {
+          segBenchBody.innerHTML = '<tr><td colspan="10" class="muted">No segmentation rows.</td></tr>';
+        } else {
+          segBenchBody.innerHTML = report.segmentation
+            .map(
+              (row) => `
+                <tr>
+                  <td class="mono"><strong>${escapeHtml(row.name)}</strong></td>
+                  <td class="mono muted">${escapeHtml(row.mode)}</td>
+                  <td class="mono">${formatMsNum(row.medianMs)}</td>
+                  <td class="mono">${formatMsNum(row.minMs)}–${formatMsNum(row.maxMs)}</td>
+                  <td class="mono">${row.scaling1500CuesMedianMs > 0 ? formatMsNum(row.scaling1500CuesMedianMs) : "skipped"}</td>
+                  <td class="mono">${formatPct(row.cleanBoundaryRate)}</td>
+                  <td class="mono">${formatPct(row.introOutroFreeRate)}</td>
+                  <td class="mono">${formatPct(row.viralHitRate)}</td>
+                  <td class="mono">${row.errors}</td>
+                  <td class="muted">${escapeHtml(row.limiter)}</td>
+                </tr>
+              `,
+            )
+            .join("");
+        }
+
+        if (!Array.isArray(report.encoding) || report.encoding.length === 0) {
+          encBenchBody.innerHTML =
+            '<tr><td colspan="7" class="muted">Encoding benchmark omitted in this report.</td></tr>';
+        } else {
+          encBenchBody.innerHTML = report.encoding
+            .map(
+              (row) => `
+                <tr>
+                  <td class="mono"><strong>${escapeHtml(row.name)}</strong></td>
+                  <td class="mono">${escapeHtml(row.verifiedDimensions)} · ${escapeHtml(row.aspect)}</td>
+                  <td class="mono">${formatMsNum(row.medianMs)}</td>
+                  <td class="mono">${formatMsNum(row.minMs)}–${formatMsNum(row.maxMs)}</td>
+                  <td class="mono">${(row.totalOutputBytes / 1024).toFixed(1)} KB</td>
+                  <td class="mono">${row.errors}</td>
+                  <td class="muted">${escapeHtml(row.limiter)}</td>
+                </tr>
+              `,
+            )
+            .join("");
+        }
+
+        const notes = Array.isArray(report.notes) ? report.notes : [];
+        benchmarkNotes.innerHTML = notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("");
+      }
+
+      function applyBenchmarkData(payload) {
+        const report = payload.report || null;
+        if (payload.lastTelemetry) {
+          telemetrySnapshots.live = payload.lastTelemetry;
+        }
+        telemetrySnapshots.youtube = report && report.liveYouTubeTelemetry ? report.liveYouTubeTelemetry : null;
+        telemetrySnapshots.synthetic = report && report.pipelineTelemetry ? report.pipelineTelemetry : null;
+
+        if (telemetrySnapshots.live) {
+          activeTelemetryKey = "live";
+        } else if (telemetrySnapshots.youtube) {
+          activeTelemetryKey = "youtube";
+        } else if (telemetrySnapshots.synthetic) {
+          activeTelemetryKey = "synthetic";
+        }
+
+        renderBenchmarkReport(report);
+        renderTelemetrySourcePills();
+
+        const labelMap = {
+          live: "Live Run",
+          youtube: "Saved Live YouTube",
+          synthetic: "Saved Synthetic Pipeline",
+        };
+        renderTelemetryPanel(telemetrySnapshots[activeTelemetryKey], labelMap[activeTelemetryKey]);
+      }
+
+      async function loadInitialBenchmarks() {
+        try {
+          const res = await fetch("/api/benchmarks");
+          if (!res.ok) {
+            benchmarkStatus.textContent = `Could not load saved benchmarks (HTTP ${res.status}).`;
+            return;
+          }
+          const payload = await res.json();
+          applyBenchmarkData(payload);
+        } catch (err) {
+          benchmarkStatus.textContent = `Could not load saved benchmarks: ${err instanceof Error ? err.message : String(err)}`;
+        }
       }
 
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
-        clearError();
-        resultsEl.innerHTML = "";
+        clearError(errorBox);
+        clipsResults.innerHTML = "";
         submitBtn.disabled = true;
-        submitBtn.textContent = "Analyzing...";
+        submitBtn.textContent = "Cutting 9:16 Clips...";
+        clipStatus.textContent =
+          "Fetching captions, picking viral hooks, downloading video & encoding 9:16 portrait clips...";
 
         try {
-          const res = await fetch("/api/plan", {
+          const res = await fetch("/api/clips", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -270,59 +1204,68 @@
               maxClips: Number(document.getElementById("max-clips").value),
               language: document.getElementById("language").value.trim() || "en",
               segmenter: document.getElementById("segmenter").value,
+              aspect: "portrait",
+              framing: document.getElementById("framing").value,
+              captionMode: "auto",
             }),
           });
 
           const data = await res.json();
           if (!res.ok) {
-            showError(data.error || "Request failed");
+            clipStatus.textContent = "";
+            showError(errorBox, data.error || "Failed to cut clips");
             return;
           }
 
-          const t = data.telemetry;
-          const pills = [
-            `Video: <strong>${escapeHtml(data.videoId)}</strong>`,
-            `Captions: <strong>${data.cueCount} cues (${data.isAutoGenerated ? "auto" : "manual"})</strong>`,
-            `Fetch Captions: <strong>${t.captionFetchMs}ms</strong>`,
-            `Find Timestamps: <strong>${t.segmentationMs}ms</strong>`,
-            `Total: <strong>${t.totalMs}ms</strong>`,
-          ]
-            .map((html) => `<span class="pill">${html}</span>`)
-            .join("");
-
-          if (data.proposals.length === 0) {
-            resultsEl.innerHTML = `<div class="telemetry">${pills}</div><div class="card">No clips matched the requested min/max duration bounds. Try lowering Min Sec or increasing Max Sec.</div>`;
-            return;
-          }
-
-          const cards = data.proposals
-            .map((clip, idx) => {
-              const jumpSec = Math.floor(clip.startMs / 1000);
-              const ytLink = `https://www.youtube.com/watch?v=${encodeURIComponent(data.videoId)}&t=${jumpSec}s`;
-              return `
-                <div class="clip-card">
-                  <div class="clip-header">
-                    <span class="timestamp">#${idx + 1} &nbsp; ${escapeHtml(clip.startFormatted)} → ${escapeHtml(clip.endFormatted)}</span>
-                    <span class="meta">
-                      ${clip.durationSec}s · score ${clip.score} ·
-                      <a href="${ytLink}" target="_blank" rel="noopener">Preview on YouTube ↗</a>
-                    </span>
-                  </div>
-                  <div class="reason">${escapeHtml(clip.reason)} (${clip.startMs}ms – ${clip.endMs}ms)</div>
-                  <div class="transcript">${escapeHtml(clip.transcript)}</div>
-                </div>
-              `;
-            })
-            .join("");
-
-          resultsEl.innerHTML = `<div class="telemetry">${pills}</div>${cards}`;
+          renderClipsResponse(data);
+          telemetrySnapshots.live = data.telemetry;
+          activeTelemetryKey = "live";
+          renderTelemetrySourcePills();
+          renderTelemetryPanel(data.telemetry, "Live Run");
+          clipStatus.textContent = `Ready: ${data.clips.length} clip(s) rendered in ${formatMsNum(data.telemetry.totalMs)} ms.`;
         } catch (err) {
-          showError(err instanceof Error ? err.message : String(err));
+          showError(errorBox, err instanceof Error ? err.message : String(err));
+          clipStatus.textContent = "";
         } finally {
           submitBtn.disabled = false;
-          submitBtn.textContent = "Get Cut Timestamps";
+          submitBtn.textContent = "Cut Viral Portrait Clips";
         }
       });
+
+      runBenchmarkBtn.addEventListener("click", async () => {
+        clearError(benchmarkError);
+        const includeLive = Boolean(benchIncludeLiveInput && benchIncludeLiveInput.checked);
+        runBenchmarkBtn.disabled = true;
+        runBenchmarkBtn.textContent = includeLive ? "Running Live Benchmark..." : "Running Benchmark...";
+        benchmarkStatus.textContent = includeLive
+          ? "Running local + live YouTube/LLM segmentation and 9:16 ffmpeg encoding benchmarks..."
+          : "Running local segmentation rounds, 1500-cue scaling, and 9:16 ffmpeg encoding concurrency checks...";
+
+        try {
+          const res = await fetch("/api/benchmarks/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ iterations: 3, includeEncoding: true, includeLive }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            benchmarkStatus.textContent = "";
+            showError(benchmarkError, data.error || "Benchmark run failed");
+            return;
+          }
+
+          applyBenchmarkData({ report: data.report, lastTelemetry: telemetrySnapshots.live });
+          benchmarkStatus.textContent = `Benchmark completed at ${data.report.generatedAtIso}.`;
+        } catch (err) {
+          showError(benchmarkError, err instanceof Error ? err.message : String(err));
+          benchmarkStatus.textContent = "";
+        } finally {
+          runBenchmarkBtn.disabled = false;
+          runBenchmarkBtn.textContent = "Run Benchmark";
+        }
+      });
+
+      loadInitialBenchmarks();
     </script>
   </body>
 </html>

@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { NOOP_TELEMETRY_SCOPE } from "../../telemetry/collector.ts";
+import type { TelemetryScope } from "../../telemetry/types.ts";
 import type { BoundaryRefiner } from "../ports.ts";
 import type { ClipProposal, RefinedClip } from "../types.ts";
 
@@ -10,10 +12,17 @@ export interface SilenceIntervalMs {
   readonly endMs: number;
 }
 
+export type SilenceWindowDetector = (
+  mediaPath: string,
+  windowStartMs: number,
+  windowEndMs: number,
+) => Promise<SilenceIntervalMs[]>;
+
 const DEFAULT_SEARCH_WINDOW_MS = 1_000;
 const DEFAULT_PRE_ROLL_PAD_MS = 120;
 const DEFAULT_POST_ROLL_PAD_MS = 150;
 const DEFAULT_FADE_MS = 20;
+const MIN_REFINED_SPAN_MS = 500;
 
 export function parseSilenceDetectOutput(stderr: string, windowOffsetMs: number): SilenceIntervalMs[] {
   const intervals: SilenceIntervalMs[] = [];
@@ -37,7 +46,7 @@ export function parseSilenceDetectOutput(stderr: string, windowOffsetMs: number)
   return intervals;
 }
 
-async function detectSilenceInWindow(
+async function defaultSilenceWindowDetector(
   mediaPath: string,
   windowStartMs: number,
   windowEndMs: number,
@@ -85,49 +94,125 @@ function pickNearestSilenceMidpoint(
   return bestMidpoint;
 }
 
+function resolveClipSpan(
+  proposal: ClipProposal,
+  mediaDurationMs: number,
+  startSilences: readonly SilenceIntervalMs[],
+  endSilences: readonly SilenceIntervalMs[],
+  minAllowedStartMs: number,
+): { readonly startMs: number; readonly endMs: number } | null {
+  const snappedStart = pickNearestSilenceMidpoint(proposal.startMs, startSilences);
+  const snappedEnd = pickNearestSilenceMidpoint(proposal.endMs, endSilences);
+
+  const paddedStartMs = Math.max(minAllowedStartMs, Math.max(0, proposal.startMs - DEFAULT_PRE_ROLL_PAD_MS));
+  let startMs = Math.min(
+    mediaDurationMs,
+    Math.max(minAllowedStartMs, snappedStart ?? paddedStartMs),
+  );
+
+  const proposalEndMs = Math.min(mediaDurationMs, proposal.endMs);
+  const paddedEndMs = Math.min(mediaDurationMs, proposal.endMs + DEFAULT_POST_ROLL_PAD_MS);
+  const rawEndMs = Math.min(mediaDurationMs, snappedEnd ?? paddedEndMs);
+
+  const pickValidEnd = (candidateStartMs: number): number | null => {
+    for (const candidateEnd of [rawEndMs, proposalEndMs, paddedEndMs]) {
+      if (candidateEnd > candidateStartMs + MIN_REFINED_SPAN_MS) {
+        return candidateEnd;
+      }
+    }
+    return null;
+  };
+
+  let endMs = pickValidEnd(startMs);
+  if (endMs === null && startMs > paddedStartMs) {
+    const relaxedEndMs = pickValidEnd(paddedStartMs);
+    if (relaxedEndMs !== null) {
+      startMs = paddedStartMs;
+      endMs = relaxedEndMs;
+    }
+  }
+
+  if (endMs === null) {
+    const fallbackEndMs = Math.max(rawEndMs, proposalEndMs, paddedEndMs);
+    if (fallbackEndMs <= startMs) {
+      return null;
+    }
+    endMs = fallbackEndMs;
+  }
+
+  return { startMs, endMs };
+}
+
 export class FfmpegSilenceBoundaryRefiner implements BoundaryRefiner {
   private readonly searchWindowMs: number;
+  private readonly detectWindow: SilenceWindowDetector;
 
-  constructor(searchWindowMs = DEFAULT_SEARCH_WINDOW_MS) {
+  constructor(
+    searchWindowMs = DEFAULT_SEARCH_WINDOW_MS,
+    detectWindow: SilenceWindowDetector = defaultSilenceWindowDetector,
+  ) {
     this.searchWindowMs = searchWindowMs;
+    this.detectWindow = detectWindow;
   }
 
   async refine(
     mediaPath: string,
     mediaDurationMs: number,
     proposals: readonly ClipProposal[],
+    telemetry?: TelemetryScope,
   ): Promise<RefinedClip[]> {
+    const scope = telemetry ?? NOOP_TELEMETRY_SCOPE;
     const refined: RefinedClip[] = [];
 
-    for (const proposal of proposals) {
+    for (let i = 0; i < proposals.length; i++) {
+      const proposal = proposals[i]!;
+      const prevProposal = i > 0 ? proposals[i - 1] : undefined;
+      const prevRefined = refined.length > 0 ? refined[refined.length - 1] : undefined;
+
       const startWinBegin = Math.max(0, proposal.startMs - this.searchWindowMs);
       const startWinEnd = Math.min(mediaDurationMs, proposal.startMs + this.searchWindowMs);
-
       const endWinBegin = Math.max(0, proposal.endMs - this.searchWindowMs);
       const endWinEnd = Math.min(mediaDurationMs, proposal.endMs + this.searchWindowMs);
 
       const [startSilences, endSilences] = await Promise.all([
-        detectSilenceInWindow(mediaPath, startWinBegin, startWinEnd),
-        detectSilenceInWindow(mediaPath, endWinBegin, endWinEnd),
+        scope.measure(
+          "clip.refine",
+          "refine.detectSilenceWindow",
+          () => this.detectWindow(mediaPath, startWinBegin, startWinEnd),
+          { edge: "start", windowStartMs: startWinBegin, windowEndMs: startWinEnd },
+          proposal.id,
+        ),
+        scope.measure(
+          "clip.refine",
+          "refine.detectSilenceWindow",
+          () => this.detectWindow(mediaPath, endWinBegin, endWinEnd),
+          { edge: "end", windowStartMs: endWinBegin, windowEndMs: endWinEnd },
+          proposal.id,
+        ),
       ]);
 
-      const snappedStart = pickNearestSilenceMidpoint(proposal.startMs, startSilences);
-      const snappedEnd = pickNearestSilenceMidpoint(proposal.endMs, endSilences);
+      const incomingNonOverlapping =
+        prevProposal !== undefined && proposal.startMs >= prevProposal.endMs;
+      const minAllowedStartMs =
+        prevRefined !== undefined && incomingNonOverlapping ? prevRefined.endMs : 0;
 
-      const startMs = Math.max(
-        0,
-        snappedStart ?? Math.max(0, proposal.startMs - DEFAULT_PRE_ROLL_PAD_MS),
+      const snapped = scope.measureSync(
+        "clip.refine",
+        "refine.snapBoundaries",
+        () =>
+          resolveClipSpan(proposal, mediaDurationMs, startSilences, endSilences, minAllowedStartMs),
+        { startMatches: startSilences.length, endMatches: endSilences.length },
+        proposal.id,
       );
-      const rawEndMs = Math.min(
-        mediaDurationMs,
-        snappedEnd ?? Math.min(mediaDurationMs, proposal.endMs + DEFAULT_POST_ROLL_PAD_MS),
-      );
-      const endMs = rawEndMs > startMs + 500 ? rawEndMs : Math.min(mediaDurationMs, proposal.endMs);
+
+      if (!snapped) {
+        continue;
+      }
 
       refined.push({
         id: proposal.id,
-        startMs,
-        endMs,
+        startMs: snapped.startMs,
+        endMs: snapped.endMs,
         preRollFadeMs: DEFAULT_FADE_MS,
         postRollFadeMs: DEFAULT_FADE_MS,
       });
