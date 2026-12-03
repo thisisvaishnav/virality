@@ -21,7 +21,9 @@ import {
   type VideoId,
 } from "./caption/types.ts";
 import { isVideoId, parseVideoId } from "./caption/video-id.ts";
+import type { EditableCue, SubtitleStyle } from "./clip/cutter/caption-burn.ts";
 import { FfmpegVideoCutter, VideoCutError } from "./clip/cutter/ffmpeg.ts";
+import { sliceClipCues } from "./clip/cutter/srt.ts";
 import { FfmpegSilenceBoundaryRefiner } from "./clip/refiner/ffmpeg-silence.ts";
 import {
   createSegmenter,
@@ -30,11 +32,12 @@ import {
 } from "./clip/segmenter/factory.ts";
 import { LlmSegmentationError } from "./clip/segmenter/llm-semantic.ts";
 import { ClipService } from "./clip/service.ts";
-import type {
-  CaptionRenderMode,
-  PortraitFraming,
-  RenderedClip,
-  VideoAspectMode,
+import {
+  createClipId,
+  type CaptionRenderMode,
+  type PortraitFraming,
+  type RenderedClip,
+  type VideoAspectMode,
 } from "./clip/types.ts";
 import { MediaAcquisitionError, type MediaProvider } from "./media/port.ts";
 import { YouTubeYtDlpMediaProvider } from "./media/youtube-ytdlp.ts";
@@ -43,9 +46,11 @@ import { JsonLineTelemetrySink } from "./telemetry/collector.ts";
 import type { PipelineTelemetry, TelemetrySink } from "./telemetry/types.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const INDEX_HTML_PATH = join(__dirname, "ui", "home.html");
 const CLIP_FILENAME_REGEX = /^[a-zA-Z0-9._-]+\.(mp4|vtt|srt)$/;
 const RUN_ID_REGEX = /^[a-f0-9]{8,24}$/;
+const MAX_EXPORT_DURATION_MS = 300_000;
+const MAX_EXPORT_CUES = 500;
+const MAX_CUE_TEXT_LENGTH = 1000;
 
 export interface ServerDependencies {
   readonly captionProvider?: CaptionProvider;
@@ -76,6 +81,16 @@ interface ParsedClipsRequest extends ParsedCommonRequest {
   readonly aspect: VideoAspectMode;
   readonly framing: PortraitFraming;
   readonly captionMode: CaptionRenderMode;
+}
+
+interface ParsedExportRequest {
+  readonly videoId: VideoId;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly aspect: VideoAspectMode;
+  readonly framing: PortraitFraming;
+  readonly style: SubtitleStyle;
+  readonly cues: readonly EditableCue[];
 }
 
 interface ParsedBenchmarkRunRequest {
@@ -147,6 +162,15 @@ function parseEnumField<T extends string>(
   throw new BadRequestError(`Invalid ${field} '${value}'`);
 }
 
+function parseLanguageField(value: unknown): string {
+  if (value === undefined) return "en";
+  if (typeof value !== "string") {
+    throw new BadRequestError("Field 'language' must be a string");
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : "en";
+}
+
 function parseCommonClipRequest(
   body: unknown,
   defaults: { readonly maxSec: number; readonly maxClipsCap: number },
@@ -164,12 +188,7 @@ function parseCommonClipRequest(
 
   const rawMaxClips = parsePositiveNumber(body["maxClips"], "maxClips", 5);
   const maxClips = Math.max(1, Math.min(defaults.maxClipsCap, Math.floor(rawMaxClips)));
-
-  const rawLang = body["language"];
-  if (rawLang !== undefined && typeof rawLang !== "string") {
-    throw new BadRequestError("Field 'language' must be a string");
-  }
-  const language = typeof rawLang === "string" && rawLang.trim().length > 0 ? rawLang.trim() : "en";
+  const language = parseLanguageField(body["language"]);
 
   return {
     parsed: {
@@ -200,6 +219,101 @@ function parseClipsRequest(body: unknown): ParsedClipsRequest {
   };
 }
 
+function parseExportSourceVideoId(body: Record<string, unknown>): VideoId {
+  const rawVideoId = body["videoId"];
+  const rawUrl = body["youtubeUrl"];
+  if (rawVideoId !== undefined && typeof rawVideoId !== "string") {
+    throw new BadRequestError("Field 'videoId' must be a string");
+  }
+  if (rawUrl !== undefined && typeof rawUrl !== "string") {
+    throw new BadRequestError("Field 'youtubeUrl' must be a string");
+  }
+  const candidate =
+    typeof rawVideoId === "string" && rawVideoId.trim().length > 0
+      ? rawVideoId
+      : typeof rawUrl === "string" && rawUrl.trim().length > 0
+        ? rawUrl
+        : null;
+  if (candidate === null) {
+    throw new BadRequestError("Missing required 'videoId' or 'youtubeUrl' string");
+  }
+  return parseVideoId(candidate);
+}
+
+function parseExportCues(rawCues: unknown): EditableCue[] {
+  if (rawCues === undefined) {
+    return [];
+  }
+  if (!Array.isArray(rawCues)) {
+    throw new BadRequestError("Field 'cues' must be an array");
+  }
+  if (rawCues.length > MAX_EXPORT_CUES) {
+    throw new BadRequestError(`Field 'cues' cannot exceed ${MAX_EXPORT_CUES} items`);
+  }
+
+  const cues: EditableCue[] = [];
+  for (let i = 0; i < rawCues.length; i += 1) {
+    const rawCue = rawCues[i];
+    if (!isRecord(rawCue)) {
+      throw new BadRequestError(`Cue at index ${i} must be an object`);
+    }
+    const startMs = rawCue["startMs"];
+    const endMs = rawCue["endMs"];
+    const text = rawCue["text"];
+    if (typeof startMs !== "number" || !Number.isFinite(startMs) || startMs < 0) {
+      throw new BadRequestError(`Cue at index ${i} must have a non-negative finite 'startMs'`);
+    }
+    if (typeof endMs !== "number" || !Number.isFinite(endMs) || endMs <= startMs) {
+      throw new BadRequestError(
+        `Cue at index ${i} must have a finite 'endMs' greater than 'startMs'`,
+      );
+    }
+    if (typeof text !== "string" || text.length > MAX_CUE_TEXT_LENGTH) {
+      throw new BadRequestError(
+        `Cue at index ${i} must have a string 'text' with length <= ${MAX_CUE_TEXT_LENGTH}`,
+      );
+    }
+    cues.push({ startMs, endMs, text });
+  }
+  return cues;
+}
+
+function parseExportRequest(body: unknown): ParsedExportRequest {
+  if (!isRecord(body)) {
+    throw new BadRequestError("Export request body must be a JSON object");
+  }
+  if (body["uploadId"] !== undefined || body["filePath"] !== undefined) {
+    throw new BadRequestError(
+      "Direct video uploads are not supported; provide a YouTube link or videoId",
+    );
+  }
+
+  const videoId = parseExportSourceVideoId(body);
+
+  const startMs = body["startMs"];
+  if (typeof startMs !== "number" || !Number.isFinite(startMs) || startMs < 0) {
+    throw new BadRequestError("Field 'startMs' must be a non-negative finite number");
+  }
+
+  const endMs = body["endMs"];
+  if (typeof endMs !== "number" || !Number.isFinite(endMs) || endMs <= startMs) {
+    throw new BadRequestError("Field 'endMs' must be a finite number greater than 'startMs'");
+  }
+  if (endMs - startMs > MAX_EXPORT_DURATION_MS) {
+    throw new BadRequestError(`Clip duration cannot exceed ${MAX_EXPORT_DURATION_MS}ms`);
+  }
+
+  return {
+    videoId,
+    startMs,
+    endMs,
+    aspect: parseEnumField(body["aspect"], "aspect", ["portrait", "landscape"] as const, "portrait"),
+    framing: parseEnumField(body["framing"], "framing", ["crop", "blur-pad"] as const, "crop"),
+    style: parseEnumField(body["style"], "style", ["classic", "bold"] as const, "classic"),
+    cues: parseExportCues(body["cues"]),
+  };
+}
+
 function parseBenchmarkRunRequest(body: unknown): ParsedBenchmarkRunRequest {
   if (!isRecord(body)) {
     throw new BadRequestError("Benchmark run body must be a JSON object");
@@ -213,16 +327,16 @@ function parseBenchmarkRunRequest(body: unknown): ParsedBenchmarkRunRequest {
   return { iterations, includeEncoding, includeLive };
 }
 
+function clipMediaUrl(videoId: VideoId, runId: string, filePath: string): string {
+  return `/api/media/clips/${videoId}/${runId}/${basename(filePath)}`;
+}
+
 function serializeRenderedClip(
   clip: RenderedClip,
   videoId: VideoId,
   runId: string,
   defaultAspect: VideoAspectMode,
 ) {
-  const mp4Name = basename(clip.filePath);
-  const srtName = basename(clip.captionFilePath);
-  const vttName = clip.vttFilePath ? basename(clip.vttFilePath) : null;
-
   return {
     id: clip.id,
     startMs: clip.startMs,
@@ -237,9 +351,9 @@ function serializeRenderedClip(
     width: clip.width ?? null,
     height: clip.height ?? null,
     captionModeApplied: clip.captionModeApplied,
-    videoUrl: `/api/media/clips/${videoId}/${runId}/${mp4Name}`,
-    vttUrl: vttName ? `/api/media/clips/${videoId}/${runId}/${vttName}` : null,
-    srtUrl: `/api/media/clips/${videoId}/${runId}/${srtName}`,
+    videoUrl: clipMediaUrl(videoId, runId, clip.filePath),
+    vttUrl: clip.vttFilePath ? clipMediaUrl(videoId, runId, clip.vttFilePath) : null,
+    srtUrl: clipMediaUrl(videoId, runId, clip.captionFilePath),
   };
 }
 
@@ -365,6 +479,12 @@ async function readJsonBody(req: IncomingMessage, allowEmptyObject = false): Pro
   }
 }
 
+async function sendHtmlFile(res: ServerResponse, filePath: string): Promise<void> {
+  const html = await readFile(filePath, "utf8");
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.end(html);
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const json = JSON.stringify(body);
   res.writeHead(status, {
@@ -427,17 +547,13 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
       const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
       const pathname = parsedUrl.pathname;
 
-      if (method === "GET" && pathname === "/dashboard") {
-        const html = await readFile(join(__dirname, "ui", "dashboard.html"), "utf8");
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(html);
+      if (method === "GET" && pathname === "/") {
+        await sendHtmlFile(res, join(__dirname, "ui", "home.html"));
         return;
       }
 
-      if (method === "GET" && pathname === "/") {
-        const html = await readFile(INDEX_HTML_PATH, "utf8");
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(html);
+      if (method === "GET" && pathname === "/dashboard") {
+        await sendHtmlFile(res, join(__dirname, "ui", "dashboard.html"));
         return;
       }
 
@@ -461,6 +577,11 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
           language: parsed.language,
         });
 
+        const subtitleOptions =
+          plan.timeline.words && plan.timeline.words.length > 0
+            ? { wordCues: plan.timeline.words, maxWordsPerCue: 6 }
+            : { maxWordsPerCue: 6 };
+
         sendJson(res, 200, {
           videoId: plan.videoId,
           language: plan.timeline.language,
@@ -476,8 +597,62 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
             score: p.score,
             reason: p.reason,
             transcript: extractTranscriptForSpan(plan.timeline, p.startMs, p.endMs),
+            cues: sliceClipCues(plan.timeline.cues, p.startMs, p.endMs, subtitleOptions).map(
+              (cue) => ({
+                startMs: cue.startMs,
+                endMs: cue.endMs,
+                text: cue.text,
+              }),
+            ),
           })),
           telemetry: plan.telemetry,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/export") {
+        const body = await readJsonBody(req);
+        const parsed = parseExportRequest(body);
+        const media = await mediaProvider.acquire(parsed.videoId);
+
+        if (parsed.startMs >= media.durationMs) {
+          throw new BadRequestError(
+            `Field 'startMs' (${parsed.startMs}) must be less than media duration (${media.durationMs}ms)`,
+          );
+        }
+
+        const clampedEndMs = Math.min(parsed.endMs, media.durationMs);
+        const runId = randomBytes(6).toString("hex");
+        const outDir = join(clipsDir, parsed.videoId, runId);
+        const clipId = createClipId(parsed.videoId, 0);
+
+        const rendered = await cutter.exportEditedClip({
+          mediaPath: media.filePath,
+          outDir,
+          clipId,
+          startMs: parsed.startMs,
+          endMs: clampedEndMs,
+          aspect: parsed.aspect,
+          framing: parsed.framing,
+          style: parsed.style,
+          cues: parsed.cues,
+        });
+
+        sendJson(res, 200, {
+          runId,
+          videoId: parsed.videoId,
+          url: clipMediaUrl(parsed.videoId, runId, rendered.filePath),
+          vttUrl: rendered.vttFilePath
+            ? clipMediaUrl(parsed.videoId, runId, rendered.vttFilePath)
+            : null,
+          srtUrl: clipMediaUrl(parsed.videoId, runId, rendered.captionFilePath),
+          width: rendered.width ?? null,
+          height: rendered.height ?? null,
+          aspect: parsed.aspect,
+          framing: parsed.framing,
+          style: parsed.style,
+          durationSec: Number((rendered.durationMs / 1000).toFixed(1)),
+          captionModeApplied: rendered.captionModeApplied,
         });
         return;
       }

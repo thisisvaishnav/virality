@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,15 +109,39 @@ describe("UI HTTP server", () => {
     }
   });
 
-  it("serves the upgraded UI HTML on GET /", async () => {
-    const res = await fetch(`${baseUrl}/?view=all`);
+  it("serves the marketing homepage with a dashboard link and zero file upload inputs", async () => {
+    const res = await fetch(baseUrl);
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.ok(html.includes("Virality"));
-    assert.ok(html.includes('id="clips-section"'));
-    assert.ok(html.includes('id="telemetry-section"'));
-    assert.ok(html.includes("Cut Viral Portrait Clips"));
-    assert.ok(html.includes("Telemetry &amp; Benchmarks"));
+    assert.match(html, /Generate video/i);
+    assert.match(html, /href=["']\/dashboard["']/);
+    assert.equal((html.match(/type=["']file["']/gi) ?? []).length, 0);
+    assert.doesNotMatch(html, /<input[^>]*upload/i);
+    assert.doesNotMatch(html, /\bupload\b/i);
+    assert.doesNotMatch(html, /indexedDB/i);
+    assert.doesNotMatch(html, /\/api\/upload/i);
+  });
+
+  it("serves the clip editor on the dashboard route aligned with the homepage theme", async () => {
+    const res = await fetch(`${baseUrl}/dashboard`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /YouTube/i);
+    assert.match(html, /caption/i);
+    assert.match(html, /export/i);
+    assert.ok(html.includes("--paper:#f8f8f0"));
+    assert.ok(html.includes("--ink:#171914"));
+    assert.ok(html.includes("--lime:#c5fa52"));
+    assert.ok(html.includes("Geist"));
+    assert.ok(html.includes("brand-icon"));
+    assert.ok(html.includes("/api/plan"));
+    assert.ok(html.includes("/api/export"));
+    assert.equal((html.match(/type=["']file["']/gi) ?? []).length, 0);
+    assert.doesNotMatch(html, /uploadView/);
+    assert.doesNotMatch(html, /openUpload/);
+    assert.doesNotMatch(html, /\/api\/upload/i);
+    assert.doesNotMatch(html, /indexedDB/i);
+    assert.doesNotMatch(html, /\/telemetry|\/api\/telemetry/i);
   });
 
   it("returns cut timestamps and function telemetry on POST /api/plan", async () => {
@@ -136,7 +160,13 @@ describe("UI HTTP server", () => {
     assert.equal(res.status, 200);
     const data = (await res.json()) as {
       videoId: string;
-      proposals: Array<{ startMs: number; endMs: number; startFormatted: string; endFormatted: string }>;
+      proposals: Array<{
+        startMs: number;
+        endMs: number;
+        startFormatted: string;
+        endFormatted: string;
+        cues: Array<{ startMs: number; endMs: number; text: string }>;
+      }>;
       telemetry: {
         captionFetchMs: number;
         segmentationMs: number;
@@ -148,7 +178,18 @@ describe("UI HTTP server", () => {
 
     assert.equal(data.videoId, "3FGRgi9QxwY");
     assert.equal(data.proposals.length, 2);
-    assert.ok(data.proposals[0]!.startFormatted.length > 0);
+    for (const proposal of data.proposals) {
+      assert.ok(proposal.startFormatted.length > 0);
+      assert.ok(Array.isArray(proposal.cues));
+      assert.ok(proposal.cues.length > 0);
+      const clipDurationMs = proposal.endMs - proposal.startMs;
+      for (const cue of proposal.cues) {
+        assert.ok(cue.startMs >= 0);
+        assert.ok(cue.endMs > cue.startMs);
+        assert.ok(cue.endMs <= clipDurationMs);
+        assert.ok(cue.text.trim().length > 0);
+      }
+    }
     assert.ok(data.telemetry.totalMs >= 0);
     assert.ok(Array.isArray(data.telemetry.functions) && data.telemetry.functions.length > 0);
     assert.ok(
@@ -170,6 +211,167 @@ describe("UI HTTP server", () => {
       body: "{not-json",
     });
     assert.equal(badJsonRes.status, 400);
+  });
+
+  it("returns 404 on POST /api/upload and rejects non-link or invalid spans on POST /api/export with 400", async () => {
+    const uploadRes = await fetch(`${baseUrl}/api/upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: "clip.mp4" }),
+    });
+    assert.equal(uploadRes.status, 404);
+
+    const invalidExportBodies: Array<{ label: string; body: Record<string, unknown> }> = [
+      {
+        label: "uploadId only",
+        body: { uploadId: "u1", startMs: 0, endMs: 3000 },
+      },
+      {
+        label: "uploadId alongside youtubeUrl",
+        body: {
+          uploadId: "u1",
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+        },
+      },
+      {
+        label: "filePath only",
+        body: { filePath: "/tmp/a.mp4", startMs: 0, endMs: 3000 },
+      },
+      {
+        label: "filePath alongside youtubeUrl",
+        body: {
+          filePath: "/tmp/a.mp4",
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+        },
+      },
+      {
+        label: "non-YouTube URL",
+        body: { youtubeUrl: "https://vimeo.com/123456", startMs: 0, endMs: 3000 },
+      },
+      {
+        label: "negative startMs",
+        body: {
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          startMs: -1,
+          endMs: 3000,
+        },
+      },
+      {
+        label: "inverted span",
+        body: {
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          startMs: 5000,
+          endMs: 2000,
+        },
+      },
+      {
+        label: "zero-length span",
+        body: {
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          startMs: 2000,
+          endMs: 2000,
+        },
+      },
+      {
+        label: "span exceeding 300s",
+        body: {
+          youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 300_001,
+        },
+      },
+      {
+        label: "invalid style",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          style: "neon",
+        },
+      },
+      {
+        label: "invalid aspect",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          aspect: "square",
+        },
+      },
+      {
+        label: "non-array cues",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          cues: "bad",
+        },
+      },
+      {
+        label: "cue with negative startMs",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          cues: [{ startMs: -10, endMs: 1000, text: "oops" }],
+        },
+      },
+      {
+        label: "cue with endMs <= startMs",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          cues: [{ startMs: 1000, endMs: 1000, text: "oops" }],
+        },
+      },
+      {
+        label: "cue with non-string text",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          cues: [{ startMs: 0, endMs: 1000, text: 42 }],
+        },
+      },
+      {
+        label: "cue text exceeding 1000 chars",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          cues: [{ startMs: 0, endMs: 1000, text: "x".repeat(1001) }],
+        },
+      },
+      {
+        label: "cues array exceeding 500 items",
+        body: {
+          videoId: "3FGRgi9QxwY",
+          startMs: 0,
+          endMs: 3000,
+          cues: Array.from({ length: 501 }, (_, idx) => ({
+            startMs: idx,
+            endMs: idx + 1,
+            text: "hi",
+          })),
+        },
+      },
+    ];
+
+    for (const testCase of invalidExportBodies) {
+      const res = await fetch(`${baseUrl}/api/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(testCase.body),
+      });
+      assert.equal(res.status, 400, `Expected 400 for ${testCase.label}, got ${res.status}`);
+      const payload = (await res.json()) as { error?: unknown };
+      assert.equal(typeof payload.error, "string");
+    }
   });
 });
 
@@ -379,12 +581,30 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
     assert.ok(vttRes.headers.get("content-type")?.includes("text/vtt"));
     const vttBody = await vttRes.text();
     assert.ok(vttBody.startsWith("WEBVTT"));
+    const vttCueLines = vttBody
+      .split(/\r?\n\r?\n/)
+      .slice(1)
+      .map((block) => block.split(/\r?\n/).slice(1).join(" ").trim())
+      .filter((text) => text.length > 0);
+    assert.ok(vttCueLines.length >= 2);
+    for (const text of vttCueLines) {
+      assert.ok(
+        text.split(/\s+/).length <= 3,
+        `Expected <= 3 words in VTT cue, got "${text}"`,
+      );
+    }
 
     const srtRes = await fetch(`${baseUrl}${lastRenderedClip.srtUrl}`);
     assert.equal(srtRes.status, 200);
     assert.ok(srtRes.headers.get("content-type")?.includes("text/plain"));
     const srtBody = await srtRes.text();
     assert.ok(srtBody.includes("-->"));
+    const srtCueLines = srtBody
+      .trim()
+      .split(/\r?\n\r?\n/)
+      .map((block) => block.split(/\r?\n/).slice(2).join(" ").trim())
+      .filter((text) => text.length > 0);
+    assert.deepEqual(srtCueLines, vttCueLines);
   });
 
   it("rejects path traversal, malformed URLs, and missing clip files cleanly", async () => {
@@ -544,5 +764,183 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
       }),
     });
     assert.equal(badAspectRes.status, 400);
+  });
+
+  it("runs the link-only dashboard plan -> export workflow and rejects startMs past durationMs", async () => {
+    const planRes = await fetch(`${baseUrl}/api/plan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        youtubeUrl: "https://www.youtube.com/watch?v=3FGRgi9QxwY",
+        minSec: 3,
+        maxSec: 6,
+        maxClips: 2,
+        segmenter: "viral",
+      }),
+    });
+    assert.equal(planRes.status, 200);
+    const planData = (await planRes.json()) as {
+      videoId: string;
+      proposals: Array<{
+        startMs: number;
+        endMs: number;
+        cues: Array<{ startMs: number; endMs: number; text: string }>;
+      }>;
+    };
+
+    assert.equal(planData.videoId, "3FGRgi9QxwY");
+    assert.ok(planData.proposals.length >= 1);
+    const proposal = planData.proposals[0]!;
+    assert.ok(proposal.cues.length > 0);
+
+    const exportRes = await fetch(`${baseUrl}/api/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        videoId: planData.videoId,
+        startMs: proposal.startMs,
+        endMs: proposal.endMs,
+        cues: [{ startMs: 0, endMs: 1200, text: "A new edited caption" }],
+        framing: "blur-pad",
+        aspect: "portrait",
+        style: "bold",
+      }),
+    });
+    assert.equal(exportRes.status, 200);
+    const exportData = (await exportRes.json()) as {
+      runId: string;
+      videoId: string;
+      url: string;
+      vttUrl: string | null;
+      srtUrl: string;
+      width: number;
+      height: number;
+      aspect: string;
+      framing: string;
+      style: string;
+      durationSec: number;
+      captionModeApplied: string;
+    };
+
+    assert.equal(typeof exportData.runId, "string");
+    assert.ok(exportData.runId.length > 0);
+    assert.equal(exportData.videoId, "3FGRgi9QxwY");
+    assert.ok(exportData.url.startsWith(`/api/media/clips/${exportData.videoId}/${exportData.runId}/`));
+    assert.ok(
+      exportData.vttUrl &&
+        exportData.vttUrl.startsWith(`/api/media/clips/${exportData.videoId}/${exportData.runId}/`),
+    );
+    assert.ok(exportData.srtUrl.startsWith(`/api/media/clips/${exportData.videoId}/${exportData.runId}/`));
+    assert.equal(exportData.width, 720);
+    assert.equal(exportData.height, 1280);
+    assert.equal(exportData.aspect, "portrait");
+    assert.equal(exportData.framing, "blur-pad");
+    assert.equal(exportData.style, "bold");
+    assert.ok(exportData.durationSec > 0);
+    assert.equal(exportData.captionModeApplied, "burn");
+
+    const rangeRes = await fetch(`${baseUrl}${exportData.url}`, {
+      headers: { Range: "bytes=0-31" },
+    });
+    assert.equal(rangeRes.status, 206);
+    const rangeBytes = Buffer.from(await rangeRes.arrayBuffer());
+    assert.equal(rangeBytes.length, 32);
+    assert.equal(rangeBytes.subarray(4, 8).toString("ascii"), "ftyp");
+
+    const fullExportRes = await fetch(`${baseUrl}${exportData.url}`);
+    assert.equal(fullExportRes.status, 200);
+    const exportedMp4Bytes = Buffer.from(await fullExportRes.arrayBuffer());
+    const streamedMp4Path = join(tempDir, "streamed-export.mp4");
+    await writeFile(streamedMp4Path, exportedMp4Bytes);
+
+    const streamedStream = await probeVideoStream(streamedMp4Path);
+    assert.equal(streamedStream.width, 720);
+    assert.equal(streamedStream.height, 1280);
+
+    const sampleBannerRgb = async (timestampSec: number): Promise<{ darkPill: number; lime: number }> => {
+      const { stdout } = await execFileAsync(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-ss",
+          timestampSec.toFixed(3),
+          "-i",
+          streamedMp4Path,
+          "-frames:v",
+          "1",
+          "-vf",
+          "crop=720:320:0:860",
+          "-f",
+          "rawvideo",
+          "-pix_fmt",
+          "rgb24",
+          "-",
+        ],
+        { encoding: "buffer", maxBuffer: 16 * 1024 * 1024 },
+      );
+      let darkPill = 0;
+      let lime = 0;
+      for (let i = 0; i + 2 < stdout.length; i += 3) {
+        const r = stdout[i]!;
+        const g = stdout[i + 1]!;
+        const b = stdout[i + 2]!;
+        if (r >= 10 && r <= 42 && g >= 10 && g <= 44 && b >= 8 && b <= 40) {
+          darkPill += 1;
+        }
+        if (g >= 200 && r >= 140 && r <= 220 && b <= 115 && g - r >= 25) {
+          lime += 1;
+        }
+      }
+      return { darkPill, lime };
+    };
+
+    const activeSample = await sampleBannerRgb(0.6);
+    const gapSample = await sampleBannerRgb(2.0);
+    assert.ok(
+      activeSample.darkPill > 5000 && activeSample.darkPill > gapSample.darkPill + 4000,
+      `Expected burned pill pixels during active cue: active=${activeSample.darkPill}, gap=${gapSample.darkPill}`,
+    );
+    assert.ok(
+      activeSample.lime > 400 && activeSample.lime > gapSample.lime + 300,
+      `Expected burned #c5fa52 lime pixels during active cue: active=${activeSample.lime}, gap=${gapSample.lime}`,
+    );
+
+    const vttRes = await fetch(`${baseUrl}${exportData.vttUrl}`);
+    assert.equal(vttRes.status, 200);
+    const vttBody = await vttRes.text();
+    assert.ok(vttBody.startsWith("WEBVTT"));
+    const vttCueBlocks = vttBody
+      .split(/\r?\n\r?\n/)
+      .slice(1)
+      .map((block) => block.split(/\r?\n/).slice(1).join(" ").trim())
+      .filter((text) => text.length > 0);
+    assert.deepEqual(vttCueBlocks, ["A new edited caption"]);
+
+    const srtRes = await fetch(`${baseUrl}${exportData.srtUrl}`);
+    assert.equal(srtRes.status, 200);
+    const srtBody = await srtRes.text();
+    const srtCueBlocks = srtBody
+      .trim()
+      .split(/\r?\n\r?\n/)
+      .map((block) => block.split(/\r?\n/).slice(2).join(" ").trim())
+      .filter((text) => text.length > 0);
+    assert.deepEqual(srtCueBlocks, ["A new edited caption"]);
+
+    const diskRelative = exportData.url.replace("/api/media/clips/", "");
+    const diskStream = await probeVideoStream(join(clipsDir, diskRelative));
+    assert.equal(diskStream.width, 720);
+    assert.equal(diskStream.height, 1280);
+
+    const pastDurationRes = await fetch(`${baseUrl}/api/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        videoId: planData.videoId,
+        startMs: 50_000,
+        endMs: 55_000,
+        cues: [{ startMs: 0, endMs: 1000, text: "Out of bounds" }],
+      }),
+    });
+    assert.equal(pastDurationRes.status, 400);
   });
 });
