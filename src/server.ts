@@ -43,7 +43,7 @@ import { JsonLineTelemetrySink } from "./telemetry/collector.ts";
 import type { PipelineTelemetry, TelemetrySink } from "./telemetry/types.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const INDEX_HTML_PATH = join(__dirname, "ui", "index.html");
+const INDEX_HTML_PATH = join(__dirname, "ui", "home.html");
 const CLIP_FILENAME_REGEX = /^[a-zA-Z0-9._-]+\.(mp4|vtt|srt)$/;
 const RUN_ID_REGEX = /^[a-f0-9]{8,24}$/;
 
@@ -426,6 +426,13 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
       const method = req.method ?? "GET";
       const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
       const pathname = parsedUrl.pathname;
+
+      if (method === "GET" && pathname === "/dashboard") {
+        const html = await readFile(join(__dirname, "ui", "dashboard.html"), "utf8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(html);
+        return;
+      }
 
       if (method === "GET" && pathname === "/") {
         const html = await readFile(INDEX_HTML_PATH, "utf8");
