@@ -144,6 +144,58 @@ describe("UI HTTP server", () => {
     assert.doesNotMatch(html, /\/telemetry|\/api\/telemetry/i);
   });
 
+  it("serves the early access waitlist page and persists waitlist signups", async () => {
+    const pageRes = await fetch(`${baseUrl}/waitlist`);
+    assert.equal(pageRes.status, 200);
+    const html = await pageRes.text();
+    assert.match(html, /EARLY ACCESS WAITLIST/);
+    assert.match(html, /\/assets\/surfer_wave_clip\.jpg/);
+    assert.match(html, /href=["']\/["']/);
+    assert.match(html, /href=["']\/dashboard["']/);
+    assert.ok(html.includes("/api/waitlist"));
+
+    const initialRes = await fetch(`${baseUrl}/api/waitlist`);
+    assert.equal(initialRes.status, 200);
+    const initialBody = (await initialRes.json()) as { totalCount: number };
+    assert.equal(initialBody.totalCount, 417);
+
+    const invalidRes = await fetch(`${baseUrl}/api/waitlist`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "not-an-email", role: "YouTube" }),
+    });
+    assert.equal(invalidRes.status, 400);
+
+    const createRes = await fetch(`${baseUrl}/api/waitlist`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "creator@virality.studio", role: "Podcast" }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as {
+      ok: boolean;
+      position: number;
+      totalCount: number;
+      email: string;
+      role: string;
+    };
+    assert.equal(created.ok, true);
+    assert.equal(created.position, 418);
+    assert.equal(created.totalCount, 418);
+    assert.equal(created.email, "creator@virality.studio");
+    assert.equal(created.role, "Podcast");
+
+    const dupRes = await fetch(`${baseUrl}/api/waitlist`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "CREATOR@virality.studio", role: "Agency" }),
+    });
+    assert.equal(dupRes.status, 200);
+    const dup = (await dupRes.json()) as { position: number; totalCount: number };
+    assert.equal(dup.position, 418);
+    assert.equal(dup.totalCount, 418);
+  });
+
   it("returns cut timestamps and function telemetry on POST /api/plan", async () => {
     const res = await fetch(`${baseUrl}/api/plan?trace=1`, {
       method: "POST",

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,17 @@ const RUN_ID_REGEX = /^[a-f0-9]{8,24}$/;
 const MAX_EXPORT_DURATION_MS = 300_000;
 const MAX_EXPORT_CUES = 500;
 const MAX_CUE_TEXT_LENGTH = 1000;
+const WAITLIST_BASE_COUNT = 417;
+const WAITLIST_ROLES = ["YouTube", "Podcast", "Agency"] as const;
+type WaitlistRole = (typeof WAITLIST_ROLES)[number];
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface WaitlistEntry {
+  readonly email: string;
+  readonly role: WaitlistRole;
+  readonly position: number;
+  readonly createdAt: string;
+}
 
 export interface ServerDependencies {
   readonly captionProvider?: CaptionProvider;
@@ -524,6 +535,22 @@ function mapErrorStatus(err: unknown): { status: number; message: string } {
   };
 }
 
+function parseWaitlistRequest(body: unknown): { readonly email: string; readonly role: WaitlistRole } {
+  if (!isRecord(body)) {
+    throw new BadRequestError("Request body must be a JSON object");
+  }
+  const rawEmail = body["email"];
+  if (typeof rawEmail !== "string") {
+    throw new BadRequestError("Field 'email' must be a string");
+  }
+  const email = rawEmail.trim();
+  if (email.length === 0 || email.length > 254 || !EMAIL_REGEX.test(email)) {
+    throw new BadRequestError("Please enter a valid email address");
+  }
+  const role = parseEnumField(body["role"], "role", WAITLIST_ROLES, "YouTube");
+  return { email, role };
+}
+
 function isErrnoCode(err: unknown, codes: readonly string[]): boolean {
   return isRecord(err) && typeof err["code"] === "string" && codes.includes(err["code"]);
 }
@@ -540,6 +567,43 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
   const telemetrySink = deps.telemetrySink ?? new JsonLineTelemetrySink(process.stderr);
 
   let lastRunTelemetry: PipelineTelemetry | null = null;
+  const waitlistPath = join(cacheDir, "waitlist.jsonl");
+  const waitlistEntries = new Map<string, WaitlistEntry>();
+  let waitlistLoaded = false;
+
+  async function ensureWaitlistLoaded(): Promise<void> {
+    if (waitlistLoaded) return;
+    waitlistLoaded = true;
+    try {
+      const raw = await readFile(waitlistPath, "utf8");
+      for (const line of raw.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as Partial<WaitlistEntry>;
+          if (
+            typeof parsed.email === "string" &&
+            typeof parsed.position === "number" &&
+            typeof parsed.role === "string" &&
+            (WAITLIST_ROLES as readonly string[]).includes(parsed.role)
+          ) {
+            waitlistEntries.set(parsed.email.toLowerCase(), {
+              email: parsed.email,
+              role: parsed.role as WaitlistRole,
+              position: parsed.position,
+              createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : "",
+            });
+          }
+        } catch {
+          // Ignore malformed persisted lines
+        }
+      }
+    } catch (err) {
+      if (!isErrnoCode(err, ["ENOENT"])) {
+        throw err;
+      }
+    }
+  }
 
   return createServer(async (req, res) => {
     try {
@@ -554,6 +618,67 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
 
       if (method === "GET" && pathname === "/dashboard") {
         await sendHtmlFile(res, join(__dirname, "ui", "dashboard.html"));
+        return;
+      }
+
+      if (method === "GET" && pathname === "/waitlist") {
+        await sendHtmlFile(res, join(__dirname, "ui", "waitlist.html"));
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/waitlist") {
+        await ensureWaitlistLoaded();
+        sendJson(res, 200, {
+          totalCount: WAITLIST_BASE_COUNT + waitlistEntries.size,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/waitlist") {
+        const body = await readJsonBody(req);
+        const parsed = parseWaitlistRequest(body);
+        await ensureWaitlistLoaded();
+
+        const key = parsed.email.toLowerCase();
+        const existing = waitlistEntries.get(key);
+        if (existing) {
+          sendJson(res, 200, {
+            ok: true,
+            position: existing.position,
+            totalCount: WAITLIST_BASE_COUNT + waitlistEntries.size,
+            email: existing.email,
+            role: existing.role,
+            inviteUrl: `/waitlist?ref=${existing.position}`,
+          });
+          return;
+        }
+
+        const position = WAITLIST_BASE_COUNT + waitlistEntries.size + 1;
+        const entry: WaitlistEntry = {
+          email: parsed.email,
+          role: parsed.role,
+          position,
+          createdAt: new Date().toISOString(),
+        };
+        waitlistEntries.set(key, entry);
+
+        try {
+          await mkdir(cacheDir, { recursive: true });
+          await appendFile(waitlistPath, JSON.stringify(entry) + "\n", "utf8");
+        } catch (persistErr) {
+          if (!isErrnoCode(persistErr, ["EACCES", "EROFS", "EPERM"])) {
+            throw persistErr;
+          }
+        }
+
+        sendJson(res, 201, {
+          ok: true,
+          position,
+          totalCount: WAITLIST_BASE_COUNT + waitlistEntries.size,
+          email: entry.email,
+          role: entry.role,
+          inviteUrl: `/waitlist?ref=${position}`,
+        });
         return;
       }
 
