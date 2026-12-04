@@ -684,7 +684,13 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
 
       if (method === "GET" && pathname.startsWith("/assets/")) {
         const assetsRoot = resolve(__dirname, "ui", "assets");
-        const relPath = decodeURIComponent(pathname.slice("/assets/".length));
+        let relPath: string;
+        try {
+          relPath = decodeURIComponent(pathname.slice("/assets/".length));
+        } catch {
+          sendJson(res, 400, { error: "Malformed URL encoding in asset path" });
+          return;
+        }
         const filePath = resolve(assetsRoot, relPath);
         if (!filePath.startsWith(assetsRoot + sep)) {
           sendJson(res, 400, { error: "Invalid asset path" });

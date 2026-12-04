@@ -1,0 +1,30 @@
+[
+  {
+    "id": "route-verify-dashboard-export",
+    "prompt": "Verify the Virality HTTP routes, link-only dashboard export, Range MP4 streaming, and waitlist persistence without polluting repo caches.",
+    "expectedSkill": "verify-virality",
+    "expectedPlaybook": "playbooks/feature-delivery.md",
+    "minMatchedKeywords": 4
+  },
+  {
+    "id": "route-debug-srv3-ffmpeg",
+    "prompt": "Diagnose why Virality YouTube Innertube srv3 XML captions split mid-sentence and ffmpeg filtergraph escaping fails with yt-dlp or uvx.",
+    "expectedSkill": "debug-caption-and-cut-pipeline",
+    "expectedPlaybook": "playbooks/bugfix-and-regression.md",
+    "minMatchedKeywords": 4
+  },
+  {
+    "id": "route-harden-after-bugfix",
+    "prompt": "Convert this Virality bugfix and review correction into structural check-invariants rules, tests, evals, and lessons/incident-log.md.",
+    "expectedSkill": "harden-from-lesson",
+    "expectedPlaybook": "playbooks/self-improvement-retro.md",
+    "minMatchedKeywords": 4
+  },
+  {
+    "id": "route-landing-page-ui",
+    "prompt": "Review the marketing landing page typography, hero layout, conversion copywriting, CTA spacing, and transitions on src/ui/home.html.",
+    "expectedSkill": "landing-page-design",
+    "expectedPlaybook": "playbooks/feature-delivery.md",
+    "minMatchedKeywords": 4
+  }
+]

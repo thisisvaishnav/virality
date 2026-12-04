@@ -88,6 +88,7 @@ describe("UI HTTP server", () => {
     server = createAppServer({
       captionProvider: stubProvider,
       telemetrySink: new NoopTelemetrySink(),
+      cacheDir: join(tempDir, "cache"),
       clipsDir: join(tempDir, "clips"),
       benchmarksPath: join(tempDir, "benchmarks.json"),
     });
@@ -142,6 +143,18 @@ describe("UI HTTP server", () => {
     assert.doesNotMatch(html, /\/api\/upload/i);
     assert.doesNotMatch(html, /indexedDB/i);
     assert.doesNotMatch(html, /\/telemetry|\/api\/telemetry/i);
+  });
+
+  it("serves static assets and rejects traversal or malformed asset URLs with 400", async () => {
+    const okRes = await fetch(`${baseUrl}/assets/surfer_wave_clip.jpg`);
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get("content-type"), "image/jpeg");
+
+    const traversalRes = await fetch(`${baseUrl}/assets/..%2fserver.ts`);
+    assert.equal(traversalRes.status, 400);
+
+    const malformedRes = await fetch(`${baseUrl}/assets/%ZZ`);
+    assert.equal(malformedRes.status, 400);
   });
 
   it("serves the early access waitlist page and persists waitlist signups", async () => {
@@ -430,6 +443,7 @@ describe("UI HTTP server", () => {
 describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", () => {
   let tempDir = "";
   let sourceVideo = "";
+  let cacheDir = "";
   let clipsDir = "";
   let benchmarksPath = "";
   let server: ReturnType<typeof createAppServer>;
@@ -444,6 +458,7 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
   before(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "virality-clips-server-"));
     sourceVideo = join(tempDir, "source.mp4");
+    cacheDir = join(tempDir, "cache");
     clipsDir = join(tempDir, "clips");
     benchmarksPath = join(tempDir, "benchmarks.json");
     await generateTwoBeatSourceVideo(sourceVideo);
@@ -481,6 +496,7 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
       captionProvider,
       mediaProvider,
       telemetrySink: new NoopTelemetrySink(),
+      cacheDir,
       clipsDir,
       benchmarksPath,
     });
@@ -779,6 +795,7 @@ describe("Clips, media Range streaming, and benchmarks HTTP API (real ffmpeg)", 
           },
         },
         telemetrySink: new NoopTelemetrySink(),
+        cacheDir,
         clipsDir,
         benchmarksPath,
       });
