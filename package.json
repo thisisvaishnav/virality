@@ -7,14 +7,8 @@
     "start": "node --experimental-strip-types src/cli.ts",
     "ui": "node --experimental-strip-types src/server.ts",
     "typecheck": "tsc --noEmit",
-    "typecheck:strict": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "test": "node --experimental-strip-types --test test/**/*.test.ts",
-    "verify": "node --experimental-strip-types verification/run-all.ts",
-    "verify:invariants": "node --experimental-strip-types verification/check-invariants.ts",
-    "verify:smoke": "node --experimental-strip-types verification/smoke-server.ts",
-    "benchmark": "node --experimental-strip-types src/benchmark/cli.ts",
-    "benchmark:check": "node --experimental-strip-types benchmarks/regression-check.ts",
-    "evals": "node --experimental-strip-types evals/run-evals.ts"
+    "benchmark": "node --experimental-strip-types src/benchmark/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

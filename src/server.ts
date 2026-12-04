@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { basename, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_BENCHMARKS_PATH,
@@ -45,7 +45,6 @@ import { extractTranscriptForSpan, isRecord } from "./shared.ts";
 import { JsonLineTelemetrySink } from "./telemetry/collector.ts";
 import type { PipelineTelemetry, TelemetrySink } from "./telemetry/types.ts";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIP_FILENAME_REGEX = /^[a-zA-Z0-9._-]+\.(mp4|vtt|srt)$/;
 const RUN_ID_REGEX = /^[a-f0-9]{8,24}$/;
 const MAX_EXPORT_DURATION_MS = 300_000;
@@ -490,12 +489,6 @@ async function readJsonBody(req: IncomingMessage, allowEmptyObject = false): Pro
   }
 }
 
-async function sendHtmlFile(res: ServerResponse, filePath: string): Promise<void> {
-  const html = await readFile(filePath, "utf8");
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  res.end(html);
-}
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const json = JSON.stringify(body);
   res.writeHead(status, {
@@ -611,18 +604,8 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
       const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
       const pathname = parsedUrl.pathname;
 
-      if (method === "GET" && pathname === "/") {
-        await sendHtmlFile(res, join(__dirname, "ui", "home.html"));
-        return;
-      }
-
-      if (method === "GET" && pathname === "/dashboard") {
-        await sendHtmlFile(res, join(__dirname, "ui", "dashboard.html"));
-        return;
-      }
-
-      if (method === "GET" && pathname === "/waitlist") {
-        await sendHtmlFile(res, join(__dirname, "ui", "waitlist.html"));
+      if (method === "GET" && (pathname === "/" || pathname === "/health")) {
+        sendJson(res, 200, { ok: true, service: "virality" });
         return;
       }
 
@@ -679,51 +662,6 @@ export function createAppServer(deps: ServerDependencies = {}): Server {
           role: entry.role,
           inviteUrl: `/waitlist?ref=${position}`,
         });
-        return;
-      }
-
-      if (method === "GET" && pathname.startsWith("/assets/")) {
-        const assetsRoot = resolve(__dirname, "ui", "assets");
-        let relPath: string;
-        try {
-          relPath = decodeURIComponent(pathname.slice("/assets/".length));
-        } catch {
-          sendJson(res, 400, { error: "Malformed URL encoding in asset path" });
-          return;
-        }
-        const filePath = resolve(assetsRoot, relPath);
-        if (!filePath.startsWith(assetsRoot + sep)) {
-          sendJson(res, 400, { error: "Invalid asset path" });
-          return;
-        }
-        const ext = extname(filePath).toLowerCase();
-        const mimeTypes: Record<string, string> = {
-          ".jpg": "image/jpeg",
-          ".jpeg": "image/jpeg",
-          ".png": "image/png",
-          ".svg": "image/svg+xml",
-          ".webp": "image/webp",
-        };
-        const contentType = mimeTypes[ext];
-        if (!contentType) {
-          sendJson(res, 404, { error: "Not found" });
-          return;
-        }
-        try {
-          const data = await readFile(filePath);
-          res.writeHead(200, {
-            "Content-Type": contentType,
-            "Content-Length": data.byteLength,
-            "Cache-Control": "public, max-age=3600",
-          });
-          res.end(data);
-        } catch (err) {
-          if (isErrnoCode(err, ["ENOENT"])) {
-            sendJson(res, 404, { error: "Not found" });
-            return;
-          }
-          throw err;
-        }
         return;
       }
 

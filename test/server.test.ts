@@ -110,63 +110,17 @@ describe("UI HTTP server", () => {
     }
   });
 
-  it("serves the marketing homepage with a dashboard link and zero file upload inputs", async () => {
-    const res = await fetch(baseUrl);
+  it("returns backend service health on GET / and GET /health", async () => {
+    const res = await fetch(`${baseUrl}/`);
     assert.equal(res.status, 200);
-    const html = await res.text();
-    assert.match(html, /Generate video/i);
-    assert.match(html, /href=["']\/dashboard["']/);
-    assert.equal((html.match(/type=["']file["']/gi) ?? []).length, 0);
-    assert.doesNotMatch(html, /<input[^>]*upload/i);
-    assert.doesNotMatch(html, /\bupload\b/i);
-    assert.doesNotMatch(html, /indexedDB/i);
-    assert.doesNotMatch(html, /\/api\/upload/i);
+    assert.deepEqual(await res.json(), { ok: true, service: "virality" });
+
+    const healthRes = await fetch(`${baseUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    assert.deepEqual(await healthRes.json(), { ok: true, service: "virality" });
   });
 
-  it("serves the clip editor on the dashboard route aligned with the homepage theme", async () => {
-    const res = await fetch(`${baseUrl}/dashboard`);
-    assert.equal(res.status, 200);
-    const html = await res.text();
-    assert.match(html, /YouTube/i);
-    assert.match(html, /caption/i);
-    assert.match(html, /export/i);
-    assert.ok(html.includes("--paper:#f8f8f0"));
-    assert.ok(html.includes("--ink:#171914"));
-    assert.ok(html.includes("--lime:#c5fa52"));
-    assert.ok(html.includes("Geist"));
-    assert.ok(html.includes("brand-icon"));
-    assert.ok(html.includes("/api/plan"));
-    assert.ok(html.includes("/api/export"));
-    assert.equal((html.match(/type=["']file["']/gi) ?? []).length, 0);
-    assert.doesNotMatch(html, /uploadView/);
-    assert.doesNotMatch(html, /openUpload/);
-    assert.doesNotMatch(html, /\/api\/upload/i);
-    assert.doesNotMatch(html, /indexedDB/i);
-    assert.doesNotMatch(html, /\/telemetry|\/api\/telemetry/i);
-  });
-
-  it("serves static assets and rejects traversal or malformed asset URLs with 400", async () => {
-    const okRes = await fetch(`${baseUrl}/assets/surfer_wave_clip.jpg`);
-    assert.equal(okRes.status, 200);
-    assert.equal(okRes.headers.get("content-type"), "image/jpeg");
-
-    const traversalRes = await fetch(`${baseUrl}/assets/..%2fserver.ts`);
-    assert.equal(traversalRes.status, 400);
-
-    const malformedRes = await fetch(`${baseUrl}/assets/%ZZ`);
-    assert.equal(malformedRes.status, 400);
-  });
-
-  it("serves the early access waitlist page and persists waitlist signups", async () => {
-    const pageRes = await fetch(`${baseUrl}/waitlist`);
-    assert.equal(pageRes.status, 200);
-    const html = await pageRes.text();
-    assert.match(html, /EARLY ACCESS WAITLIST/);
-    assert.match(html, /\/assets\/surfer_wave_clip\.jpg/);
-    assert.match(html, /href=["']\/["']/);
-    assert.match(html, /href=["']\/dashboard["']/);
-    assert.ok(html.includes("/api/waitlist"));
-
+  it("persists waitlist signups via /api/waitlist", async () => {
     const initialRes = await fetch(`${baseUrl}/api/waitlist`);
     assert.equal(initialRes.status, 200);
     const initialBody = (await initialRes.json()) as { totalCount: number };
