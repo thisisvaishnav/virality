@@ -29,8 +29,10 @@ import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
 import { SourceService } from "./services/source.js";
 import { WorkspaceService } from "./services/workspace.js";
+import type { TrustClaimsDto } from "../shared/types.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createProjectRoutes } from "./routes/projects.js";
+import { createPublicRoutes } from "./routes/public.js";
 import { createSourceRoutes } from "./routes/sources.js";
 import { createWorkspaceRoutes } from "./routes/workspaces.js";
 
@@ -49,6 +51,7 @@ export interface AppServices {
   ledger: LedgerService;
   source: SourceService;
   auth: AuthService;
+  trustClaims: TrustClaimsDto;
 }
 
 export interface AppOverrides {
@@ -62,6 +65,7 @@ export interface AppOverrides {
   email?: EmailPort;
   socialPublish?: SocialPublishPort;
   billing?: BillingPort;
+  trustClaims?: Partial<TrustClaimsDto>;
   clientDistDir?: string;
   enableDevOutbox?: boolean;
 }
@@ -110,6 +114,13 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics
   );
   const auth = new AuthService(db, clock, email, workspaces, analytics);
+  const trustClaims: TrustClaimsDto = {
+    noModelTraining:
+      overrides.trustClaims?.noModelTraining ??
+      process.env.VIRALITY_NO_TRAINING_VERIFIED !== "false",
+    deleteAnytime: overrides.trustClaims?.deleteAnytime ?? true,
+    noCardRequired: overrides.trustClaims?.noCardRequired ?? true
+  };
 
   const services: AppServices = {
     db,
@@ -125,7 +136,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     workspaces,
     ledger,
     source,
-    auth
+    auth,
+    trustClaims
   };
 
   const app = new Hono();
@@ -158,6 +170,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     return c.json({ ok: true, time: clock.now().toISOString() }, 200);
   });
 
+  app.route("/api/public", createPublicRoutes({ youtubeMetadata, analytics, trustClaims }));
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));

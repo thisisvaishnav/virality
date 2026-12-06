@@ -19,6 +19,7 @@ import {
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { LookPreview } from "../components/LookPreview.js";
+import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 
@@ -412,27 +413,35 @@ export function ConfigurePage() {
         </div>
 
         {session.pendingSource ? (
-          <div className="pending-source-banner" data-testid="configure-pending-source">
-            <div className="row-between">
-              <strong>Pending video preserved from signup</strong>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void handleDismissPending()}
-              >
-                Clear
-              </button>
-            </div>
-            <span className="pending-source-url">{session.pendingSource.url}</span>
-            {pendingInspectionTitle ? (
-              <span style={{ fontSize: "0.875rem" }}>
-                {pendingInspectionTitle}
-                {pendingInspectionDurationSec
-                  ? ` (${formatSeconds(pendingInspectionDurationSec)})`
-                  : ""}
-              </span>
-            ) : null}
-          </div>
+          <PendingSourceSummary
+            pendingSource={{
+              url: session.pendingSource.url,
+              meta:
+                session.pendingSource.meta ||
+                pendingInspectionTitle ||
+                pendingInspectionDurationSec !== null
+                  ? {
+                      ...session.pendingSource.meta,
+                      ...(pendingInspectionTitle && !session.pendingSource.meta?.title
+                        ? { title: pendingInspectionTitle }
+                        : {}),
+                      ...(pendingInspectionDurationSec !== null &&
+                      session.pendingSource.meta?.durationSec === undefined
+                        ? {
+                            durationSec: pendingInspectionDurationSec,
+                            requiredMinutes: Math.max(
+                              1,
+                              Math.ceil(pendingInspectionDurationSec / 60)
+                            )
+                          }
+                        : {})
+                    }
+                  : null
+            }}
+            heading="Pending video preserved from signup"
+            testId="configure-pending-source"
+            onClear={() => void handleDismissPending()}
+          />
         ) : null}
 
         {/* Source Ingestion Panel: YouTube Link + Manual Upload Fallback */}

@@ -11,8 +11,8 @@ async function signupAndVerify(
 ): Promise<void> {
   if (pendingUrl) {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.getByPlaceholder("Paste a YouTube link").fill(pendingUrl);
-    await page.getByRole("button", { name: "Find clips in my video" }).click();
+    await page.getByPlaceholder("Paste a YouTube link").first().fill(pendingUrl);
+    await page.getByRole("button", { name: "Find clips in my video" }).first().click();
     await page.waitForURL("**/signup**");
   } else {
     await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });

@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { launchBrowser } from "./harness.js";
 import { runAuthOnboardingE2e } from "./auth-onboarding.e2e.js";
+import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 
 async function main(): Promise<void> {
@@ -12,6 +13,10 @@ async function main(): Promise<void> {
       {
         name: "auth-onboarding",
         run: () => runAuthOnboardingE2e(browser)
+      },
+      {
+        name: "landing-page",
+        run: () => runLandingPageE2e(browser)
       },
       {
         name: "source-configure",

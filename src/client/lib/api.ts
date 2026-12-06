@@ -3,12 +3,14 @@ import type {
   ConfigureContextDto,
   PendingSourceMeta,
   ProjectConfigDto,
+  PublicConfigDto,
   SignupResultDto,
   SourceDto,
   SourceIngestResultDto,
   VerifyEmailResultDto,
   WorkspaceDto,
-  YouTubeInspectResultDto
+  YouTubeInspectResultDto,
+  YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
 
 export class ApiClientError extends Error {
@@ -64,6 +66,17 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getPublicConfig(): Promise<PublicConfigDto> {
+    return requestJson<PublicConfigDto>("/api/public/config");
+  },
+
+  inspectYoutubeMetadata(url: string): Promise<YouTubeMetadataPreviewDto> {
+    return requestJson<YouTubeMetadataPreviewDto>("/api/public/youtube-metadata", {
+      method: "POST",
+      body: JSON.stringify({ url })
+    });
+  },
+
   signup(input: {
     email: string;
     password: string;

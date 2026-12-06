@@ -279,3 +279,22 @@ export interface YouTubeInspectResultDto {
   durationSec: number;
   requiredMinutes: number;
 }
+
+export interface YouTubeMetadataPreviewDto {
+  url: string;
+  videoId: string;
+  title: string;
+  thumbnailUrl: string;
+  durationSec: number;
+  requiredMinutes: number;
+}
+
+export interface TrustClaimsDto {
+  noModelTraining: boolean;
+  deleteAnytime: boolean;
+  noCardRequired: boolean;
+}
+
+export interface PublicConfigDto {
+  trustClaims: TrustClaimsDto;
+}
