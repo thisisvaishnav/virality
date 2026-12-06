@@ -26,6 +26,7 @@ import {
 import { AnalyticsService } from "./services/analytics.js";
 import { AnalysisService } from "./services/analysis.js";
 import { AuthService } from "./services/auth.js";
+import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
 import { QueueService, type QueueOptions } from "./services/queue.js";
@@ -34,6 +35,7 @@ import { SourceService } from "./services/source.js";
 import { WorkspaceService } from "./services/workspace.js";
 import type { TrustClaimsDto } from "../shared/types.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createBillingRoutes } from "./routes/billing.js";
 import { createClipRoutes } from "./routes/clips.js";
 import { createJobRoutes } from "./routes/jobs.js";
 import { createProjectRoutes } from "./routes/projects.js";
@@ -54,6 +56,7 @@ export interface AppServices {
   analytics: AnalyticsService;
   workspaces: WorkspaceService;
   ledger: LedgerService;
+  billingService: BillingService;
   source: SourceService;
   analysis: AnalysisService;
   queue: QueueService;
@@ -113,6 +116,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const analytics = new AnalyticsService(db, clock);
   const workspaces = new WorkspaceService(db, clock, analytics);
   const ledger = new LedgerService(db, clock);
+  const billingService = new BillingService(db, billing, ledger, analytics);
   const source = new SourceService(
     db,
     clock,
@@ -139,7 +143,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics,
     overrides.queueOptions
   );
-  const renderService = new RenderService(db, clock, render, source, analytics);
+  const renderService = new RenderService(db, clock, render, source, ledger, analytics);
   const auth = new AuthService(db, clock, email, workspaces, analytics);
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
@@ -162,6 +166,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics,
     workspaces,
     ledger,
+    billingService,
     source,
     analysis,
     queue,
@@ -202,6 +207,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   app.route("/api/public", createPublicRoutes({ youtubeMetadata, analytics, trustClaims }));
   app.route("/api/auth", createAuthRoutes(auth));
+  app.route("/api/billing", createBillingRoutes(auth, billingService));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));
   app.route("/api/projects", createProjectRoutes(auth, source, analysis, renderService, queue));

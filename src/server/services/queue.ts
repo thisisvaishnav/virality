@@ -14,6 +14,7 @@ import {
 } from "./analysis.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
+import type { JobBillingMeta } from "./ledger.js";
 import type { SourceService } from "./source.js";
 
 export interface QueueOptions {
@@ -240,7 +241,16 @@ export class QueueService {
     overrides?: AnalyzeProjectOverrides;
   }): EnqueueAnalysisResultDto {
     const context = this.analysisService.prepareAnalysisContext(input);
-    const { project, source, config, costPreview, queueTier } = context;
+    const { project, config, costPreview, queueTier } = context;
+
+    this.analysisService.assertWithinBalance(costPreview);
+
+    const jobId = randomUUID();
+    const billingMeta = this.analysisService.reserveMinutesForJob(
+      input.userId,
+      jobId,
+      costPreview.billedMinutes
+    );
 
     this.analytics.track({
       userId: input.userId,
@@ -251,11 +261,11 @@ export class QueueService {
         clipType: config.clipType,
         qualityMode: config.qualityMode,
         billedMinutes: costPreview.billedMinutes,
+        reusedMinutes: costPreview.reusedMinutes,
         async: true
       }
     });
 
-    const jobId = randomUUID();
     const nowIso = this.clock.now().toISOString();
     const initialEta = computeBaseEtaSeconds(
       config.timeframeStartSec,
@@ -268,10 +278,10 @@ export class QueueService {
           `INSERT INTO analysis_jobs (
             id, project_id, workspace_id, user_id, config_json,
             timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
-            reserved_minutes, settled_minutes, status, friendly_stage, technical_detail,
-            progress_pct, queue_tier, queue_position, eta_seconds, is_congested,
-            failure_reason, started_at, completed_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'queued', 'Queued', ?, 0, ?, 1, ?, 0, NULL, NULL, NULL, ?)`
+            reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
+            technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+            is_congested, failure_reason, started_at, completed_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'queued', 'Queued', ?, 0, ?, 1, ?, 0, NULL, NULL, NULL, ?)`
         )
         .run(
           jobId,
@@ -283,6 +293,8 @@ export class QueueService {
           config.timeframeEndSec,
           costPreview.reusedMinutes,
           costPreview.billedMinutes,
+          costPreview.billedMinutes,
+          JSON.stringify(billingMeta),
           `Queued for ${config.clipType} (${config.qualityMode}); Timeframe=${config.timeframeStartSec}s-${config.timeframeEndSec}s`,
           queueTier,
           initialEta,
@@ -404,12 +416,20 @@ export class QueueService {
 
     const raw = this.db
       .prepare(`SELECT * FROM analysis_jobs WHERE id = ?`)
-      .get(jobId);
+      .get(jobId) as (Record<string, unknown> & {
+        reserved_minutes?: number;
+        billing_meta_json?: string | null;
+      }) | undefined;
     if (!raw) {
       return;
     }
 
     const job = toAnalysisJobDto(raw);
+    const reservedMinutes = raw.reserved_minutes ?? job.billedMinutes;
+    const billingMeta: JobBillingMeta = raw.billing_meta_json
+      ? (JSON.parse(raw.billing_meta_json) as JobBillingMeta)
+      : { monthlyReserved: reservedMinutes, topupAllocations: [], renderRefundedMinutes: 0 };
+
     const context = this.analysisService.prepareAnalysisContext({
       projectId: job.projectId,
       userId: job.userId
@@ -490,19 +510,29 @@ export class QueueService {
       }
 
       const completedAt = this.clock.now().toISOString();
-      this.db
-        .prepare(
-          `UPDATE analysis_jobs
-           SET status = 'completed', friendly_stage = 'Moments ready',
-               technical_detail = ?, progress_pct = 100, queue_position = 0,
-               eta_seconds = 0, is_congested = 0, completed_at = ?
-           WHERE id = ?`
-        )
-        .run(
-          `ClipType=${context.config.clipType}; Quality=${context.config.qualityMode}; Candidates=${qualifying.length}`,
-          completedAt,
-          job.id
+      runInTransaction(this.db, () => {
+        this.db
+          .prepare(
+            `UPDATE analysis_jobs
+             SET status = 'completed', friendly_stage = 'Moments ready',
+                 technical_detail = ?, progress_pct = 100, queue_position = 0,
+                 eta_seconds = 0, is_congested = 0, settled_minutes = ?, completed_at = ?
+             WHERE id = ?`
+          )
+          .run(
+            `ClipType=${context.config.clipType}; Quality=${context.config.qualityMode}; Candidates=${qualifying.length}`,
+            reservedMinutes,
+            completedAt,
+            job.id
+          );
+
+        this.analysisService.settleMinutesForJob(
+          job.userId,
+          job.id,
+          reservedMinutes,
+          billingMeta
         );
+      });
 
       this.recalculateQueueMetrics();
       await this.analysisService.notifyJobCompleted({
@@ -517,20 +547,36 @@ export class QueueService {
       const reason =
         err instanceof Error ? err.message : "Unexpected processing failure.";
       const failedAt = this.clock.now().toISOString();
-      this.db
-        .prepare(
-          `UPDATE analysis_jobs
-           SET status = 'failed', friendly_stage = 'Processing failed',
-               failure_reason = ?, queue_position = 0, eta_seconds = 0, completed_at = ?
-           WHERE id = ?`
-        )
-        .run(reason, failedAt, job.id);
-      this.analytics.track({
-        userId: job.userId,
-        workspaceId: job.workspaceId,
-        projectId: job.projectId,
-        eventName: "processing_failed",
-        properties: { jobId: job.id, reason }
+      runInTransaction(this.db, () => {
+        this.db
+          .prepare(
+            `UPDATE analysis_jobs
+             SET status = 'failed', friendly_stage = 'Processing failed',
+                 failure_reason = ?, queue_position = 0, eta_seconds = 0,
+                 settled_minutes = 0, completed_at = ?
+             WHERE id = ?`
+          )
+          .run(reason, failedAt, job.id);
+
+        this.analysisService.refundMinutesForJob(
+          job.userId,
+          job.id,
+          reservedMinutes,
+          billingMeta,
+          "Automatic refund after Virality background processing failure"
+        );
+
+        this.analytics.track({
+          userId: job.userId,
+          workspaceId: job.workspaceId,
+          projectId: job.projectId,
+          eventName: "processing_failed",
+          properties: {
+            jobId: job.id,
+            refundedMinutes: reservedMinutes,
+            reason
+          }
+        });
       });
       this.recalculateQueueMetrics();
     }

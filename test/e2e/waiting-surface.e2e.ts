@@ -179,6 +179,9 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
     try {
       await signupAndVerify(page, server.baseUrl, "wait.game@example.com");
+      await page.request.post(`${server.baseUrl}/api/billing/checkout`, {
+        data: { plan: "pro", interval: "monthly" }
+      });
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 

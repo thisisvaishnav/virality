@@ -116,6 +116,10 @@ export const TOPUP_PACKS: readonly TopupPackDefinition[] = [
   }
 ] as const;
 
+export function getTopupPackByCode(code: string): TopupPackDefinition | null {
+  return TOPUP_PACKS.find((pack) => pack.code === code) ?? null;
+}
+
 export const DEFAULT_WORKSPACE_CONFIG = {
   name: "Default Workspace",
   creatorName: "",

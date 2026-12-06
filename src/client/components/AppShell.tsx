@@ -61,10 +61,16 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="plan-banner" data-testid="plan-banner">
         <div className="container plan-banner-inner">
           <span>
-            <strong>{plan.name}</strong> · {session.user.email} ·{" "}
+            <strong>{plan.name}</strong>
+            {session.user.billingInterval === "annual" ? " (Annual 20% off)" : ""} ·{" "}
+            {session.user.email} ·{" "}
             {session.user.plan === "free_trial"
               ? "1 free attempt · 720p watermarked · 24h retention"
-              : `${plan.monthlyMinutes} processing min/mo · ${plan.maxWorkspaces} workspaces`}
+              : `${plan.monthlyMinutes.toLocaleString()} processing min/mo · ${plan.maxWorkspaces} workspaces${
+                  session.user.plan === "agency"
+                    ? ` · ${plan.includedSeats + session.user.extraSeats} seats`
+                    : ""
+                }`}
           </span>
           <Link to="/app/billing" className="badge">
             Manage plan

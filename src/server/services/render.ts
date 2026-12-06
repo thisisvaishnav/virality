@@ -16,6 +16,7 @@ import type { Clock, RenderPort } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
+import type { LedgerService } from "./ledger.js";
 import type { SourceService } from "./source.js";
 
 const captionCueSchema = z.object({
@@ -148,6 +149,7 @@ export class RenderService {
   private readonly clock: Clock;
   private readonly renderPort: RenderPort;
   private readonly sourceService: SourceService;
+  private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
   private readonly activeTasks = new Set<Promise<void>>();
   private isClosed = false;
@@ -157,12 +159,14 @@ export class RenderService {
     clock: Clock,
     renderPort: RenderPort,
     sourceService: SourceService,
+    ledger: LedgerService,
     analytics: AnalyticsService
   ) {
     this.db = db;
     this.clock = clock;
     this.renderPort = renderPort;
     this.sourceService = sourceService;
+    this.ledger = ledger;
     this.analytics = analytics;
   }
 
@@ -381,6 +385,46 @@ export class RenderService {
              WHERE id = ?`
           )
           .run(autoRetryCount, result.reason, input.clipId);
+
+        this.analytics.track({
+          userId: input.userId,
+          workspaceId: current.workspaceId,
+          projectId: current.projectId,
+          eventName: "processing_failed",
+          properties: {
+            stage: "render",
+            clipId: current.id,
+            reason: result.reason
+          }
+        });
+      }
+
+      // Check if batch reached terminal state and reconcile partial/full render failures fairly
+      const counts = this.db
+        .prepare(
+          `SELECT
+             SUM(CASE WHEN render_status IN ('queued', 'rendering') THEN 1 ELSE 0 END) AS pending_cnt,
+             SUM(CASE WHEN render_status = 'failed' THEN 1 ELSE 0 END) AS failed_cnt,
+             COUNT(*) AS total_cnt
+           FROM clips
+           WHERE project_id = ? AND deleted_at IS NULL`
+        )
+        .get(current.projectId) as
+        | { pending_cnt: number | null; failed_cnt: number | null; total_cnt: number }
+        | undefined;
+
+      if (
+        counts &&
+        (counts.pending_cnt ?? 0) === 0 &&
+        (counts.failed_cnt ?? 0) > 0 &&
+        counts.total_cnt > 0
+      ) {
+        this.ledger.reconcileRenderBatchFailure({
+          userId: input.userId,
+          projectId: current.projectId,
+          failedCount: counts.failed_cnt ?? 0,
+          totalCount: counts.total_cnt
+        });
       }
     } catch {
       // Ignore DB writes if closed during shutdown

@@ -209,11 +209,18 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
   });
 
   it("enforces the 20-clip quality ceiling, never pads below threshold, and hides numeric cutoffs behind stricter/balanced/more_volume", async () => {
-    const { cookie } = await createVerifiedSession(
+    const { cookie, userId } = await createVerifiedSession(
       instance,
       email,
       "ceiling.quality@example.com"
     );
+
+    // Pro account has 300 processing minutes/month to analyze a 45-minute source + additional runs
+    instance.services.ledger.applyPlanChange({
+      userId,
+      plan: "pro",
+      interval: "monthly"
+    });
 
     // 1. Long / many-candidates video (>20 strong candidates) is hard-capped at 20
     const many = await ingestVideo(

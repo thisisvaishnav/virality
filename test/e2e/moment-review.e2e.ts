@@ -194,7 +194,10 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
         /Strong hook, weak context/
       );
 
-      // 20-clip hard ceiling on long_vid_001
+      // 20-clip hard ceiling on long_vid_001 (upgrade to Pro so 45-min video fits within monthly minutes)
+      await page.request.post(`${server.baseUrl}/api/billing/checkout`, {
+        data: { plan: "pro", interval: "monthly" }
+      });
       await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
       await page
         .getByLabel("YouTube source URL")

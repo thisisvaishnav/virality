@@ -1,6 +1,8 @@
 import type {
   AnalysisJobDto,
   AuthSessionDto,
+  BillingInterval,
+  BillingSummaryDto,
   CandidateMomentDto,
   ClipAppearanceDto,
   ClipDto,
@@ -18,6 +20,7 @@ import type {
   SignupResultDto,
   SourceDto,
   SourceIngestResultDto,
+  TopupPackDto,
   TranscriptCueDto,
   UserDto,
   VerifyEmailResultDto,
@@ -381,5 +384,58 @@ export const api = {
       `/api/clips/${encodeURIComponent(clipId)}/retry`,
       { method: "POST" }
     );
+  },
+
+  getBillingSummary(): Promise<BillingSummaryDto> {
+    return requestJson<BillingSummaryDto>("/api/billing/summary");
+  },
+
+  trackUpgradeIntent(input?: {
+    targetPlan?: "pro" | "agency";
+    source?: string;
+  }): Promise<{ ok: true }> {
+    return requestJson<{ ok: true }>("/api/billing/upgrade-intent", {
+      method: "POST",
+      body: JSON.stringify(input ?? {})
+    });
+  },
+
+  checkoutPlan(input: {
+    plan: "pro" | "agency";
+    interval: BillingInterval;
+  }): Promise<{
+    subscriptionRef: string;
+    monthlyEquivalentCents: number;
+    annualTotalCents: number | null;
+    summary: BillingSummaryDto;
+  }> {
+    return requestJson("/api/billing/checkout", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+  },
+
+  purchaseTopup(packCode: string): Promise<{
+    paymentRef: string;
+    pack: TopupPackDto;
+    summary: BillingSummaryDto;
+  }> {
+    return requestJson("/api/billing/topups", {
+      method: "POST",
+      body: JSON.stringify({ packCode })
+    });
+  },
+
+  addExtraSeats(addSeats: number): Promise<{
+    paymentRef: string;
+    extraSeats: number;
+    totalSeats: number;
+    monthlySeatAddonCents: number;
+    summary: BillingSummaryDto;
+  }> {
+    return requestJson("/api/billing/seats", {
+      method: "POST",
+      body: JSON.stringify({ addSeats })
+    });
   }
 };

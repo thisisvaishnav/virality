@@ -25,7 +25,7 @@ import type {
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
-import type { LedgerService } from "./ledger.js";
+import type { JobBillingMeta, LedgerService } from "./ledger.js";
 import type { SourceService, UpdateProjectConfigInput } from "./source.js";
 
 const MAX_CANDIDATES_PER_RUN = 20;
@@ -218,6 +218,7 @@ export interface PreparedAnalysisContext {
   config: ProjectConfigDto;
   costPreview: ReturnType<SourceService["getProjectDetails"]>["costPreview"];
   queueTier: "agency" | "pro" | "free";
+  uncoveredSeconds: number;
   cachedCues: TranscriptCueDto[];
 }
 
@@ -262,15 +263,27 @@ export class AnalysisService {
       .prepare(
         `SELECT cues_json FROM cached_transcripts
          WHERE source_id = ? AND language = ?
-         ORDER BY created_at DESC LIMIT 1`
+         ORDER BY covered_start_sec ASC, created_at ASC`
       )
       .all(sourceId, language) as Array<{ cues_json: string }>;
 
     if (rows.length === 0) {
       return [];
     }
-    const parsed = z.array(transcriptCueSchema).safeParse(JSON.parse(rows[0]!.cues_json));
-    return parsed.success ? parsed.data : [];
+    const seen = new Set<string>();
+    const merged: TranscriptCueDto[] = [];
+    for (const row of rows) {
+      const parsed = z.array(transcriptCueSchema).safeParse(JSON.parse(row.cues_json));
+      if (!parsed.success) continue;
+      for (const cue of parsed.data) {
+        const key = `${cue.startSec}:${cue.endSec}:${cue.text}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(cue);
+        }
+      }
+    }
+    return merged.sort((a, b) => a.startSec - b.startSec);
   }
 
   prepareAnalysisContext(input: {
@@ -319,14 +332,86 @@ export class AnalysisService {
       details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     }
 
+    const uncoveredSeconds = this.ledger.getUncoveredSeconds(
+      details.source.id,
+      details.config.language,
+      details.config.timeframeStartSec,
+      details.config.timeframeEndSec
+    );
+
     return {
       project: details.project,
       source: details.source,
       config: details.config,
       costPreview: details.costPreview,
       queueTier: this.getQueueTierForUser(input.userId),
-      cachedCues: this.getCachedCues(details.source.id, details.config.language)
+      uncoveredSeconds,
+      cachedCues:
+        uncoveredSeconds === 0
+          ? this.getCachedCues(details.source.id, details.config.language)
+          : []
     };
+  }
+
+  assertWithinBalance(
+    costPreview: PreparedAnalysisContext["costPreview"]
+  ): void {
+    if (costPreview.exceedsBalance || costPreview.exceedsTrialCap) {
+      const code =
+        costPreview.exceedsTrialCap && !costPreview.exceedsBalance
+          ? "TRIAL_CAP_EXCEEDED"
+          : "OUT_OF_MINUTES";
+      const message = costPreview.exceedsTrialCap
+        ? "Selected timeframe exceeds the 10-minute Free Trial source cap. Trim the timeframe or upgrade to Pro."
+        : "Selected timeframe exceeds your remaining minute balance. Trim the timeframe, buy a top-up pack, or upgrade.";
+      throw new AppError(402, code, message, {
+        costPreview,
+        options: costPreview.outOfMinutes
+      });
+    }
+  }
+
+  reserveMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number
+  ): JobBillingMeta {
+    return this.ledger.reserveForJob({ userId, jobId, minutes: billedMinutes });
+  }
+
+  settleMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number,
+    billingMeta: JobBillingMeta
+  ): void {
+    if (billedMinutes > 0) {
+      this.ledger.settleJob({
+        userId,
+        jobId,
+        reservedMinutes: billedMinutes,
+        settledMinutes: billedMinutes,
+        billingMeta
+      });
+    }
+  }
+
+  refundMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number,
+    billingMeta: JobBillingMeta,
+    reason: string
+  ): void {
+    if (billedMinutes > 0) {
+      this.ledger.refundJob({
+        userId,
+        jobId,
+        minutes: billedMinutes,
+        billingMeta,
+        reason
+      });
+    }
   }
 
   async executeTranscriptionScoring(
@@ -441,7 +526,7 @@ export class AnalysisService {
       persistCandidate(candidate, idx + 1, true);
     });
 
-    if (context.cachedCues.length === 0 && analysisOutput.cues.length > 0) {
+    if (context.uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
       this.db
         .prepare(
           `INSERT INTO cached_transcripts (
@@ -508,6 +593,8 @@ export class AnalysisService {
   /**
    * Runs moment analysis synchronously for a project and persists an analysis job plus
    * filtered, ranked candidate moments (strictly <= 20, never padded).
+   * Enforces out-of-minutes safety, reserves minutes up front, settles on success,
+   * and refunds automatically on Virality-caused failures.
    */
   async analyzeProject(input: {
     projectId: string;
@@ -517,6 +604,15 @@ export class AnalysisService {
     const context = this.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
 
+    this.assertWithinBalance(costPreview);
+
+    const jobId = randomUUID();
+    const billingMeta = this.reserveMinutesForJob(
+      input.userId,
+      jobId,
+      costPreview.billedMinutes
+    );
+
     this.analytics.track({
       userId: input.userId,
       workspaceId: project.workspaceId,
@@ -525,18 +621,84 @@ export class AnalysisService {
       properties: {
         clipType: config.clipType,
         qualityMode: config.qualityMode,
-        billedMinutes: costPreview.billedMinutes
+        billedMinutes: costPreview.billedMinutes,
+        reusedMinutes: costPreview.reusedMinutes
       }
     });
 
-    const analysisOutput = await this.executeTranscriptionScoring(context);
+    let analysisOutput: TranscriptionScoringResult;
+    try {
+      analysisOutput = await this.executeTranscriptionScoring(context);
+    } catch (err) {
+      const failIso = this.clock.now().toISOString();
+      const failureMessage =
+        err instanceof Error ? err.message : "Processing failed unexpectedly.";
+
+      runInTransaction(this.db, () => {
+        this.db
+          .prepare(
+            `INSERT INTO analysis_jobs (
+              id, project_id, workspace_id, user_id, config_json,
+              timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
+              reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
+              technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+              is_congested, failure_reason, started_at, completed_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'failed', 'Processing failed', ?, 0, ?, 0, 0, 0, ?, ?, ?, ?)`
+          )
+          .run(
+            jobId,
+            project.id,
+            project.workspaceId,
+            input.userId,
+            JSON.stringify(config),
+            config.timeframeStartSec,
+            config.timeframeEndSec,
+            costPreview.reusedMinutes,
+            costPreview.billedMinutes,
+            costPreview.billedMinutes,
+            JSON.stringify(billingMeta),
+            failureMessage,
+            queueTier,
+            failureMessage,
+            failIso,
+            failIso,
+            failIso
+          );
+
+        this.refundMinutesForJob(
+          input.userId,
+          jobId,
+          costPreview.billedMinutes,
+          billingMeta,
+          "Automatic refund after Virality processing failure"
+        );
+
+        this.analytics.track({
+          userId: input.userId,
+          workspaceId: project.workspaceId,
+          projectId: project.id,
+          eventName: "processing_failed",
+          properties: {
+            jobId,
+            stage: "analysis",
+            refundedMinutes: costPreview.billedMinutes,
+            reason: failureMessage
+          }
+        });
+      });
+
+      throw new AppError(500, "ANALYSIS_FAILED", failureMessage, {
+        jobId,
+        refundedMinutes: costPreview.billedMinutes
+      });
+    }
+
     const { qualifying, weaker } = this.filterAndRankCandidates(
       analysisOutput,
       config.qualityMode
     );
 
     const nowIso = this.clock.now().toISOString();
-    const jobId = randomUUID();
 
     runInTransaction(this.db, () => {
       this.db
@@ -544,10 +706,10 @@ export class AnalysisService {
           `INSERT INTO analysis_jobs (
             id, project_id, workspace_id, user_id, config_json,
             timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
-            reserved_minutes, settled_minutes, status, friendly_stage, technical_detail,
-            progress_pct, queue_tier, queue_position, eta_seconds, is_congested,
-            started_at, completed_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'completed', 'Moments ready', ?, 100, ?, 0, 0, 0, ?, ?, ?)`
+            reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
+            technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+            is_congested, started_at, completed_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'Moments ready', ?, 100, ?, 0, 0, 0, ?, ?, ?)`
         )
         .run(
           jobId,
@@ -559,12 +721,22 @@ export class AnalysisService {
           config.timeframeEndSec,
           costPreview.reusedMinutes,
           costPreview.billedMinutes,
+          costPreview.billedMinutes,
+          costPreview.billedMinutes,
+          JSON.stringify(billingMeta),
           `ClipType=${config.clipType}; Quality=${config.qualityMode}; Candidates=${qualifying.length}`,
           queueTier,
           nowIso,
           nowIso,
           nowIso
         );
+
+      this.settleMinutesForJob(
+        input.userId,
+        jobId,
+        costPreview.billedMinutes,
+        billingMeta
+      );
 
       this.persistCandidatesAndCache({
         jobId,

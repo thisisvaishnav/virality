@@ -20,8 +20,29 @@ export function openDatabase(dbPath: string): AppDatabase {
   return db;
 }
 
+const transactionDepth = new WeakMap<AppDatabase, number>();
+
 export function runInTransaction<T>(db: AppDatabase, fn: () => T): T {
+  const depth = transactionDepth.get(db) ?? 0;
+  if (depth > 0) {
+    const sp = `sp_${depth}`;
+    db.exec(`SAVEPOINT ${sp};`);
+    transactionDepth.set(db, depth + 1);
+    try {
+      const result = fn();
+      db.exec(`RELEASE SAVEPOINT ${sp};`);
+      return result;
+    } catch (error) {
+      db.exec(`ROLLBACK TO SAVEPOINT ${sp};`);
+      db.exec(`RELEASE SAVEPOINT ${sp};`);
+      throw error;
+    } finally {
+      transactionDepth.set(db, depth);
+    }
+  }
+
   db.exec("BEGIN IMMEDIATE;");
+  transactionDepth.set(db, 1);
   try {
     const result = fn();
     db.exec("COMMIT;");
@@ -29,5 +50,7 @@ export function runInTransaction<T>(db: AppDatabase, fn: () => T): T {
   } catch (error) {
     db.exec("ROLLBACK;");
     throw error;
+  } finally {
+    transactionDepth.set(db, 0);
   }
 }

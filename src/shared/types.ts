@@ -246,6 +246,91 @@ export interface BalanceSummaryDto {
   isTrialAllowance: boolean;
 }
 
+export const LEDGER_ENTRY_TYPES = [
+  "monthly_grant",
+  "monthly_expire",
+  "topup_grant",
+  "topup_expire",
+  "reserve",
+  "settle",
+  "refund"
+] as const;
+export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
+
+export const LEDGER_BUCKETS = ["monthly", "topup"] as const;
+export type LedgerBucket = (typeof LEDGER_BUCKETS)[number];
+
+export interface MinuteLedgerEntryDto {
+  id: string;
+  userId: string;
+  jobId: string | null;
+  entryType: LedgerEntryType;
+  bucket: LedgerBucket;
+  minutesDelta: number;
+  expiresAt: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface TopupPackDto {
+  id: string;
+  packCode: string;
+  label: string;
+  totalMinutes: number;
+  remainingMinutes: number;
+  priceCents: number;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export type OutOfMinutesOptionKind = "trim_timeframe" | "top_up" | "upgrade";
+
+export interface OutOfMinutesOptionsDto {
+  requiredMinutes: number;
+  remainingMinutes: number;
+  shortfallMinutes: number;
+  recommendedOption: OutOfMinutesOptionKind;
+  trimTimeframe: {
+    available: boolean;
+    maxAffordableMinutes: number;
+    suggestedStartSec: number;
+    suggestedEndSec: number;
+    estimatedCostCents: number;
+    label: string;
+    description: string;
+  };
+  topUp: {
+    available: boolean;
+    packCode: string;
+    packLabel: string;
+    minutes: number;
+    priceCents: number;
+    validMonths: number;
+    description: string;
+  };
+  upgrade: {
+    available: boolean;
+    targetPlan: Exclude<PlanTier, "free_trial">;
+    planName: string;
+    monthlyPriceCents: number;
+    annualMonthlyEquivalentCents: number;
+    monthlyMinutes: number;
+    additionalMinutes: number;
+    description: string;
+  };
+}
+
+export interface BillingSummaryDto {
+  user: UserDto;
+  balance: BalanceSummaryDto;
+  includedSeats: number;
+  extraSeats: number;
+  totalSeats: number;
+  extraSeatMonthlyCents: number | null;
+  topupPacks: TopupPackDto[];
+  ledger: MinuteLedgerEntryDto[];
+}
+
 export interface CostPreviewDto {
   timeframeStartSec: number;
   timeframeEndSec: number;
@@ -256,6 +341,7 @@ export interface CostPreviewDto {
   remainingAfterRunMinutes: number;
   exceedsBalance: boolean;
   exceedsTrialCap: boolean;
+  outOfMinutes: OutOfMinutesOptionsDto | null;
 }
 
 export interface ConfigureContextDto {

@@ -301,6 +301,12 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     });
 
     try {
+      const proUser = await createVerifiedUserWithPlan(
+        liveApp,
+        customEmail,
+        "stages.pro@example.com",
+        "pro"
+      );
       const freeUser = await createVerifiedUserWithPlan(
         liveApp,
         customEmail,
@@ -316,7 +322,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
 
       const p1 = await ingestVideo(
         liveApp,
-        freeUser.cookie,
+        proUser.cookie,
         "https://www.youtube.com/watch?v=long_vid_001"
       );
       const p2 = await ingestVideo(
@@ -333,7 +339,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       // Start first job in background and wait until it reaches transcribing stage
       const r1 = await liveApp.app.request(`/api/projects/${p1.projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: freeUser.cookie },
+        headers: { "content-type": "application/json", cookie: proUser.cookie },
         body: JSON.stringify({ async: true })
       });
       expect(r1.status).toBe(202);
@@ -343,7 +349,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       await transcribeEnteredPromise;
 
       const midRes = await liveApp.app.request(`/api/jobs/${job1.id}`, {
-        headers: { cookie: freeUser.cookie }
+        headers: { cookie: proUser.cookie }
       });
       expect(midRes.status).toBe(200);
       const midBody = (await midRes.json()) as {
@@ -401,7 +407,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       await liveApp.services.queue.waitForIdle();
 
       const completedRes = await liveApp.app.request(`/api/jobs/${job1.id}`, {
-        headers: { cookie: freeUser.cookie }
+        headers: { cookie: proUser.cookie }
       });
       const completedBody = (await completedRes.json()) as {
         job: { status: string; progressPct: number; etaSeconds: number };
@@ -423,7 +429,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       // Persist permanent hide-waiting-game preference
       const hideRes = await liveApp.app.request("/api/jobs/waiting-game/hide", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: freeUser.cookie },
+        headers: { "content-type": "application/json", cookie: proUser.cookie },
         body: JSON.stringify({ hide: true })
       });
       expect(hideRes.status).toBe(200);
@@ -433,7 +439,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       const jobAfterHide = (
         (await (
           await liveApp.app.request(`/api/jobs/${job1.id}`, {
-            headers: { cookie: freeUser.cookie }
+            headers: { cookie: proUser.cookie }
           })
         ).json()) as { hideWaitingGame: boolean }
       ).hideWaitingGame;
