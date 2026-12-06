@@ -301,17 +301,17 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     });
 
     try {
-      const proUser = await createVerifiedUserWithPlan(
-        liveApp,
-        customEmail,
-        "stages.pro@example.com",
-        "pro"
-      );
       const freeUser = await createVerifiedUserWithPlan(
         liveApp,
         customEmail,
         "stages.free@example.com",
         "free_trial"
+      );
+      const proUser = await createVerifiedUserWithPlan(
+        liveApp,
+        customEmail,
+        "stages.pro@example.com",
+        "pro"
       );
       const agencyUser = await createVerifiedUserWithPlan(
         liveApp,

@@ -179,9 +179,11 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
     try {
       await signupAndVerify(page, server.baseUrl, "wait.game@example.com");
+      // Long 45m multi-run waiting-game test exercises paid Pro capacity
       await page.request.post(`${server.baseUrl}/api/billing/checkout`, {
         data: { plan: "pro", interval: "monthly" }
       });
+      await page.reload({ waitUntil: "networkidle" });
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 

@@ -28,6 +28,7 @@ import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
+import type { TrialService } from "./trial.js";
 import type { WorkspaceService } from "./workspace.js";
 
 const sourceRowSchema = z.object({
@@ -55,6 +56,7 @@ const projectRowSchema = z.object({
   title: z.string(),
   is_trial: z.number(),
   status: z.enum(PROJECT_STATUSES),
+  expires_at: z.string().nullable(),
   created_at: z.string()
 });
 
@@ -110,6 +112,8 @@ function toProjectDto(raw: unknown): ProjectDto {
     title: row.title,
     isTrial: row.is_trial === 1,
     status: row.status,
+    expiresAt: row.expires_at,
+    isExpired: row.status === "expired",
     createdAt: row.created_at
   };
 }
@@ -206,6 +210,7 @@ export class SourceService {
   private readonly workspaces: WorkspaceService;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
+  private readonly trial: TrialService;
 
   constructor(
     db: AppDatabase,
@@ -214,7 +219,8 @@ export class SourceService {
     mediaUpload: MediaUploadPort,
     workspaces: WorkspaceService,
     ledger: LedgerService,
-    analytics: AnalyticsService
+    analytics: AnalyticsService,
+    trial: TrialService
   ) {
     this.db = db;
     this.clock = clock;
@@ -223,6 +229,7 @@ export class SourceService {
     this.workspaces = workspaces;
     this.ledger = ledger;
     this.analytics = analytics;
+    this.trial = trial;
   }
 
   private resolveWorkspace(userId: string, workspaceId: string): WorkspaceDto {
@@ -310,6 +317,7 @@ export class SourceService {
     const sourceId = randomUUID();
     const projectId = randomUUID();
     const isTrial = this.isTrialPlan(input.userId);
+    const trialExpiresAt = isTrial ? this.trial.getTrialExpiryForNewSource() : null;
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
     runInTransaction(this.db, () => {
@@ -317,8 +325,8 @@ export class SourceService {
         .prepare(
           `INSERT INTO sources (
             id, workspace_id, user_id, kind, youtube_url, youtube_video_id,
-            title, thumbnail_url, duration_sec, file_path, status, created_at
-          ) VALUES (?, ?, ?, 'youtube', ?, ?, ?, ?, ?, NULL, 'ready', ?)`
+            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+          ) VALUES (?, ?, ?, 'youtube', ?, ?, ?, ?, ?, NULL, 'ready', ?, ?)`
         )
         .run(
           sourceId,
@@ -329,14 +337,15 @@ export class SourceService {
           result.title,
           result.thumbnailUrl,
           result.durationSec,
+          trialExpiresAt,
           nowIso
         );
 
       this.db
         .prepare(
           `INSERT INTO projects (
-            id, workspace_id, user_id, source_id, title, is_trial, status, config_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?)`
+            id, workspace_id, user_id, source_id, title, is_trial, status, config_json, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?)`
         )
         .run(
           projectId,
@@ -346,6 +355,7 @@ export class SourceService {
           result.title,
           isTrial ? 1 : 0,
           JSON.stringify(defaultConfig),
+          trialExpiresAt,
           nowIso
         );
     });
@@ -389,6 +399,7 @@ export class SourceService {
     const sourceId = randomUUID();
     const projectId = randomUUID();
     const isTrial = this.isTrialPlan(input.userId);
+    const trialExpiresAt = isTrial ? this.trial.getTrialExpiryForNewSource() : null;
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
     runInTransaction(this.db, () => {
@@ -396,8 +407,8 @@ export class SourceService {
         .prepare(
           `INSERT INTO sources (
             id, workspace_id, user_id, kind, youtube_url, youtube_video_id,
-            title, thumbnail_url, duration_sec, file_path, status, created_at
-          ) VALUES (?, ?, ?, 'upload', NULL, NULL, ?, NULL, ?, ?, 'ready', ?)`
+            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+          ) VALUES (?, ?, ?, 'upload', NULL, NULL, ?, NULL, ?, ?, 'ready', ?, ?)`
         )
         .run(
           sourceId,
@@ -406,14 +417,15 @@ export class SourceService {
           result.title,
           result.durationSec,
           result.filePath,
+          trialExpiresAt,
           nowIso
         );
 
       this.db
         .prepare(
           `INSERT INTO projects (
-            id, workspace_id, user_id, source_id, title, is_trial, status, config_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?)`
+            id, workspace_id, user_id, source_id, title, is_trial, status, config_json, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?)`
         )
         .run(
           projectId,
@@ -423,6 +435,7 @@ export class SourceService {
           result.title,
           isTrial ? 1 : 0,
           JSON.stringify(defaultConfig),
+          trialExpiresAt,
           nowIso
         );
     });
@@ -458,6 +471,7 @@ export class SourceService {
   }
 
   private getProjectRow(projectId: string, userId: string): ProjectDto {
+    this.trial.syncExpiry(userId);
     const raw = this.db
       .prepare(`SELECT * FROM projects WHERE id = ? AND user_id = ? AND status != 'deleted'`)
       .get(projectId, userId);
@@ -468,6 +482,7 @@ export class SourceService {
   }
 
   listProjectsForUser(userId: string, workspaceId?: string): ProjectDto[] {
+    this.trial.syncExpiry(userId);
     const rows = workspaceId
       ? this.db
           .prepare(
@@ -587,6 +602,7 @@ export class SourceService {
     costPreview: ConfigureContextDto["costPreview"];
     balance: ConfigureContextDto["balance"];
   } {
+    this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const project = this.getProjectRow(input.projectId, input.userId);
     const source = this.getSourceById(project.sourceId, input.userId);
     const workspace = this.resolveWorkspace(input.userId, project.workspaceId);

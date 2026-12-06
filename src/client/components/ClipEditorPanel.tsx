@@ -4,9 +4,11 @@ import {
   EDITOR_FONT_FAMILIES,
   type AspectRatio,
   type ClipDto,
+  type PaywallFeature,
   type TranscriptCueDto
 } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
+import { useAuth } from "../lib/auth-context.js";
 
 function formatSec(totalSec: number): string {
   const clamped = Math.max(0, Math.floor(totalSec));
@@ -19,6 +21,9 @@ export interface ClipEditorPanelProps {
   clip: ClipDto;
   aspectRatio: AspectRatio;
   sourceDurationSec: number;
+  isTrialUser?: boolean;
+  isExpired?: boolean;
+  onRequestPaywall?: (feature: PaywallFeature) => void;
   onUpdated: (updated: ClipDto) => void;
   onClose: () => void;
 }
@@ -26,15 +31,22 @@ export interface ClipEditorPanelProps {
 /**
  * Focused post-render lightweight editor: trim boundaries, edit caption text,
  * adjust horizontal crop/reframing, and tweak lightweight appearance controls.
- * Intentionally avoids multitrack timeline editing.
+ * Trial users can preview & save basic trim and caption edits while advanced
+ * crop/appearance controls trigger a contextual paywall.
  */
 export function ClipEditorPanel({
   clip,
   aspectRatio,
   sourceDurationSec,
+  isTrialUser: isTrialProp,
+  isExpired: isExpiredProp,
+  onRequestPaywall,
   onUpdated,
   onClose
 }: ClipEditorPanelProps) {
+  const { session } = useAuth();
+  const isTrialUser = isTrialProp ?? session?.user.plan === "free_trial";
+  const isExpired = isExpiredProp ?? Boolean(session?.trial.isExpired);
   const [startSec, setStartSec] = useState<number>(clip.startSec);
   const [endSec, setEndSec] = useState<number>(clip.endSec);
   const [cropOffsetX, setCropOffsetX] = useState<number>(clip.cropOffsetX);
@@ -69,28 +81,49 @@ export function ClipEditorPanel({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isExpired) {
+      onRequestPaywall?.("expired");
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     setSaveNotice(null);
     try {
-      const res = await api.updateClip(clip.id, {
-        startSec,
-        endSec,
-        cropOffsetX,
-        captionCues: cues,
-        appearance: {
-          captionStyle,
-          fontFamily,
-          primaryColor,
-          accentColor
-        }
-      });
+      const payload = isTrialUser
+        ? {
+            startSec,
+            endSec,
+            captionCues: cues
+          }
+        : {
+            startSec,
+            endSec,
+            cropOffsetX,
+            captionCues: cues,
+            appearance: {
+              captionStyle,
+              fontFamily,
+              primaryColor,
+              accentColor
+            }
+          };
+      const res = await api.updateClip(clip.id, payload);
       onUpdated(res.clip);
-      setSaveNotice("Clip edits saved and re-rendered.");
-    } catch (err: unknown) {
-      setSaveError(
-        err instanceof ApiClientError ? err.message : "Unable to save clip edits."
+      setSaveNotice(
+        isTrialUser
+          ? "Basic trim & caption edits saved (720p watermarked)."
+          : "Clip edits saved and re-rendered."
       );
+    } catch (err: unknown) {
+      if (err instanceof ApiClientError && err.code === "TRIAL_UPGRADE_REQUIRED") {
+        onRequestPaywall?.("edit");
+      } else if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        onRequestPaywall?.("expired");
+      } else {
+        setSaveError(
+          err instanceof ApiClientError ? err.message : "Unable to save clip edits."
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -186,14 +219,54 @@ export function ClipEditorPanel({
           </div>
 
           {clip.mediaUrl ? (
-            <a
-              href={clip.mediaUrl}
-              download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
-              className="btn btn-primary"
-              data-testid="editor-download-clip-btn"
-            >
-              Download {clip.resolution} {clip.watermarked ? "(Watermarked)" : "(Clean)"}
-            </a>
+            isExpired ? (
+              <button
+                type="button"
+                className="btn"
+                data-testid="editor-download-locked-btn"
+                onClick={() => onRequestPaywall?.("expired")}
+              >
+                Download locked (24h trial expired)
+              </button>
+            ) : (
+              <a
+                href={clip.mediaUrl}
+                download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
+                className="btn btn-primary"
+                data-testid="editor-download-clip-btn"
+              >
+                Download {clip.resolution} {clip.watermarked ? "(Watermarked)" : "(Clean)"}
+              </a>
+            )
+          ) : null}
+
+          {isTrialUser ? (
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="editor-1080p-btn"
+                onClick={() => onRequestPaywall?.(isExpired ? "expired" : "resolution_1080p")}
+              >
+                Export 1080p (Pro)
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="editor-clean-export-btn"
+                onClick={() => onRequestPaywall?.(isExpired ? "expired" : "clean_export")}
+              >
+                Clean export (Pro)
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="editor-post-btn"
+                onClick={() => onRequestPaywall?.(isExpired ? "expired" : "post")}
+              >
+                Post to Shorts / Reels (Pro)
+              </button>
+            </div>
           ) : null}
         </div>
 
@@ -255,8 +328,23 @@ export function ClipEditorPanel({
           </fieldset>
 
           {/* 3. Crop / Reframing */}
-          <fieldset className="card-subtle stack-sm">
-            <legend className="editor-legend">3. Crop / reframing</legend>
+          <fieldset
+            className={`card-subtle stack-sm ${isTrialUser ? "editor-section-locked" : ""}`}
+            data-testid="editor-advanced-crop-section"
+          >
+            <div className="row-between">
+              <legend className="editor-legend">3. Crop / reframing</legend>
+              {isTrialUser ? (
+                <button
+                  type="button"
+                  className="badge badge-amber"
+                  data-testid="unlock-advanced-crop-btn"
+                  onClick={() => onRequestPaywall?.(isExpired ? "expired" : "edit")}
+                >
+                  Pro · Unlock crop
+                </button>
+              ) : null}
+            </div>
             <div className="field">
               <label htmlFor="clip-crop-offset">
                 Crop offset X ({cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`})
@@ -268,6 +356,7 @@ export function ClipEditorPanel({
                 max={50}
                 step={5}
                 value={cropOffsetX}
+                disabled={isTrialUser}
                 onChange={(e) => setCropOffsetX(Number(e.target.value))}
               />
             </div>
@@ -275,21 +364,33 @@ export function ClipEditorPanel({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setCropOffsetX(-30)}
+                onClick={() =>
+                  isTrialUser
+                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
+                    : setCropOffsetX(-30)
+                }
               >
                 Pan left (-30%)
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setCropOffsetX(0)}
+                onClick={() =>
+                  isTrialUser
+                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
+                    : setCropOffsetX(0)
+                }
               >
                 Center (0%)
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setCropOffsetX(30)}
+                onClick={() =>
+                  isTrialUser
+                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
+                    : setCropOffsetX(30)
+                }
               >
                 Pan right (+30%)
               </button>
@@ -297,8 +398,23 @@ export function ClipEditorPanel({
           </fieldset>
 
           {/* 4. Lightweight Appearance */}
-          <fieldset className="card-subtle stack-sm">
-            <legend className="editor-legend">4. Lightweight appearance</legend>
+          <fieldset
+            className={`card-subtle stack-sm ${isTrialUser ? "editor-section-locked" : ""}`}
+            data-testid="editor-advanced-appearance-section"
+          >
+            <div className="row-between">
+              <legend className="editor-legend">4. Lightweight appearance</legend>
+              {isTrialUser ? (
+                <button
+                  type="button"
+                  className="badge badge-amber"
+                  data-testid="unlock-advanced-appearance-btn"
+                  onClick={() => onRequestPaywall?.(isExpired ? "expired" : "edit")}
+                >
+                  Pro · Unlock styling
+                </button>
+              ) : null}
+            </div>
             <div className="timeframe-row">
               <div className="field" style={{ flex: 1 }}>
                 <label htmlFor="clip-appearance-style">Caption style</label>
@@ -306,6 +422,7 @@ export function ClipEditorPanel({
                   id="clip-appearance-style"
                   className="input"
                   value={captionStyle}
+                  disabled={isTrialUser}
                   onChange={(e) => setCaptionStyle(e.target.value)}
                 >
                   {CAPTION_STYLES.map((style) => (
@@ -321,6 +438,7 @@ export function ClipEditorPanel({
                   id="clip-appearance-font"
                   className="input"
                   value={fontFamily}
+                  disabled={isTrialUser}
                   onChange={(e) => setFontFamily(e.target.value)}
                 >
                   {EDITOR_FONT_FAMILIES.map((font) => (
@@ -340,6 +458,7 @@ export function ClipEditorPanel({
                   type="text"
                   className="input"
                   value={accentColor}
+                  disabled={isTrialUser}
                   onChange={(e) => setAccentColor(e.target.value)}
                 />
               </div>
@@ -350,6 +469,7 @@ export function ClipEditorPanel({
                   type="text"
                   className="input"
                   value={primaryColor}
+                  disabled={isTrialUser}
                   onChange={(e) => setPrimaryColor(e.target.value)}
                 />
               </div>
@@ -363,7 +483,13 @@ export function ClipEditorPanel({
               data-testid="save-clip-edits-btn"
               disabled={saving}
             >
-              {saving ? "Saving & re-rendering..." : "Save & re-render clip"}
+              {isExpired
+                ? "Unlock to save edits"
+                : saving
+                ? "Saving & re-rendering..."
+                : isTrialUser
+                ? "Save trim & caption preview"
+                : "Save & re-render clip"}
             </button>
           </div>
         </form>

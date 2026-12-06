@@ -12,6 +12,7 @@ import { AppError } from "../services/errors.js";
 import type { QueueService } from "../services/queue.js";
 import type { RenderService } from "../services/render.js";
 import type { SourceService } from "../services/source.js";
+import { extractRequestFingerprint } from "../services/trial.js";
 import { createAuthMiddleware, type AppVariables } from "./middleware.js";
 
 const renderProjectBodySchema = z
@@ -173,6 +174,7 @@ export function createProjectRoutes(
       );
     }
 
+    const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
     const isAsync = parsed.data?.async === true || parsed.data?.mode === "async";
     const overrides = parsed.data
       ? {
@@ -187,7 +189,8 @@ export function createProjectRoutes(
       const queued = queueService.enqueueJob({
         projectId,
         userId: auth.user.id,
-        overrides
+        overrides,
+        fingerprint
       });
       return c.json(queued, 202);
     }
@@ -195,7 +198,8 @@ export function createProjectRoutes(
     const result = await analysisService.analyzeProject({
       projectId,
       userId: auth.user.id,
-      overrides
+      overrides,
+      fingerprint
     });
     return c.json(result, 201);
   });

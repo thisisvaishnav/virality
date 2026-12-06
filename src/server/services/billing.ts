@@ -158,6 +158,40 @@ export class BillingService {
           .run(input.userId);
       }
 
+      // Restore expired trial projects/sources upon upgrading to a paid plan
+      if (prevUser.plan === "free_trial") {
+        this.db
+          .prepare(
+            `UPDATE sources
+             SET status = 'ready', retention_expires_at = NULL
+             WHERE user_id = ? AND status = 'expired'`
+          )
+          .run(input.userId);
+
+        this.db
+          .prepare(
+            `UPDATE projects
+             SET status = CASE
+                   WHEN EXISTS (
+                     SELECT 1 FROM analysis_jobs aj
+                     WHERE aj.project_id = projects.id AND aj.status = 'completed'
+                   ) THEN 'needs_review'
+                   ELSE 'configuring'
+                 END,
+                 expires_at = NULL
+             WHERE user_id = ? AND status = 'expired'`
+          )
+          .run(input.userId);
+
+        this.db
+          .prepare(
+            `UPDATE clips
+             SET retention_expires_at = NULL
+             WHERE project_id IN (SELECT id FROM projects WHERE user_id = ?)`
+          )
+          .run(input.userId);
+      }
+
       this.analytics.track({
         userId: input.userId,
         workspaceId: input.workspaceId ?? null,

@@ -15,12 +15,14 @@ import {
   type CostPreviewDto,
   type DurationMode,
   type OutOfMinutesOptionsDto,
+  type PaywallFeature,
   type ProjectDto,
   type QualityMode,
   type SourceDto,
   type SourceIngestResultDto
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
@@ -105,6 +107,7 @@ export function ConfigurePage() {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [generatingClips, setGeneratingClips] = useState(false);
+  const [paywallFeature, setPaywallFeature] = useState<PaywallFeature | null>(null);
 
   // Configuration state prefilled from active workspace
   const [clipType, setClipType] = useState<ClipType>(ws?.defaultClipType ?? "viral_clips");
@@ -483,6 +486,13 @@ export function ConfigurePage() {
           setOomOptions(details.options);
         } else {
           setSaveError(err.message);
+          if (err.code === "TRIAL_SOURCE_CAP_EXCEEDED") {
+            setPaywallFeature("source_cap");
+          } else if (err.code === "TRIAL_ATTEMPT_USED" || err.code === "TRIAL_ABUSE_GUARD") {
+            setPaywallFeature("trial_used");
+          } else if (err.code === "TRIAL_EXPIRED") {
+            setPaywallFeature("expired");
+          }
         }
       } else {
         setSaveError("Moment analysis failed. Please try again.");
@@ -712,14 +722,44 @@ export function ConfigurePage() {
           ) : null}
 
           {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
-            <div className="error-banner stack-sm" style={{ marginTop: "12px" }} role="status">
+            <div
+              className="error-banner stack-sm"
+              style={{ marginTop: "12px" }}
+              role="status"
+              data-testid={costPreview.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
+            >
               <span>
                 {costPreview.exceedsTrialCap
                   ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
                   : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
               </span>
-              {costPreview.outOfMinutes ? (
-                <div>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {costPreview.exceedsTrialCap ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="trim-to-10m-btn"
+                      onClick={() => {
+                        setTimeframeStartSec(0);
+                        setTimeframeEndSec(
+                          maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
+                        );
+                      }}
+                    >
+                      Trim to first 10:00
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="trial-cap-upgrade-btn"
+                      onClick={() => setPaywallFeature("source_cap")}
+                    >
+                      Upgrade for longer videos
+                    </button>
+                  </>
+                ) : null}
+                {costPreview.outOfMinutes ? (
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -728,8 +768,8 @@ export function ConfigurePage() {
                   >
                     Review trim, top-up &amp; upgrade options
                   </button>
-                </div>
-              ) : null}
+                ) : null}
+              </div>
             </div>
           ) : null}
         </section>
@@ -1133,6 +1173,12 @@ export function ConfigurePage() {
           />
         ) : null}
       </div>
+
+      <ContextualPaywall
+        feature={paywallFeature}
+        projectId={loadedProject?.id}
+        onClose={() => setPaywallFeature(null)}
+      />
     </AppShell>
   );
 }

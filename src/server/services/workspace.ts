@@ -166,4 +166,75 @@ export class WorkspaceService {
     }
     return created;
   }
+
+  /**
+   * Creates a client workspace. Allowed for all users including free-trial users
+   * after 24-hour expiry so clippers can prepare client setups before upgrading.
+   */
+  createWorkspace(input: {
+    userId: string;
+    name: string;
+    creatorName?: string;
+    defaultClipType?: (typeof CLIP_TYPES)[number];
+    aspectRatio?: (typeof ASPECT_RATIOS)[number];
+  }): WorkspaceDto {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) {
+      throw new Error("Workspace name is required.");
+    }
+
+    const id = randomUUID();
+    const nowIso = this.clock.now().toISOString();
+    const cfg = DEFAULT_WORKSPACE_CONFIG;
+
+    this.db
+      .prepare(
+        `INSERT INTO workspaces (
+          id, owner_user_id, name, creator_name, is_default,
+          caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
+          default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
+          language, quality_mode, auto_hook, smart_reframing, ai_music,
+          split_screen_enabled, split_screen_preset, split_ratio, created_at
+        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.userId,
+        trimmedName,
+        input.creatorName?.trim() ?? "",
+        cfg.captionStyle,
+        cfg.fontFamily,
+        cfg.primaryColor,
+        cfg.accentColor,
+        cfg.logoUrl,
+        cfg.watermarkEnabled ? 1 : 0,
+        input.defaultClipType ?? cfg.defaultClipType,
+        input.aspectRatio ?? cfg.aspectRatio,
+        cfg.durationMode,
+        cfg.durationMinSec,
+        cfg.durationMaxSec,
+        cfg.language,
+        cfg.qualityMode,
+        cfg.autoHook ? 1 : 0,
+        cfg.smartReframing ? 1 : 0,
+        cfg.aiMusic ? 1 : 0,
+        cfg.splitScreenEnabled ? 1 : 0,
+        cfg.splitScreenPreset,
+        cfg.splitRatio,
+        nowIso
+      );
+
+    this.analytics.track({
+      userId: input.userId,
+      workspaceId: id,
+      eventName: "workspace_created",
+      properties: { isDefault: false }
+    });
+
+    const created = this.findByIdForUser(id, input.userId);
+    if (!created) {
+      throw new Error("Failed to read created workspace.");
+    }
+    return created;
+  }
 }

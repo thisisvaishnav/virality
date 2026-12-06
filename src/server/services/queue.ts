@@ -16,6 +16,7 @@ import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta } from "./ledger.js";
 import type { SourceService } from "./source.js";
+import type { RequestFingerprint } from "./trial.js";
 
 export interface QueueOptions {
   autoStart?: boolean;
@@ -239,6 +240,7 @@ export class QueueService {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
+    fingerprint?: RequestFingerprint;
   }): EnqueueAnalysisResultDto {
     const context = this.analysisService.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
@@ -251,6 +253,7 @@ export class QueueService {
       jobId,
       costPreview.billedMinutes
     );
+    this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
 
     this.analytics.track({
       userId: input.userId,
@@ -432,7 +435,8 @@ export class QueueService {
 
     const context = this.analysisService.prepareAnalysisContext({
       projectId: job.projectId,
-      userId: job.userId
+      userId: job.userId,
+      validateTrial: false
     });
 
     const startedAt = this.clock.now().toISOString();
@@ -484,7 +488,8 @@ export class QueueService {
         } else if (stage.status === "scoring" && analysisOutput) {
           const filtered = this.analysisService.filterAndRankCandidates(
             analysisOutput,
-            context.config.qualityMode
+            context.config.qualityMode,
+            context.project.userId
           );
           qualifying = filtered.qualifying;
           weaker = filtered.weaker;

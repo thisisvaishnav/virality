@@ -32,8 +32,10 @@ import { LedgerService } from "./services/ledger.js";
 import { QueueService, type QueueOptions } from "./services/queue.js";
 import { RenderService } from "./services/render.js";
 import { SourceService } from "./services/source.js";
+import { TrialService } from "./services/trial.js";
 import { WorkspaceService } from "./services/workspace.js";
 import type { TrustClaimsDto } from "../shared/types.js";
+import { createAnalyticsRoutes } from "./routes/analytics.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { createClipRoutes } from "./routes/clips.js";
@@ -61,6 +63,7 @@ export interface AppServices {
   analysis: AnalysisService;
   queue: QueueService;
   renderService: RenderService;
+  trial: TrialService;
   auth: AuthService;
   trustClaims: TrustClaimsDto;
 }
@@ -114,6 +117,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const analytics = new AnalyticsService(db, clock);
+  const trial = new TrialService(db, clock);
   const workspaces = new WorkspaceService(db, clock, analytics);
   const ledger = new LedgerService(db, clock);
   const billingService = new BillingService(db, billing, ledger, analytics);
@@ -124,7 +128,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     mediaUpload,
     workspaces,
     ledger,
-    analytics
+    analytics,
+    trial
   );
   const analysis = new AnalysisService(
     db,
@@ -133,6 +138,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     source,
     ledger,
     analytics,
+    trial,
     email
   );
   const queue = new QueueService(
@@ -143,8 +149,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics,
     overrides.queueOptions
   );
-  const renderService = new RenderService(db, clock, render, source, ledger, analytics);
-  const auth = new AuthService(db, clock, email, workspaces, analytics);
+  const renderService = new RenderService(db, clock, render, source, ledger, analytics, trial);
+  const auth = new AuthService(db, clock, email, workspaces, analytics, trial);
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
       overrides.trustClaims?.noModelTraining ??
@@ -171,6 +177,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analysis,
     queue,
     renderService,
+    trial,
     auth,
     trustClaims
   };
@@ -212,6 +219,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/sources", createSourceRoutes(auth, source));
   app.route("/api/projects", createProjectRoutes(auth, source, analysis, renderService, queue));
   app.route("/api/clips", createClipRoutes(auth, renderService));
+  app.route("/api/analytics", createAnalyticsRoutes(auth, analytics));
   app.route("/api/jobs", createJobRoutes(auth, queue));
 
   const devOutboxEnabled =

@@ -1,5 +1,6 @@
 import type {
   AnalysisJobDto,
+  AspectRatio,
   AuthSessionDto,
   BillingInterval,
   BillingSummaryDto,
@@ -29,6 +30,27 @@ import type {
   YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
 
+const DEVICE_ID_STORAGE_KEY = "virality_device_id";
+
+function getClientDeviceId(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    let existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (!existing) {
+      existing =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `dev_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+      window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, existing);
+    }
+    return existing;
+  } catch {
+    return null;
+  }
+}
+
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
@@ -46,10 +68,12 @@ export class ApiClientError extends Error {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const isFormData =
     typeof FormData !== "undefined" && init?.body instanceof FormData;
+  const deviceId = getClientDeviceId();
   const res = await fetch(url, {
     credentials: "same-origin",
     ...init,
     headers: {
+      ...(deviceId ? { "x-device-id": deviceId } : {}),
       ...(init?.body && !isFormData ? { "content-type": "application/json" } : {}),
       ...init?.headers
     }
@@ -146,6 +170,30 @@ export const api = {
     return requestJson<{ workspaces: WorkspaceDto[]; activeWorkspaceId: string }>(
       "/api/workspaces"
     );
+  },
+
+  createWorkspace(input: {
+    name: string;
+    creatorName?: string;
+    defaultClipType?: ClipType;
+    aspectRatio?: AspectRatio;
+  }): Promise<{ workspace: WorkspaceDto }> {
+    return requestJson<{ workspace: WorkspaceDto }>("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+  },
+
+  trackEvent(input: {
+    eventName: "upgrade_clicked";
+    projectId?: string;
+    properties?: Record<string, unknown>;
+  }): Promise<{ ok: true }> {
+    return requestJson<{ ok: true }>("/api/analytics/events", {
+      method: "POST",
+      keepalive: true,
+      body: JSON.stringify(input)
+    });
   },
 
   inspectYouTube(url: string): Promise<YouTubeInspectResultDto> {

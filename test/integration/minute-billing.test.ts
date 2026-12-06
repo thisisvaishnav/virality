@@ -283,17 +283,16 @@ describe("Source-minute accounting, cached reruns, top-ups, and resets", () => {
     const analyzed = (await analyzeRes.json()) as {
       moments: Array<{ id: string }>;
     };
-    expect(analyzed.moments.length).toBeGreaterThanOrEqual(4);
+    expect(analyzed.moments.length).toBeGreaterThanOrEqual(2);
 
-    // Fail 2 of 4 clips persistently -> 50% unrendered -> refund 4 of 8 settled minutes
-    const selectedFour = analyzed.moments.slice(0, 4).map((m) => m.id);
-    failIds.add(selectedFour[2]!);
-    failIds.add(selectedFour[3]!);
+    // Fail 1 of 2 clips persistently -> 50% unrendered -> refund 4 of 8 settled minutes
+    const selectedTwo = analyzed.moments.slice(0, 2).map((m) => m.id);
+    failIds.add(selectedTwo[1]!);
 
     const renderRes = await instance.app.request(`/api/projects/${projectId}/render`, {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
-      body: JSON.stringify({ momentIds: selectedFour })
+      body: JSON.stringify({ momentIds: selectedTwo })
     });
     expect(renderRes.status).toBe(202);
 
@@ -306,13 +305,13 @@ describe("Source-minute accounting, cached reruns, top-ups, and resets", () => {
         summary: { queued: number; rendering: number; ready: number; failed: number };
       };
       if (clipsJson.summary.queued === 0 && clipsJson.summary.rendering === 0) {
-        expect(clipsJson.summary.ready).toBe(2);
-        expect(clipsJson.summary.failed).toBe(2);
+        expect(clipsJson.summary.ready).toBe(1);
+        expect(clipsJson.summary.failed).toBe(1);
         break;
       }
     }
 
-    // Started at 10, spent 8 on analysis (2 remaining), refunded 4 for 2/4 failed renders -> 6 remaining
+    // Started at 10, spent 8 on analysis (2 remaining), refunded 4 for 1/2 failed renders -> 6 remaining
     const balance = instance.services.ledger.getBalanceSummary(userId);
     expect(balance.remainingMinutes).toBe(6);
   });
@@ -712,7 +711,7 @@ describe("Source-minute accounting, cached reruns, top-ups, and resets", () => {
       "out.of.minutes@example.com"
     );
 
-    // 1. Free Trial with 10 min remaining attempting 45-min video -> recommends trim_timeframe ($0)
+    // 1. Free Trial with 10 min remaining attempting 45-min video -> 403 TRIAL_SOURCE_CAP_EXCEEDED with structured trim_timeframe options
     const { projectId: trialProj } = await uploadSourceWithDuration(
       instance,
       cookie,
@@ -724,7 +723,7 @@ describe("Source-minute accounting, cached reruns, top-ups, and resets", () => {
       headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({})
     });
-    expect(trialFail.status).toBe(402);
+    expect(trialFail.status).toBe(403);
     const trialErr = (await trialFail.json()) as {
       error: {
         code: string;
@@ -738,6 +737,7 @@ describe("Source-minute accounting, cached reruns, top-ups, and resets", () => {
         };
       };
     };
+    expect(trialErr.error.code).toBe("TRIAL_SOURCE_CAP_EXCEEDED");
     expect(trialErr.error.details.options.recommendedOption).toBe("trim_timeframe");
     expect(trialErr.error.details.options.trimTimeframe.available).toBe(true);
     expect(trialErr.error.details.options.trimTimeframe.maxAffordableMinutes).toBe(10);
@@ -746,20 +746,64 @@ describe("Source-minute accounting, cached reruns, top-ups, and resets", () => {
     // Balance was never charged negatively
     expect(instance.services.ledger.getBalanceSummary(userId).remainingMinutes).toBe(10);
 
-    // 2. Upgrade to Pro (300 min), consume all 300 min, then attempt 40-min video -> recommends top_up ($12 < $149 Agency)
+    // 2. Upgrade to Pro (300 min), consume 290 min (10 min left), then attempt 45-min video -> 402 OUT_OF_MINUTES recommending trim_timeframe ($0)
     await instance.app.request("/api/billing/checkout", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ plan: "pro", interval: "monthly" })
     });
 
-    const { projectId: p300 } = await uploadSourceWithDuration(
+    const { projectId: p290 } = await uploadSourceWithDuration(
       instance,
       cookie,
-      "burn-300",
-      300 * 60
+      "burn-290",
+      290 * 60
     );
-    const burnRes = await instance.app.request(`/api/projects/${p300}/analyze`, {
+    const burn290Res = await instance.app.request(`/api/projects/${p290}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({})
+    });
+    expect(burn290Res.status).toBe(201);
+    expect(instance.services.ledger.getBalanceSummary(userId).remainingMinutes).toBe(10);
+
+    const { projectId: p45Pro } = await uploadSourceWithDuration(
+      instance,
+      cookie,
+      "need-45-pro",
+      45 * 60
+    );
+    const pro45Fail = await instance.app.request(`/api/projects/${p45Pro}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({})
+    });
+    expect(pro45Fail.status).toBe(402);
+    const pro45Err = (await pro45Fail.json()) as {
+      error: {
+        code: string;
+        details: {
+          options: {
+            recommendedOption: string;
+            trimTimeframe: { available: boolean; maxAffordableMinutes: number; suggestedEndSec: number };
+          };
+        };
+      };
+    };
+    expect(pro45Err.error.code).toBe("OUT_OF_MINUTES");
+    expect(pro45Err.error.details.options.recommendedOption).toBe("trim_timeframe");
+    expect(pro45Err.error.details.options.trimTimeframe.available).toBe(true);
+    expect(pro45Err.error.details.options.trimTimeframe.maxAffordableMinutes).toBe(10);
+    expect(pro45Err.error.details.options.trimTimeframe.suggestedEndSec).toBe(600);
+
+    // 3. Consume remaining 10 min (0 min left), then attempt 40-min video -> recommends top_up ($12 < $149 Agency)
+    const { projectId: p10 } = await uploadSourceWithDuration(
+      instance,
+      cookie,
+      "burn-10",
+      10 * 60
+    );
+    const burnRes = await instance.app.request(`/api/projects/${p10}/analyze`, {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({})
