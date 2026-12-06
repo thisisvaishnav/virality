@@ -5,6 +5,7 @@ import { runLandingDemoE2e } from "./landing-demo.e2e.js";
 import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runMomentReviewE2e } from "./moment-review.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
+import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
 
 async function main(): Promise<void> {
   execSync("pnpm vite build", { stdio: "inherit" });
@@ -31,6 +32,10 @@ async function main(): Promise<void> {
       {
         name: "moment-review",
         run: () => runMomentReviewE2e(browser)
+      },
+      {
+        name: "waiting-surface",
+        run: () => runWaitingSurfaceE2e(browser)
       }
     ];
 

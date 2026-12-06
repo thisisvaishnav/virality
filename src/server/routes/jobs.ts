@@ -1,0 +1,53 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AuthService } from "../services/auth.js";
+import type { QueueService } from "../services/queue.js";
+import { parseJsonBody } from "./http.js";
+import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+
+const hideWaitingGameBodySchema = z
+  .object({
+    hide: z.boolean().optional()
+  })
+  .optional();
+
+export function createJobRoutes(
+  authService: AuthService,
+  queueService: QueueService
+): Hono<{ Variables: AppVariables }> {
+  const router = new Hono<{ Variables: AppVariables }>();
+  const requireAuth = createAuthMiddleware(authService);
+
+  router.use("*", requireAuth);
+
+  router.get("/", (c) => {
+    const auth = c.get("auth");
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const jobs = queueService.listJobsForUser(auth.user.id, workspaceId);
+    return c.json({ jobs }, 200);
+  });
+
+  router.post("/waiting-game/hide", async (c) => {
+    const auth = c.get("auth");
+    const rawBody = await c.req.text();
+    let hide = true;
+    if (rawBody.trim().length > 0) {
+      const parsed = await parseJsonBody(
+        new Request(c.req.url, { method: "POST", body: rawBody }),
+        hideWaitingGameBodySchema
+      );
+      hide = parsed?.hide ?? true;
+    }
+    const user = authService.setHideWaitingGame(auth.user.id, hide);
+    return c.json({ user, hideWaitingGame: user.hideWaitingGame }, 200);
+  });
+
+  router.get("/:id", (c) => {
+    const auth = c.get("auth");
+    const jobId = c.req.param("id");
+    const status = queueService.getJobStatus(jobId, auth.user.id);
+    return c.json(status, 200);
+  });
+
+  return router;
+}

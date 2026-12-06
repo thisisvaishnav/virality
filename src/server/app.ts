@@ -28,10 +28,12 @@ import { AnalysisService } from "./services/analysis.js";
 import { AuthService } from "./services/auth.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
+import { QueueService, type QueueOptions } from "./services/queue.js";
 import { SourceService } from "./services/source.js";
 import { WorkspaceService } from "./services/workspace.js";
 import type { TrustClaimsDto } from "../shared/types.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createJobRoutes } from "./routes/jobs.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createPublicRoutes } from "./routes/public.js";
 import { createSourceRoutes } from "./routes/sources.js";
@@ -52,6 +54,7 @@ export interface AppServices {
   ledger: LedgerService;
   source: SourceService;
   analysis: AnalysisService;
+  queue: QueueService;
   auth: AuthService;
   trustClaims: TrustClaimsDto;
 }
@@ -68,6 +71,7 @@ export interface AppOverrides {
   socialPublish?: SocialPublishPort;
   billing?: BillingPort;
   trustClaims?: Partial<TrustClaimsDto>;
+  queueOptions?: QueueOptions;
   clientDistDir?: string;
   enableDevOutbox?: boolean;
 }
@@ -121,7 +125,16 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     transcriptionScoring,
     source,
     ledger,
-    analytics
+    analytics,
+    email
+  );
+  const queue = new QueueService(
+    db,
+    clock,
+    analysis,
+    source,
+    analytics,
+    overrides.queueOptions
   );
   const auth = new AuthService(db, clock, email, workspaces, analytics);
   const trustClaims: TrustClaimsDto = {
@@ -147,6 +160,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     source,
     analysis,
+    queue,
     auth,
     trustClaims
   };
@@ -185,7 +199,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));
-  app.route("/api/projects", createProjectRoutes(auth, source, analysis));
+  app.route("/api/projects", createProjectRoutes(auth, source, analysis, queue));
+  app.route("/api/jobs", createJobRoutes(auth, queue));
 
   const devOutboxEnabled =
     overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";
@@ -243,6 +258,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     app,
     services,
     close: () => {
+      queue.stop();
       if (ownsDb) {
         db.close();
       }

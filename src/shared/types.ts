@@ -315,6 +315,21 @@ export interface TranscriptCueDto {
   text: string;
 }
 
+export const QUEUE_TIERS = ["agency", "pro", "free"] as const;
+export type QueueTier = (typeof QUEUE_TIERS)[number];
+
+export const ANALYSIS_JOB_STAGES = [
+  "queued",
+  "fetching",
+  "preparing",
+  "transcribing",
+  "scoring",
+  "rendering",
+  "completed",
+  "failed"
+] as const;
+export type AnalysisJobStage = (typeof ANALYSIS_JOB_STAGES)[number];
+
 export interface AnalysisJobDto {
   id: string;
   projectId: string;
@@ -328,13 +343,29 @@ export interface AnalysisJobDto {
   friendlyStage: string;
   technicalDetail: string | null;
   progressPct: number;
-  queueTier: "agency" | "pro" | "free";
+  queueTier: QueueTier;
   queuePosition: number;
   etaSeconds: number;
   isCongested: boolean;
+  failureReason: string | null;
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
+}
+
+export interface JobStatusResponseDto {
+  job: AnalysisJobDto;
+  project: ProjectDto;
+  source: SourceDto;
+  hideWaitingGame: boolean;
+  congestionNotice: string | null;
+}
+
+export interface EnqueueAnalysisResultDto {
+  job: AnalysisJobDto;
+  project: ProjectDto;
+  source: SourceDto;
+  congestionNotice: string | null;
 }
 
 export interface CandidateSubScoresDto {
