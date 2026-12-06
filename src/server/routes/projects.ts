@@ -6,10 +6,38 @@ import {
   DURATION_MODES,
   QUALITY_MODES
 } from "../../shared/types.js";
+import type { AnalysisService } from "../services/analysis.js";
 import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import type { SourceService } from "../services/source.js";
 import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+
+const analyzeBodySchema = z
+  .object({
+    clipType: z.enum(CLIP_TYPES).optional(),
+    qualityMode: z.enum(QUALITY_MODES).optional(),
+    timeframeStartSec: z.number().min(0).optional(),
+    timeframeEndSec: z.number().min(1).optional()
+  })
+  .optional();
+
+const updateMomentBodySchema = z.object({
+  startSec: z.number().min(0).optional(),
+  endSec: z.number().min(0).optional(),
+  applySuggestedFix: z.boolean().optional(),
+  selected: z.boolean().optional()
+});
+
+const bulkMomentsBodySchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.enum(["select", "reject"]),
+    momentIds: z.array(z.string().min(1)).min(1)
+  }),
+  z.object({
+    action: z.enum(["select_top_n", "generate_top_n"]),
+    topN: z.number().int().min(1).max(20)
+  })
+]);
 
 const updateConfigBodySchema = z.object({
   clipType: z.enum(CLIP_TYPES),
@@ -47,7 +75,8 @@ function parseOptionalInt(value: string | undefined): number | undefined {
 
 export function createProjectRoutes(
   authService: AuthService,
-  sourceService: SourceService
+  sourceService: SourceService,
+  analysisService: AnalysisService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authService);
@@ -115,6 +144,81 @@ export function createProjectRoutes(
     }
 
     return c.json(updated, 200);
+  });
+
+  router.post("/:id/analyze", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => undefined);
+    const parsed = analyzeBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid moment analysis payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const result = await analysisService.analyzeProject({
+      projectId,
+      userId: auth.user.id,
+      overrides: parsed.data
+    });
+    return c.json(result, 201);
+  });
+
+  router.get("/:id/moments", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const result = analysisService.getProjectMoments(projectId, auth.user.id);
+    return c.json(result, 200);
+  });
+
+  router.patch("/:id/moments/:momentId", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const momentId = c.req.param("momentId");
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = updateMomentBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid moment update payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const updated = analysisService.updateMoment({
+      projectId,
+      momentId,
+      userId: auth.user.id,
+      ...parsed.data
+    });
+    return c.json(updated, 200);
+  });
+
+  router.post("/:id/moments/bulk", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = bulkMomentsBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid bulk moment action payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const result = analysisService.bulkUpdateMoments({
+      projectId,
+      userId: auth.user.id,
+      ...parsed.data
+    });
+    return c.json(result, 200);
   });
 
   return router;

@@ -1,9 +1,14 @@
 import type {
   AuthSessionDto,
+  CandidateMomentDto,
+  ClipType,
   ConfigureContextDto,
   PendingSourceMeta,
   ProjectConfigDto,
+  ProjectDto,
+  ProjectMomentsResultDto,
   PublicConfigDto,
+  QualityMode,
   SignupResultDto,
   SourceDto,
   SourceIngestResultDto,
@@ -217,6 +222,75 @@ export const api = {
       {
         method: "PUT",
         body: JSON.stringify(config)
+      }
+    );
+  },
+
+  listProjects(workspaceId?: string): Promise<{ projects: ProjectDto[] }> {
+    const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    return requestJson<{ projects: ProjectDto[] }>(`/api/projects${qs}`);
+  },
+
+  analyzeProject(
+    projectId: string,
+    overrides?: {
+      clipType?: ClipType;
+      qualityMode?: QualityMode;
+      timeframeStartSec?: number;
+      timeframeEndSec?: number;
+    }
+  ): Promise<ProjectMomentsResultDto> {
+    return requestJson<ProjectMomentsResultDto>(
+      `/api/projects/${encodeURIComponent(projectId)}/analyze`,
+      {
+        method: "POST",
+        body: JSON.stringify(overrides ?? {})
+      }
+    );
+  },
+
+  getProjectMoments(projectId: string): Promise<ProjectMomentsResultDto> {
+    return requestJson<ProjectMomentsResultDto>(
+      `/api/projects/${encodeURIComponent(projectId)}/moments`
+    );
+  },
+
+  updateMoment(
+    projectId: string,
+    momentId: string,
+    patch: {
+      startSec?: number;
+      endSec?: number;
+      applySuggestedFix?: boolean;
+      selected?: boolean;
+    }
+  ): Promise<{ moment: CandidateMomentDto }> {
+    return requestJson<{ moment: CandidateMomentDto }>(
+      `/api/projects/${encodeURIComponent(projectId)}/moments/${encodeURIComponent(momentId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch)
+      }
+    );
+  },
+
+  bulkUpdateMoments(
+    projectId: string,
+    payload:
+      | { action: "select" | "reject"; momentIds: string[] }
+      | { action: "select_top_n" | "generate_top_n"; topN: number }
+  ): Promise<{
+    action: string;
+    updatedCount: number;
+    selectedCount: number;
+    moments: CandidateMomentDto[];
+    weakerMoments: CandidateMomentDto[];
+  }> {
+    return requestJson(
+      `/api/projects/${encodeURIComponent(projectId)}/moments/bulk`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
       }
     );
   }

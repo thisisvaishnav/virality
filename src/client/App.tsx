@@ -9,6 +9,7 @@ import { LoginPage } from "./pages/LoginPage.js";
 import { AppStubPage, PublicStubPage } from "./pages/PlaceholderPages.js";
 import { PricingPage } from "./pages/PricingPage.js";
 import { PrivacyPage } from "./pages/PrivacyPage.js";
+import { ProjectReviewPage } from "./pages/ProjectReviewPage.js";
 import { SignupPage } from "./pages/SignupPage.js";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
 
@@ -38,6 +39,16 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 function RouterView() {
   const { pathname } = useLocation();
+
+  const projectMatch = pathname.match(/^\/app\/projects\/([^/]+)$/);
+  if (projectMatch) {
+    const projectId = decodeURIComponent(projectMatch[1]!);
+    return (
+      <RequireAuth>
+        <ProjectReviewPage projectId={projectId} />
+      </RequireAuth>
+    );
+  }
 
   switch (pathname) {
     case "/":
