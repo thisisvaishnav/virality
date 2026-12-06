@@ -1,16 +1,55 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AppDatabase } from "../db/database.js";
-import type { Clock } from "../adapters/ports.js";
-import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
+import { runInTransaction, type AppDatabase } from "../db/database.js";
+import type { Clock, SocialPublishPort } from "../adapters/ports.js";
+import { DEFAULT_WORKSPACE_CONFIG, PLANS } from "../../shared/plans.js";
 import {
   ASPECT_RATIOS,
   CLIP_TYPES,
   DURATION_MODES,
+  PLAN_TIERS,
   QUALITY_MODES,
-  type WorkspaceDto
+  SOCIAL_PLATFORMS,
+  type PostingSchedulePreferencesDto,
+  type SocialConnectionDto,
+  type SocialPlatform,
+  type TeamSeatDto,
+  type WorkspaceDto,
+  type WorkspaceLimitsDto,
+  type WorkspaceOverviewItemDto,
+  type WorkspacePresetConfigDto,
+  type WorkspacePresetDto,
+  type WorkspaceSeatSummaryDto
 } from "../../shared/types.js";
 import type { AnalyticsService } from "./analytics.js";
+import { AppError } from "./errors.js";
+
+export const postingScheduleSchema = z.object({
+  timezone: z.string().trim().min(1).max(64).default("UTC"),
+  preferredDays: z.array(z.string().trim().min(1).max(16)).max(7).default([]),
+  preferredTimes: z.array(z.string().trim().min(1).max(16)).max(12).default([]),
+  cadenceNote: z.string().trim().max(240).default("")
+});
+
+export const workspacePresetConfigSchema = z.object({
+  clipType: z.enum(CLIP_TYPES),
+  durationMode: z.enum(DURATION_MODES),
+  durationMinSec: z.number().int().min(5).max(180),
+  durationMaxSec: z.number().int().min(5).max(180),
+  aspectRatio: z.enum(ASPECT_RATIOS),
+  language: z.string().trim().min(1).max(16),
+  qualityMode: z.enum(QUALITY_MODES),
+  autoHook: z.boolean(),
+  smartReframing: z.boolean(),
+  aiMusic: z.boolean(),
+  captionStyle: z.string().trim().min(1).max(64),
+  fontFamily: z.string().trim().min(1).max(64),
+  primaryColor: z.string().trim().min(1).max(32),
+  accentColor: z.string().trim().min(1).max(32),
+  splitScreenEnabled: z.boolean(),
+  splitScreenPreset: z.string().trim().nullable(),
+  splitRatio: z.string().trim().min(1).max(16)
+});
 
 const workspaceRowSchema = z.object({
   id: z.string(),
@@ -37,11 +76,56 @@ const workspaceRowSchema = z.object({
   split_screen_enabled: z.number(),
   split_screen_preset: z.string().nullable(),
   split_ratio: z.string(),
+  posting_schedule_json: z.string().nullable().optional(),
   auto_generate_suggested_at: z.string().nullable(),
   auto_generate_enabled: z.number(),
   unchanged_runs_count: z.number(),
   created_at: z.string()
 });
+
+const presetRowSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  name: z.string(),
+  config_json: z.string(),
+  created_at: z.string()
+});
+
+const socialConnectionRowSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  platform: z.enum(SOCIAL_PLATFORMS),
+  account_label: z.string(),
+  handle: z.string(),
+  connected_at: z.string()
+});
+
+const userSeatRowSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  plan: z.enum(PLAN_TIERS),
+  extra_seats: z.number(),
+  created_at: z.string(),
+  team_seats_json: z.string().nullable().optional()
+});
+
+const storedSeatMemberSchema = z.object({
+  id: z.string(),
+  email: z.string().email(),
+  name: z.string(),
+  addedAt: z.string()
+});
+
+function parsePostingSchedule(raw: string | null | undefined): PostingSchedulePreferencesDto | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return postingScheduleSchema.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
 
 function toWorkspaceDto(raw: unknown): WorkspaceDto {
   const row = workspaceRowSchema.parse(raw);
@@ -70,6 +154,7 @@ function toWorkspaceDto(raw: unknown): WorkspaceDto {
     splitScreenEnabled: row.split_screen_enabled === 1,
     splitScreenPreset: row.split_screen_preset,
     splitRatio: row.split_ratio,
+    postingSchedule: parsePostingSchedule(row.posting_schedule_json),
     autoGenerateSuggestedAt: row.auto_generate_suggested_at,
     autoGenerateEnabled: row.auto_generate_enabled === 1,
     unchangedRunsCount: row.unchanged_runs_count,
@@ -77,15 +162,95 @@ function toWorkspaceDto(raw: unknown): WorkspaceDto {
   };
 }
 
+function toPresetDto(raw: unknown): WorkspacePresetDto {
+  const row = presetRowSchema.parse(raw);
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    name: row.name,
+    config: workspacePresetConfigSchema.parse(JSON.parse(row.config_json)),
+    createdAt: row.created_at
+  };
+}
+
+/** Explicitly drops oauth_token_ref so credentials are never returned to callers. */
+function toSocialConnectionDto(raw: unknown): SocialConnectionDto {
+  const row = socialConnectionRowSchema.parse(raw);
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    platform: row.platform,
+    accountLabel: row.account_label,
+    handle: row.handle,
+    connectedAt: row.connected_at
+  };
+}
+
+function presetConfigFromWorkspace(ws: WorkspaceDto): WorkspacePresetConfigDto {
+  return {
+    clipType: ws.defaultClipType,
+    durationMode: ws.durationMode,
+    durationMinSec: ws.durationMinSec,
+    durationMaxSec: ws.durationMaxSec,
+    aspectRatio: ws.aspectRatio,
+    language: ws.language,
+    qualityMode: ws.qualityMode,
+    autoHook: ws.autoHook,
+    smartReframing: ws.smartReframing,
+    aiMusic: ws.aiMusic,
+    captionStyle: ws.captionStyle,
+    fontFamily: ws.fontFamily,
+    primaryColor: ws.primaryColor,
+    accentColor: ws.accentColor,
+    splitScreenEnabled: ws.splitScreenEnabled,
+    splitScreenPreset: ws.splitScreenPreset,
+    splitRatio: ws.splitRatio
+  };
+}
+
+export interface CreateWorkspaceInput {
+  name: string;
+  creatorName?: string;
+  captionStyle?: string;
+  fontFamily?: string;
+  primaryColor?: string;
+  accentColor?: string;
+  logoUrl?: string | null;
+  watermarkEnabled?: boolean;
+  defaultClipType?: WorkspaceDto["defaultClipType"];
+  aspectRatio?: WorkspaceDto["aspectRatio"];
+  durationMode?: WorkspaceDto["durationMode"];
+  durationMinSec?: number;
+  durationMaxSec?: number;
+  language?: string;
+  qualityMode?: WorkspaceDto["qualityMode"];
+  autoHook?: boolean;
+  smartReframing?: boolean;
+  aiMusic?: boolean;
+  splitScreenEnabled?: boolean;
+  splitScreenPreset?: string | null;
+  splitRatio?: string;
+  postingSchedule?: PostingSchedulePreferencesDto | null;
+}
+
+export type UpdateWorkspaceInput = Partial<CreateWorkspaceInput>;
+
 export class WorkspaceService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
   private readonly analytics: AnalyticsService;
+  private readonly socialPublish?: SocialPublishPort;
 
-  constructor(db: AppDatabase, clock: Clock, analytics: AnalyticsService) {
+  constructor(
+    db: AppDatabase,
+    clock: Clock,
+    analytics: AnalyticsService,
+    socialPublish?: SocialPublishPort
+  ) {
     this.db = db;
     this.clock = clock;
     this.analytics = analytics;
+    this.socialPublish = socialPublish;
   }
 
   listForUser(userId: string): WorkspaceDto[] {
@@ -102,6 +267,62 @@ export class WorkspaceService {
       .prepare(`SELECT * FROM workspaces WHERE id = ? AND owner_user_id = ?`)
       .get(workspaceId, userId);
     return row ? toWorkspaceDto(row) : null;
+  }
+
+  private requireWorkspace(workspaceId: string, userId: string): WorkspaceDto {
+    const ws = this.findByIdForUser(workspaceId, userId);
+    if (!ws) {
+      throw new AppError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
+    }
+    return ws;
+  }
+
+  getLimitsForUser(userId: string): WorkspaceLimitsDto {
+    const userRow = this.db
+      .prepare(`SELECT plan FROM users WHERE id = ?`)
+      .get(userId) as { plan: WorkspaceLimitsDto["plan"] } | undefined;
+    if (!userRow) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const usedRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM workspaces WHERE owner_user_id = ?`)
+      .get(userId) as { cnt: number };
+    const planDef = PLANS[userRow.plan];
+    const enforcesCap = userRow.plan !== "free_trial";
+    const canCreateMore = !enforcesCap || usedRow.cnt < planDef.maxWorkspaces;
+    return {
+      plan: userRow.plan,
+      maxWorkspaces: planDef.maxWorkspaces,
+      usedWorkspaces: usedRow.cnt,
+      canCreateMore,
+      enforcesCap
+    };
+  }
+
+  private assertCanCreateWorkspace(userId: string): void {
+    const limits = this.getLimitsForUser(userId);
+    if (!limits.canCreateMore) {
+      const upgradeHint =
+        limits.plan === "pro"
+          ? "Upgrade to Agency for up to 10 client workspaces and 3 team seats."
+          : "Delete an unused workspace to free a slot.";
+      throw new AppError(
+        403,
+        "WORKSPACE_LIMIT_REACHED",
+        `Your ${PLANS[limits.plan].name} plan includes up to ${limits.maxWorkspaces} workspaces (${limits.usedWorkspaces}/${limits.maxWorkspaces} used). ${upgradeHint}`,
+        limits
+      );
+    }
+  }
+
+  private validateDurationRange(minSec: number, maxSec: number): void {
+    if (minSec < 5 || maxSec > 180 || minSec > maxSec) {
+      throw new AppError(
+        400,
+        "INVALID_DURATION_RANGE",
+        "Clip duration range must be between 5 and 180 seconds, with minimum <= maximum."
+      );
+    }
   }
 
   provisionDefaultWorkspace(userId: string): WorkspaceDto {
@@ -122,8 +343,8 @@ export class WorkspaceService {
           caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
           default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
           language, quality_mode, auto_hook, smart_reframing, ai_music,
-          split_screen_enabled, split_screen_preset, split_ratio, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -150,6 +371,7 @@ export class WorkspaceService {
         cfg.splitScreenEnabled ? 1 : 0,
         cfg.splitScreenPreset,
         cfg.splitRatio,
+        null,
         nowIso
       );
 
@@ -157,35 +379,25 @@ export class WorkspaceService {
       userId,
       workspaceId: id,
       eventName: "workspace_created",
-      properties: { isDefault: true }
+      properties: { isDefault: true, duplicatedFromWorkspaceId: null }
     });
 
-    const created = this.findByIdForUser(id, userId);
-    if (!created) {
-      throw new Error("Failed to read provisioned default workspace.");
-    }
-    return created;
+    return this.requireWorkspace(id, userId);
   }
 
-  /**
-   * Creates a client workspace. Allowed for all users including free-trial users
-   * after 24-hour expiry so clippers can prepare client setups before upgrading.
-   */
-  createWorkspace(input: {
-    userId: string;
-    name: string;
-    creatorName?: string;
-    defaultClipType?: (typeof CLIP_TYPES)[number];
-    aspectRatio?: (typeof ASPECT_RATIOS)[number];
-  }): WorkspaceDto {
-    const trimmedName = input.name.trim();
-    if (!trimmedName) {
-      throw new Error("Workspace name is required.");
-    }
+  createWorkspace(userId: string, input: CreateWorkspaceInput): WorkspaceDto {
+    this.assertCanCreateWorkspace(userId);
+    const cfg = DEFAULT_WORKSPACE_CONFIG;
+    const durationMinSec = input.durationMinSec ?? cfg.durationMinSec;
+    const durationMaxSec = input.durationMaxSec ?? cfg.durationMaxSec;
+    this.validateDurationRange(durationMinSec, durationMaxSec);
 
     const id = randomUUID();
     const nowIso = this.clock.now().toISOString();
-    const cfg = DEFAULT_WORKSPACE_CONFIG;
+    const splitScreenEnabled = input.splitScreenEnabled ?? cfg.splitScreenEnabled;
+    const splitScreenPreset = splitScreenEnabled
+      ? (input.splitScreenPreset ?? cfg.splitScreenPreset)
+      : null;
 
     this.db
       .prepare(
@@ -194,47 +406,607 @@ export class WorkspaceService {
           caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
           default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
           language, quality_mode, auto_hook, smart_reframing, ai_music,
-          split_screen_enabled, split_screen_preset, split_ratio, created_at
-        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule_json, created_at
+        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
-        input.userId,
-        trimmedName,
-        input.creatorName?.trim() ?? "",
-        cfg.captionStyle,
-        cfg.fontFamily,
-        cfg.primaryColor,
-        cfg.accentColor,
-        cfg.logoUrl,
-        cfg.watermarkEnabled ? 1 : 0,
+        userId,
+        input.name.trim(),
+        (input.creatorName ?? cfg.creatorName).trim(),
+        input.captionStyle ?? cfg.captionStyle,
+        input.fontFamily ?? cfg.fontFamily,
+        input.primaryColor ?? cfg.primaryColor,
+        input.accentColor ?? cfg.accentColor,
+        input.logoUrl ?? cfg.logoUrl,
+        (input.watermarkEnabled ?? cfg.watermarkEnabled) ? 1 : 0,
         input.defaultClipType ?? cfg.defaultClipType,
         input.aspectRatio ?? cfg.aspectRatio,
-        cfg.durationMode,
-        cfg.durationMinSec,
-        cfg.durationMaxSec,
-        cfg.language,
-        cfg.qualityMode,
-        cfg.autoHook ? 1 : 0,
-        cfg.smartReframing ? 1 : 0,
-        cfg.aiMusic ? 1 : 0,
-        cfg.splitScreenEnabled ? 1 : 0,
-        cfg.splitScreenPreset,
-        cfg.splitRatio,
+        input.durationMode ?? cfg.durationMode,
+        durationMinSec,
+        durationMaxSec,
+        input.language ?? cfg.language,
+        input.qualityMode ?? cfg.qualityMode,
+        (input.autoHook ?? cfg.autoHook) ? 1 : 0,
+        (input.smartReframing ?? cfg.smartReframing) ? 1 : 0,
+        (input.aiMusic ?? cfg.aiMusic) ? 1 : 0,
+        splitScreenEnabled ? 1 : 0,
+        splitScreenPreset,
+        input.splitRatio ?? cfg.splitRatio,
+        input.postingSchedule ? JSON.stringify(input.postingSchedule) : null,
         nowIso
       );
 
     this.analytics.track({
-      userId: input.userId,
+      userId,
       workspaceId: id,
       eventName: "workspace_created",
-      properties: { isDefault: false }
+      properties: { isDefault: false, duplicatedFromWorkspaceId: null }
     });
 
-    const created = this.findByIdForUser(id, input.userId);
-    if (!created) {
-      throw new Error("Failed to read created workspace.");
+    return this.requireWorkspace(id, userId);
+  }
+
+  updateWorkspace(
+    userId: string,
+    workspaceId: string,
+    patch: UpdateWorkspaceInput
+  ): WorkspaceDto {
+    const existing = this.requireWorkspace(workspaceId, userId);
+    const nextMin = patch.durationMinSec ?? existing.durationMinSec;
+    const nextMax = patch.durationMaxSec ?? existing.durationMaxSec;
+    this.validateDurationRange(nextMin, nextMax);
+
+    const nextSplitEnabled = patch.splitScreenEnabled ?? existing.splitScreenEnabled;
+    const nextSplitPreset = nextSplitEnabled
+      ? (patch.splitScreenPreset !== undefined
+          ? patch.splitScreenPreset
+          : existing.splitScreenPreset)
+      : null;
+
+    const nextPostingSchedule =
+      patch.postingSchedule !== undefined
+        ? patch.postingSchedule
+        : existing.postingSchedule;
+
+    this.db
+      .prepare(
+        `UPDATE workspaces SET
+          name = ?,
+          creator_name = ?,
+          caption_style = ?,
+          font_family = ?,
+          primary_color = ?,
+          accent_color = ?,
+          logo_url = ?,
+          watermark_enabled = ?,
+          default_clip_type = ?,
+          aspect_ratio = ?,
+          duration_mode = ?,
+          duration_min_sec = ?,
+          duration_max_sec = ?,
+          language = ?,
+          quality_mode = ?,
+          auto_hook = ?,
+          smart_reframing = ?,
+          ai_music = ?,
+          split_screen_enabled = ?,
+          split_screen_preset = ?,
+          split_ratio = ?,
+          posting_schedule_json = ?
+        WHERE id = ? AND owner_user_id = ?`
+      )
+      .run(
+        patch.name !== undefined ? patch.name.trim() : existing.name,
+        patch.creatorName !== undefined ? patch.creatorName.trim() : existing.creatorName,
+        patch.captionStyle ?? existing.captionStyle,
+        patch.fontFamily ?? existing.fontFamily,
+        patch.primaryColor ?? existing.primaryColor,
+        patch.accentColor ?? existing.accentColor,
+        patch.logoUrl !== undefined ? patch.logoUrl : existing.logoUrl,
+        (patch.watermarkEnabled ?? existing.watermarkEnabled) ? 1 : 0,
+        patch.defaultClipType ?? existing.defaultClipType,
+        patch.aspectRatio ?? existing.aspectRatio,
+        patch.durationMode ?? existing.durationMode,
+        nextMin,
+        nextMax,
+        patch.language ?? existing.language,
+        patch.qualityMode ?? existing.qualityMode,
+        (patch.autoHook ?? existing.autoHook) ? 1 : 0,
+        (patch.smartReframing ?? existing.smartReframing) ? 1 : 0,
+        (patch.aiMusic ?? existing.aiMusic) ? 1 : 0,
+        nextSplitEnabled ? 1 : 0,
+        nextSplitPreset,
+        patch.splitRatio ?? existing.splitRatio,
+        nextPostingSchedule ? JSON.stringify(nextPostingSchedule) : null,
+        workspaceId,
+        userId
+      );
+
+    return this.requireWorkspace(workspaceId, userId);
+  }
+
+  deleteWorkspace(userId: string, workspaceId: string): { fallbackWorkspaceId: string } {
+    const target = this.requireWorkspace(workspaceId, userId);
+    if (target.isDefault) {
+      throw new AppError(
+        400,
+        "CANNOT_DELETE_DEFAULT_WORKSPACE",
+        "Your default workspace cannot be deleted."
+      );
     }
-    return created;
+
+    const all = this.listForUser(userId);
+    if (all.length <= 1) {
+      throw new AppError(
+        400,
+        "CANNOT_DELETE_LAST_WORKSPACE",
+        "You must keep at least one workspace."
+      );
+    }
+
+    const fallback = all.find((ws) => ws.id !== workspaceId && ws.isDefault) ??
+      all.find((ws) => ws.id !== workspaceId)!;
+
+    runInTransaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE sessions SET active_workspace_id = ? WHERE user_id = ? AND active_workspace_id = ?`
+        )
+        .run(fallback.id, userId, workspaceId);
+
+      this.db
+        .prepare(`DELETE FROM workspaces WHERE id = ? AND owner_user_id = ?`)
+        .run(workspaceId, userId);
+    });
+
+    return { fallbackWorkspaceId: fallback.id };
+  }
+
+  /**
+   * Credential-safe duplication: explicitly whitelists ONLY profile, style,
+   * configuration defaults, posting schedule, and named presets.
+   * NEVER copies social_connections, OAuth tokens, credentials, sources,
+   * projects, candidate_moments, clips, or publish_jobs.
+   */
+  duplicateWorkspace(
+    userId: string,
+    sourceWorkspaceId: string,
+    overrides?: { name?: string; creatorName?: string }
+  ): WorkspaceOverviewItemDto {
+    this.assertCanCreateWorkspace(userId);
+    const source = this.requireWorkspace(sourceWorkspaceId, userId);
+    const newId = randomUUID();
+    const nowIso = this.clock.now().toISOString();
+    const nextName = overrides?.name?.trim() || `${source.name} (Copy)`;
+    const nextCreatorName =
+      overrides?.creatorName !== undefined ? overrides.creatorName.trim() : source.creatorName;
+
+    const sourcePresets = this.listPresets(userId, source.id);
+
+    runInTransaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO workspaces (
+            id, owner_user_id, name, creator_name, is_default,
+            caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
+            default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
+            language, quality_mode, auto_hook, smart_reframing, ai_music,
+            split_screen_enabled, split_screen_preset, split_ratio, posting_schedule_json,
+            auto_generate_suggested_at, auto_generate_enabled, unchanged_runs_count, created_at
+          ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?)`
+        )
+        .run(
+          newId,
+          userId,
+          nextName,
+          nextCreatorName,
+          source.captionStyle,
+          source.fontFamily,
+          source.primaryColor,
+          source.accentColor,
+          source.logoUrl,
+          source.watermarkEnabled ? 1 : 0,
+          source.defaultClipType,
+          source.aspectRatio,
+          source.durationMode,
+          source.durationMinSec,
+          source.durationMaxSec,
+          source.language,
+          source.qualityMode,
+          source.autoHook ? 1 : 0,
+          source.smartReframing ? 1 : 0,
+          source.aiMusic ? 1 : 0,
+          source.splitScreenEnabled ? 1 : 0,
+          source.splitScreenPreset,
+          source.splitRatio,
+          source.postingSchedule ? JSON.stringify(source.postingSchedule) : null,
+          nowIso
+        );
+
+      const insertPreset = this.db.prepare(
+        `INSERT INTO workspace_presets (id, workspace_id, name, config_json, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      for (const preset of sourcePresets) {
+        insertPreset.run(
+          randomUUID(),
+          newId,
+          preset.name,
+          JSON.stringify(preset.config),
+          nowIso
+        );
+      }
+
+      this.analytics.track({
+        userId,
+        workspaceId: newId,
+        eventName: "workspace_created",
+        properties: { isDefault: false, duplicatedFromWorkspaceId: source.id }
+      });
+    });
+
+    return this.getOverview(userId, newId);
+  }
+
+  listPresets(userId: string, workspaceId: string): WorkspacePresetDto[] {
+    this.requireWorkspace(workspaceId, userId);
+    const rows = this.db
+      .prepare(`SELECT * FROM workspace_presets WHERE workspace_id = ? ORDER BY created_at ASC`)
+      .all(workspaceId);
+    return rows.map(toPresetDto);
+  }
+
+  createPreset(
+    userId: string,
+    workspaceId: string,
+    input: { name: string; config?: Partial<WorkspacePresetConfigDto> }
+  ): WorkspacePresetDto {
+    const ws = this.requireWorkspace(workspaceId, userId);
+    const merged = workspacePresetConfigSchema.parse({
+      ...presetConfigFromWorkspace(ws),
+      ...(input.config ?? {})
+    });
+    this.validateDurationRange(merged.durationMinSec, merged.durationMaxSec);
+    if (!merged.splitScreenEnabled) {
+      merged.splitScreenPreset = null;
+    }
+
+    const id = randomUUID();
+    const nowIso = this.clock.now().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO workspace_presets (id, workspace_id, name, config_json, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, workspaceId, input.name.trim(), JSON.stringify(merged), nowIso);
+
+    const row = this.db
+      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
+      .get(id, workspaceId);
+    if (!row) {
+      throw new AppError(500, "INTERNAL_ERROR", "Failed to read created preset.");
+    }
+    return toPresetDto(row);
+  }
+
+  updatePreset(
+    userId: string,
+    workspaceId: string,
+    presetId: string,
+    input: { name?: string; config?: Partial<WorkspacePresetConfigDto> }
+  ): WorkspacePresetDto {
+    this.requireWorkspace(workspaceId, userId);
+    const existingRaw = this.db
+      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
+      .get(presetId, workspaceId);
+    if (!existingRaw) {
+      throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
+    }
+    const existing = toPresetDto(existingRaw);
+    const merged = workspacePresetConfigSchema.parse({
+      ...existing.config,
+      ...(input.config ?? {})
+    });
+    this.validateDurationRange(merged.durationMinSec, merged.durationMaxSec);
+    if (!merged.splitScreenEnabled) {
+      merged.splitScreenPreset = null;
+    }
+
+    this.db
+      .prepare(`UPDATE workspace_presets SET name = ?, config_json = ? WHERE id = ? AND workspace_id = ?`)
+      .run(
+        input.name !== undefined ? input.name.trim() : existing.name,
+        JSON.stringify(merged),
+        presetId,
+        workspaceId
+      );
+
+    const updated = this.db
+      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
+      .get(presetId, workspaceId);
+    return toPresetDto(updated);
+  }
+
+  applyPreset(
+    userId: string,
+    workspaceId: string,
+    presetId: string
+  ): { workspace: WorkspaceDto; preset: WorkspacePresetDto } {
+    this.requireWorkspace(workspaceId, userId);
+    const raw = this.db
+      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
+      .get(presetId, workspaceId);
+    if (!raw) {
+      throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
+    }
+    const preset = toPresetDto(raw);
+    const workspace = this.updateWorkspace(userId, workspaceId, {
+      defaultClipType: preset.config.clipType,
+      durationMode: preset.config.durationMode,
+      durationMinSec: preset.config.durationMinSec,
+      durationMaxSec: preset.config.durationMaxSec,
+      aspectRatio: preset.config.aspectRatio,
+      language: preset.config.language,
+      qualityMode: preset.config.qualityMode,
+      autoHook: preset.config.autoHook,
+      smartReframing: preset.config.smartReframing,
+      aiMusic: preset.config.aiMusic,
+      captionStyle: preset.config.captionStyle,
+      fontFamily: preset.config.fontFamily,
+      primaryColor: preset.config.primaryColor,
+      accentColor: preset.config.accentColor,
+      splitScreenEnabled: preset.config.splitScreenEnabled,
+      splitScreenPreset: preset.config.splitScreenPreset,
+      splitRatio: preset.config.splitRatio
+    });
+    return { workspace, preset };
+  }
+
+  deletePreset(userId: string, workspaceId: string, presetId: string): void {
+    this.requireWorkspace(workspaceId, userId);
+    const res = this.db
+      .prepare(`DELETE FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
+      .run(presetId, workspaceId);
+    if (res.changes === 0) {
+      throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
+    }
+  }
+
+  listSocialConnections(userId: string, workspaceId: string): SocialConnectionDto[] {
+    this.requireWorkspace(workspaceId, userId);
+    const rows = this.db
+      .prepare(
+        `SELECT id, workspace_id, platform, account_label, handle, connected_at
+         FROM social_connections
+         WHERE workspace_id = ?
+         ORDER BY connected_at ASC`
+      )
+      .all(workspaceId);
+    return rows.map(toSocialConnectionDto);
+  }
+
+  async connectSocialDestination(
+    userId: string,
+    workspaceId: string,
+    input: { platform: SocialPlatform; accountLabel?: string; handle?: string }
+  ): Promise<SocialConnectionDto> {
+    this.requireWorkspace(workspaceId, userId);
+    if (!this.socialPublish) {
+      throw new AppError(500, "SOCIAL_PORT_UNAVAILABLE", "Social publish adapter is not configured.");
+    }
+
+    const info = await this.socialPublish.connectAccount({
+      workspaceId,
+      platform: input.platform,
+      accountLabel: input.accountLabel,
+      handle: input.handle
+    });
+    const nowIso = this.clock.now().toISOString();
+    const id = randomUUID();
+
+    runInTransaction(this.db, () => {
+      this.db
+        .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
+        .run(workspaceId, input.platform);
+
+      this.db
+        .prepare(
+          `INSERT INTO social_connections (
+            id, workspace_id, platform, account_label, handle, oauth_token_ref, connected_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          workspaceId,
+          info.platform,
+          info.accountLabel,
+          info.handle,
+          info.oauthTokenRef,
+          nowIso
+        );
+    });
+
+    const row = this.db
+      .prepare(
+        `SELECT id, workspace_id, platform, account_label, handle, connected_at
+         FROM social_connections WHERE id = ?`
+      )
+      .get(id);
+    return toSocialConnectionDto(row);
+  }
+
+  disconnectSocialDestination(
+    userId: string,
+    workspaceId: string,
+    platform: SocialPlatform
+  ): void {
+    this.requireWorkspace(workspaceId, userId);
+    this.db
+      .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
+      .run(workspaceId, platform);
+  }
+
+  getOverview(userId: string, workspaceId: string): WorkspaceOverviewItemDto {
+    const workspace = this.requireWorkspace(workspaceId, userId);
+    const presets = this.listPresets(userId, workspaceId);
+    const socialConnections = this.listSocialConnections(userId, workspaceId);
+
+    const sources = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM sources WHERE workspace_id = ?`)
+        .get(workspaceId) as { cnt: number }
+    ).cnt;
+    const projects = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM projects WHERE workspace_id = ?`)
+        .get(workspaceId) as { cnt: number }
+    ).cnt;
+    const clips = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM clips WHERE workspace_id = ?`)
+        .get(workspaceId) as { cnt: number }
+    ).cnt;
+    const publishJobs = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM publish_jobs WHERE workspace_id = ?`)
+        .get(workspaceId) as { cnt: number }
+    ).cnt;
+
+    return {
+      workspace,
+      presets,
+      socialConnections,
+      counts: { sources, projects, clips, publishJobs }
+    };
+  }
+
+  listOverviewsForUser(userId: string): WorkspaceOverviewItemDto[] {
+    return this.listForUser(userId).map((ws) => this.getOverview(userId, ws.id));
+  }
+
+  private getSeatState(userId: string): {
+    user: z.infer<typeof userSeatRowSchema>;
+    members: Array<z.infer<typeof storedSeatMemberSchema>>;
+  } {
+    const raw = this.db
+      .prepare(
+        `SELECT id, email, plan, extra_seats, created_at, team_seats_json FROM users WHERE id = ?`
+      )
+      .get(userId);
+    if (!raw) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const user = userSeatRowSchema.parse(raw);
+    let members: Array<z.infer<typeof storedSeatMemberSchema>> = [];
+    if (user.team_seats_json) {
+      try {
+        members = z.array(storedSeatMemberSchema).parse(JSON.parse(user.team_seats_json));
+      } catch {
+        members = [];
+      }
+    }
+    return { user, members };
+  }
+
+  getSeatSummary(userId: string): WorkspaceSeatSummaryDto {
+    const { user, members } = this.getSeatState(userId);
+    const planDef = PLANS[user.plan];
+    const totalSeats = planDef.includedSeats + user.extra_seats;
+    const ownerSeat: TeamSeatDto = {
+      id: `owner_${user.id}`,
+      email: user.email,
+      name: "Account Owner",
+      isOwner: true,
+      addedAt: user.created_at
+    };
+    const memberSeats: TeamSeatDto[] = members.map((m) => ({
+      id: m.id,
+      email: m.email,
+      name: m.name,
+      isOwner: false,
+      addedAt: m.addedAt
+    }));
+    const seats = [ownerSeat, ...memberSeats];
+    return {
+      plan: user.plan,
+      includedSeats: planDef.includedSeats,
+      extraSeats: user.extra_seats,
+      totalSeats,
+      usedSeats: seats.length,
+      seats
+    };
+  }
+
+  addTeamSeat(
+    userId: string,
+    input: { email: string; name?: string }
+  ): { seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto } {
+    const { user, members } = this.getSeatState(userId);
+    const planDef = PLANS[user.plan];
+    const totalSeats = planDef.includedSeats + user.extra_seats;
+    const usedSeats = 1 + members.length;
+
+    if (usedSeats >= totalSeats) {
+      const hint =
+        user.plan === "agency"
+          ? "Purchase an extra seat add-on to add more team members."
+          : "Upgrade to Agency for 3 included seats and add-on seat support.";
+      throw new AppError(
+        403,
+        "SEAT_LIMIT_REACHED",
+        `All ${totalSeats} seat${totalSeats === 1 ? "" : "s"} on ${planDef.name} are in use. ${hint}`,
+        { plan: user.plan, usedSeats, totalSeats }
+      );
+    }
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    if (
+      normalizedEmail === user.email.toLowerCase() ||
+      members.some((m) => m.email.toLowerCase() === normalizedEmail)
+    ) {
+      throw new AppError(
+        409,
+        "SEAT_ALREADY_EXISTS",
+        "This email already occupies a team seat."
+      );
+    }
+
+    const newMember = {
+      id: randomUUID(),
+      email: normalizedEmail,
+      name: input.name?.trim() || normalizedEmail.split("@")[0] || "Team member",
+      addedAt: this.clock.now().toISOString()
+    };
+
+    const nextMembers = [...members, newMember];
+    this.db
+      .prepare(`UPDATE users SET team_seats_json = ? WHERE id = ?`)
+      .run(JSON.stringify(nextMembers), userId);
+
+    const summary = this.getSeatSummary(userId);
+    return {
+      seat: { ...newMember, isOwner: false },
+      summary
+    };
+  }
+
+  removeTeamSeat(userId: string, seatId: string): WorkspaceSeatSummaryDto {
+    const { user, members } = this.getSeatState(userId);
+    if (seatId === `owner_${user.id}`) {
+      throw new AppError(
+        400,
+        "CANNOT_REMOVE_OWNER_SEAT",
+        "The account owner seat cannot be removed."
+      );
+    }
+    const nextMembers = members.filter((m) => m.id !== seatId);
+    if (nextMembers.length === members.length) {
+      throw new AppError(404, "SEAT_NOT_FOUND", "Team seat not found.");
+    }
+    this.db
+      .prepare(`UPDATE users SET team_seats_json = ? WHERE id = ?`)
+      .run(JSON.stringify(nextMembers), userId);
+    return this.getSeatSummary(userId);
   }
 }

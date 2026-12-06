@@ -294,7 +294,11 @@ export class AuthService {
       return {
         user: userDto,
         defaultWorkspace: defaultWs,
-        allWorkspaces: this.workspaces.listForUser(verification.user_id)
+        allWorkspaces: this.workspaces.listForUser(verification.user_id),
+        activeWorkspaceConnections: this.workspaces.listSocialConnections(
+          verification.user_id,
+          defaultWs.id
+        )
       };
     });
 
@@ -312,6 +316,10 @@ export class AuthService {
         workspaces: allWorkspaces,
         pendingSource,
         trial,
+        activeWorkspaceConnections: this.workspaces.listSocialConnections(
+          user.id,
+          defaultWorkspace.id
+        ),
         redirectTo: pendingSource ? "/app/configure" : "/app"
       }
     };
@@ -361,7 +369,11 @@ export class AuthService {
         activeWorkspace,
         workspaces: allWorkspaces,
         pendingSource: null,
-        trial: this.trial.getTrialStatus(row.id)
+        trial: this.trial.getTrialStatus(row.id),
+        activeWorkspaceConnections: this.workspaces.listSocialConnections(
+          row.id,
+          activeWorkspace.id
+        )
       }
     };
   }
@@ -414,7 +426,11 @@ export class AuthService {
         sessionRow.pending_source_url,
         sessionRow.pending_source_meta_json
       ),
-      trial: this.trial.getTrialStatus(user.id)
+      trial: this.trial.getTrialStatus(user.id),
+      activeWorkspaceConnections: this.workspaces.listSocialConnections(
+        user.id,
+        activeWorkspace.id
+      )
     };
   }
 

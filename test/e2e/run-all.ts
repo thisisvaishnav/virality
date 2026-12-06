@@ -9,6 +9,7 @@ import { runMomentReviewE2e } from "./moment-review.e2e.js";
 import { runRenderEditorE2e } from "./render-editor.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
+import { runWorkspacesE2e } from "./workspaces.e2e.js";
 
 async function main(): Promise<void> {
   execSync("pnpm vite build", { stdio: "inherit" });
@@ -51,6 +52,10 @@ async function main(): Promise<void> {
       {
         name: "free-trial",
         run: () => runFreeTrialE2e(browser)
+      },
+      {
+        name: "workspaces",
+        run: () => runWorkspacesE2e(browser)
       }
     ];
 
