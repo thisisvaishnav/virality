@@ -152,13 +152,29 @@ export interface SocialConnectionDto {
 export const SEAT_STATUSES = ["invited", "active", "suspended"] as const;
 export type SeatStatus = (typeof SEAT_STATUSES)[number];
 
-export interface SessionActorDto {
-  type: "owner" | "member";
+export interface OwnerActor {
+  type: "owner";
   userId: string;
-  seatId: string | null;
+  seatId: null;
   email: string;
   name: string;
-  isOwner: boolean;
+  isOwner: true;
+}
+
+export interface MemberActor {
+  type: "member";
+  userId: string;
+  seatId: string;
+  email: string;
+  name: string;
+  isOwner: false;
+}
+
+export type SessionActorDto = OwnerActor | MemberActor;
+
+/** Narrows a resolved SessionActorDto to a verified Account Owner actor. */
+export function isOwnerActor(actor: SessionActorDto): actor is OwnerActor {
+  return actor.type === "owner" && actor.isOwner === true && actor.seatId === null;
 }
 
 export interface TeamSeatDto {

@@ -7,9 +7,12 @@ import {
   ASPECT_RATIOS,
   CLIP_TYPES,
   DURATION_MODES,
+  isOwnerActor,
   QUALITY_MODES,
   SOCIAL_PLATFORMS,
+  type MemberActor,
   type PostingSchedulePreferencesDto,
+  type SessionActorDto,
   type SocialConnectionDto,
   type SocialPlatform,
   type TeamSeatDto,
@@ -104,12 +107,6 @@ const socialConnectionRowSchema = z.object({
   handle: z.string(),
   connected_at: z.string()
 });
-
-export interface SocialActorContext {
-  actorSeatId: string | null;
-  actorEmail: string;
-  actorIsOwner: boolean;
-}
 
 function parsePostingSchedule(raw: string | null | undefined): PostingSchedulePreferencesDto | null {
   if (!raw) {
@@ -811,21 +808,20 @@ export class WorkspaceService {
     workspace: WorkspaceDto;
     platform: SocialPlatform;
     action: "connected" | "disconnected";
-    actor?: SocialActorContext;
-  }): string | null {
+    actor: SessionActorDto;
+  }): { ownerEmail: string; memberActor: MemberActor } | null {
     const actor = input.actor;
-    if (!actor || actor.actorIsOwner) {
+    if (isOwnerActor(actor)) {
       return null;
     }
 
-    const actorSeatId = actor.actorSeatId ?? "unknown_seat";
     this.analytics.track({
       userId: input.userId,
       workspaceId: input.workspace.id,
       eventName: "social_connection_updated",
       properties: {
-        actorSeatId,
-        actorEmail: actor.actorEmail,
+        actorSeatId: actor.seatId,
+        actorEmail: actor.email,
         workspaceId: input.workspace.id,
         platform: input.platform,
         action: input.action
@@ -836,28 +832,30 @@ export class WorkspaceService {
       .prepare(`SELECT email FROM users WHERE id = ?`)
       .get(input.userId) as { email: string } | undefined;
 
-    return ownerRow?.email ?? null;
+    if (!ownerRow?.email) {
+      return null;
+    }
+    return { ownerEmail: ownerRow.email, memberActor: actor };
   }
 
   private async sendOwnerSocialConnectionAlert(input: {
-    ownerEmail: string | null;
+    audit: { ownerEmail: string; memberActor: MemberActor } | null;
     workspace: WorkspaceDto;
     platform: SocialPlatform;
     action: "connected" | "disconnected";
-    actor?: SocialActorContext;
   }): Promise<void> {
-    if (!input.ownerEmail || !this.emailPort || !input.actor || input.actor.actorIsOwner) {
+    if (!input.audit || !this.emailPort) {
       return;
     }
 
     await this.emailPort.sendSocialConnectionAlertEmail({
-      to: input.ownerEmail,
+      to: input.audit.ownerEmail,
       workspaceId: input.workspace.id,
       workspaceName: input.workspace.name,
       platform: input.platform,
       action: input.action,
-      actorEmail: input.actor.actorEmail,
-      actorSeatId: input.actor.actorSeatId
+      actorEmail: input.audit.memberActor.email,
+      actorSeatId: input.audit.memberActor.seatId
     });
   }
 
@@ -865,7 +863,7 @@ export class WorkspaceService {
     userId: string,
     workspaceId: string,
     input: { platform: SocialPlatform; accountLabel?: string; handle?: string },
-    actor?: SocialActorContext
+    actor: SessionActorDto
   ): Promise<SocialConnectionDto> {
     const workspace = this.requireWorkspace(workspaceId, userId);
     if (!this.socialPublish) {
@@ -881,7 +879,7 @@ export class WorkspaceService {
     const nowIso = this.clock.now().toISOString();
     const id = randomUUID();
 
-    const ownerEmail = runInTransaction(this.db, () => {
+    const audit = runInTransaction(this.db, () => {
       this.db
         .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
         .run(workspaceId, input.platform);
@@ -912,11 +910,10 @@ export class WorkspaceService {
     });
 
     await this.sendOwnerSocialConnectionAlert({
-      ownerEmail,
+      audit,
       workspace,
       platform: input.platform,
-      action: "connected",
-      actor
+      action: "connected"
     });
 
     const row = this.db
@@ -932,10 +929,10 @@ export class WorkspaceService {
     userId: string,
     workspaceId: string,
     platform: SocialPlatform,
-    actor?: SocialActorContext
+    actor: SessionActorDto
   ): Promise<void> {
     const workspace = this.requireWorkspace(workspaceId, userId);
-    const ownerEmail = runInTransaction(this.db, () => {
+    const audit = runInTransaction(this.db, () => {
       const res = this.db
         .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
         .run(workspaceId, platform);
@@ -954,11 +951,10 @@ export class WorkspaceService {
     });
 
     await this.sendOwnerSocialConnectionAlert({
-      ownerEmail,
+      audit,
       workspace,
       platform,
-      action: "disconnected",
-      actor
+      action: "disconnected"
     });
   }
 
