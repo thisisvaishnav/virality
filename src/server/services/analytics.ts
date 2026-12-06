@@ -3,20 +3,20 @@ import { z } from "zod";
 import type { AppDatabase } from "../db/database.js";
 import type { Clock } from "../adapters/ports.js";
 import {
-  ANALYTICS_EVENT_NAMES,
+  ALL_ANALYTICS_EVENT_NAMES,
   type AnalyticsEventDto,
-  type AnalyticsEventName,
-  type AnalyticsEventsResponseDto
+  type AnalyticsEventsResponseDto,
+  type TrackedAnalyticsEventName
 } from "../../shared/types.js";
 
-const VALID_EVENTS: ReadonlySet<string> = new Set(ANALYTICS_EVENT_NAMES);
+const VALID_EVENTS: ReadonlySet<string> = new Set(ALL_ANALYTICS_EVENT_NAMES);
 
 const analyticsRowSchema = z.object({
   id: z.string(),
   user_id: z.string().nullable(),
   workspace_id: z.string().nullable(),
   project_id: z.string().nullable(),
-  event_name: z.enum(ANALYTICS_EVENT_NAMES),
+  event_name: z.enum(ALL_ANALYTICS_EVENT_NAMES),
   properties_json: z.string(),
   created_at: z.string()
 });
@@ -37,14 +37,14 @@ export interface TrackEventInput {
   userId?: string | null;
   workspaceId?: string | null;
   projectId?: string | null;
-  eventName: AnalyticsEventName;
+  eventName: TrackedAnalyticsEventName;
   properties?: Record<string, unknown>;
 }
 
 export interface ListEventsFilter {
   userId: string;
   projectId?: string;
-  eventName?: AnalyticsEventName;
+  eventName?: TrackedAnalyticsEventName;
 }
 
 export class AnalyticsService {
@@ -156,8 +156,8 @@ export class AnalyticsService {
     });
 
     const countsByEvent = Object.fromEntries(
-      ANALYTICS_EVENT_NAMES.map((name) => [name, 0])
-    ) as Record<AnalyticsEventName, number>;
+      ALL_ANALYTICS_EVENT_NAMES.map((name) => [name, 0])
+    ) as Record<TrackedAnalyticsEventName, number>;
 
     for (const evt of events) {
       countsByEvent[evt.eventName] += 1;

@@ -8,7 +8,7 @@ import {
 } from "../../src/server/adapters/stubs.js";
 
 describe("Database schema and adapter foundations", () => {
-  it("applies the full SQLite schema idempotently with all 19 tables and seat_id column on sessions", () => {
+  it("applies the full SQLite schema idempotently with all 18 tables, seat_id on sessions, and hide_waiting_game on team_seats", () => {
     const db = openDatabase(":memory:");
     try {
       applySchema(db);
@@ -29,7 +29,6 @@ describe("Database schema and adapter foundations", () => {
         "minute_ledger",
         "projects",
         "publish_jobs",
-        "seat_audit_logs",
         "sessions",
         "social_connections",
         "sources",
@@ -45,6 +44,11 @@ describe("Database schema and adapter foundations", () => {
         .prepare(`PRAGMA table_info(sessions)`)
         .all() as Array<{ name: string }>;
       expect(sessionCols.some((col) => col.name === "seat_id")).toBe(true);
+
+      const teamSeatCols = db
+        .prepare(`PRAGMA table_info(team_seats)`)
+        .all() as Array<{ name: string }>;
+      expect(teamSeatCols.some((col) => col.name === "hide_waiting_game")).toBe(true);
 
       // Legacy users.team_seats_json rows migrate cleanly into team_seats
       const legacySeats = JSON.stringify([

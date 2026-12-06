@@ -590,7 +590,7 @@ export function WorkspacesPage() {
         ) : null}
 
         {/* Plan Workspace & Team Seat Capacity */}
-        {limits && seats ? (
+        {limits ? (
           <div className="grid-2" data-testid="workspaces-capacity-panel">
             <section className="card stack-sm">
               <div className="row-between">
@@ -621,69 +621,69 @@ export function WorkspacesPage() {
             <section className="card stack-sm" data-testid="workspaces-seat-panel">
               <div className="row-between">
                 <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Team seats</h2>
-                <span className="badge" data-testid="seat-capacity-badge">
-                  {seats.usedSeats}/{seats.totalSeats} seats
-                  {seats.extraSeats > 0 ? ` (${seats.includedSeats} + ${seats.extraSeats} add-on)` : ""}
-                </span>
+                {isOwner && seats ? (
+                  <span className="badge" data-testid="seat-capacity-badge">
+                    {seats.usedSeats}/{seats.totalSeats} seats
+                    {seats.extraSeats > 0 ? ` (${seats.includedSeats} + ${seats.extraSeats} add-on)` : ""}
+                  </span>
+                ) : null}
               </div>
 
-              <div className="stack-sm">
-                {seats.seats.map((seat) => {
-                  const statusMeta = SEAT_STATUS_BADGE[seat.status];
-                  return (
-                    <div
-                      key={seat.id}
-                      className="row-between card-subtle"
-                      data-testid={`seat-row-${seat.id}`}
-                    >
-                      <div>
-                        <strong>{seat.name}</strong>{" "}
-                        <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                          {seat.email}
-                        </span>
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        {seat.isOwner ? (
-                          <span className="badge badge-lime">Owner</span>
-                        ) : (
-                          <>
-                            <span
-                              className={statusMeta.className}
-                              data-testid={`seat-status-${seat.id}`}
-                            >
-                              {statusMeta.label}
-                            </span>
-                            {session.actor.isOwner && seat.status === "invited" ? (
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                data-testid={`resend-seat-${seat.id}`}
-                                disabled={busyKey === `resend_seat_${seat.id}`}
-                                onClick={() => void handleResendInvite(seat.id)}
-                              >
-                                {busyKey === `resend_seat_${seat.id}` ? "Sending..." : "Resend invite"}
-                              </button>
-                            ) : null}
-                            {session.actor.isOwner ? (
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                disabled={busyKey === `rem_seat_${seat.id}`}
-                                onClick={() => void handleRemoveSeat(seat.id)}
-                              >
-                                Remove
-                              </button>
-                            ) : null}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {isOwner ? (
+              {isOwner && seats ? (
                 <>
+                  <div className="stack-sm">
+                    {seats.seats.map((seat) => {
+                      const statusMeta = SEAT_STATUS_BADGE[seat.status];
+                      return (
+                        <div
+                          key={seat.id}
+                          className="row-between card-subtle"
+                          data-testid={`seat-row-${seat.id}`}
+                        >
+                          <div>
+                            <strong>{seat.name}</strong>{" "}
+                            <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                              {seat.email}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                            {seat.isOwner ? (
+                              <span className="badge badge-lime">Owner</span>
+                            ) : (
+                              <>
+                                <span
+                                  className={statusMeta.className}
+                                  data-testid={`seat-status-${seat.id}`}
+                                >
+                                  {statusMeta.label}
+                                </span>
+                                {seat.status === "invited" ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    data-testid={`resend-seat-${seat.id}`}
+                                    disabled={busyKey === `resend_seat_${seat.id}`}
+                                    onClick={() => void handleResendInvite(seat.id)}
+                                  >
+                                    {busyKey === `resend_seat_${seat.id}` ? "Sending..." : "Resend invite"}
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busyKey === `rem_seat_${seat.id}`}
+                                  onClick={() => void handleRemoveSeat(seat.id)}
+                                >
+                                  Remove
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
                   <form className="source-url-form" onSubmit={handleAddSeat}>
                     <input
                       type="email"

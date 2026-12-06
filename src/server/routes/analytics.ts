@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { ANALYTICS_EVENT_NAMES } from "../../shared/types.js";
+import { ALL_ANALYTICS_EVENT_NAMES } from "../../shared/types.js";
 import type { AnalyticsService } from "../services/analytics.js";
 import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
@@ -14,7 +14,7 @@ const trackEventBodySchema = z.object({
 
 const listEventsQuerySchema = z.object({
   projectId: z.string().min(1).optional(),
-  eventName: z.enum(ANALYTICS_EVENT_NAMES).optional()
+  eventName: z.enum(ALL_ANALYTICS_EVENT_NAMES).optional()
 });
 
 export function createAnalyticsRoutes(

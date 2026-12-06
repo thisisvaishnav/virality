@@ -219,7 +219,7 @@ describe("Multi-user Agency seat authentication", () => {
     };
     expect(acceptBody.user.id).toBe(owner.userId);
     expect(acceptBody.actor).toEqual({
-      type: "seat",
+      type: "member",
       userId: owner.userId,
       seatId: inviteBody.seat.id,
       email: "member.one@example.com",
@@ -447,7 +447,7 @@ describe("Multi-user Agency seat authentication", () => {
       actor: { type: string; seatId: string; isOwner: boolean };
     };
     expect(memberLoginBody.actor).toMatchObject({
-      type: "seat",
+      type: "member",
       seatId: seat.id,
       isOwner: false
     });
@@ -475,6 +475,28 @@ describe("Multi-user Agency seat authentication", () => {
       await instance.app.request("/api/auth/me", { headers: { cookie: owner.cookie } })
     ).json()) as { activeWorkspace: { id: string } };
     expect(ownerMe.activeWorkspace.id).toBe(owner.defaultWorkspaceId);
+
+    // GET /api/workspaces returns seats summary to Owner, but seats: null to Member
+    const ownerWorkspacesRes = await instance.app.request("/api/workspaces", {
+      headers: { cookie: owner.cookie }
+    });
+    expect(ownerWorkspacesRes.status).toBe(200);
+    const ownerWorkspacesBody = (await ownerWorkspacesRes.json()) as {
+      seats: { usedSeats: number; seats: Array<{ email: string }> } | null;
+    };
+    expect(ownerWorkspacesBody.seats).not.toBeNull();
+    expect(ownerWorkspacesBody.seats?.usedSeats).toBe(2);
+
+    const memberWorkspacesRes = await instance.app.request("/api/workspaces", {
+      headers: { cookie: memberCookie }
+    });
+    expect(memberWorkspacesRes.status).toBe(200);
+    const memberWorkspacesBody = (await memberWorkspacesRes.json()) as {
+      seats: unknown;
+      workspaces: Array<{ id: string }>;
+    };
+    expect(memberWorkspacesBody.seats).toBeNull();
+    expect(memberWorkspacesBody.workspaces.length).toBeGreaterThanOrEqual(2);
 
     // Owner-only endpoints return 403 OWNER_REQUIRED for Members
     const ownerOnlyCalls: Array<{ method: string; path: string; body?: unknown }> = [
@@ -599,36 +621,36 @@ describe("Multi-user Agency seat authentication", () => {
       actorSeatId: seat.id
     });
 
-    const auditRows = instance.services.db
-      .prepare(
-        `SELECT actor_seat_id, actor_email, workspace_id, platform, action
-         FROM seat_audit_logs WHERE account_user_id = ? ORDER BY rowid ASC`
-      )
-      .all(owner.userId) as Array<{
-      actor_seat_id: string;
-      actor_email: string;
-      workspace_id: string;
-      platform: string;
-      action: string;
-    }>;
-    expect(auditRows).toEqual([
+    const auditRes = await instance.app.request(
+      "/api/analytics/events?eventName=social_connection_updated",
+      { headers: { cookie: owner.cookie } }
+    );
+    expect(auditRes.status).toBe(200);
+    const auditBody = (await auditRes.json()) as {
+      events: Array<{
+        eventName: string;
+        workspaceId: string | null;
+        properties: Record<string, unknown>;
+      }>;
+    };
+    expect(auditBody.events.map((e) => e.properties)).toEqual([
       {
-        actor_seat_id: seat.id,
-        actor_email: "member.ops@example.com",
-        workspace_id: createdWsId,
+        actorSeatId: seat.id,
+        actorEmail: "member.ops@example.com",
+        workspaceId: createdWsId,
         platform: "youtube",
         action: "connected"
       },
       {
-        actor_seat_id: seat.id,
-        actor_email: "member.ops@example.com",
-        workspace_id: createdWsId,
+        actorSeatId: seat.id,
+        actorEmail: "member.ops@example.com",
+        workspaceId: createdWsId,
         platform: "youtube",
         action: "disconnected"
       }
     ]);
 
-    // Owner connecting social destination does NOT emit a member alert email
+    // Owner connecting social destination does NOT emit a member alert email or audit event
     const ownerConnectRes = await instance.app.request(`/api/workspaces/${createdWsId}/connections`, {
       method: "POST",
       headers: { "content-type": "application/json", cookie: owner.cookie },
@@ -636,6 +658,14 @@ describe("Multi-user Agency seat authentication", () => {
     });
     expect(ownerConnectRes.status).toBe(201);
     expect(email.outbox.filter((m) => m.kind === "social_connection_alert")).toHaveLength(2);
+    const auditAfterOwnerRes = await instance.app.request(
+      "/api/analytics/events?eventName=social_connection_updated",
+      { headers: { cookie: owner.cookie } }
+    );
+    expect(auditAfterOwnerRes.status).toBe(200);
+    expect(
+      ((await auditAfterOwnerRes.json()) as { events: unknown[] }).events
+    ).toHaveLength(2);
 
     // Owner cannot remove owner seat
     const removeOwnerRes = await instance.app.request(
@@ -888,5 +918,183 @@ describe("Multi-user Agency seat authentication", () => {
       body: JSON.stringify({ email: "fifo4.active@example.com", password: "fifo-password-123" })
     });
     expect(fifo4StillBlocked.status).toBe(403);
+  });
+
+  it("isolates hideWaitingGame preference per acting user or member seat", async () => {
+    const owner = await registerAndVerifyOwner(
+      instance,
+      email,
+      "prefs.owner@example.com",
+      "agency"
+    );
+
+    const inviteMember = async (addr: string, name: string): Promise<string> => {
+      const inviteRes = await instance.app.request("/api/workspaces/seats", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: owner.cookie },
+        body: JSON.stringify({ email: addr, name })
+      });
+      expect(inviteRes.status).toBe(201);
+      const msg = [...email.outbox].reverse().find((m) => m.kind === "team_invite" && m.to === addr);
+      if (!msg || msg.kind !== "team_invite") {
+        throw new Error(`Missing invite for ${addr}`);
+      }
+      const acceptRes = await instance.app.request("/api/auth/accept-invite", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: msg.token, email: addr, password: "member-password-123" })
+      });
+      expect(acceptRes.status).toBe(200);
+      return acceptRes.headers.get("set-cookie")!.split(";")[0]!;
+    };
+
+    const member1Cookie = await inviteMember("prefs.m1@example.com", "Member 1");
+    const member2Cookie = await inviteMember("prefs.m2@example.com", "Member 2");
+
+    const getHidePref = async (cookie: string): Promise<boolean> => {
+      const res = await instance.app.request("/api/auth/me", { headers: { cookie } });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { user: { hideWaitingGame: boolean } }).user.hideWaitingGame;
+    };
+
+    expect(await getHidePref(owner.cookie)).toBe(false);
+    expect(await getHidePref(member1Cookie)).toBe(false);
+    expect(await getHidePref(member2Cookie)).toBe(false);
+
+    // Member 1 hides waiting game -> only Member 1 changes
+    const m1Patch = await instance.app.request("/api/auth/preferences", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: member1Cookie },
+      body: JSON.stringify({ hideWaitingGame: true })
+    });
+    expect(m1Patch.status).toBe(200);
+    expect(((await m1Patch.json()) as { user: { hideWaitingGame: boolean } }).user.hideWaitingGame).toBe(
+      true
+    );
+
+    expect(await getHidePref(member1Cookie)).toBe(true);
+    expect(await getHidePref(owner.cookie)).toBe(false);
+    expect(await getHidePref(member2Cookie)).toBe(false);
+
+    // Member 2 hides via waiting-game endpoint -> Owner remains false
+    const m2HideJobRoute = await instance.app.request("/api/jobs/waiting-game/hide", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: member2Cookie },
+      body: JSON.stringify({ hide: true })
+    });
+    expect(m2HideJobRoute.status).toBe(200);
+    expect(await getHidePref(member2Cookie)).toBe(true);
+    expect(await getHidePref(owner.cookie)).toBe(false);
+
+    // Owner toggles true, Member 1 toggles false -> independent states preserved
+    await instance.app.request("/api/auth/preferences", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+      body: JSON.stringify({ hideWaitingGame: true })
+    });
+    await instance.app.request("/api/auth/preferences", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: member1Cookie },
+      body: JSON.stringify({ hideWaitingGame: false })
+    });
+
+    expect(await getHidePref(owner.cookie)).toBe(true);
+    expect(await getHidePref(member1Cookie)).toBe(false);
+    expect(await getHidePref(member2Cookie)).toBe(true);
+  });
+
+  it("rejects resendSeatInvite for legacy non-Agency accounts, over-capacity seats, and non-invited seats", async () => {
+    // 1. Legacy non-Agency (Pro) account with a migrated invited seat cannot resend invite
+    const proOwner = await registerAndVerifyOwner(
+      instance,
+      email,
+      "legacy.pro@example.com",
+      "pro"
+    );
+    const legacySeats = JSON.stringify([
+      {
+        id: "legacy_pro_seat",
+        email: "legacy.invitee@example.com",
+        name: "Legacy Invitee",
+        addedAt: "2026-01-10T00:00:00.000Z"
+      }
+    ]);
+    instance.services.db
+      .prepare(`UPDATE users SET team_seats_json = ? WHERE id = ?`)
+      .run(legacySeats, proOwner.userId);
+
+    const outboxBeforeProResend = email.outbox.length;
+    const proResendRes = await instance.app.request(
+      "/api/workspaces/seats/legacy_pro_seat/resend",
+      { method: "POST", headers: { cookie: proOwner.cookie } }
+    );
+    expect(proResendRes.status).toBe(403);
+    expect(((await proResendRes.json()) as { error: { code: string } }).error.code).toBe(
+      "AGENCY_PLAN_REQUIRED"
+    );
+    expect(email.outbox).toHaveLength(outboxBeforeProResend);
+
+    // 2. Agency account that is over seat capacity cannot resend invite
+    const agencyOwner = await registerAndVerifyOwner(
+      instance,
+      email,
+      "overcap.agency@example.com",
+      "agency"
+    );
+    const seatA = await instance.app.request("/api/workspaces/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: agencyOwner.cookie },
+      body: JSON.stringify({ email: "cap.a@example.com", name: "Cap A" })
+    });
+    expect(seatA.status).toBe(201);
+    const seatAId = ((await seatA.json()) as { seat: { id: string } }).seat.id;
+
+    // Seed two additional invited seats so usedSeats (1 owner + 3 seats = 4) > totalSeats (3)
+    instance.services.db
+      .prepare(
+        `INSERT INTO team_seats (id, account_user_id, email, name, status, invited_at)
+         VALUES ('cap_b', ?, 'cap.b@example.com', 'Cap B', 'invited', '2026-07-01T10:05:00.000Z'),
+                ('cap_c', ?, 'cap.c@example.com', 'Cap C', 'invited', '2026-07-01T10:06:00.000Z')`
+      )
+      .run(agencyOwner.userId, agencyOwner.userId);
+
+    const outboxBeforeOvercap = email.outbox.length;
+    const overcapRes = await instance.app.request(
+      `/api/workspaces/seats/${encodeURIComponent(seatAId)}/resend`,
+      { method: "POST", headers: { cookie: agencyOwner.cookie } }
+    );
+    expect(overcapRes.status).toBe(403);
+    expect(((await overcapRes.json()) as { error: { code: string } }).error.code).toBe(
+      "SEAT_LIMIT_REACHED"
+    );
+    expect(email.outbox).toHaveLength(outboxBeforeOvercap);
+
+    // Clean up extra seeded seat so capacity is back within 3/3, accept seatA, then resend -> 400 SEAT_NOT_INVITED
+    instance.services.db.prepare(`DELETE FROM team_seats WHERE id = 'cap_c'`).run();
+    const seatAEmail = [...email.outbox]
+      .reverse()
+      .find((m) => m.kind === "team_invite" && m.to === "cap.a@example.com");
+    if (!seatAEmail || seatAEmail.kind !== "team_invite") {
+      throw new Error("Expected cap.a invite");
+    }
+    const acceptRes = await instance.app.request("/api/auth/accept-invite", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        token: seatAEmail.token,
+        email: "cap.a@example.com",
+        password: "member-password-123"
+      })
+    });
+    expect(acceptRes.status).toBe(200);
+
+    const activeResendRes = await instance.app.request(
+      `/api/workspaces/seats/${encodeURIComponent(seatAId)}/resend`,
+      { method: "POST", headers: { cookie: agencyOwner.cookie } }
+    );
+    expect(activeResendRes.status).toBe(400);
+    expect(((await activeResendRes.json()) as { error: { code: string } }).error.code).toBe(
+      "SEAT_NOT_INVITED"
+    );
   });
 });

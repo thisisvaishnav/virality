@@ -1,16 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
-import { migrateLegacyTeamSeatsForUser } from "../db/schema.js";
 import type { Clock, EmailPort, SocialPublishPort } from "../adapters/ports.js";
 import { DEFAULT_WORKSPACE_CONFIG, PLANS } from "../../shared/plans.js";
 import {
   ASPECT_RATIOS,
   CLIP_TYPES,
   DURATION_MODES,
-  PLAN_TIERS,
   QUALITY_MODES,
-  SEAT_STATUSES,
   SOCIAL_PLATFORMS,
   type PostingSchedulePreferencesDto,
   type SocialConnectionDto,
@@ -25,7 +22,12 @@ import {
 } from "../../shared/types.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
-import { createInviteToken } from "./seat-helpers.js";
+import {
+  addTeamSeat,
+  getSeatSummary,
+  removeTeamSeat,
+  resendSeatInvite
+} from "./seat-helpers.js";
 
 export const postingScheduleSchema = z.object({
   timezone: z.string().trim().min(1).max(64).default("UTC"),
@@ -101,29 +103,6 @@ const socialConnectionRowSchema = z.object({
   account_label: z.string(),
   handle: z.string(),
   connected_at: z.string()
-});
-
-const userSeatRowSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  plan: z.enum(PLAN_TIERS),
-  extra_seats: z.number(),
-  created_at: z.string(),
-  team_seats_json: z.string().nullable().optional()
-});
-
-const teamSeatRowSchema = z.object({
-  id: z.string(),
-  account_user_id: z.string(),
-  email: z.string(),
-  name: z.string(),
-  password_hash: z.string().nullable(),
-  status: z.enum(SEAT_STATUSES),
-  invite_token_hash: z.string().nullable(),
-  invite_expires_at: z.string().nullable(),
-  invited_at: z.string(),
-  accepted_at: z.string().nullable(),
-  suspended_at: z.string().nullable()
 });
 
 export interface SocialActorContext {
@@ -827,55 +806,59 @@ export class WorkspaceService {
     return rows.map(toSocialConnectionDto);
   }
 
-  private async recordSocialConnectionActorAlert(input: {
+  private recordMemberSocialAuditInTx(input: {
     userId: string;
     workspace: WorkspaceDto;
     platform: SocialPlatform;
     action: "connected" | "disconnected";
     actor?: SocialActorContext;
-  }): Promise<void> {
+  }): string | null {
     const actor = input.actor;
     if (!actor || actor.actorIsOwner) {
-      return;
+      return null;
     }
 
-    const nowIso = this.clock.now().toISOString();
     const actorSeatId = actor.actorSeatId ?? "unknown_seat";
-
-    this.db
-      .prepare(
-        `INSERT INTO seat_audit_logs (
-          id, account_user_id, workspace_id, actor_seat_id, actor_email,
-          event_type, platform, action, details_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, 'social_connection', ?, ?, ?, ?)`
-      )
-      .run(
-        randomUUID(),
-        input.userId,
-        input.workspace.id,
+    this.analytics.track({
+      userId: input.userId,
+      workspaceId: input.workspace.id,
+      eventName: "social_connection_updated",
+      properties: {
         actorSeatId,
-        actor.actorEmail,
-        input.platform,
-        input.action,
-        JSON.stringify({ workspaceName: input.workspace.name }),
-        nowIso
-      );
+        actorEmail: actor.actorEmail,
+        workspaceId: input.workspace.id,
+        platform: input.platform,
+        action: input.action
+      }
+    });
 
     const ownerRow = this.db
       .prepare(`SELECT email FROM users WHERE id = ?`)
       .get(input.userId) as { email: string } | undefined;
 
-    if (ownerRow && this.emailPort) {
-      await this.emailPort.sendSocialConnectionAlertEmail({
-        to: ownerRow.email,
-        workspaceId: input.workspace.id,
-        workspaceName: input.workspace.name,
-        platform: input.platform,
-        action: input.action,
-        actorEmail: actor.actorEmail,
-        actorSeatId: actor.actorSeatId
-      });
+    return ownerRow?.email ?? null;
+  }
+
+  private async sendOwnerSocialConnectionAlert(input: {
+    ownerEmail: string | null;
+    workspace: WorkspaceDto;
+    platform: SocialPlatform;
+    action: "connected" | "disconnected";
+    actor?: SocialActorContext;
+  }): Promise<void> {
+    if (!input.ownerEmail || !this.emailPort || !input.actor || input.actor.actorIsOwner) {
+      return;
     }
+
+    await this.emailPort.sendSocialConnectionAlertEmail({
+      to: input.ownerEmail,
+      workspaceId: input.workspace.id,
+      workspaceName: input.workspace.name,
+      platform: input.platform,
+      action: input.action,
+      actorEmail: input.actor.actorEmail,
+      actorSeatId: input.actor.actorSeatId
+    });
   }
 
   async connectSocialDestination(
@@ -898,7 +881,7 @@ export class WorkspaceService {
     const nowIso = this.clock.now().toISOString();
     const id = randomUUID();
 
-    runInTransaction(this.db, () => {
+    const ownerEmail = runInTransaction(this.db, () => {
       this.db
         .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
         .run(workspaceId, input.platform);
@@ -918,10 +901,18 @@ export class WorkspaceService {
           info.oauthTokenRef,
           nowIso
         );
+
+      return this.recordMemberSocialAuditInTx({
+        userId,
+        workspace,
+        platform: input.platform,
+        action: "connected",
+        actor
+      });
     });
 
-    await this.recordSocialConnectionActorAlert({
-      userId,
+    await this.sendOwnerSocialConnectionAlert({
+      ownerEmail,
       workspace,
       platform: input.platform,
       action: "connected",
@@ -944,19 +935,31 @@ export class WorkspaceService {
     actor?: SocialActorContext
   ): Promise<void> {
     const workspace = this.requireWorkspace(workspaceId, userId);
-    const res = this.db
-      .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
-      .run(workspaceId, platform);
+    const ownerEmail = runInTransaction(this.db, () => {
+      const res = this.db
+        .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
+        .run(workspaceId, platform);
 
-    if (res.changes > 0) {
-      await this.recordSocialConnectionActorAlert({
+      if (res.changes === 0) {
+        return null;
+      }
+
+      return this.recordMemberSocialAuditInTx({
         userId,
         workspace,
         platform,
         action: "disconnected",
         actor
       });
-    }
+    });
+
+    await this.sendOwnerSocialConnectionAlert({
+      ownerEmail,
+      workspace,
+      platform,
+      action: "disconnected",
+      actor
+    });
   }
 
   getOverview(userId: string, workspaceId: string): WorkspaceOverviewItemDto {
@@ -1006,224 +1009,26 @@ export class WorkspaceService {
     return this.listForUser(userId).map((ws) => this.getOverview(userId, ws.id));
   }
 
-  private getSeatState(userId: string): {
-    user: z.infer<typeof userSeatRowSchema>;
-    seats: Array<z.infer<typeof teamSeatRowSchema>>;
-  } {
-    const raw = this.db
-      .prepare(
-        `SELECT id, email, plan, extra_seats, created_at, team_seats_json FROM users WHERE id = ?`
-      )
-      .get(userId);
-    if (!raw) {
-      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
-    }
-    const user = userSeatRowSchema.parse(raw);
-    migrateLegacyTeamSeatsForUser(this.db, user.id, user.team_seats_json);
-
-    const rows = this.db
-      .prepare(
-        `SELECT id, account_user_id, email, name, password_hash, status,
-                invite_token_hash, invite_expires_at, invited_at, accepted_at, suspended_at
-         FROM team_seats
-         WHERE account_user_id = ?
-         ORDER BY invited_at ASC, id ASC`
-      )
-      .all(userId);
-    const seats = rows.map((row) => teamSeatRowSchema.parse(row));
-    return { user, seats };
-  }
-
-  private toMemberSeatDto(row: z.infer<typeof teamSeatRowSchema>): TeamSeatDto {
-    return {
-      id: row.id,
-      email: row.email,
-      name: row.name,
-      isOwner: false,
-      addedAt: row.invited_at,
-      status: row.status,
-      acceptedAt: row.accepted_at,
-      suspendedAt: row.suspended_at
-    };
-  }
-
   getSeatSummary(userId: string): WorkspaceSeatSummaryDto {
-    const { user, seats: memberRows } = this.getSeatState(userId);
-    const planDef = PLANS[user.plan];
-    const totalSeats = planDef.includedSeats + user.extra_seats;
-    const ownerSeat: TeamSeatDto = {
-      id: `owner_${user.id}`,
-      email: user.email,
-      name: "Account Owner",
-      isOwner: true,
-      addedAt: user.created_at,
-      status: "active",
-      acceptedAt: user.created_at,
-      suspendedAt: null
-    };
-    const memberSeats: TeamSeatDto[] = memberRows.map((row) => this.toMemberSeatDto(row));
-    const seats = [ownerSeat, ...memberSeats];
-    const usedSeats =
-      1 + memberRows.filter((s) => s.status === "invited" || s.status === "active").length;
-    return {
-      plan: user.plan,
-      includedSeats: planDef.includedSeats,
-      extraSeats: user.extra_seats,
-      totalSeats,
-      usedSeats,
-      seats
-    };
+    return getSeatSummary(this.db, userId);
   }
 
   async addTeamSeat(
     userId: string,
     input: { email: string; name?: string }
   ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
-    const { user, seats: memberRows } = this.getSeatState(userId);
-    const planDef = PLANS[user.plan];
-    const totalSeats = planDef.includedSeats + user.extra_seats;
-    const usedSeats =
-      1 + memberRows.filter((s) => s.status === "invited" || s.status === "active").length;
-
-    if (usedSeats >= totalSeats) {
-      const hint =
-        user.plan === "agency"
-          ? "Purchase an extra seat add-on to add more team members."
-          : "Upgrade to Agency for 3 included seats and add-on seat support.";
-      throw new AppError(
-        403,
-        "SEAT_LIMIT_REACHED",
-        `All ${totalSeats} seat${totalSeats === 1 ? "" : "s"} on ${planDef.name} are in use. ${hint}`,
-        { plan: user.plan, usedSeats, totalSeats }
-      );
-    }
-
-    const normalizedEmail = input.email.trim().toLowerCase();
-    const existingUser = this.db
-      .prepare(`SELECT id FROM users WHERE LOWER(email) = ?`)
-      .get(normalizedEmail);
-    const existingSeat = this.db
-      .prepare(`SELECT id FROM team_seats WHERE LOWER(email) = ?`)
-      .get(normalizedEmail);
-    if (existingUser || existingSeat) {
-      throw new AppError(
-        409,
-        "EMAIL_OR_SEAT_UNAVAILABLE",
-        "Unable to send an invite to this email address."
-      );
-    }
-
-    const now = this.clock.now();
-    const nowIso = now.toISOString();
-    const seatId = randomUUID();
-    const memberName = input.name?.trim() || normalizedEmail.split("@")[0] || "Team member";
-    const token = createInviteToken(now);
-
-    this.db
-      .prepare(
-        `INSERT INTO team_seats (
-          id, account_user_id, email, name, password_hash, status,
-          invite_token_hash, invite_expires_at, invited_at, accepted_at, suspended_at
-        ) VALUES (?, ?, ?, ?, NULL, 'invited', ?, ?, ?, NULL, NULL)`
-      )
-      .run(
-        seatId,
-        userId,
-        normalizedEmail,
-        memberName,
-        token.tokenHash,
-        token.expiresAt,
-        nowIso
-      );
-
-    if (this.emailPort) {
-      await this.emailPort.sendTeamInviteEmail({
-        to: normalizedEmail,
-        token: token.rawToken,
-        inviteUrl: token.inviteUrl,
-        memberName,
-        invitedByEmail: user.email,
-        expiresAt: token.expiresAt
-      });
-    }
-
-    const summary = this.getSeatSummary(userId);
-    const createdSeat = summary.seats.find((s) => s.id === seatId);
-    if (!createdSeat) {
-      throw new AppError(500, "INTERNAL_ERROR", "Failed to load created team seat.");
-    }
-    return {
-      seat: createdSeat,
-      summary
-    };
+    return addTeamSeat(this.db, this.clock, this.emailPort, userId, input);
   }
 
   async resendSeatInvite(
     userId: string,
     seatId: string
   ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
-    const { user, seats } = this.getSeatState(userId);
-    const target = seats.find((s) => s.id === seatId);
-    if (!target) {
-      throw new AppError(404, "SEAT_NOT_FOUND", "Team seat not found.");
-    }
-    if (target.status !== "invited") {
-      throw new AppError(
-        400,
-        "SEAT_NOT_INVITED",
-        "Only pending invited seats can have their invite resent."
-      );
-    }
-
-    const token = createInviteToken(this.clock.now());
-    this.db
-      .prepare(
-        `UPDATE team_seats
-         SET invite_token_hash = ?, invite_expires_at = ?
-         WHERE id = ? AND account_user_id = ?`
-      )
-      .run(token.tokenHash, token.expiresAt, seatId, userId);
-
-    if (this.emailPort) {
-      await this.emailPort.sendTeamInviteEmail({
-        to: target.email,
-        token: token.rawToken,
-        inviteUrl: token.inviteUrl,
-        memberName: target.name,
-        invitedByEmail: user.email,
-        expiresAt: token.expiresAt
-      });
-    }
-
-    const summary = this.getSeatSummary(userId);
-    const updatedSeat = summary.seats.find((s) => s.id === seatId)!;
-    return { seat: updatedSeat, summary };
+    return resendSeatInvite(this.db, this.clock, this.emailPort, userId, seatId);
   }
 
   removeTeamSeat(userId: string, seatId: string): WorkspaceSeatSummaryDto {
-    const { user } = this.getSeatState(userId);
-    if (seatId === `owner_${user.id}`) {
-      throw new AppError(
-        400,
-        "CANNOT_REMOVE_OWNER_SEAT",
-        "The account owner seat cannot be removed."
-      );
-    }
-
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(`DELETE FROM sessions WHERE user_id = ? AND seat_id = ?`)
-        .run(userId, seatId);
-
-      const res = this.db
-        .prepare(`DELETE FROM team_seats WHERE id = ? AND account_user_id = ?`)
-        .run(seatId, userId);
-      if (res.changes === 0) {
-        throw new AppError(404, "SEAT_NOT_FOUND", "Team seat not found.");
-      }
-    });
-
-    return this.getSeatSummary(userId);
+    return removeTeamSeat(this.db, userId, seatId);
   }
 
   markProjectAltered(input: {
