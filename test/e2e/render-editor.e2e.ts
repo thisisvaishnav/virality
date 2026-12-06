@@ -3,11 +3,15 @@ import type { Browser, Page } from "playwright-core";
 import type {
   RenderClipInput,
   RenderClipOutput,
-  RenderPort,
-  SentEmail
+  RenderPort
 } from "../../src/server/adapters/ports.js";
 import { StubRenderAdapter } from "../../src/server/adapters/stubs.js";
-import { startE2eServer } from "./harness.js";
+import {
+  getBearerHeaders,
+  signupAndVerifyOwner,
+  startE2eServer,
+  upgradeToProViaApi
+} from "./harness.js";
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -15,34 +19,6 @@ function createDeferred<T>() {
     resolve = res;
   });
   return { promise, resolve };
-}
-
-async function signupAndVerify(
-  page: Page,
-  baseUrl: string,
-  emailAddress: string
-): Promise<void> {
-  await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
-  await page.getByLabel("Work email").fill(emailAddress);
-  await page.getByLabel("Password").fill("super-secure-password");
-  await page
-    .getByRole("button", { name: "Create account & send verification" })
-    .click();
-
-  await page.getByTestId("verification-pending").waitFor({ state: "visible" });
-
-  const outboxRes = await page.request.get(
-    `${baseUrl}/api/dev/outbox?to=${encodeURIComponent(emailAddress)}`
-  );
-  const outboxJson = (await outboxRes.json()) as { emails: SentEmail[] };
-  const email = outboxJson.emails[0];
-  assert.equal(email?.kind, "verification");
-  if (email?.kind !== "verification") {
-    throw new Error("Expected verification email");
-  }
-
-  await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
 }
 
 async function analyzeDefaultVideo(page: Page): Promise<void> {
@@ -86,7 +62,7 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
     const page = await context.newPage();
 
     try {
-      await signupAndVerify(page, server.baseUrl, "render.trial@example.com");
+      await signupAndVerifyOwner(page, server.baseUrl, "render.trial@example.com");
       await analyzeDefaultVideo(page);
 
       // Read titles of moments #2 and #3 so we can gate #2 and fail #3 deterministically
@@ -166,7 +142,9 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
         .getByTestId("editor-download-clip-btn")
         .getAttribute("href");
       assert.ok(downloadHref, "Expected download href on editor download button");
-      const dlRes = await page.request.get(`${server.baseUrl}${downloadHref}`);
+      const dlRes = await page.request.get(`${server.baseUrl}${downloadHref}`, {
+        headers: await getBearerHeaders(page)
+      });
       assert.equal(dlRes.status(), 200);
       assert.equal(dlRes.headers()["content-type"], "video/mp4");
       assert.equal(dlRes.headers()["x-virality-resolution"], "720p");
@@ -186,11 +164,8 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
     const page = await context.newPage();
 
     try {
-      await signupAndVerify(page, server.baseUrl, "render.pro@example.com");
-      await server.instance.services.pg!`
-        UPDATE accounts SET plan = 'pro' WHERE email = 'render.pro@example.com'
-      `;
-      await page.reload({ waitUntil: "networkidle" });
+      await signupAndVerifyOwner(page, server.baseUrl, "render.pro@example.com");
+      await upgradeToProViaApi(page, server.baseUrl);
 
       await analyzeDefaultVideo(page);
       await page.getByLabel("Top N:").fill("1");
@@ -220,7 +195,9 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
         .first()
         .getAttribute("href");
       assert.ok(dlHref);
-      const dlRes = await page.request.get(`${server.baseUrl}${dlHref}`);
+      const dlRes = await page.request.get(`${server.baseUrl}${dlHref}`, {
+        headers: await getBearerHeaders(page)
+      });
       assert.equal(dlRes.status(), 200);
       assert.equal(dlRes.headers()["x-virality-resolution"], "1080p");
       assert.equal(dlRes.headers()["x-virality-watermarked"], "false");

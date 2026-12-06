@@ -9,10 +9,7 @@ import {
 } from "react";
 import type { AuthSessionDto, SessionActorDto } from "../../shared/types.js";
 import { ApiClientError, api, subscribeSeatSuspended } from "./api.js";
-import {
-  readActiveWorkspacePreference,
-  saveActiveWorkspacePreference
-} from "./auth-helpers.js";
+import { saveActiveWorkspacePreference } from "./auth-helpers.js";
 import { readStoredPendingSource } from "./pending-source.js";
 import { getSupabaseClient } from "./supabase.js";
 
@@ -87,19 +84,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const actorKey = getActorKey(me);
-      const preferredWorkspaceId = readActiveWorkspacePreference(actorKey);
-      if (
-        preferredWorkspaceId &&
-        preferredWorkspaceId !== me.activeWorkspace.id &&
-        me.workspaces.some((ws) => ws.id === preferredWorkspaceId)
-      ) {
-        try {
-          me = await api.switchWorkspace(preferredWorkspaceId);
-        } catch {
-          // Keep server-selected workspace if switch fails
-        }
-      }
-
       saveActiveWorkspacePreference(actorKey, me.activeWorkspace.id);
       const enriched = attachStoredPendingSource(me);
 

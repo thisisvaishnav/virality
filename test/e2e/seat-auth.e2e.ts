@@ -1,35 +1,11 @@
 import assert from "node:assert/strict";
-import type { Browser, Page } from "playwright-core";
+import type { Browser } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
-import { startE2eServer } from "./harness.js";
-
-async function signupAndVerifyOwner(
-  page: Page,
-  baseUrl: string,
-  emailAddress: string
-): Promise<void> {
-  await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
-  await page.getByLabel("Work email").fill(emailAddress);
-  await page.getByLabel("Password").fill("owner-secure-password");
-  await page
-    .getByRole("button", { name: "Create account & send verification" })
-    .click();
-
-  await page.getByTestId("verification-pending").waitFor({ state: "visible" });
-
-  const outboxRes = await page.request.get(
-    `${baseUrl}/api/dev/outbox?to=${encodeURIComponent(emailAddress)}`
-  );
-  const outboxJson = (await outboxRes.json()) as { emails: SentEmail[] };
-  const email = outboxJson.emails.find((m) => m.kind === "verification");
-  assert.equal(email?.kind, "verification");
-  if (email?.kind !== "verification") {
-    throw new Error("Expected verification email");
-  }
-
-  await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
-}
+import {
+  getBearerHeaders,
+  signupAndVerifyOwner,
+  startE2eServer
+} from "./harness.js";
 
 export async function runSeatAuthE2e(browser: Browser): Promise<void> {
   const server = await startE2eServer();
@@ -43,7 +19,9 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     const memberEmail = "teammate.e2e@example.com";
 
     // 1. Owner signs up, verifies, and upgrades to Agency
-    await signupAndVerifyOwner(ownerPage, server.baseUrl, ownerEmail);
+    await signupAndVerifyOwner(ownerPage, server.baseUrl, ownerEmail, {
+      password: "owner-secure-password"
+    });
 
     // Owner topbar shows Owner actor badge & Billing nav link
     assert.equal(
@@ -104,25 +82,31 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       throw new Error("Expected team_invite");
     }
 
-    // 3. Teammate opens invalid token -> sees error; then opens latest invite URL
-    await memberPage.goto(`${server.baseUrl}/accept-invite?token=bad-token`, {
-      waitUntil: "networkidle"
-    });
+    // 3. Teammate opens invalid invite token -> sees error; wrong OAuth email rejected; valid invite activates Seat
+    const invalidVerifyUrl = `${server.baseUrl}/auth/v1/verify?token=bad-token&type=invite&redirect_to=${encodeURIComponent(
+      `${server.baseUrl}/accept-invite`
+    )}`;
+    await memberPage.goto(invalidVerifyUrl, { waitUntil: "networkidle" });
     await memberPage.getByRole("alert").waitFor({ state: "visible" });
+
+    // Email mismatch rejected cleanly via Google OAuth
+    server.gotrue.setNextOAuthUser({
+      email: "wrong.person@example.com",
+      name: "Wrong Person"
+    });
+    await memberPage.goto(`${server.baseUrl}/accept-invite`, { waitUntil: "networkidle" });
+    await memberPage.getByTestId("accept-invite-google-btn").click();
+    await memberPage.getByRole("alert").waitFor({ state: "visible" });
+    await memberPage.getByRole("button", { name: "Try a different account" }).click();
+    await memberPage.getByTestId("accept-invite-google-btn").waitFor({ state: "visible" });
 
     await memberPage.goto(`${server.baseUrl}${latestInvite.inviteUrl}`, {
       waitUntil: "networkidle"
     });
     await memberPage.getByTestId("accept-invite-form").waitFor({ state: "visible" });
 
-    // Email mismatch rejected cleanly
-    await memberPage.getByLabel("Invited email").fill("wrong.person@example.com");
-    await memberPage.getByLabel("Create password").fill("member-password-123");
-    await memberPage.getByTestId("accept-invite-submit").click();
-    await memberPage.getByRole("alert").waitFor({ state: "visible" });
-
-    // Correct invited email + password >= 8 chars -> lands in /app with Member badge & no Billing nav link
-    await memberPage.getByLabel("Invited email").fill(memberEmail);
+    // Invited email is locked; set password >= 8 chars -> lands in /app with Member badge & no Billing nav link
+    assert.equal(await memberPage.getByLabel("Invited email").inputValue(), memberEmail);
     await memberPage.getByLabel("Create password").fill("member-password-123");
     await memberPage.getByTestId("accept-invite-submit").click();
     await memberPage.waitForURL((url) => url.pathname === "/app");
@@ -217,14 +201,16 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     assert.ok(socialAlert, "Expected Owner to receive social_connection_alert email");
 
     // Member is blocked from Owner-only APIs (403) and sees friendly guard on /app/billing
+    const memberHeaders = await getBearerHeaders(memberPage);
     const forbiddenDeleteRes = await memberPage.request.delete(
-      `${server.baseUrl}/api/workspaces/${encodeURIComponent(betaWsId)}`
+      `${server.baseUrl}/api/workspaces/${encodeURIComponent(betaWsId)}`,
+      { headers: memberHeaders }
     );
     assert.equal(forbiddenDeleteRes.status(), 403);
 
     const forbiddenSeatRes = await memberPage.request.post(
       `${server.baseUrl}/api/workspaces/seats`,
-      { data: { email: "another@example.com" } }
+      { headers: memberHeaders, data: { email: "another@example.com" } }
     );
     assert.equal(forbiddenSeatRes.status(), 403);
 
@@ -264,10 +250,18 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       return el?.textContent?.includes("Pro") ?? false;
     });
 
-    // Teammate's active session is immediately revoked on next request / navigation
-    const meAfterDowngrade = await memberPage.request.get(`${server.baseUrl}/api/auth/me`);
-    assert.equal(meAfterDowngrade.status(), 401);
+    // Teammate's active session immediately receives 403 SEAT_SUSPENDED and renders suspended screen
+    const meAfterDowngrade = await memberPage.request.get(`${server.baseUrl}/api/auth/me`, {
+      headers: await getBearerHeaders(memberPage)
+    });
+    assert.equal(meAfterDowngrade.status(), 403);
+    const meErrBody = (await meAfterDowngrade.json()) as { error?: { code?: string } };
+    assert.equal(meErrBody.error?.code, "SEAT_SUSPENDED");
+
     await memberPage.goto(`${server.baseUrl}/app/workspaces`, { waitUntil: "networkidle" });
+    const suspendedScreen = memberPage.getByTestId("seat-suspended-screen");
+    await suspendedScreen.waitFor({ state: "visible" });
+    await suspendedScreen.getByRole("button", { name: "Sign out" }).click();
     await memberPage.waitForURL((url) => url.pathname === "/login");
 
     // Owner sees Suspended seat on Workspaces

@@ -234,6 +234,7 @@ export function ConfigurePage() {
     if (!session || !ws) {
       return;
     }
+    let cancelled = false;
     const shouldTrack = !trackedInitialViewRef.current;
     trackedInitialViewRef.current = true;
     void api
@@ -245,6 +246,9 @@ export function ConfigurePage() {
         track: shouldTrack
       })
       .then((ctx) => {
+        if (cancelled) {
+          return;
+        }
         setBalance(ctx.balance);
         setCostPreview(ctx.costPreview);
         setPresets(ctx.presets ?? []);
@@ -252,6 +256,9 @@ export function ConfigurePage() {
       .catch(() => {
         // Non-fatal preview refresh failure
       });
+    return () => {
+      cancelled = true;
+    };
   }, [session, ws, loadedProject?.id, timeframeStartSec, timeframeEndSec, language]);
 
   // Non-mutating metadata preview when arriving with a pending source from signup/verify

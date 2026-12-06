@@ -52,6 +52,9 @@ export function PlanBanner() {
     if (trial.isExpired) {
       summaryText =
         "24h trial expired · Projects remain visible with locked actions · Workspace setup stays open";
+    } else if (trial.trialIneligible) {
+      summaryText =
+        "Free trial already used on this email, device, or network · Upgrade to Pro or Agency to analyze videos";
     } else if (trial.hasUsedAttempt && trial.trialExpiresAt) {
       summaryText = `Active trial · Sources & clips expire ${formatExpiryUtc(
         trial.trialExpiresAt

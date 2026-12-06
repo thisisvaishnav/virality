@@ -12,6 +12,7 @@ import type {
   MediaUploadInput,
   MediaUploadPort,
   MediaUploadResult,
+  PasswordResetEmailInput,
   PublishedPostRecord,
   RenderClipInput,
   RenderClipOutput,
@@ -687,6 +688,19 @@ export class StubEmailAdapter implements EmailPort {
       action: input.action,
       actorEmail: input.actorEmail,
       actorSeatId: input.actorSeatId,
+      sentAt: this.clock.now().toISOString()
+    });
+  }
+
+  async sendPasswordResetEmail(input: PasswordResetEmailInput): Promise<void> {
+    this._outbox.push({
+      id: randomUUID(),
+      kind: "password_reset",
+      to: input.to,
+      subject: "Reset your Virality password",
+      text: `Reset your password by opening ${input.resetUrl}`,
+      token: input.token,
+      resetUrl: input.resetUrl,
       sentAt: this.clock.now().toISOString()
     });
   }

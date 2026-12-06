@@ -1,36 +1,11 @@
 import assert from "node:assert/strict";
-import type { Browser, Page } from "playwright-core";
-import type { SentEmail } from "../../src/server/adapters/ports.js";
 import { MutableClock } from "../../src/server/adapters/stubs.js";
-import { startE2eServer } from "./harness.js";
-
-async function signupAndVerify(
-  page: Page,
-  baseUrl: string,
-  emailAddress: string
-): Promise<void> {
-  await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
-  await page.getByLabel("Work email").fill(emailAddress);
-  await page.getByLabel("Password").fill("super-secure-password");
-  await page
-    .getByRole("button", { name: "Create account & send verification" })
-    .click();
-
-  await page.getByTestId("verification-pending").waitFor({ state: "visible" });
-
-  const outboxRes = await page.request.get(
-    `${baseUrl}/api/dev/outbox?to=${encodeURIComponent(emailAddress)}`
-  );
-  const outboxJson = (await outboxRes.json()) as { emails: SentEmail[] };
-  const email = outboxJson.emails[0];
-  assert.equal(email?.kind, "verification");
-  if (email?.kind !== "verification") {
-    throw new Error("Expected verification email");
-  }
-
-  await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
-}
+import type { Browser, Page } from "playwright-core";
+import {
+  getBearerHeaders,
+  signupAndVerifyOwner,
+  startE2eServer
+} from "./harness.js";
 
 export async function runFreeTrialE2e(browser: Browser): Promise<void> {
   const clock = new MutableClock("2026-07-01T10:00:00.000Z");
@@ -40,7 +15,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
 
   try {
     const trialEmail = "trial.e2e@example.com";
-    await signupAndVerify(page, server.baseUrl, trialEmail);
+    await signupAndVerifyOwner(page, server.baseUrl, trialEmail);
 
     // Slim persistent plan banner explains 24h trial expiry
     const planBanner = page.getByTestId("plan-banner");
@@ -130,14 +105,23 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
       .getByTestId("editor-download-clip-btn")
       .getAttribute("href");
     assert.ok(dlHref);
-    const dlRes = await page.request.get(`${server.baseUrl}${dlHref}`);
+    const dlRes = await page.request.get(`${server.baseUrl}${dlHref}`, {
+      headers: await getBearerHeaders(page)
+    });
     assert.equal(dlRes.status(), 200);
     assert.equal(dlRes.headers()["x-virality-resolution"], "720p");
     assert.equal(dlRes.headers()["x-virality-watermarked"], "true");
 
-    // Clicking Upgrade in PlanBanner tracks upgrade_clicked
+    // Clicking Upgrade in PlanBanner tracks upgrade_clicked (async fetch via getCurrentAccessToken)
+    const trackPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/analytics/events") &&
+        res.request().method() === "POST" &&
+        res.status() === 201
+    );
     await page.getByTestId("plan-banner-upgrade-btn").click();
     await page.waitForURL("**/app/billing");
+    await trackPromise;
 
     // Verify analytics events recorded
     const trackedEvents = await server.instance.services.pg!<Array<{ event_name: string }>>`
@@ -147,19 +131,32 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     assert.ok(eventNames.includes("trial_clip_downloaded"));
     assert.ok(eventNames.includes("upgrade_clicked"));
 
-    // 4. Sign out and try second signup from same browser device -> blocked by abuse guard
+    // 4. Sign out and try second signup from same browser device -> account marked trial_ineligible and blocked on analyze
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.waitForURL("**/login");
 
-    await page.goto(`${server.baseUrl}/signup`, { waitUntil: "networkidle" });
-    await page.getByLabel("Work email").fill("second.abuse@example.com");
-    await page.getByLabel("Password").fill("super-secure-password");
+    await signupAndVerifyOwner(page, server.baseUrl, "second.abuse@example.com");
+    assert.match(
+      (await page.getByTestId("plan-banner").textContent()) ?? "",
+      /Free trial already used/i
+    );
+    await page.getByRole("link", { name: "Add video & configure" }).click();
+    await page.waitForURL("**/app/configure");
     await page
-      .getByRole("button", { name: "Create account & send verification" })
-      .click();
-    const signupErr = page.locator(".error-banner");
-    await signupErr.waitFor({ state: "visible" });
-    assert.match((await signupErr.textContent()) ?? "", /already been used/i);
+      .getByLabel("YouTube source URL")
+      .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    await page.getByRole("button", { name: "Load YouTube video" }).click();
+    await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
+    await page.getByTestId("generate-clips-btn").click();
+
+    await paywall.waitFor({ state: "visible" });
+    assert.equal(await paywall.getAttribute("data-paywall-feature"), "trial_used");
+    await page.getByTestId("paywall-close-btn").click();
+    await paywall.waitFor({ state: "hidden" });
+
+    // Log out of second account before signing back into original trial account
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL("**/login");
 
     // 5. Log back in, advance clock by 24h -> expired project visible & locked, workspace creation open
     await page.goto(`${server.baseUrl}/login`, { waitUntil: "networkidle" });

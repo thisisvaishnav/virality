@@ -5,9 +5,9 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { parseAuthCallbackParams } from "../lib/auth-helpers.js";
 import { Link, navigate, useLocation } from "../lib/router.js";
-import { getSupabaseClient } from "../lib/supabase.js";
+import { getSupabaseClient, resolveCallbackSession } from "../lib/supabase.js";
 
-const inFlightExchanges = new Map<string, Promise<void>>();
+const inFlightOtpExchanges = new Map<string, Promise<void>>();
 
 async function ensureInviteSession(search: string, hash: string): Promise<{
   session: Session | null;
@@ -27,22 +27,8 @@ async function ensureInviteSession(search: string, hash: string): Promise<{
   const isOAuthCallback = Boolean(params.code) && params.type !== "invite";
 
   const supabase = await getSupabaseClient();
-
-  if (params.code) {
-    const key = `code:${params.code}`;
-    let promise = inFlightExchanges.get(key);
-    if (!promise) {
-      promise = supabase.auth.exchangeCodeForSession(params.code).then(({ error }) => {
-        if (error) {
-          throw new Error(error.message);
-        }
-      });
-      inFlightExchanges.set(key, promise);
-    }
-    await promise;
-  } else if (tokenHash) {
-    const key = `otp:${tokenHash}`;
-    let promise = inFlightExchanges.get(key);
+  if (tokenHash) {
+    let promise = inFlightOtpExchanges.get(tokenHash);
     if (!promise) {
       promise = supabase.auth
         .verifyOtp({ token_hash: tokenHash, type: "invite" })
@@ -51,17 +37,14 @@ async function ensureInviteSession(search: string, hash: string): Promise<{
             throw new Error(error.message);
           }
         });
-      inFlightExchanges.set(key, promise);
+      inFlightOtpExchanges.set(tokenHash, promise);
     }
     await promise;
   }
 
-  const { data, error } = await supabase.auth.getSession();
-  if (error) {
-    throw new Error(error.message);
-  }
+  const session = await resolveCallbackSession(supabase, tokenHash ? null : params.code);
   return {
-    session: data.session,
+    session,
     isOAuthCallback,
     isInviteLink
   };

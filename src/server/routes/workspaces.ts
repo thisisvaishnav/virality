@@ -113,8 +113,11 @@ export function createWorkspaceRoutes(
   router.post("/", async (c) => {
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, workspacePayloadSchema);
-    const { activate: _activate, ...input } = body;
+    const { activate, ...input } = body;
     const workspace = await workspaceService.createWorkspace(auth.user.id, input);
+    if (activate && authDeps.pgAuth) {
+      await authDeps.pgAuth.setActiveWorkspace(auth.actor, workspace.id);
+    }
     const overview = await workspaceService.getOverview(auth.user.id, workspace.id);
     return c.json({ workspace, overview }, 201);
   });

@@ -182,6 +182,12 @@ export interface SocialConnectionAlertEmailInput {
   actorSeatId: string | null;
 }
 
+export interface PasswordResetEmailInput {
+  to: string;
+  token: string;
+  resetUrl: string;
+}
+
 export type SentEmail =
   | {
       id: string;
@@ -230,6 +236,16 @@ export type SentEmail =
       actorEmail: string;
       actorSeatId: string | null;
       sentAt: string;
+    }
+  | {
+      id: string;
+      kind: "password_reset";
+      to: string;
+      subject: string;
+      text: string;
+      token: string;
+      resetUrl: string;
+      sentAt: string;
     };
 
 export interface EmailPort {
@@ -238,6 +254,7 @@ export interface EmailPort {
   sendJobCompleteEmail(input: JobCompleteEmailInput): Promise<void>;
   sendTeamInviteEmail(input: TeamInviteEmailInput): Promise<void>;
   sendSocialConnectionAlertEmail(input: SocialConnectionAlertEmailInput): Promise<void>;
+  sendPasswordResetEmail?(input: PasswordResetEmailInput): Promise<void>;
 }
 
 export interface SocialConnectionInfo {

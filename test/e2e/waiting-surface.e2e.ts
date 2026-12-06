@@ -1,36 +1,12 @@
 import assert from "node:assert/strict";
-import type { Browser, Page } from "playwright-core";
+import type { Browser } from "playwright-core";
 import type { SentEmail, TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
 import { StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
-import { startE2eServer } from "./harness.js";
-
-async function signupAndVerify(
-  page: Page,
-  baseUrl: string,
-  emailAddress: string
-): Promise<void> {
-  await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
-  await page.getByLabel("Work email").fill(emailAddress);
-  await page.getByLabel("Password").fill("super-secure-password");
-  await page
-    .getByRole("button", { name: "Create account & send verification" })
-    .click();
-
-  await page.getByTestId("verification-pending").waitFor({ state: "visible" });
-
-  const outboxRes = await page.request.get(
-    `${baseUrl}/api/dev/outbox?to=${encodeURIComponent(emailAddress)}`
-  );
-  const outboxJson = (await outboxRes.json()) as { emails: SentEmail[] };
-  const email = outboxJson.emails[0];
-  assert.equal(email?.kind, "verification");
-  if (email?.kind !== "verification") {
-    throw new Error("Expected verification email");
-  }
-
-  await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
-}
+import {
+  signupAndVerifyOwner,
+  startE2eServer,
+  upgradeToProViaApi
+} from "./harness.js";
 
 function createGatedScoringPort(): {
   port: TranscriptionScoringPort;
@@ -91,7 +67,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
     const page = await context.newPage();
 
     try {
-      await signupAndVerify(page, server.baseUrl, "wait.short@example.com");
+      await signupAndVerifyOwner(page, server.baseUrl, "wait.short@example.com");
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 
@@ -178,12 +154,9 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
     const page = await context.newPage();
 
     try {
-      await signupAndVerify(page, server.baseUrl, "wait.game@example.com");
+      await signupAndVerifyOwner(page, server.baseUrl, "wait.game@example.com");
       // Long 45m multi-run waiting-game test exercises paid Pro capacity
-      await page.request.post(`${server.baseUrl}/api/billing/checkout`, {
-        data: { plan: "pro", interval: "monthly" }
-      });
-      await page.reload({ waitUntil: "networkidle" });
+      await upgradeToProViaApi(page, server.baseUrl);
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 

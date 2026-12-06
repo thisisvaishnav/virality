@@ -9,7 +9,7 @@ import {
   readStoredPendingSource
 } from "../lib/pending-source.js";
 import { Link, navigate, useLocation } from "../lib/router.js";
-import { getSupabaseClient } from "../lib/supabase.js";
+import { getSupabaseClient, resolveCallbackSession } from "../lib/supabase.js";
 
 const inFlightCallbacks = new Map<string, Promise<CallbackOutcome>>();
 
@@ -34,18 +34,8 @@ async function processCallbackOnce(key: string, search: string, hash: string): P
     }
 
     const supabase = await getSupabaseClient();
-    if (params.code) {
-      const { error } = await supabase.auth.exchangeCodeForSession(params.code);
-      if (error) {
-        throw new Error(error.message);
-      }
-    }
-
-    const { data, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) {
-      throw new Error(sessionError.message);
-    }
-    if (!data.session) {
+    const session = await resolveCallbackSession(supabase, params.code);
+    if (!session) {
       throw new Error("Verification session was not found. Please sign in again.");
     }
 
