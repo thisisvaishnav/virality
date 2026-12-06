@@ -416,4 +416,18 @@ export class AuthService {
       )
       .run(sessionId);
   }
+
+  setHideWaitingGame(userId: string, hideWaitingGame: boolean): UserDto {
+    this.db
+      .prepare(`UPDATE users SET hide_waiting_game = ? WHERE id = ?`)
+      .run(hideWaitingGame ? 1 : 0, userId);
+
+    const rawUser = this.db
+      .prepare(`SELECT * FROM users WHERE id = ?`)
+      .get(userId);
+    if (!rawUser) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    return toUserDto(rawUser);
+  }
 }

@@ -1,10 +1,13 @@
 import type {
+  AnalysisJobDto,
   AuthSessionDto,
   CandidateMomentDto,
   ClipAppearanceDto,
   ClipDto,
   ClipType,
   ConfigureContextDto,
+  EnqueueAnalysisResultDto,
+  JobStatusResponseDto,
   PendingSourceMeta,
   ProjectClipsResultDto,
   ProjectConfigDto,
@@ -16,6 +19,7 @@ import type {
   SourceDto,
   SourceIngestResultDto,
   TranscriptCueDto,
+  UserDto,
   VerifyEmailResultDto,
   WorkspaceDto,
   YouTubeInspectResultDto,
@@ -249,6 +253,43 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify(overrides ?? {})
+      }
+    );
+  },
+
+  enqueueAnalysis(
+    projectId: string,
+    overrides?: {
+      clipType?: ClipType;
+      qualityMode?: QualityMode;
+      timeframeStartSec?: number;
+      timeframeEndSec?: number;
+    }
+  ): Promise<EnqueueAnalysisResultDto> {
+    return requestJson<EnqueueAnalysisResultDto>(
+      `/api/projects/${encodeURIComponent(projectId)}/analyze`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ...(overrides ?? {}), async: true })
+      }
+    );
+  },
+
+  getJobStatus(jobId: string): Promise<JobStatusResponseDto> {
+    return requestJson<JobStatusResponseDto>(`/api/jobs/${encodeURIComponent(jobId)}`);
+  },
+
+  listJobs(workspaceId?: string): Promise<{ jobs: AnalysisJobDto[] }> {
+    const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    return requestJson<{ jobs: AnalysisJobDto[] }>(`/api/jobs${qs}`);
+  },
+
+  hideWaitingGame(): Promise<{ user: UserDto; hideWaitingGame: boolean }> {
+    return requestJson<{ user: UserDto; hideWaitingGame: boolean }>(
+      "/api/jobs/waiting-game/hide",
+      {
+        method: "POST",
+        body: JSON.stringify({ hide: true })
       }
     );
   },
