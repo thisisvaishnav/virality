@@ -1,27 +1,82 @@
 import type { Context, Next } from "hono";
-import { getCookie } from "hono/cookie";
 import type { AuthSessionDto } from "../../shared/types.js";
-import type { AuthService } from "../services/auth.js";
+import type { JwtVerifier, VerifiedJwtClaims } from "../adapters/ports.js";
+import type { PgAuthService } from "../services/pg-auth.js";
 import { AppError } from "../services/errors.js";
 
-export const SESSION_COOKIE_NAME = "virality_session";
-
 export interface AppVariables {
-  sessionId: string;
+  authClaims: VerifiedJwtClaims;
   auth: AuthSessionDto;
 }
 
-export function createAuthMiddleware(authService: AuthService) {
+export interface AuthMiddlewareDeps {
+  jwtVerifier: JwtVerifier;
+  pgAuth: PgAuthService | null;
+}
+
+export function extractBearerToken(authorizationHeader: string | undefined): string | null {
+  if (!authorizationHeader) {
+    return null;
+  }
+  const match = /^Bearer\s+(\S+)$/i.exec(authorizationHeader.trim());
+  return match?.[1] ?? null;
+}
+
+async function verifyBearerClaims(
+  jwtVerifier: JwtVerifier,
+  authorizationHeader: string | undefined
+): Promise<VerifiedJwtClaims> {
+  const token = extractBearerToken(authorizationHeader);
+  if (!token) {
+    throw new AppError(401, "UNAUTHORIZED", "Sign in to continue.");
+  }
+
+  try {
+    return await jwtVerifier.verify(token);
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    throw new AppError(401, "UNAUTHORIZED", "Invalid or expired authentication token.");
+  }
+}
+
+/**
+ * Verifies the Bearer JWT without requiring an existing `accounts` or `account_seats` row.
+ * Used by `POST /api/auth/bootstrap` to lazily provision the Account on first login.
+ */
+export function createJwtAuthMiddleware(jwtVerifier: JwtVerifier) {
   return async (c: Context<{ Variables: AppVariables }>, next: Next) => {
-    const sessionId = getCookie(c, SESSION_COOKIE_NAME);
-    if (!sessionId) {
-      throw new AppError(401, "UNAUTHORIZED", "Sign in and verify your email to continue.");
+    const claims = await verifyBearerClaims(jwtVerifier, c.req.header("authorization"));
+    c.set("authClaims", claims);
+    await next();
+  };
+}
+
+/**
+ * Verifies the Bearer JWT locally against JWKS and resolves the Actor (Account Owner
+ * or active Member) from Postgres on every request.
+ */
+export function createAuthMiddleware(deps: AuthMiddlewareDeps) {
+  return async (c: Context<{ Variables: AppVariables }>, next: Next) => {
+    const claims = await verifyBearerClaims(
+      deps.jwtVerifier,
+      c.req.header("authorization")
+    );
+    if (!deps.pgAuth) {
+      throw new AppError(500, "INTERNAL_ERROR", "Postgres auth service is not configured.");
     }
-    const auth = authService.getSession(sessionId);
+
+    const auth = await deps.pgAuth.resolveActorByAuthUserId(claims.authUserId);
     if (!auth) {
-      throw new AppError(401, "UNAUTHORIZED", "Your session has expired. Please sign in.");
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Account is not provisioned. Complete sign-in bootstrap to continue."
+      );
     }
-    c.set("sessionId", sessionId);
+
+    c.set("authClaims", claims);
     c.set("auth", auth);
     await next();
   };

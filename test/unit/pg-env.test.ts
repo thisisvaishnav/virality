@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   getDatabaseUrl,
+  getSupabasePublicConfig,
+  getSupabaseSecretKey,
   getTestDatabaseUrl,
   loadDotEnv
 } from "../../src/server/db/env.js";
@@ -59,5 +61,27 @@ describe("Postgres environment configuration", () => {
     ).toBe("postgresql://bombermac@localhost:5432/virality_test");
 
     expect(() => getTestDatabaseUrl({})).toThrow(/TEST_DATABASE_URL/);
+  });
+
+  it("reads SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY safely", () => {
+    expect(
+      getSupabasePublicConfig({
+        SUPABASE_URL: " https://demo.supabase.co ",
+        SUPABASE_PUBLISHABLE_KEY: " sb_pub_123 "
+      })
+    ).toEqual({
+      url: "https://demo.supabase.co",
+      publishableKey: "sb_pub_123"
+    });
+
+    expect(getSupabasePublicConfig({})).toEqual({
+      url: "",
+      publishableKey: ""
+    });
+
+    expect(
+      getSupabaseSecretKey({ SUPABASE_SECRET_KEY: " sb_sec_123 " })
+    ).toBe("sb_sec_123");
+    expect(getSupabaseSecretKey({})).toBe("");
   });
 });

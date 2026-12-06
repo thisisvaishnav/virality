@@ -1,17 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import type {
   PublicConfigDto,
   TrustClaimsDto,
   YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
-import type { YouTubeMetadataPort } from "../adapters/ports.js";
+import type { Clock, YouTubeMetadataPort } from "../adapters/ports.js";
+import type { PgSql } from "../db/pg-client.js";
 import type { AnalyticsService } from "../services/analytics.js";
-import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import { parseJsonBody } from "./http.js";
-import { SESSION_COOKIE_NAME } from "./middleware.js";
 
 const youtubeMetadataBodySchema = z.object({
   url: z.string().trim().min(1, "Enter a YouTube link to continue.").max(2048)
@@ -21,7 +20,12 @@ export interface PublicRouteDeps {
   youtubeMetadata: YouTubeMetadataPort;
   analytics: AnalyticsService;
   trustClaims: TrustClaimsDto;
-  authService?: AuthService;
+  supabaseConfig: {
+    url: string;
+    publishableKey: string;
+  };
+  pg?: PgSql | null;
+  clock?: Clock;
 }
 
 export function createPublicRoutes(deps: PublicRouteDeps): Hono {
@@ -29,6 +33,8 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
 
   router.get("/config", (c) => {
     const payload: PublicConfigDto = {
+      supabaseUrl: deps.supabaseConfig.url,
+      supabasePublishableKey: deps.supabaseConfig.publishableKey,
       trustClaims: deps.trustClaims
     };
     return c.json(payload, 200);
@@ -55,21 +61,35 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
     const requiredMinutes =
       result.durationSec > 0 ? Math.max(1, Math.ceil(result.durationSec / 60)) : 0;
 
-    const sessionId = getCookie(c, SESSION_COOKIE_NAME);
-    const session = sessionId && deps.authService
-      ? deps.authService.getSession(sessionId)
-      : null;
+    const properties = {
+      videoId: result.videoId,
+      durationSec: result.durationSec,
+      requiredMinutes
+    };
 
     deps.analytics.track({
-      userId: session?.user.id ?? null,
-      workspaceId: session?.activeWorkspace.id ?? null,
+      userId: null,
+      workspaceId: null,
       eventName: "landing_video_pasted",
-      properties: {
-        videoId: result.videoId,
-        durationSec: result.durationSec,
-        requiredMinutes
-      }
+      properties
     });
+
+    if (deps.pg) {
+      const nowIso = (deps.clock ? deps.clock.now() : new Date()).toISOString();
+      await deps.pg`
+        INSERT INTO analytics_events (
+          id, account_id, workspace_id, project_id, event_name, properties, created_at
+        ) VALUES (
+          ${randomUUID()},
+          NULL,
+          NULL,
+          NULL,
+          'landing_video_pasted',
+          ${deps.pg.json(properties)},
+          ${nowIso}
+        )
+      `;
+    }
 
     const preview: YouTubeMetadataPreviewDto = {
       url: trimmedUrl,

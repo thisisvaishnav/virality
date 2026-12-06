@@ -1,10 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { APPROVAL_STATUSES, SOCIAL_PLATFORMS } from "../../shared/types.js";
-import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import type { PublishingService } from "../services/publishing.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 
 const updateApprovalSchema = z.object({
   approvalStatus: z.enum(APPROVAL_STATUSES)
@@ -25,11 +28,11 @@ const publishClipBodySchema = z.object({
 });
 
 export function createBoardRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   publishingService: PublishingService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
 

@@ -1,9 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import type { SourceService } from "../services/source.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 
 const youtubeIngestSchema = z.object({
   url: z.string().trim().min(1, "Enter a YouTube URL."),
@@ -25,11 +28,11 @@ const jsonUploadSchema = z.object({
 });
 
 export function createSourceRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   sourceService: SourceService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
 
@@ -45,7 +48,6 @@ export function createSourceRoutes(
 
   router.post("/youtube", async (c) => {
     const auth = c.get("auth");
-    const sessionId = c.get("sessionId");
     const rawBody = await c.req.json().catch(() => null);
     const parsed = youtubeIngestSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -58,16 +60,11 @@ export function createSourceRoutes(
       url: parsed.data.url
     });
 
-    if (parsed.data.resumePending) {
-      authService.clearPendingSource(sessionId);
-    }
-
     return c.json(result, 201);
   });
 
   router.post("/upload", async (c) => {
     const auth = c.get("auth");
-    const sessionId = c.get("sessionId");
     const contentType = c.req.header("content-type") ?? "";
 
     let fileName: string;
@@ -128,10 +125,6 @@ export function createSourceRoutes(
         ...(durationHintSec !== undefined ? { durationHintSec } : {})
       }
     });
-
-    if (resumePending) {
-      authService.clearPendingSource(sessionId);
-    }
 
     return c.json(result, 201);
   });

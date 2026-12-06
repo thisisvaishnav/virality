@@ -52,3 +52,28 @@ export function getDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
 export function getTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return validateDirectPostgresUrl(env.TEST_DATABASE_URL, "TEST_DATABASE_URL");
 }
+
+export interface SupabasePublicEnvConfig {
+  url: string;
+  publishableKey: string;
+}
+
+/**
+ * Reads public Supabase URL and publishable key for client bootstrap without
+ * exposing server-only secrets.
+ */
+export function getSupabasePublicConfig(
+  env: NodeJS.ProcessEnv = process.env
+): SupabasePublicEnvConfig {
+  return {
+    url: env.SUPABASE_URL?.trim() ?? "",
+    publishableKey: env.SUPABASE_PUBLISHABLE_KEY?.trim() ?? ""
+  };
+}
+
+/**
+ * Reads the server-only `SUPABASE_SECRET_KEY` (empty string when unset).
+ */
+export function getSupabaseSecretKey(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SUPABASE_SECRET_KEY?.trim() ?? "";
+}

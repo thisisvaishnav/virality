@@ -99,10 +99,13 @@ export async function createPgTestContext(
     },
     async cleanup() {
       try {
-        await sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE;`);
-        if (createdAuthUserIds.length > 0) {
-          await sql`DELETE FROM auth.users WHERE id = ANY(${createdAuthUserIds}::uuid[])`;
-        }
+        await sql.begin(async (tx) => {
+          await tx`SELECT pg_advisory_xact_lock(${TEST_AUTH_PROVISION_LOCK_ID})`;
+          await tx.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE;`);
+          if (createdAuthUserIds.length > 0) {
+            await tx`DELETE FROM auth.users WHERE id = ANY(${createdAuthUserIds}::uuid[])`;
+          }
+        });
       } finally {
         await sql.end();
       }

@@ -1,10 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import type { PublishingService } from "../services/publishing.js";
 import type { RenderService } from "../services/render.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 import { registerClipPublishingRoutes } from "./publishing.js";
 
 const updateClipBodySchema = z.object({
@@ -32,12 +35,12 @@ const updateClipBodySchema = z.object({
 });
 
 export function createClipRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   renderService: RenderService,
   publishingService?: PublishingService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
 

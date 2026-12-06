@@ -2,9 +2,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { ALL_ANALYTICS_EVENT_NAMES } from "../../shared/types.js";
 import type { AnalyticsService } from "../services/analytics.js";
-import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 
 const trackEventBodySchema = z.object({
   eventName: z.enum(["upgrade_clicked", "publish_clicked", "first_strong_moment_seen"]),
@@ -18,11 +21,11 @@ const listEventsQuerySchema = z.object({
 });
 
 export function createAnalyticsRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   analyticsService: AnalyticsService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
 

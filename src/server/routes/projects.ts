@@ -7,14 +7,17 @@ import {
   QUALITY_MODES
 } from "../../shared/types.js";
 import type { AnalysisService } from "../services/analysis.js";
-import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import type { QueueService } from "../services/queue.js";
 import type { RenderService } from "../services/render.js";
 import type { SourceService } from "../services/source.js";
 import type { WorkspaceService } from "../services/workspace.js";
 import { extractRequestFingerprint } from "../services/trial.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 
 const renderProjectBodySchema = z
   .object({
@@ -87,7 +90,7 @@ function parseOptionalInt(value: string | undefined): number | undefined {
 }
 
 export function createProjectRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   sourceService: SourceService,
   analysisService: AnalysisService,
   renderService: RenderService,
@@ -95,7 +98,7 @@ export function createProjectRoutes(
   workspaceService?: WorkspaceService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
 
@@ -143,7 +146,6 @@ export function createProjectRoutes(
 
   router.put("/:id/config", async (c) => {
     const auth = c.get("auth");
-    const sessionId = c.get("sessionId");
     const projectId = c.req.param("id");
     const rawBody = await c.req.json().catch(() => null);
     const parsed = updateConfigBodySchema.safeParse(rawBody);
@@ -161,10 +163,6 @@ export function createProjectRoutes(
       userId: auth.user.id,
       patch: parsed.data
     });
-
-    if (parsed.data.resumePending) {
-      authService.clearPendingSource(sessionId);
-    }
 
     return c.json(updated, 200);
   });

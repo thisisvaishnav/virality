@@ -1,10 +1,14 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { BILLING_INTERVALS, PLAN_TIERS } from "../../shared/types.js";
-import type { AuthService } from "../services/auth.js";
 import type { BillingService } from "../services/billing.js";
 import { AppError } from "../services/errors.js";
-import { createAuthMiddleware, requireOwner, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  requireOwner,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 
 const downgradePreviewQuerySchema = z.object({
   targetPlan: z.enum(PLAN_TIERS).default("pro")
@@ -31,11 +35,11 @@ const upgradeIntentBodySchema = z
   .optional();
 
 export function createBillingRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   billingService: BillingService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth, requireOwner());
 
