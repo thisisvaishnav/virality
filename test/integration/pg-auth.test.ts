@@ -66,7 +66,7 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
     process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_from_env";
     process.env.SUPABASE_SECRET_KEY = "sb_secret_must_never_leak";
     try {
-      const envApp = createApp({ dbPath: ":memory:" });
+      const envApp = createApp({});
       apps.push(envApp);
       const envRes = await envApp.app.request("/api/public/config");
       expect(envRes.status).toBe(200);

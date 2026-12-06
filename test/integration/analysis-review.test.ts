@@ -1,66 +1,31 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, type AppInstance } from "../../src/server/app.js";
 import { MutableClock, StubEmailAdapter } from "../../src/server/adapters/stubs.js";
 import type { TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
+import {
+  bootstrapPgOwner,
+  createPgAppHarness,
+  type BootstrappedOwner,
+  type PgAppHarness
+} from "../helpers/pg-app.js";
 
-async function createVerifiedSession(
-  instance: AppInstance,
-  emailAdapter: StubEmailAdapter,
+async function createProOwner(
+  harness: PgAppHarness,
   email: string
-): Promise<{
-  cookie: string;
-  userId: string;
-  workspaceId: string;
-}> {
-  await instance.app.request("/api/auth/signup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "secure-password-123"
-    })
-  });
-
-  const sent = [...emailAdapter.outbox]
-    .reverse()
-    .find((item) => item.kind === "verification" && item.to === email.toLowerCase());
-  if (!sent || sent.kind !== "verification") {
-    throw new Error(`Expected verification email for ${email}`);
-  }
-
-  const verifyRes = await instance.app.request("/api/auth/verify-email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: sent.token })
-  });
-  const cookieHeader = verifyRes.headers.get("set-cookie");
-  if (!cookieHeader) {
-    throw new Error("Missing session cookie after verification");
-  }
-  const cookie = cookieHeader.split(";")[0]!;
-  const body = (await verifyRes.json()) as {
-    user: { id: string };
-    activeWorkspace: { id: string };
-  };
+): Promise<BootstrappedOwner> {
+  const owner = await bootstrapPgOwner(harness, email);
   // Moment Review & 20-clip ceiling contract tests exercise paid Pro tier capacity
-  instance.services.db
-    .prepare(`UPDATE users SET plan = 'pro' WHERE id = ?`)
-    .run(body.user.id);
-  return {
-    cookie,
-    userId: body.user.id,
-    workspaceId: body.activeWorkspace.id
-  };
+  await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+  return owner;
 }
 
 async function ingestVideo(
-  instance: AppInstance,
-  cookie: string,
+  harness: PgAppHarness,
+  headers: { authorization: string },
   url: string
 ): Promise<{ projectId: string; sourceId: string }> {
-  const res = await instance.app.request("/api/sources/youtube", {
+  const res = await harness.instance.app.request("/api/sources/youtube", {
     method: "POST",
-    headers: { "content-type": "application/json", cookie },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({ url })
   });
   expect(res.status).toBe(201);
@@ -72,51 +37,42 @@ async function ingestVideo(
 }
 
 describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review", () => {
-  let instance: AppInstance;
-  let clock: MutableClock;
-  let email: StubEmailAdapter;
+  let harness: PgAppHarness;
 
-  beforeEach(() => {
-    clock = new MutableClock("2026-06-01T10:00:00.000Z");
-    email = new StubEmailAdapter(clock);
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+  beforeEach(async () => {
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-01T10:00:00.000Z",
       enableDevOutbox: true
     });
   });
 
-  afterEach(() => {
-    instance.close();
+  afterEach(async () => {
+    harness.instance.close();
+    await harness.ctx.cleanup();
   });
 
   it("supports the 4 launch clip types, rejects deferred modes, and visibly shifts scoring weights and ranking", async () => {
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "cliptypes@example.com"
-    );
+    const owner = await createProOwner(harness, "cliptypes@example.com");
     const { projectId } = await ingestVideo(
-      instance,
-      cookie,
+      harness,
+      owner.headers,
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     );
 
     // Deferred modes (trailer, product_ads, testimonial) must be rejected
     for (const deferred of ["trailer", "product_ads", "testimonial", "speakers_insights"]) {
-      const badRes = await instance.app.request(`/api/projects/${projectId}/analyze`, {
+      const badRes = await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ clipType: deferred })
       });
       expect(badRes.status).toBe(400);
     }
 
     const analyzeForType = async (clipType: string) => {
-      const res = await instance.app.request(`/api/projects/${projectId}/analyze`, {
+      const res = await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ clipType, qualityMode: "balanced" })
       });
       expect(res.status).toBe(201);
@@ -213,28 +169,24 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
   });
 
   it("enforces the 20-clip quality ceiling, never pads below threshold, and hides numeric cutoffs behind stricter/balanced/more_volume", async () => {
-    const { cookie, userId } = await createVerifiedSession(
-      instance,
-      email,
-      "ceiling.quality@example.com"
-    );
+    const owner = await createProOwner(harness, "ceiling.quality@example.com");
 
     // Pro account has 300 processing minutes/month to analyze a 45-minute source + additional runs
-    instance.services.ledger.applyPlanChange({
-      userId,
+    await harness.instance.services.ledger.applyPlanChange({
+      userId: owner.userId,
       plan: "pro",
       interval: "monthly"
     });
 
     // 1. Long / many-candidates video (>20 strong candidates) is hard-capped at 20
     const many = await ingestVideo(
-      instance,
-      cookie,
+      harness,
+      owner.headers,
       "https://www.youtube.com/watch?v=long_vid_001"
     );
-    const manyRes = await instance.app.request(`/api/projects/${many.projectId}/analyze`, {
+    const manyRes = await harness.instance.app.request(`/api/projects/${many.projectId}/analyze`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
     });
     expect(manyRes.status).toBe(201);
@@ -255,15 +207,15 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
 
     // 2. Sparse video returns only qualifying moments without padding
     const sparse = await ingestVideo(
-      instance,
-      cookie,
+      harness,
+      owner.headers,
       "https://www.youtube.com/watch?v=sparse_quality"
     );
-    const sparseRes = await instance.app.request(
+    const sparseRes = await harness.instance.app.request(
       `/api/projects/${sparse.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
       }
     );
@@ -273,14 +225,14 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
 
     // 3. Stricter vs Balanced vs More volume shifts count without exposing numeric cutoff
     const standard = await ingestVideo(
-      instance,
-      cookie,
+      harness,
+      owner.headers,
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     );
     const runMode = async (qualityMode: "stricter" | "balanced" | "more_volume") => {
-      const r = await instance.app.request(`/api/projects/${standard.projectId}/analyze`, {
+      const r = await harness.instance.app.request(`/api/projects/${standard.projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ clipType: "viral_clips", qualityMode })
       });
       expect(r.status).toBe(201);
@@ -304,26 +256,22 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
   });
 
   it("handles zero-result runs with an explanation and unselected weaker candidates", async () => {
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "zero.result@example.com"
-    );
+    const owner = await createProOwner(harness, "zero.result@example.com");
     const { projectId } = await ingestVideo(
-      instance,
-      cookie,
+      harness,
+      owner.headers,
       "https://www.youtube.com/watch?v=zero_quality"
     );
 
-    const analyzeRes = await instance.app.request(`/api/projects/${projectId}/analyze`, {
+    const analyzeRes = await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
     });
     expect(analyzeRes.status).toBe(201);
 
-    const getRes = await instance.app.request(`/api/projects/${projectId}/moments`, {
-      headers: { cookie }
+    const getRes = await harness.instance.app.request(`/api/projects/${projectId}/moments`, {
+      headers: owner.headers
     });
     expect(getRes.status).toBe(200);
     const body = (await getRes.json()) as {
@@ -353,20 +301,16 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
   });
 
   it("distinguishes high-confidence auto-fixes from low-confidence suggested trims, supports boundary edits, and bulk select/reject/generate-top-N", async () => {
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "review.actions@example.com"
-    );
+    const owner = await createProOwner(harness, "review.actions@example.com");
     const { projectId } = await ingestVideo(
-      instance,
-      cookie,
+      harness,
+      owner.headers,
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     );
 
-    const analyzeRes = await instance.app.request(`/api/projects/${projectId}/analyze`, {
+    const analyzeRes = await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
     });
     expect(analyzeRes.status).toBe(201);
@@ -399,11 +343,11 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
     expect(suggestedMoment!.suggestedEndSec!).toBeGreaterThan(suggestedMoment!.endSec);
 
     // Accept low-confidence suggested trim
-    const acceptRes = await instance.app.request(
+    const acceptRes = await harness.instance.app.request(
       `/api/projects/${projectId}/moments/${suggestedMoment!.id}`,
       {
         method: "PATCH",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ applySuggestedFix: true })
       }
     );
@@ -423,31 +367,31 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
     expect(accepted.moment.suggestedStartSec).toBeNull();
 
     // Edit in/out boundaries directly + reject invalid out-of-range edits
-    const badBoundaryRes = await instance.app.request(
+    const badBoundaryRes = await harness.instance.app.request(
       `/api/projects/${projectId}/moments/${autoFixedMoment!.id}`,
       {
         method: "PATCH",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ startSec: 100, endSec: 90 })
       }
     );
     expect(badBoundaryRes.status).toBe(400);
 
-    const exceedBoundaryRes = await instance.app.request(
+    const exceedBoundaryRes = await harness.instance.app.request(
       `/api/projects/${projectId}/moments/${autoFixedMoment!.id}`,
       {
         method: "PATCH",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ startSec: 10, endSec: 999 })
       }
     );
     expect(exceedBoundaryRes.status).toBe(400);
 
-    const editRes = await instance.app.request(
+    const editRes = await harness.instance.app.request(
       `/api/projects/${projectId}/moments/${autoFixedMoment!.id}`,
       {
         method: "PATCH",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ startSec: 4, endSec: 42 })
       }
     );
@@ -461,9 +405,9 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
 
     // Bulk reject first two moments, then bulk select #1, then generate_top_n = 2
     const firstTwoIds = analyzed.moments.slice(0, 2).map((m) => m.id);
-    const rejectRes = await instance.app.request(`/api/projects/${projectId}/moments/bulk`, {
+    const rejectRes = await harness.instance.app.request(`/api/projects/${projectId}/moments/bulk`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ action: "reject", momentIds: firstTwoIds })
     });
     expect(rejectRes.status).toBe(200);
@@ -473,9 +417,9 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
     expect(afterReject.moments[0]!.selected).toBe(false);
     expect(afterReject.moments[1]!.selected).toBe(false);
 
-    const topNRes = await instance.app.request(`/api/projects/${projectId}/moments/bulk`, {
+    const topNRes = await harness.instance.app.request(`/api/projects/${projectId}/moments/bulk`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ action: "generate_top_n", topN: 2 })
     });
     expect(topNRes.status).toBe(200);
@@ -494,7 +438,11 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
       async analyze(input) {
         return {
           cues: [
-            { startSec: input.timeframeStartSec, endSec: input.timeframeEndSec, text: "Custom stub transcript cue." }
+            {
+              startSec: input.timeframeStartSec,
+              endSec: input.timeframeEndSec,
+              text: "Custom stub transcript cue."
+            }
           ],
           candidates: Array.from({ length: 25 }, (_, i) => ({
             startSec: i * 10,
@@ -523,28 +471,23 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
 
     const customClock = new MutableClock("2026-06-02T10:00:00.000Z");
     const customEmail = new StubEmailAdapter(customClock);
-    const customApp = createApp({
-      dbPath: ":memory:",
+    const customHarness = await createPgAppHarness({
       clock: customClock,
       email: customEmail,
       transcriptionScoring: customPort
     });
 
     try {
-      const { cookie } = await createVerifiedSession(
-        customApp,
-        customEmail,
-        "custom.port@example.com"
-      );
+      const owner = await createProOwner(customHarness, "custom.port@example.com");
       const { projectId } = await ingestVideo(
-        customApp,
-        cookie,
+        customHarness,
+        owner.headers,
         "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
       );
 
-      const res = await customApp.app.request(`/api/projects/${projectId}/analyze`, {
+      const res = await customHarness.instance.app.request(`/api/projects/${projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ qualityMode: "balanced" })
       });
       expect(res.status).toBe(201);
@@ -554,7 +497,8 @@ describe("Moment analysis, launch clip types, 20-clip ceiling, and Moment Review
       expect(body.moments).toHaveLength(20);
       expect(body.moments[0]!.overallScore).toBe(94);
     } finally {
-      customApp.close();
+      customHarness.instance.close();
+      await customHarness.ctx.cleanup();
     }
   });
 });

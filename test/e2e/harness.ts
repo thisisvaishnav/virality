@@ -1,7 +1,5 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { chromium, type Browser } from "playwright-core";
 import { createApp, type AppInstance, type AppOverrides } from "../../src/server/app.js";
@@ -15,11 +13,7 @@ export interface E2eServerHandle {
 export async function startE2eServer(
   overrides: AppOverrides = {}
 ): Promise<E2eServerHandle> {
-  const tempDir = mkdtempSync(join(tmpdir(), "virality-e2e-"));
-  const dbPath = join(tempDir, "e2e.sqlite");
-
   const instance = createApp({
-    dbPath,
     enableDevOutbox: true,
     ...overrides
   });
@@ -54,7 +48,6 @@ export async function startE2eServer(
         });
       });
       instance.close();
-      rmSync(tempDir, { recursive: true, force: true });
     }
   };
 }

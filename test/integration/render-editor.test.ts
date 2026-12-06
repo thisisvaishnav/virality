@@ -1,77 +1,35 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, type AppInstance } from "../../src/server/app.js";
+import { StubRenderAdapter } from "../../src/server/adapters/stubs.js";
+import type {
+  RenderClipInput,
+  RenderClipOutput,
+  RenderPort
+} from "../../src/server/adapters/ports.js";
 import {
-  MutableClock,
-  StubEmailAdapter,
-  StubRenderAdapter
-} from "../../src/server/adapters/stubs.js";
-import type { RenderClipInput, RenderClipOutput, RenderPort } from "../../src/server/adapters/ports.js";
-
-async function createVerifiedSession(
-  instance: AppInstance,
-  emailAdapter: StubEmailAdapter,
-  email: string
-): Promise<{
-  cookie: string;
-  userId: string;
-  workspaceId: string;
-}> {
-  await instance.app.request("/api/auth/signup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "secure-password-123"
-    })
-  });
-
-  const sent = [...emailAdapter.outbox]
-    .reverse()
-    .find((item) => item.kind === "verification" && item.to === email.toLowerCase());
-  if (!sent || sent.kind !== "verification") {
-    throw new Error(`Expected verification email for ${email}`);
-  }
-
-  const verifyRes = await instance.app.request("/api/auth/verify-email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: sent.token })
-  });
-  const cookieHeader = verifyRes.headers.get("set-cookie");
-  if (!cookieHeader) {
-    throw new Error("Missing session cookie after verification");
-  }
-  const cookie = cookieHeader.split(";")[0]!;
-  const body = (await verifyRes.json()) as {
-    user: { id: string };
-    activeWorkspace: { id: string };
-  };
-  return {
-    cookie,
-    userId: body.user.id,
-    workspaceId: body.activeWorkspace.id
-  };
-}
+  bootstrapPgOwner,
+  createPgAppHarness,
+  type PgAppHarness
+} from "../helpers/pg-app.js";
 
 async function createAnalyzedProject(
-  instance: AppInstance,
-  cookie: string
+  harness: PgAppHarness,
+  headers: { authorization: string }
 ): Promise<{
   projectId: string;
   momentIds: string[];
 }> {
-  const ingestRes = await instance.app.request("/api/sources/youtube", {
+  const ingestRes = await harness.instance.app.request("/api/sources/youtube", {
     method: "POST",
-    headers: { "content-type": "application/json", cookie },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
   });
   expect(ingestRes.status).toBe(201);
   const ingestBody = (await ingestRes.json()) as { project: { id: string } };
   const projectId = ingestBody.project.id;
 
-  const analyzeRes = await instance.app.request(`/api/projects/${projectId}/analyze`, {
+  const analyzeRes = await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
     method: "POST",
-    headers: { "content-type": "application/json", cookie },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
   });
   expect(analyzeRes.status).toBe(201);
@@ -96,18 +54,18 @@ function createDeferred<T>() {
 }
 
 describe("Progressive clip rendering, failure recovery, and lightweight editor", () => {
-  let instance: AppInstance | null = null;
-  let clock: MutableClock;
-  let email: StubEmailAdapter;
+  let harness: PgAppHarness | null = null;
 
-  beforeEach(() => {
-    clock = new MutableClock("2026-06-02T10:00:00.000Z");
-    email = new StubEmailAdapter(clock);
+  afterEach(async () => {
+    if (harness) {
+      harness.instance.close();
+      await harness.ctx.cleanup();
+      harness = null;
+    }
   });
 
-  afterEach(() => {
-    instance?.close();
-    instance = null;
+  beforeEach(() => {
+    // Harness instantiated per test to allow custom RenderPort injection where needed
   });
 
   it("renders selected moments progressively so completed clips appear immediately while slower clips are still rendering", async () => {
@@ -124,28 +82,22 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
       }
     };
 
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-02T10:00:00.000Z",
       render: progressiveRender,
       enableDevOutbox: true
     });
 
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "progressive@example.com"
-    );
-    const { projectId, momentIds } = await createAnalyzedProject(instance, cookie);
+    const owner = await bootstrapPgOwner(harness, "progressive@example.com");
+    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
     expect(momentIds.length).toBeGreaterThanOrEqual(2);
 
     const fastMomentId = momentIds[0]!;
     slowMomentId = momentIds[1]!;
 
-    const startRes = await instance.app.request(`/api/projects/${projectId}/render`, {
+    const startRes = await harness.instance.app.request(`/api/projects/${projectId}/render`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ momentIds: [fastMomentId, slowMomentId] })
     });
     expect(startRes.status).toBe(202);
@@ -162,10 +114,10 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     }
     let snapshot: ClipsSnapshot | null = null;
 
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const pollRes = await instance.app.request(`/api/projects/${projectId}/clips`, {
-        headers: { cookie }
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+      const pollRes = await harness.instance.app.request(`/api/projects/${projectId}/clips`, {
+        headers: owner.headers
       });
       expect(pollRes.status).toBe(200);
       snapshot = (await pollRes.json()) as ClipsSnapshot;
@@ -184,10 +136,10 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
 
     // Release slow clip and verify batch completes
     slowClipGate.resolve();
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const pollRes = await instance.app.request(`/api/projects/${projectId}/clips`, {
-        headers: { cookie }
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+      const pollRes = await harness.instance.app.request(`/api/projects/${projectId}/clips`, {
+        headers: owner.headers
       });
       snapshot = (await pollRes.json()) as ClipsSnapshot;
       if (snapshot.summary.ready === 2) {
@@ -204,28 +156,24 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     });
 
     // Verify first_clip_rendered analytics event emitted once
-    const events = instance.services.db
-      .prepare(`SELECT event_name FROM analytics_events WHERE project_id = ? AND event_name = 'first_clip_rendered'`)
-      .all(projectId) as Array<{ event_name: string }>;
+    const events = await harness.ctx.sql<Array<{ event_name: string }>>`
+      SELECT event_name
+      FROM analytics_events
+      WHERE project_id = ${projectId} AND event_name = 'first_clip_rendered'
+    `;
     expect(events).toHaveLength(1);
   });
 
   it("isolates single clip failures, automatically retries once, and recovers via manual retry without losing successful clips", async () => {
     const render = new StubRenderAdapter();
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-02T10:00:00.000Z",
       render,
       enableDevOutbox: true
     });
 
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "retry-recovery@example.com"
-    );
-    const { projectId, momentIds } = await createAnalyzedProject(instance, cookie);
+    const owner = await bootstrapPgOwner(harness, "retry-recovery@example.com");
+    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
     expect(momentIds.length).toBeGreaterThanOrEqual(3);
 
     const okMomentId = momentIds[0]!;
@@ -235,9 +183,9 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     render.failNextForClip(transientFailMomentId);
     render.failAlwaysForClip(persistentFailMomentId);
 
-    const startRes = await instance.app.request(`/api/projects/${projectId}/render`, {
+    const startRes = await harness.instance.app.request(`/api/projects/${projectId}/render`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({
         momentIds: [okMomentId, transientFailMomentId, persistentFailMomentId]
       })
@@ -254,9 +202,9 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     }
     let clips: ClipItem[] = [];
     for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const res = await instance.app.request(`/api/projects/${projectId}/clips`, {
-        headers: { cookie }
+      await new Promise((r) => setTimeout(r, 15));
+      const res = await harness.instance.app.request(`/api/projects/${projectId}/clips`, {
+        headers: owner.headers
       });
       const body = (await res.json()) as {
         clips: ClipItem[];
@@ -287,24 +235,25 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect(persistentClip.renderError).toMatch(/persistent render failure/i);
 
     // Download on failed clip returns 409
-    const failedDl = await instance.app.request(`/api/clips/${persistentClip.id}/download`, {
-      headers: { cookie }
-    });
+    const failedDl = await harness.instance.app.request(
+      `/api/clips/${persistentClip.id}/download`,
+      { headers: owner.headers }
+    );
     expect(failedDl.status).toBe(409);
 
     // Clear persistent failure and manually retry
     render.clearFailuresForClip(persistentFailMomentId);
-    const retryRes = await instance.app.request(`/api/clips/${persistentClip.id}/retry`, {
+    const retryRes = await harness.instance.app.request(`/api/clips/${persistentClip.id}/retry`, {
       method: "POST",
-      headers: { cookie }
+      headers: owner.headers
     });
     expect(retryRes.status).toBe(202);
 
     let recovered: ClipItem | null = null;
     for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const res = await instance.app.request(`/api/clips/${persistentClip.id}`, {
-        headers: { cookie }
+      await new Promise((r) => setTimeout(r, 15));
+      const res = await harness.instance.app.request(`/api/clips/${persistentClip.id}`, {
+        headers: owner.headers
       });
       const body = (await res.json()) as { clip: ClipItem };
       if (body.clip.renderStatus === "ready") {
@@ -318,36 +267,30 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
   });
 
   it("enforces 720p watermarked output for free trial and 1080p clean output for paid workspaces with valid MP4 downloads", async () => {
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-02T10:00:00.000Z",
       enableDevOutbox: true
     });
 
     // 1. Free trial user -> 720p watermarked
-    const trialSession = await createVerifiedSession(
-      instance,
-      email,
-      "trial-export@example.com"
-    );
-    const trialProject = await createAnalyzedProject(instance, trialSession.cookie);
-    const trialRenderRes = await instance.app.request(
+    const trialOwner = await bootstrapPgOwner(harness, "trial-export@example.com");
+    const trialProject = await createAnalyzedProject(harness, trialOwner.headers);
+    const trialRenderRes = await harness.instance.app.request(
       `/api/projects/${trialProject.projectId}/render`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: trialSession.cookie },
+        headers: { "content-type": "application/json", ...trialOwner.headers },
         body: JSON.stringify({ topN: 1 })
       }
     );
     expect(trialRenderRes.status).toBe(202);
 
     let trialClipId = "";
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const res = await instance.app.request(
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+      const res = await harness.instance.app.request(
         `/api/projects/${trialProject.projectId}/clips`,
-        { headers: { cookie: trialSession.cookie } }
+        { headers: trialOwner.headers }
       );
       const body = (await res.json()) as {
         clips: Array<{
@@ -366,8 +309,8 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     }
     expect(trialClipId).not.toBe("");
 
-    const trialDl = await instance.app.request(`/api/clips/${trialClipId}/download`, {
-      headers: { cookie: trialSession.cookie }
+    const trialDl = await harness.instance.app.request(`/api/clips/${trialClipId}/download`, {
+      headers: trialOwner.headers
     });
     expect(trialDl.status).toBe(200);
     expect(trialDl.headers.get("content-type")).toBe("video/mp4");
@@ -380,32 +323,26 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect(new TextDecoder().decode(trialBytes)).toContain('"watermarked":true');
 
     // 2. Pro workspace user -> 1080p clean (not watermarked)
-    const proSession = await createVerifiedSession(
-      instance,
-      email,
-      "pro-export@example.com"
-    );
-    instance.services.db
-      .prepare(`UPDATE users SET plan = 'pro' WHERE id = ?`)
-      .run(proSession.userId);
+    const proOwner = await bootstrapPgOwner(harness, "pro-export@example.com");
+    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${proOwner.userId}`;
 
-    const proProject = await createAnalyzedProject(instance, proSession.cookie);
-    const proRenderRes = await instance.app.request(
+    const proProject = await createAnalyzedProject(harness, proOwner.headers);
+    const proRenderRes = await harness.instance.app.request(
       `/api/projects/${proProject.projectId}/render`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: proSession.cookie },
+        headers: { "content-type": "application/json", ...proOwner.headers },
         body: JSON.stringify({ topN: 1 })
       }
     );
     expect(proRenderRes.status).toBe(202);
 
     let proClipId = "";
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const res = await instance.app.request(
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+      const res = await harness.instance.app.request(
         `/api/projects/${proProject.projectId}/clips`,
-        { headers: { cookie: proSession.cookie } }
+        { headers: proOwner.headers }
       );
       const body = (await res.json()) as {
         clips: Array<{
@@ -424,8 +361,8 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     }
     expect(proClipId).not.toBe("");
 
-    const proDl = await instance.app.request(`/api/clips/${proClipId}/download`, {
-      headers: { cookie: proSession.cookie }
+    const proDl = await harness.instance.app.request(`/api/clips/${proClipId}/download`, {
+      headers: proOwner.headers
     });
     expect(proDl.status).toBe(200);
     expect(proDl.headers.get("x-virality-resolution")).toBe("1080p");
@@ -437,35 +374,27 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
   });
 
   it("supports post-render lightweight edits (trim, caption text, crop offset, appearance) and re-renders cleanly", async () => {
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-02T10:00:00.000Z",
       enableDevOutbox: true
     });
 
-    const { cookie, userId } = await createVerifiedSession(
-      instance,
-      email,
-      "editor@example.com"
-    );
+    const owner = await bootstrapPgOwner(harness, "editor@example.com");
     // Full post-render editor (crop reframing + appearance styling) belongs to paid plans
-    instance.services.db
-      .prepare(`UPDATE users SET plan = 'pro' WHERE id = ?`)
-      .run(userId);
-    const { projectId, momentIds } = await createAnalyzedProject(instance, cookie);
+    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
 
-    await instance.app.request(`/api/projects/${projectId}/render`, {
+    await harness.instance.app.request(`/api/projects/${projectId}/render`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ momentIds: [momentIds[0]!] })
     });
 
     let clipId = "";
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      const res = await instance.app.request(`/api/projects/${projectId}/clips`, {
-        headers: { cookie }
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+      const res = await harness.instance.app.request(`/api/projects/${projectId}/clips`, {
+        headers: owner.headers
       });
       const body = (await res.json()) as {
         clips: Array<{ id: string; renderStatus: string }>;
@@ -478,24 +407,24 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect(clipId).not.toBe("");
 
     // Reject invalid trim boundaries or out-of-range crop offset
-    const badPatch = await instance.app.request(`/api/clips/${clipId}`, {
+    const badPatch = await harness.instance.app.request(`/api/clips/${clipId}`, {
       method: "PATCH",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ startSec: 50, endSec: 20 })
     });
     expect(badPatch.status).toBe(400);
 
-    const badCrop = await instance.app.request(`/api/clips/${clipId}`, {
+    const badCrop = await harness.instance.app.request(`/api/clips/${clipId}`, {
       method: "PATCH",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ cropOffsetX: 90 })
     });
     expect(badCrop.status).toBe(400);
 
     // Apply valid lightweight edits: trim, caption text, crop offset, appearance
-    const patchRes = await instance.app.request(`/api/clips/${clipId}`, {
+    const patchRes = await harness.instance.app.request(`/api/clips/${clipId}`, {
       method: "PATCH",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({
         startSec: 12,
         endSec: 44,
@@ -545,8 +474,8 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     });
 
     // Verify updated bytes and VTT captions reflect edits
-    const dlRes = await instance.app.request(`/api/clips/${clipId}/download`, {
-      headers: { cookie }
+    const dlRes = await harness.instance.app.request(`/api/clips/${clipId}/download`, {
+      headers: owner.headers
     });
     expect(dlRes.status).toBe(200);
     expect(dlRes.headers.get("x-virality-crop-offset-x")).toBe("-25");
@@ -556,8 +485,8 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect(dlText).toContain('"cropOffsetX":-25');
     expect(dlText).toContain('"captionStyle":"high_contrast"');
 
-    const vttRes = await instance.app.request(`/api/clips/${clipId}/captions.vtt`, {
-      headers: { cookie }
+    const vttRes = await harness.instance.app.request(`/api/clips/${clipId}/captions.vtt`, {
+      headers: owner.headers
     });
     expect(vttRes.status).toBe(200);
     const vttText = await vttRes.text();

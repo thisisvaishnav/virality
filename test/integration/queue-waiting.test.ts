@@ -1,74 +1,37 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, type AppInstance } from "../../src/server/app.js";
 import {
   MutableClock,
   StubEmailAdapter,
   StubTranscriptionScoringAdapter
 } from "../../src/server/adapters/stubs.js";
 import type { TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
+import {
+  bootstrapPgOwner,
+  createPgAppHarness,
+  type BootstrappedOwner,
+  type PgAppHarness
+} from "../helpers/pg-app.js";
 
-async function createVerifiedUserWithPlan(
-  instance: AppInstance,
-  emailAdapter: StubEmailAdapter,
+async function createOwnerWithPlan(
+  harness: PgAppHarness,
   email: string,
   plan: "free_trial" | "pro" | "agency" = "free_trial"
-): Promise<{
-  cookie: string;
-  userId: string;
-  workspaceId: string;
-}> {
-  await instance.app.request("/api/auth/signup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "secure-password-123"
-    })
-  });
-
-  const sent = [...emailAdapter.outbox]
-    .reverse()
-    .find((item) => item.kind === "verification" && item.to === email.toLowerCase());
-  if (!sent || sent.kind !== "verification") {
-    throw new Error(`Expected verification email for ${email}`);
-  }
-
-  const verifyRes = await instance.app.request("/api/auth/verify-email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: sent.token })
-  });
-  const cookieHeader = verifyRes.headers.get("set-cookie");
-  if (!cookieHeader) {
-    throw new Error("Missing session cookie after verification");
-  }
-  const cookie = cookieHeader.split(";")[0]!;
-  const body = (await verifyRes.json()) as {
-    user: { id: string };
-    activeWorkspace: { id: string };
-  };
-
+): Promise<BootstrappedOwner> {
+  const owner = await bootstrapPgOwner(harness, email);
   if (plan !== "free_trial") {
-    instance.services.db
-      .prepare(`UPDATE users SET plan = ? WHERE id = ?`)
-      .run(plan, body.user.id);
+    await harness.ctx.sql`UPDATE accounts SET plan = ${plan} WHERE id = ${owner.userId}`;
   }
-
-  return {
-    cookie,
-    userId: body.user.id,
-    workspaceId: body.activeWorkspace.id
-  };
+  return owner;
 }
 
 async function ingestVideo(
-  instance: AppInstance,
-  cookie: string,
+  harness: PgAppHarness,
+  headers: { authorization: string },
   url: string
 ): Promise<{ projectId: string; sourceId: string }> {
-  const res = await instance.app.request("/api/sources/youtube", {
+  const res = await harness.instance.app.request("/api/sources/youtube", {
     method: "POST",
-    headers: { "content-type": "application/json", cookie },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({ url })
   });
   expect(res.status).toBe(201);
@@ -80,17 +43,11 @@ async function ingestVideo(
 }
 
 describe("Queue priority, pipeline stages, ETA recalculation, and notifications", () => {
-  let instance: AppInstance;
-  let clock: MutableClock;
-  let email: StubEmailAdapter;
+  let harness: PgAppHarness;
 
-  beforeEach(() => {
-    clock = new MutableClock("2026-06-10T10:00:00.000Z");
-    email = new StubEmailAdapter(clock);
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+  beforeEach(async () => {
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-10T10:00:00.000Z",
       enableDevOutbox: true,
       queueOptions: {
         autoStart: false,
@@ -100,52 +57,38 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     });
   });
 
-  afterEach(() => {
-    instance.close();
+  afterEach(async () => {
+    harness.instance.close();
+    await harness.ctx.cleanup();
   });
 
   it("orders Agency > Pro > Free under congestion while keeping normal-load speed equal across Pro and Agency", async () => {
-    const freeUser = await createVerifiedUserWithPlan(
-      instance,
-      email,
-      "free.queue@example.com",
-      "free_trial"
-    );
-    const proUser = await createVerifiedUserWithPlan(
-      instance,
-      email,
-      "pro.queue@example.com",
-      "pro"
-    );
-    const agencyUser = await createVerifiedUserWithPlan(
-      instance,
-      email,
-      "agency.queue@example.com",
-      "agency"
-    );
+    const freeUser = await createOwnerWithPlan(harness, "free.queue@example.com", "free_trial");
+    const proUser = await createOwnerWithPlan(harness, "pro.queue@example.com", "pro");
+    const agencyUser = await createOwnerWithPlan(harness, "agency.queue@example.com", "agency");
 
     const freeProj = await ingestVideo(
-      instance,
-      freeUser.cookie,
+      harness,
+      freeUser.headers,
       "https://www.youtube.com/watch?v=free0000001"
     );
     const proProj = await ingestVideo(
-      instance,
-      proUser.cookie,
+      harness,
+      proUser.headers,
       "https://www.youtube.com/watch?v=pro00000001"
     );
     const agencyProj = await ingestVideo(
-      instance,
-      agencyUser.cookie,
+      harness,
+      agencyUser.headers,
       "https://www.youtube.com/watch?v=agency00001"
     );
 
     // 1. Normal load (single job): Pro and Agency have equal speed and ETA (no artificial throttling)
-    const soloProRes = await instance.app.request(
+    const soloProRes = await harness.instance.app.request(
       `/api/projects/${proProj.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: proUser.cookie },
+        headers: { "content-type": "application/json", ...proUser.headers },
         body: JSON.stringify({ async: true })
       }
     );
@@ -165,13 +108,13 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     expect(soloProBody.job.isCongested).toBe(false);
     expect(soloProBody.job.queuePosition).toBe(1);
 
-    await instance.services.queue.drain();
+    await harness.instance.services.queue.drain();
 
-    const soloAgencyRes = await instance.app.request(
+    const soloAgencyRes = await harness.instance.app.request(
       `/api/projects/${agencyProj.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: agencyUser.cookie },
+        headers: { "content-type": "application/json", ...agencyUser.headers },
         body: JSON.stringify({ async: true })
       }
     );
@@ -188,34 +131,34 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     expect(soloAgencyBody.job.isCongested).toBe(false);
     // Equal normal-load ETA and stage duration for Pro vs Agency
     expect(soloProBody.job.etaSeconds).toBe(soloAgencyBody.job.etaSeconds);
-    expect(
-      instance.services.queue.getStageDelayMsForTier("pro", false)
-    ).toBe(instance.services.queue.getStageDelayMsForTier("agency", false));
+    expect(harness.instance.services.queue.getStageDelayMsForTier("pro", false)).toBe(
+      harness.instance.services.queue.getStageDelayMsForTier("agency", false)
+    );
 
-    await instance.services.queue.drain();
+    await harness.instance.services.queue.drain();
 
     // 2. Under congestion: enqueue Free first, then Pro, then Agency
-    const rFree = await instance.app.request(
+    const rFree = await harness.instance.app.request(
       `/api/projects/${freeProj.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: freeUser.cookie },
+        headers: { "content-type": "application/json", ...freeUser.headers },
         body: JSON.stringify({ async: true })
       }
     );
-    const rPro = await instance.app.request(
+    const rPro = await harness.instance.app.request(
       `/api/projects/${proProj.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: proUser.cookie },
+        headers: { "content-type": "application/json", ...proUser.headers },
         body: JSON.stringify({ async: true })
       }
     );
-    const rAgency = await instance.app.request(
+    const rAgency = await harness.instance.app.request(
       `/api/projects/${agencyProj.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: agencyUser.cookie },
+        headers: { "content-type": "application/json", ...agencyUser.headers },
         body: JSON.stringify({ async: true })
       }
     );
@@ -228,9 +171,9 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     const jPro = ((await rPro.json()) as { job: { id: string } }).job;
     const jAgency = ((await rAgency.json()) as { job: { id: string } }).job;
 
-    const getJob = async (id: string, cookie: string) => {
-      const res = await instance.app.request(`/api/jobs/${id}`, {
-        headers: { cookie }
+    const getJob = async (id: string, headers: { authorization: string }) => {
+      const res = await harness.instance.app.request(`/api/jobs/${id}`, {
+        headers
       });
       expect(res.status).toBe(200);
       return (await res.json()) as {
@@ -245,9 +188,9 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       };
     };
 
-    const sAgency = await getJob(jAgency.id, agencyUser.cookie);
-    const sPro = await getJob(jPro.id, proUser.cookie);
-    const sFree = await getJob(jFree.id, freeUser.cookie);
+    const sAgency = await getJob(jAgency.id, agencyUser.headers);
+    const sPro = await getJob(jPro.id, proUser.headers);
+    const sFree = await getJob(jFree.id, freeUser.headers);
 
     expect(sAgency.job.isCongested).toBe(true);
     expect(sPro.job.isCongested).toBe(true);
@@ -260,7 +203,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     expect(sFree.job.queuePosition).toBe(3);
 
     // Execution order must be Agency -> Pro -> Free
-    const processedOrder = await instance.services.queue.drain();
+    const processedOrder = await harness.instance.services.queue.drain();
     expect(processedOrder).toEqual([jAgency.id, jPro.id, jFree.id]);
   });
 
@@ -288,8 +231,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
 
     const customClock = new MutableClock("2026-06-11T10:00:00.000Z");
     const customEmail = new StubEmailAdapter(customClock);
-    const liveApp = createApp({
-      dbPath: ":memory:",
+    const liveHarness = await createPgAppHarness({
       clock: customClock,
       email: customEmail,
       transcriptionScoring: gatedPort,
@@ -301,45 +243,45 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     });
 
     try {
-      const freeUser = await createVerifiedUserWithPlan(
-        liveApp,
-        customEmail,
+      const freeUser = await createOwnerWithPlan(
+        liveHarness,
         "stages.free@example.com",
         "free_trial"
       );
-      const proUser = await createVerifiedUserWithPlan(
-        liveApp,
-        customEmail,
-        "stages.pro@example.com",
-        "pro"
-      );
-      const agencyUser = await createVerifiedUserWithPlan(
-        liveApp,
-        customEmail,
+      const proUser = await createOwnerWithPlan(liveHarness, "stages.pro@example.com", "pro");
+      const agencyUser = await createOwnerWithPlan(
+        liveHarness,
         "stages.agency@example.com",
         "agency"
       );
 
+      // Give Pro sufficient monthly minutes for the 45m video (long_vid_001)
+      await liveHarness.instance.services.ledger.applyPlanChange({
+        userId: proUser.userId,
+        plan: "pro",
+        interval: "monthly"
+      });
+
       const p1 = await ingestVideo(
-        liveApp,
-        proUser.cookie,
+        liveHarness,
+        proUser.headers,
         "https://www.youtube.com/watch?v=long_vid_001"
       );
       const p2 = await ingestVideo(
-        liveApp,
-        freeUser.cookie,
+        liveHarness,
+        freeUser.headers,
         "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
       );
       const p3 = await ingestVideo(
-        liveApp,
-        agencyUser.cookie,
+        liveHarness,
+        agencyUser.headers,
         "https://www.youtube.com/watch?v=agency00002"
       );
 
       // Start first job in background and wait until it reaches transcribing stage
-      const r1 = await liveApp.app.request(`/api/projects/${p1.projectId}/analyze`, {
+      const r1 = await liveHarness.instance.app.request(`/api/projects/${p1.projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: proUser.cookie },
+        headers: { "content-type": "application/json", ...proUser.headers },
         body: JSON.stringify({ async: true })
       });
       expect(r1.status).toBe(202);
@@ -348,8 +290,8 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
 
       await transcribeEnteredPromise;
 
-      const midRes = await liveApp.app.request(`/api/jobs/${job1.id}`, {
-        headers: { cookie: proUser.cookie }
+      const midRes = await liveHarness.instance.app.request(`/api/jobs/${job1.id}`, {
+        headers: proUser.headers
       });
       expect(midRes.status).toBe(200);
       const midBody = (await midRes.json()) as {
@@ -368,9 +310,9 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       expect(midBody.job.etaSeconds).toBeLessThan(job1.etaSeconds);
 
       // Enqueue a second free job while #1 is running
-      const r2 = await liveApp.app.request(`/api/projects/${p2.projectId}/analyze`, {
+      const r2 = await liveHarness.instance.app.request(`/api/projects/${p2.projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: freeUser.cookie },
+        headers: { "content-type": "application/json", ...freeUser.headers },
         body: JSON.stringify({ async: true })
       });
       const job2Initial = (
@@ -381,17 +323,17 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       expect(job2Initial.queuePosition).toBe(1);
 
       // Now an Agency job arrives while congested -> jumps ahead of free job2 and recalculates job2's ETA upwards
-      const r3 = await liveApp.app.request(`/api/projects/${p3.projectId}/analyze`, {
+      const r3 = await liveHarness.instance.app.request(`/api/projects/${p3.projectId}/analyze`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: agencyUser.cookie },
+        headers: { "content-type": "application/json", ...agencyUser.headers },
         body: JSON.stringify({ async: true })
       });
       expect(r3.status).toBe(202);
 
       const job2AfterAgency = (
         (await (
-          await liveApp.app.request(`/api/jobs/${job2Initial.id}`, {
-            headers: { cookie: freeUser.cookie }
+          await liveHarness.instance.app.request(`/api/jobs/${job2Initial.id}`, {
+            headers: freeUser.headers
           })
         ).json()) as {
           job: { queuePosition: number; etaSeconds: number; isCongested: boolean };
@@ -404,10 +346,10 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
 
       // Release background worker and wait for all jobs to complete without polling UI
       releaseTranscribe();
-      await liveApp.services.queue.waitForIdle();
+      await liveHarness.instance.services.queue.waitForIdle();
 
-      const completedRes = await liveApp.app.request(`/api/jobs/${job1.id}`, {
-        headers: { cookie: proUser.cookie }
+      const completedRes = await liveHarness.instance.app.request(`/api/jobs/${job1.id}`, {
+        headers: proUser.headers
       });
       const completedBody = (await completedRes.json()) as {
         job: { status: string; progressPct: number; etaSeconds: number };
@@ -427,9 +369,9 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       }
 
       // Persist permanent hide-waiting-game preference
-      const hideRes = await liveApp.app.request("/api/jobs/waiting-game/hide", {
+      const hideRes = await liveHarness.instance.app.request("/api/jobs/waiting-game/hide", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: proUser.cookie },
+        headers: { "content-type": "application/json", ...proUser.headers },
         body: JSON.stringify({ hide: true })
       });
       expect(hideRes.status).toBe(200);
@@ -438,14 +380,15 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
 
       const jobAfterHide = (
         (await (
-          await liveApp.app.request(`/api/jobs/${job1.id}`, {
-            headers: { cookie: proUser.cookie }
+          await liveHarness.instance.app.request(`/api/jobs/${job1.id}`, {
+            headers: proUser.headers
           })
         ).json()) as { hideWaitingGame: boolean }
       ).hideWaitingGame;
       expect(jobAfterHide).toBe(true);
     } finally {
-      liveApp.close();
+      liveHarness.instance.close();
+      await liveHarness.ctx.cleanup();
     }
   });
 });

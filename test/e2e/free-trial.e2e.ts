@@ -140,9 +140,9 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await page.waitForURL("**/app/billing");
 
     // Verify analytics events recorded
-    const trackedEvents = server.instance.services.db
-      .prepare(`SELECT event_name FROM analytics_events`)
-      .all() as Array<{ event_name: string }>;
+    const trackedEvents = await server.instance.services.pg!<Array<{ event_name: string }>>`
+      SELECT event_name FROM analytics_events
+    `;
     const eventNames = trackedEvents.map((e) => e.event_name);
     assert.ok(eventNames.includes("trial_clip_downloaded"));
     assert.ok(eventNames.includes("upgrade_clicked"));

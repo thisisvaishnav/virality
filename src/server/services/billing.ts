@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { PLANS, getTopupPackByCode } from "../../shared/plans.js";
 import {
   PAID_CLIP_RETENTION_DAYS,
@@ -5,6 +6,8 @@ import {
   addDaysIso
 } from "../../shared/retention.js";
 import {
+  BILLING_INTERVALS,
+  PLAN_TIERS,
   type BillingInterval,
   type BillingSummaryDto,
   type DowngradePreviewDto,
@@ -12,76 +15,120 @@ import {
   type TopupPackDto,
   type UserDto
 } from "../../shared/types.js";
-import type { BillingPort, Clock, EmailPort, TeamInviteEmailInput } from "../adapters/ports.js";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
+import type { AuthAdminPort, BillingPort, Clock } from "../adapters/ports.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  type PgQueryable,
+  type PgSql
+} from "../db/pg-client.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
-import { restoreSuspendedSeatsFifo } from "./seat-helpers.js";
-import { toUserDto } from "./user-dto.js";
+import {
+  dispatchPgRestoredSeatInvites,
+  restorePgSuspendedSeatsFifoInTx,
+  suspendPgNonOwnerSeatsInTx,
+  type PendingSupabaseReinvite
+} from "./pg-seats.js";
 
 const DEFAULT_CLOCK: Clock = {
   now: () => new Date()
 };
+
+const accountBillingRowSchema = z.object({
+  id: z.string(),
+  owner_email: z.string(),
+  plan: z.enum(PLAN_TIERS),
+  billing_interval: z.enum(BILLING_INTERVALS).nullable(),
+  billing_cycle_start: pgNullableTimestampSchema,
+  billing_cycle_end: pgNullableTimestampSchema,
+  extra_seats: z.number(),
+  hide_waiting_game: z.boolean(),
+  trial_ineligible: z.boolean(),
+  created_at: pgTimestampSchema
+});
+
+const countRowSchema = z.object({
+  cnt: z.coerce.number()
+});
+
+function toUserDto(raw: unknown): UserDto {
+  const row = accountBillingRowSchema.parse(raw);
+  return {
+    id: row.id,
+    email: row.owner_email,
+    emailVerified: true,
+    plan: row.plan,
+    billingInterval: row.billing_interval,
+    billingCycleStart: row.billing_cycle_start,
+    billingCycleEnd: row.billing_cycle_end,
+    extraSeats: row.extra_seats,
+    hideWaitingGame: row.hide_waiting_game,
+    trialIneligible: row.trial_ineligible,
+    createdAt: row.created_at
+  };
+}
 
 /**
  * Owns Pro/Agency plan upgrades, 20%-off annual billing, top-up pack purchases,
  * Agency extra seats, and billing summary/ledger views.
  */
 export class BillingService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly billingPort: BillingPort;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
   private readonly clock: Clock;
-  private readonly emailPort?: EmailPort;
+  private readonly authAdmin: AuthAdminPort | null;
+  private readonly appUrl: string;
 
   constructor(
-    db: AppDatabase,
+    pg: PgSql | null,
     billingPort: BillingPort,
     ledger: LedgerService,
     analytics: AnalyticsService,
     clock: Clock = DEFAULT_CLOCK,
-    emailPort?: EmailPort
+    authAdmin: AuthAdminPort | null = null,
+    appUrl = "http://localhost:5173"
   ) {
-    this.db = db;
+    this.pg = pg;
     this.billingPort = billingPort;
     this.ledger = ledger;
     this.analytics = analytics;
     this.clock = clock;
-    this.emailPort = emailPort;
+    this.authAdmin = authAdmin;
+    this.appUrl = appUrl.replace(/\/+$/, "");
   }
 
-  private async dispatchInviteEmails(invites: TeamInviteEmailInput[]): Promise<void> {
-    if (!this.emailPort) {
-      return;
-    }
-    for (const invite of invites) {
-      await this.emailPort.sendTeamInviteEmail(invite);
-    }
-  }
-
-  private getUser(userId: string): UserDto {
-    const raw = this.db
-      .prepare(
-        `SELECT id, email, email_verified_at, plan, billing_interval,
-                billing_cycle_start, billing_cycle_end, extra_seats,
-                hide_waiting_game, created_at
-         FROM users WHERE id = ?`
-      )
-      .get(userId);
-    if (!raw) {
+  private async getUser(userId: string, queryable?: PgQueryable): Promise<UserDto> {
+    if (!isUuid(userId)) {
       throw new AppError(404, "USER_NOT_FOUND", "User not found.");
     }
-    return toUserDto(raw);
+    const q = queryable ?? requirePg(this.pg);
+    const rows = await q`
+      SELECT id, owner_email, plan, billing_interval,
+             billing_cycle_start, billing_cycle_end, extra_seats,
+             hide_waiting_game, trial_ineligible, created_at
+      FROM accounts
+      WHERE id = ${userId}
+      LIMIT 1
+    `;
+    if (!rows[0]) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    return toUserDto(rows[0]);
   }
 
-  getBillingSummary(userId: string): BillingSummaryDto {
-    const balance = this.ledger.getBalanceSummary(userId);
-    const user = this.getUser(userId);
+  async getBillingSummary(userId: string): Promise<BillingSummaryDto> {
+    const balance = await this.ledger.getBalanceSummary(userId);
+    const user = await this.getUser(userId);
     const planDef = PLANS[user.plan];
-    const topupPacks = this.ledger.listTopupPacks(userId);
-    const ledger = this.ledger.listLedgerEntries(userId);
+    const topupPacks = await this.ledger.listTopupPacks(userId);
+    const ledger = await this.ledger.listLedgerEntries(userId);
 
     return {
       user,
@@ -95,19 +142,25 @@ export class BillingService {
     };
   }
 
-  getDowngradePreview(userId: string, targetPlan: PlanTier): DowngradePreviewDto {
-    const user = this.getUser(userId);
+  async getDowngradePreview(
+    userId: string,
+    targetPlan: PlanTier
+  ): Promise<DowngradePreviewDto> {
+    const user = await this.getUser(userId);
     const isDowngradeOffAgency = user.plan === "agency" && targetPlan !== "agency";
-    const seatsToSuspendCount = isDowngradeOffAgency
-      ? (
-          this.db
-            .prepare(
-              `SELECT COUNT(*) AS cnt FROM team_seats
-               WHERE account_user_id = ? AND status IN ('invited', 'active')`
-            )
-            .get(userId) as { cnt: number }
-        ).cnt
-      : 0;
+    let seatsToSuspendCount = 0;
+
+    if (isDowngradeOffAgency) {
+      const sql = requirePg(this.pg);
+      const rows = await sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM account_seats
+        WHERE account_id = ${userId}
+          AND status IN ('invited', 'active')
+      `;
+      seatsToSuspendCount = countRowSchema.parse(rows[0]).cnt;
+    }
+
     const extraSeatsToReset = isDowngradeOffAgency ? user.extraSeats : 0;
 
     let message = "No active or pending teammate seats will be affected.";
@@ -154,7 +207,7 @@ export class BillingService {
     annualTotalCents: number | null;
     summary: BillingSummaryDto;
   }> {
-    const prevUser = this.getUser(input.userId);
+    const prevUser = await this.getUser(input.userId);
     const planDef = PLANS[input.plan];
 
     const checkout = await this.billingPort.checkoutPlan({
@@ -170,47 +223,34 @@ export class BillingService {
     const annualTotalCents =
       input.interval === "annual" ? monthlyEquivalentCents * 12 : null;
 
-    let pendingInviteEmails: TeamInviteEmailInput[] = [];
+    const sql = requirePg(this.pg);
+    let pendingReinvites: PendingSupabaseReinvite[] = [];
 
-    runInTransaction(this.db, () => {
-      this.ledger.applyPlanChange({
+    await runPgTransaction(sql, async (tx) => {
+      await this.ledger.applyPlanChange({
         userId: input.userId,
         plan: input.plan,
-        interval: input.interval
+        interval: input.interval,
+        tx
       });
 
       // Reset extra_seats and suspend member seats if downgrading out of Agency
       if (input.plan !== "agency" && prevUser.extraSeats > 0) {
-        this.db
-          .prepare(`UPDATE users SET extra_seats = 0 WHERE id = ?`)
-          .run(input.userId);
+        await tx`
+          UPDATE accounts SET extra_seats = 0 WHERE id = ${input.userId}
+        `;
       }
 
       if (prevUser.plan === "agency" && input.plan !== "agency") {
         const suspendedAtIso = this.clock.now().toISOString();
-        this.db
-          .prepare(
-            `UPDATE team_seats
-             SET status = 'suspended',
-                 suspended_at = ?,
-                 invite_token_hash = NULL,
-                 invite_expires_at = NULL
-             WHERE account_user_id = ? AND status IN ('invited', 'active')`
-          )
-          .run(suspendedAtIso, input.userId);
-
-        this.db
-          .prepare(`DELETE FROM sessions WHERE user_id = ? AND seat_id IS NOT NULL`)
-          .run(input.userId);
+        await suspendPgNonOwnerSeatsInTx(tx, input.userId, suspendedAtIso);
       }
 
       if (input.plan === "agency") {
-        pendingInviteEmails = restoreSuspendedSeatsFifo(
-          this.db,
-          this.clock,
-          input.userId,
-          prevUser.email
-        );
+        pendingReinvites = await restorePgSuspendedSeatsFifoInTx(tx, {
+          accountId: input.userId,
+          appUrl: this.appUrl
+        });
       }
 
       // Restore non-deleted trial projects/sources/clips upon upgrading to a paid plan
@@ -220,51 +260,51 @@ export class BillingService {
         const sourceRetentionIso = addDaysIso(now, PAID_SOURCE_RETENTION_DAYS);
         const clipRetentionIso = addDaysIso(now, PAID_CLIP_RETENTION_DAYS);
 
-        this.db
-          .prepare(
-            `UPDATE sources
-             SET status = CASE WHEN status = 'expired' THEN 'ready' ELSE status END,
-                 retention_expires_at = ?
-             WHERE user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-          )
-          .run(sourceRetentionIso, input.userId);
+        await tx`
+          UPDATE sources
+          SET status = CASE WHEN status = 'expired' THEN 'ready' ELSE status END,
+              retention_expires_at = ${sourceRetentionIso}
+          WHERE account_id = ${input.userId}
+            AND deleted_at IS NULL
+            AND status != 'deleted'
+        `;
 
-        this.db
-          .prepare(
-            `UPDATE projects
-             SET status = CASE
-                   WHEN status != 'expired' THEN status
-                   WHEN EXISTS (
-                     SELECT 1 FROM analysis_jobs aj
-                     WHERE aj.project_id = projects.id AND aj.status = 'completed'
-                   ) THEN 'needs_review'
-                   ELSE 'configuring'
-                 END,
-                 expires_at = NULL,
-                 is_trial = 0,
-                 source_retention_expires_at = ?,
-                 clip_retention_expires_at = CASE
-                   WHEN EXISTS (
-                     SELECT 1 FROM clips c
-                     WHERE c.project_id = projects.id AND c.deleted_at IS NULL
-                   ) THEN ?
-                   ELSE NULL
-                 END
-             WHERE user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-          )
-          .run(sourceRetentionIso, clipRetentionIso, input.userId);
+        await tx`
+          UPDATE projects
+          SET status = CASE
+                WHEN status != 'expired' THEN status
+                WHEN EXISTS (
+                  SELECT 1 FROM analysis_jobs aj
+                  WHERE aj.project_id = projects.id AND aj.status = 'completed'
+                ) THEN 'needs_review'
+                ELSE 'configuring'
+              END,
+              expires_at = NULL,
+              is_trial = false,
+              source_retention_expires_at = ${sourceRetentionIso},
+              clip_retention_expires_at = CASE
+                WHEN EXISTS (
+                  SELECT 1 FROM clips c
+                  WHERE c.project_id = projects.id AND c.deleted_at IS NULL
+                ) THEN ${clipRetentionIso}::timestamptz
+                ELSE NULL
+              END
+          WHERE account_id = ${input.userId}
+            AND deleted_at IS NULL
+            AND status != 'deleted'
+        `;
 
-        this.db
-          .prepare(
-            `UPDATE clips
-             SET retention_expires_at = ?
-             WHERE deleted_at IS NULL
-               AND project_id IN (
-                 SELECT id FROM projects
-                 WHERE user_id = ? AND deleted_at IS NULL AND status != 'deleted'
-               )`
-          )
-          .run(clipRetentionIso, input.userId);
+        await tx`
+          UPDATE clips
+          SET retention_expires_at = ${clipRetentionIso}
+          WHERE deleted_at IS NULL
+            AND project_id IN (
+              SELECT id FROM projects
+              WHERE account_id = ${input.userId}
+                AND deleted_at IS NULL
+                AND status != 'deleted'
+            )
+        `;
       }
     });
 
@@ -280,13 +320,18 @@ export class BillingService {
       }
     });
 
-    await this.dispatchInviteEmails(pendingInviteEmails);
+    await dispatchPgRestoredSeatInvites({
+      sql,
+      authAdmin: this.authAdmin,
+      accountId: input.userId,
+      reinvites: pendingReinvites
+    });
 
     return {
       subscriptionRef: checkout.subscriptionRef,
       monthlyEquivalentCents,
       annualTotalCents,
-      summary: this.getBillingSummary(input.userId)
+      summary: await this.getBillingSummary(input.userId)
     };
   }
 
@@ -303,7 +348,7 @@ export class BillingService {
       throw new AppError(400, "INVALID_TOPUP_PACK", "Unknown top-up pack code.");
     }
 
-    const user = this.getUser(input.userId);
+    const user = await this.getUser(input.userId);
     if (user.plan === "free_trial") {
       throw new AppError(
         403,
@@ -318,7 +363,7 @@ export class BillingService {
       priceCents: packDef.priceCents
     });
 
-    const pack = this.ledger.grantTopupPack({
+    const pack = await this.ledger.grantTopupPack({
       userId: input.userId,
       pack: packDef
     });
@@ -326,7 +371,7 @@ export class BillingService {
     return {
       paymentRef: payment.paymentRef,
       pack,
-      summary: this.getBillingSummary(input.userId)
+      summary: await this.getBillingSummary(input.userId)
     };
   }
 
@@ -340,7 +385,7 @@ export class BillingService {
     monthlySeatAddonCents: number;
     summary: BillingSummaryDto;
   }> {
-    const user = this.getUser(input.userId);
+    const user = await this.getUser(input.userId);
     if (user.plan !== "agency") {
       throw new AppError(
         403,
@@ -354,17 +399,28 @@ export class BillingService {
       seats: input.addSeats
     });
 
-    const pendingInviteEmails = runInTransaction(this.db, () => {
-      this.db
-        .prepare(`UPDATE users SET extra_seats = extra_seats + ? WHERE id = ?`)
-        .run(input.addSeats, input.userId);
+    const sql = requirePg(this.pg);
+    const pendingReinvites = await runPgTransaction(sql, async (tx) => {
+      await tx`
+        UPDATE accounts
+        SET extra_seats = extra_seats + ${input.addSeats}
+        WHERE id = ${input.userId}
+      `;
 
-      return restoreSuspendedSeatsFifo(this.db, this.clock, input.userId, user.email);
+      return restorePgSuspendedSeatsFifoInTx(tx, {
+        accountId: input.userId,
+        appUrl: this.appUrl
+      });
     });
 
-    await this.dispatchInviteEmails(pendingInviteEmails);
+    await dispatchPgRestoredSeatInvites({
+      sql,
+      authAdmin: this.authAdmin,
+      accountId: input.userId,
+      reinvites: pendingReinvites
+    });
 
-    const summary = this.getBillingSummary(input.userId);
+    const summary = await this.getBillingSummary(input.userId);
     const perSeatCents = PLANS.agency.extraSeatMonthlyCents ?? 2900;
 
     return {

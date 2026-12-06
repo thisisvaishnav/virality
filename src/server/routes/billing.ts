@@ -43,13 +43,13 @@ export function createBillingRoutes(
 
   router.use("*", requireAuth, requireOwner());
 
-  router.get("/summary", (c) => {
+  router.get("/summary", async (c) => {
     const auth = c.get("auth");
-    const summary = billingService.getBillingSummary(auth.user.id);
+    const summary = await billingService.getBillingSummary(auth.user.id);
     return c.json(summary, 200);
   });
 
-  router.get("/downgrade-preview", (c) => {
+  router.get("/downgrade-preview", async (c) => {
     const auth = c.get("auth");
     const parsed = downgradePreviewQuerySchema.safeParse({
       targetPlan: c.req.query("targetPlan")
@@ -62,7 +62,10 @@ export function createBillingRoutes(
         parsed.error.flatten()
       );
     }
-    const preview = billingService.getDowngradePreview(auth.user.id, parsed.data.targetPlan);
+    const preview = await billingService.getDowngradePreview(
+      auth.user.id,
+      parsed.data.targetPlan
+    );
     return c.json(preview, 200);
   });
 

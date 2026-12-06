@@ -3,12 +3,12 @@ import { extname, join, normalize, resolve } from "node:path";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError } from "zod";
-import { openDatabase, type AppDatabase } from "./db/database.js";
 import { getAppUrl, getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
 import type { PgSql } from "./db/pg-client.js";
 import type {
   AuthAdminPort,
   BillingPort,
+  ClipMediaStoragePort,
   Clock,
   EmailPort,
   JwtVerifier,
@@ -39,6 +39,7 @@ import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
 import { PgAuthService } from "./services/pg-auth.js";
+import { PgClipMediaStorageAdapter } from "./services/pg-clip-storage.js";
 import { QueueService, type QueueOptions } from "./services/queue.js";
 import { PublishingService } from "./services/publishing.js";
 import { RenderService } from "./services/render.js";
@@ -59,13 +60,13 @@ import { createSourceRoutes } from "./routes/sources.js";
 import { createWorkspaceRoutes } from "./routes/workspaces.js";
 
 export interface AppServices {
-  db: AppDatabase;
   pg: PgSql | null;
   clock: Clock;
   youtubeMetadata: YouTubeMetadataPort;
   mediaUpload: MediaUploadPort;
   transcriptionScoring: TranscriptionScoringPort;
   render: RenderPort;
+  clipMediaStorage: ClipMediaStoragePort;
   email: EmailPort;
   socialPublish: SocialPublishPort;
   billing: BillingPort;
@@ -87,15 +88,14 @@ export interface AppServices {
 }
 
 export interface AppOverrides {
-  dbPath?: string;
-  db?: AppDatabase;
-  pg?: PgSql;
+  pg?: PgSql | null;
   appUrl?: string;
   clock?: Clock;
   youtubeMetadata?: YouTubeMetadataPort;
   mediaUpload?: MediaUploadPort;
   transcriptionScoring?: TranscriptionScoringPort;
   render?: RenderPort;
+  clipMediaStorage?: ClipMediaStoragePort;
   email?: EmailPort;
   socialPublish?: SocialPublishPort;
   billing?: BillingPort;
@@ -127,8 +127,6 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 export function createApp(overrides: AppOverrides = {}): AppInstance {
-  const ownsDb = !overrides.db;
-  const db = overrides.db ?? openDatabase(overrides.dbPath ?? ":memory:");
   const clock = overrides.clock ?? new SystemClock();
   const youtubeMetadata = overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter();
   const mediaUpload = overrides.mediaUpload ?? new StubMediaUploadAdapter();
@@ -159,6 +157,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       ? new SupabaseAuthAdminAdapter(supabaseConfig.url, supabaseSecretKey)
       : null);
   const pgAuth = pg ? new PgAuthService(pg, clock, authAdmin) : null;
+  const clipMediaStorage =
+    overrides.clipMediaStorage ?? new PgClipMediaStorageAdapter(pg);
 
   const analytics = new AnalyticsService(pg, clock);
   const trial = new TrialService(pg, clock);
@@ -171,8 +171,16 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     authAdmin,
     appUrl
   );
-  const ledger = new LedgerService(db, clock, pg);
-  const billingService = new BillingService(db, billing, ledger, analytics, clock, email);
+  const ledger = new LedgerService(pg, clock);
+  const billingService = new BillingService(
+    pg,
+    billing,
+    ledger,
+    analytics,
+    clock,
+    authAdmin,
+    appUrl
+  );
   const source = new SourceService(
     pg,
     clock,
@@ -184,7 +192,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial
   );
   const analysis = new AnalysisService(
-    db,
+    pg,
     clock,
     transcriptionScoring,
     source,
@@ -194,7 +202,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     email
   );
   const queue = new QueueService(
-    db,
+    pg,
     clock,
     analysis,
     source,
@@ -202,30 +210,33 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     overrides.queueOptions
   );
   const renderService = new RenderService(
-    db,
+    pg,
     clock,
     render,
+    clipMediaStorage,
     source,
     ledger,
     analytics,
     trial,
     workspaces
   );
-  queue.setOnAnalysisCompleted(async ({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
-    if (isTrial || qualifyingCount === 0) {
-      return;
+  queue.setOnAnalysisCompleted(
+    async ({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
+      if (isTrial || qualifyingCount === 0) {
+        return;
+      }
+      const ws = await workspaces.findByIdForUser(workspaceId, userId);
+      if (ws?.autoGenerateEnabled) {
+        await renderService.startRenderBatch({
+          projectId,
+          userId,
+          topN: Math.min(3, qualifyingCount)
+        });
+      }
     }
-    const ws = await workspaces.findByIdForUser(workspaceId, userId);
-    if (ws?.autoGenerateEnabled) {
-      await renderService.startRenderBatch({
-        projectId,
-        userId,
-        topN: Math.min(3, qualifyingCount)
-      });
-    }
-  });
+  );
   const publishingService = new PublishingService({
-    db,
+    pg,
     clock,
     socialPublish,
     workspaces,
@@ -245,13 +256,13 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   };
 
   const services: AppServices = {
-    db,
     pg,
     clock,
     youtubeMetadata,
     mediaUpload,
     transcriptionScoring,
     render,
+    clipMediaStorage,
     email,
     socialPublish,
     billing,
@@ -399,9 +410,6 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     close: () => {
       renderService.shutdown();
       queue.stop();
-      if (ownsDb) {
-        db.close();
-      }
     }
   };
 }

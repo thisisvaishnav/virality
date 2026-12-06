@@ -41,9 +41,9 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
     try {
       await signupAndVerify(page, server.baseUrl, "review.e2e@example.com");
       // Moment Review multi-run & 20-clip ceiling tests exercise paid Pro capacity
-      server.instance.services.db
-        .prepare(`UPDATE users SET plan = 'pro' WHERE email = ?`)
-        .run("review.e2e@example.com");
+      await server.instance.services.pg!`
+        UPDATE accounts SET plan = 'pro' WHERE email = 'review.e2e@example.com'
+      `;
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 
@@ -168,9 +168,9 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
 
     try {
       await signupAndVerify(page, server.baseUrl, "zero.and.cap.e2e@example.com");
-      server.instance.services.db
-        .prepare(`UPDATE users SET plan = 'pro' WHERE email = ?`)
-        .run("zero.and.cap.e2e@example.com");
+      await server.instance.services.pg!`
+        UPDATE accounts SET plan = 'pro' WHERE email = 'zero.and.cap.e2e@example.com'
+      `;
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 

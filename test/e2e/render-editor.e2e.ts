@@ -187,9 +187,9 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
 
     try {
       await signupAndVerify(page, server.baseUrl, "render.pro@example.com");
-      server.instance.services.db
-        .prepare(`UPDATE users SET plan = 'pro' WHERE email = ?`)
-        .run("render.pro@example.com");
+      await server.instance.services.pg!`
+        UPDATE accounts SET plan = 'pro' WHERE email = 'render.pro@example.com'
+      `;
       await page.reload({ waitUntil: "networkidle" });
 
       await analyzeDefaultVideo(page);

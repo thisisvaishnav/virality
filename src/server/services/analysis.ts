@@ -22,7 +22,16 @@ import type {
   TranscriptionScoringPort,
   TranscriptionScoringResult
 } from "../adapters/ports.js";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  toPgJsonValue,
+  type PgQueryable,
+  type PgSql
+} from "../db/pg-client.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta, LedgerService } from "./ledger.js";
@@ -33,23 +42,35 @@ import {
   type TrialService
 } from "./trial.js";
 
-function markProjectAlteredSqlite(
-  db: AppDatabase,
+function unwrapJson(raw: unknown): unknown {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return raw;
+}
+
+async function markProjectAlteredPg(
+  tx: PgQueryable,
   input: { projectId: string; userId: string; workspaceId: string }
-): void {
-  db.prepare(`UPDATE projects SET user_altered_run = 1 WHERE id = ? AND user_id = ?`).run(
-    input.projectId,
-    input.userId
-  );
-  db.prepare(
-    `UPDATE workspaces
-     SET unchanged_runs_count = 0,
-         auto_generate_suggested_at = CASE
-           WHEN auto_generate_enabled = 0 THEN NULL
-           ELSE auto_generate_suggested_at
-         END
-     WHERE id = ? AND owner_user_id = ?`
-  ).run(input.workspaceId, input.userId);
+): Promise<void> {
+  await tx`
+    UPDATE projects
+    SET user_altered_run = true
+    WHERE id = ${input.projectId} AND account_id = ${input.userId}
+  `;
+  await tx`
+    UPDATE workspaces
+    SET unchanged_runs_count = 0,
+        auto_generate_suggested_at = CASE
+          WHEN auto_generate_enabled = false THEN NULL
+          ELSE auto_generate_suggested_at
+        END
+    WHERE id = ${input.workspaceId} AND account_id = ${input.userId}
+  `;
 }
 
 const MAX_CANDIDATES_PER_RUN = 20;
@@ -66,7 +87,7 @@ const analysisJobRowSchema = z.object({
   id: z.string(),
   project_id: z.string(),
   workspace_id: z.string(),
-  user_id: z.string(),
+  account_id: z.string(),
   timeframe_start_sec: z.number(),
   timeframe_end_sec: z.number(),
   reused_minutes: z.number(),
@@ -78,11 +99,11 @@ const analysisJobRowSchema = z.object({
   queue_tier: z.enum(["agency", "pro", "free"]),
   queue_position: z.number(),
   eta_seconds: z.number(),
-  is_congested: z.number(),
+  is_congested: z.boolean(),
   failure_reason: z.string().nullable().optional(),
-  started_at: z.string().nullable(),
-  completed_at: z.string().nullable(),
-  created_at: z.string()
+  started_at: pgNullableTimestampSchema,
+  completed_at: pgNullableTimestampSchema,
+  created_at: pgTimestampSchema
 });
 
 const candidateMomentRowSchema = z.object({
@@ -94,7 +115,7 @@ const candidateMomentRowSchema = z.object({
   end_sec: z.number(),
   suggested_start_sec: z.number().nullable(),
   suggested_end_sec: z.number().nullable(),
-  auto_fixed: z.number(),
+  auto_fixed: z.boolean(),
   fix_confidence: z.enum(FIX_CONFIDENCES),
   fix_note: z.string().nullable(),
   summary: z.string(),
@@ -107,8 +128,8 @@ const candidateMomentRowSchema = z.object({
   emotion_score: z.number(),
   clarity_score: z.number(),
   trend_score: z.number(),
-  is_weaker_candidate: z.number(),
-  selected: z.number(),
+  is_weaker_candidate: z.boolean(),
+  selected: z.boolean(),
   transcript_excerpt: z.string()
 });
 
@@ -124,7 +145,7 @@ function toAnalysisJobDto(raw: unknown): AnalysisJobDto {
     id: row.id,
     projectId: row.project_id,
     workspaceId: row.workspace_id,
-    userId: row.user_id,
+    userId: row.account_id,
     timeframeStartSec: row.timeframe_start_sec,
     timeframeEndSec: row.timeframe_end_sec,
     reusedMinutes: row.reused_minutes,
@@ -136,7 +157,7 @@ function toAnalysisJobDto(raw: unknown): AnalysisJobDto {
     queueTier: row.queue_tier,
     queuePosition: row.queue_position,
     etaSeconds: row.eta_seconds,
-    isCongested: row.is_congested === 1,
+    isCongested: row.is_congested,
     failureReason: row.failure_reason ?? null,
     startedAt: row.started_at,
     completedAt: row.completed_at,
@@ -156,7 +177,7 @@ function toCandidateMomentDto(raw: unknown): CandidateMomentDto {
     predictedLengthSec: Math.max(0, Math.round(row.end_sec - row.start_sec)),
     suggestedStartSec: row.suggested_start_sec,
     suggestedEndSec: row.suggested_end_sec,
-    autoFixed: row.auto_fixed === 1,
+    autoFixed: row.auto_fixed,
     fixConfidence: row.fix_confidence,
     fixNote: row.fix_note,
     summary: row.summary,
@@ -171,8 +192,8 @@ function toCandidateMomentDto(raw: unknown): CandidateMomentDto {
       clarity: row.clarity_score,
       trendRelevance: row.trend_score
     },
-    isWeakerCandidate: row.is_weaker_candidate === 1,
-    selected: row.selected === 1,
+    isWeakerCandidate: row.is_weaker_candidate,
+    selected: row.selected,
     transcriptExcerpt: row.transcript_excerpt
   };
 }
@@ -248,7 +269,7 @@ export interface PreparedAnalysisContext {
 }
 
 export class AnalysisService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
   private readonly transcriptionScoring: TranscriptionScoringPort;
   private readonly sourceService: SourceService;
@@ -258,7 +279,7 @@ export class AnalysisService {
   private readonly emailPort?: EmailPort;
 
   constructor(
-    db: AppDatabase,
+    pg: PgSql | null,
     clock: Clock,
     transcriptionScoring: TranscriptionScoringPort,
     sourceService: SourceService,
@@ -267,7 +288,7 @@ export class AnalysisService {
     trial: TrialService,
     emailPort?: EmailPort
   ) {
-    this.db = db;
+    this.pg = pg;
     this.clock = clock;
     this.transcriptionScoring = transcriptionScoring;
     this.sourceService = sourceService;
@@ -277,23 +298,31 @@ export class AnalysisService {
     this.emailPort = emailPort;
   }
 
-  getQueueTierForUser(userId: string): "agency" | "pro" | "free" {
-    const row = this.db
-      .prepare(`SELECT plan FROM users WHERE id = ?`)
-      .get(userId) as { plan: string } | undefined;
-    if (row?.plan === "agency") return "agency";
-    if (row?.plan === "pro") return "pro";
+  async getQueueTierForUser(userId: string): Promise<"agency" | "pro" | "free"> {
+    if (!isUuid(userId)) {
+      return "free";
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ plan: string }>>`
+      SELECT plan FROM accounts WHERE id = ${userId} LIMIT 1
+    `;
+    const plan = rows[0]?.plan;
+    if (plan === "agency") return "agency";
+    if (plan === "pro") return "pro";
     return "free";
   }
 
-  getCachedCues(sourceId: string, language: string): TranscriptCueDto[] {
-    const rows = this.db
-      .prepare(
-        `SELECT cues_json FROM cached_transcripts
-         WHERE source_id = ? AND language = ?
-         ORDER BY covered_start_sec ASC, created_at ASC`
-      )
-      .all(sourceId, language) as Array<{ cues_json: string }>;
+  async getCachedCues(sourceId: string, language: string): Promise<TranscriptCueDto[]> {
+    if (!isUuid(sourceId)) {
+      return [];
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ cues: unknown }>>`
+      SELECT cues
+      FROM cached_transcripts
+      WHERE source_id = ${sourceId} AND language = ${language}
+      ORDER BY covered_start_sec ASC, created_at ASC
+    `;
 
     if (rows.length === 0) {
       return [];
@@ -301,7 +330,7 @@ export class AnalysisService {
     const seen = new Set<string>();
     const merged: TranscriptCueDto[] = [];
     for (const row of rows) {
-      const parsed = z.array(transcriptCueSchema).safeParse(JSON.parse(row.cues_json));
+      const parsed = z.array(transcriptCueSchema).safeParse(unwrapJson(row.cues));
       if (!parsed.success) continue;
       for (const cue of parsed.data) {
         const key = `${cue.startSec}:${cue.endSec}:${cue.text}`;
@@ -349,7 +378,7 @@ export class AnalysisService {
         });
       } catch (err) {
         if (err instanceof AppError && err.code === "TRIAL_SOURCE_CAP_EXCEEDED") {
-          const capCostPreview = await this.ledger.estimateCostAsync({
+          const capCostPreview = await this.ledger.estimateCost({
             userId: input.userId,
             sourceId: details.source.id,
             language: details.config.language,
@@ -405,30 +434,30 @@ export class AnalysisService {
       });
     }
 
-    const uncoveredSeconds = this.ledger.getUncoveredSeconds(
+    const uncoveredSeconds = await this.ledger.getUncoveredSeconds(
       details.source.id,
       details.config.language,
       details.config.timeframeStartSec,
       details.config.timeframeEndSec
     );
+    const queueTier = await this.getQueueTierForUser(input.userId);
+    const cachedCues =
+      uncoveredSeconds === 0
+        ? await this.getCachedCues(details.source.id, details.config.language)
+        : [];
 
     return {
       project: details.project,
       source: details.source,
       config: details.config,
       costPreview: details.costPreview,
-      queueTier: this.getQueueTierForUser(input.userId),
+      queueTier,
       uncoveredSeconds,
-      cachedCues:
-        uncoveredSeconds === 0
-          ? this.getCachedCues(details.source.id, details.config.language)
-          : []
+      cachedCues
     };
   }
 
-  assertWithinBalance(
-    costPreview: PreparedAnalysisContext["costPreview"]
-  ): void {
+  assertWithinBalance(costPreview: PreparedAnalysisContext["costPreview"]): void {
     if (costPreview.exceedsBalance || costPreview.exceedsTrialCap) {
       const code =
         costPreview.exceedsTrialCap && !costPreview.exceedsBalance
@@ -444,45 +473,50 @@ export class AnalysisService {
     }
   }
 
-  reserveMinutesForJob(
-    userId: string,
-    jobId: string,
-    billedMinutes: number
-  ): JobBillingMeta {
-    return this.ledger.reserveForJob({ userId, jobId, minutes: billedMinutes });
-  }
-
-  settleMinutesForJob(
+  async reserveMinutesForJob(
     userId: string,
     jobId: string,
     billedMinutes: number,
-    billingMeta: JobBillingMeta
-  ): void {
-    if (billedMinutes > 0) {
-      this.ledger.settleJob({
-        userId,
-        jobId,
-        reservedMinutes: billedMinutes,
-        settledMinutes: billedMinutes,
-        billingMeta
-      });
-    }
+    tx?: PgQueryable
+  ): Promise<JobBillingMeta> {
+    return this.ledger.reserveForJob({ userId, jobId, minutes: billedMinutes, tx });
   }
 
-  refundMinutesForJob(
+  async settleMinutesForJob(
     userId: string,
     jobId: string,
     billedMinutes: number,
     billingMeta: JobBillingMeta,
-    reason: string
-  ): void {
+    tx?: PgQueryable
+  ): Promise<void> {
     if (billedMinutes > 0) {
-      this.ledger.refundJob({
+      await this.ledger.settleJob({
+        userId,
+        jobId,
+        reservedMinutes: billedMinutes,
+        settledMinutes: billedMinutes,
+        billingMeta,
+        tx
+      });
+    }
+  }
+
+  async refundMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number,
+    billingMeta: JobBillingMeta,
+    reason: string,
+    tx?: PgQueryable
+  ): Promise<void> {
+    if (billedMinutes > 0) {
+      await this.ledger.refundJob({
         userId,
         jobId,
         minutes: billedMinutes,
         billingMeta,
-        reason
+        reason,
+        tx
       });
     }
   }
@@ -549,26 +583,20 @@ export class AnalysisService {
     return { qualifying, weaker };
   }
 
-  persistCandidatesAndCache(input: {
-    jobId: string;
-    context: PreparedAnalysisContext;
-    analysisOutput: TranscriptionScoringResult;
-    qualifying: ScoredCandidate[];
-    weaker: ScoredCandidate[];
-    nowIso: string;
-  }): void {
+  async persistCandidatesAndCache(
+    input: {
+      jobId: string;
+      context: PreparedAnalysisContext;
+      analysisOutput: TranscriptionScoringResult;
+      qualifying: ScoredCandidate[];
+      weaker: ScoredCandidate[];
+      nowIso: string;
+    },
+    tx: PgQueryable
+  ): Promise<void> {
     const { jobId, context, analysisOutput, qualifying, weaker, nowIso } = input;
-    const insertMoment = this.db.prepare(
-      `INSERT INTO candidate_moments (
-        id, project_id, job_id, rank_order, start_sec, end_sec,
-        suggested_start_sec, suggested_end_sec, auto_fixed, fix_confidence, fix_note,
-        summary, one_line_reason, weak_trait_warning, overall_score, strength_label,
-        hook_score, retention_score, emotion_score, clarity_score, trend_score,
-        is_weaker_candidate, selected, transcript_excerpt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
 
-    const persistCandidate = (
+    const persistCandidate = async (
       candidate: ScoredCandidate,
       rankOrder: number,
       isWeaker: boolean
@@ -581,62 +609,70 @@ export class AnalysisService {
       const suggestedEnd =
         fixConfidence === "low" ? candidate.suggestedEndSec : null;
 
-      insertMoment.run(
-        randomUUID(),
-        context.project.id,
-        jobId,
-        rankOrder,
-        candidate.startSec,
-        candidate.endSec,
-        suggestedStart,
-        suggestedEnd,
-        autoFixed ? 1 : 0,
-        fixConfidence,
-        candidate.fixNote,
-        candidate.summary,
-        candidate.oneLineReason,
-        deriveWeakTraitWarning(candidate),
-        clampedScore,
-        candidate.strengthLabel || deriveStrengthLabel(clampedScore),
-        Math.round(candidate.hookScore),
-        Math.round(candidate.retentionScore),
-        Math.round(candidate.emotionScore),
-        Math.round(candidate.clarityScore),
-        Math.round(candidate.trendScore),
-        isWeaker ? 1 : 0,
-        isWeaker ? 0 : 1,
-        candidate.transcriptExcerpt
-      );
+      await tx`
+        INSERT INTO candidate_moments (
+          id, project_id, job_id, rank_order, start_sec, end_sec,
+          suggested_start_sec, suggested_end_sec, auto_fixed, fix_confidence, fix_note,
+          summary, one_line_reason, weak_trait_warning, overall_score, strength_label,
+          hook_score, retention_score, emotion_score, clarity_score, trend_score,
+          is_weaker_candidate, selected, transcript_excerpt
+        ) VALUES (
+          ${randomUUID()},
+          ${context.project.id},
+          ${jobId},
+          ${rankOrder},
+          ${candidate.startSec},
+          ${candidate.endSec},
+          ${suggestedStart},
+          ${suggestedEnd},
+          ${autoFixed},
+          ${fixConfidence},
+          ${candidate.fixNote},
+          ${candidate.summary},
+          ${candidate.oneLineReason},
+          ${deriveWeakTraitWarning(candidate)},
+          ${clampedScore},
+          ${candidate.strengthLabel || deriveStrengthLabel(clampedScore)},
+          ${Math.round(candidate.hookScore)},
+          ${Math.round(candidate.retentionScore)},
+          ${Math.round(candidate.emotionScore)},
+          ${Math.round(candidate.clarityScore)},
+          ${Math.round(candidate.trendScore)},
+          ${isWeaker},
+          ${!isWeaker},
+          ${candidate.transcriptExcerpt}
+        )
+      `;
     };
 
-    qualifying.forEach((candidate, idx) => {
-      persistCandidate(candidate, idx + 1, false);
-    });
-    weaker.forEach((candidate, idx) => {
-      persistCandidate(candidate, idx + 1, true);
-    });
-
-    if (context.uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
-      this.db
-        .prepare(
-          `INSERT INTO cached_transcripts (
-            id, source_id, language, covered_start_sec, covered_end_sec, cues_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          randomUUID(),
-          context.source.id,
-          context.config.language,
-          context.config.timeframeStartSec,
-          context.config.timeframeEndSec,
-          JSON.stringify(analysisOutput.cues),
-          nowIso
-        );
+    for (let idx = 0; idx < qualifying.length; idx++) {
+      await persistCandidate(qualifying[idx]!, idx + 1, false);
+    }
+    for (let idx = 0; idx < weaker.length; idx++) {
+      await persistCandidate(weaker[idx]!, idx + 1, true);
     }
 
-    this.db
-      .prepare(`UPDATE projects SET status = 'needs_review' WHERE id = ? AND user_id = ?`)
-      .run(context.project.id, context.project.userId);
+    if (context.uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
+      await tx`
+        INSERT INTO cached_transcripts (
+          id, source_id, language, covered_start_sec, covered_end_sec, cues, created_at
+        ) VALUES (
+          ${randomUUID()},
+          ${context.source.id},
+          ${context.config.language},
+          ${context.config.timeframeStartSec},
+          ${context.config.timeframeEndSec},
+          ${tx.json(toPgJsonValue(analysisOutput.cues))},
+          ${nowIso}
+        )
+      `;
+    }
+
+    await tx`
+      UPDATE projects
+      SET status = 'needs_review'
+      WHERE id = ${context.project.id} AND account_id = ${context.project.userId}
+    `;
   }
 
   private async trackFirstStrongMomentSeenIfNeeded(input: {
@@ -646,17 +682,16 @@ export class AnalysisService {
     jobId: string;
     strongCount: number;
   }): Promise<void> {
-    if (input.strongCount <= 0) {
+    if (input.strongCount <= 0 || !isUuid(input.projectId)) {
       return;
     }
-    const existing = this.db
-      .prepare(
-        `SELECT 1 FROM analytics_events
-         WHERE project_id = ? AND event_name = 'first_strong_moment_seen'
-         LIMIT 1`
-      )
-      .get(input.projectId);
-    if (existing) {
+    const sql = requirePg(this.pg);
+    const existing = await sql`
+      SELECT 1 FROM analytics_events
+      WHERE project_id = ${input.projectId} AND event_name = 'first_strong_moment_seen'
+      LIMIT 1
+    `;
+    if (existing[0]) {
       return;
     }
     await this.analytics.track({
@@ -686,13 +721,14 @@ export class AnalysisService {
   }): Promise<void> {
     const { context, qualifying } = input;
 
-    if (this.emailPort) {
-      const userRow = this.db
-        .prepare(`SELECT email FROM users WHERE id = ?`)
-        .get(context.project.userId) as { email: string } | undefined;
-      if (userRow?.email) {
+    if (this.emailPort && isUuid(context.project.userId)) {
+      const sql = requirePg(this.pg);
+      const userRows = await sql<Array<{ email: string }>>`
+        SELECT owner_email AS email FROM accounts WHERE id = ${context.project.userId} LIMIT 1
+      `;
+      if (userRows[0]?.email) {
         await this.emailPort.sendJobCompleteEmail({
-          to: userRow.email,
+          to: userRows[0].email,
           projectId: context.project.id,
           projectTitle: context.project.title,
           projectUrl: `/app/projects/${context.project.id}`,
@@ -716,17 +752,14 @@ export class AnalysisService {
   }): Promise<ProjectMomentsResultDto> {
     const context = await this.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
+    const sql = requirePg(this.pg);
 
     this.assertWithinBalance(costPreview);
 
     const jobId = randomUUID();
-    const billingMeta = runInTransaction(this.db, () => {
-      return this.reserveMinutesForJob(
-        input.userId,
-        jobId,
-        costPreview.billedMinutes
-      );
-    });
+    const billingMeta = await runPgTransaction(sql, (tx) =>
+      this.reserveMinutesForJob(input.userId, jobId, costPreview.billedMinutes, tx)
+    );
     await this.consumeTrialAttemptForContext(context, input.fingerprint);
     await this.analytics.track({
       userId: input.userId,
@@ -749,43 +782,49 @@ export class AnalysisService {
       const failureMessage =
         err instanceof Error ? err.message : "Processing failed unexpectedly.";
 
-      runInTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `INSERT INTO analysis_jobs (
-              id, project_id, workspace_id, user_id, config_json,
-              timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
-              reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
-              technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
-              is_congested, failure_reason, started_at, completed_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'failed', 'Processing failed', ?, 0, ?, 0, 0, 0, ?, ?, ?, ?)`
+      await runPgTransaction(sql, async (tx) => {
+        await tx`
+          INSERT INTO analysis_jobs (
+            id, project_id, workspace_id, account_id, config,
+            timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
+            reserved_minutes, settled_minutes, billing_meta, status, friendly_stage,
+            technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+            is_congested, failure_reason, started_at, completed_at, created_at
+          ) VALUES (
+            ${jobId},
+            ${project.id},
+            ${project.workspaceId},
+            ${input.userId},
+            ${tx.json(toPgJsonValue(config))},
+            ${config.timeframeStartSec},
+            ${config.timeframeEndSec},
+            ${costPreview.reusedMinutes},
+            ${costPreview.billedMinutes},
+            ${costPreview.billedMinutes},
+            0,
+            ${tx.json(toPgJsonValue(billingMeta))},
+            'failed',
+            'Processing failed',
+            ${failureMessage},
+            0,
+            ${queueTier},
+            0,
+            0,
+            false,
+            ${failureMessage},
+            ${failIso},
+            ${failIso},
+            ${failIso}
           )
-          .run(
-            jobId,
-            project.id,
-            project.workspaceId,
-            input.userId,
-            JSON.stringify(config),
-            config.timeframeStartSec,
-            config.timeframeEndSec,
-            costPreview.reusedMinutes,
-            costPreview.billedMinutes,
-            costPreview.billedMinutes,
-            JSON.stringify(billingMeta),
-            failureMessage,
-            queueTier,
-            failureMessage,
-            failIso,
-            failIso,
-            failIso
-          );
+        `;
 
-        this.refundMinutesForJob(
+        await this.refundMinutesForJob(
           input.userId,
           jobId,
           costPreview.billedMinutes,
           billingMeta,
-          "Automatic refund after Virality processing failure"
+          "Automatic refund after Virality processing failure",
+          tx
         );
       });
 
@@ -822,52 +861,60 @@ export class AnalysisService {
 
     const nowIso = this.clock.now().toISOString();
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO analysis_jobs (
-            id, project_id, workspace_id, user_id, config_json,
-            timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
-            reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
-            technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
-            is_congested, started_at, completed_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'Moments ready', ?, 100, ?, 0, 0, 0, ?, ?, ?)`
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        INSERT INTO analysis_jobs (
+          id, project_id, workspace_id, account_id, config,
+          timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
+          reserved_minutes, settled_minutes, billing_meta, status, friendly_stage,
+          technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+          is_congested, started_at, completed_at, created_at
+        ) VALUES (
+          ${jobId},
+          ${project.id},
+          ${project.workspaceId},
+          ${input.userId},
+          ${tx.json(toPgJsonValue(config))},
+          ${config.timeframeStartSec},
+          ${config.timeframeEndSec},
+          ${costPreview.reusedMinutes},
+          ${costPreview.billedMinutes},
+          ${costPreview.billedMinutes},
+          ${costPreview.billedMinutes},
+          ${tx.json(toPgJsonValue(billingMeta))},
+          'completed',
+          'Moments ready',
+          ${`ClipType=${config.clipType}; Quality=${config.qualityMode}; Candidates=${qualifying.length}`},
+          100,
+          ${queueTier},
+          0,
+          0,
+          false,
+          ${nowIso},
+          ${nowIso},
+          ${nowIso}
         )
-        .run(
-          jobId,
-          project.id,
-          project.workspaceId,
-          input.userId,
-          JSON.stringify(config),
-          config.timeframeStartSec,
-          config.timeframeEndSec,
-          costPreview.reusedMinutes,
-          costPreview.billedMinutes,
-          costPreview.billedMinutes,
-          costPreview.billedMinutes,
-          JSON.stringify(billingMeta),
-          `ClipType=${config.clipType}; Quality=${config.qualityMode}; Candidates=${qualifying.length}`,
-          queueTier,
-          nowIso,
-          nowIso,
-          nowIso
-        );
+      `;
 
-      this.settleMinutesForJob(
+      await this.settleMinutesForJob(
         input.userId,
         jobId,
         costPreview.billedMinutes,
-        billingMeta
+        billingMeta,
+        tx
       );
 
-      this.persistCandidatesAndCache({
-        jobId,
-        context,
-        analysisOutput,
-        qualifying,
-        weaker,
-        nowIso
-      });
+      await this.persistCandidatesAndCache(
+        {
+          jobId,
+          context,
+          analysisOutput,
+          qualifying,
+          weaker,
+          nowIso
+        },
+        tx
+      );
     });
 
     await this.notifyJobCompleted({ jobId, context, qualifying });
@@ -880,25 +927,24 @@ export class AnalysisService {
     userId: string
   ): Promise<ProjectMomentsResultDto> {
     const details = await this.sourceService.getProjectDetails(projectId, userId);
+    const sql = requirePg(this.pg);
 
-    const rawJob = this.db
-      .prepare(
-        `SELECT * FROM analysis_jobs
-         WHERE project_id = ? AND user_id = ?
-         ORDER BY created_at DESC, rowid DESC LIMIT 1`
-      )
-      .get(projectId, userId);
+    const jobRows = await sql`
+      SELECT * FROM analysis_jobs
+      WHERE project_id = ${projectId} AND account_id = ${userId}
+      ORDER BY created_at DESC, seq DESC
+      LIMIT 1
+    `;
+    const job = jobRows[0] ? toAnalysisJobDto(jobRows[0]) : null;
 
-    const job = rawJob ? toAnalysisJobDto(rawJob) : null;
     const allMoments = job
-      ? this.db
-          .prepare(
-            `SELECT * FROM candidate_moments
-             WHERE project_id = ? AND job_id = ?
-             ORDER BY is_weaker_candidate ASC, rank_order ASC`
-          )
-          .all(projectId, job.id)
-          .map(toCandidateMomentDto)
+      ? (
+          await sql`
+            SELECT * FROM candidate_moments
+            WHERE project_id = ${projectId} AND job_id = ${job.id}
+            ORDER BY is_weaker_candidate ASC, rank_order ASC
+          `
+        ).map(toCandidateMomentDto)
       : [];
 
     const isTrial = await this.trial.isTrialUser(userId);
@@ -911,7 +957,7 @@ export class AnalysisService {
         ? allMoments.filter((m) => m.isWeakerCandidate)
         : [];
 
-    const cues = this.getCachedCues(details.source.id, details.config.language);
+    const cues = await this.getCachedCues(details.source.id, details.config.language);
 
     if (job && job.status === "completed") {
       const strongCount = moments.filter((m) => m.strengthLabel === "strong").length;
@@ -957,17 +1003,21 @@ export class AnalysisService {
   }): Promise<{ moment: CandidateMomentDto }> {
     await this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
-    const raw = this.db
-      .prepare(
-        `SELECT * FROM candidate_moments WHERE id = ? AND project_id = ?`
-      )
-      .get(input.momentId, input.projectId);
+    if (!isUuid(input.momentId)) {
+      throw new AppError(404, "MOMENT_NOT_FOUND", "Candidate moment not found.");
+    }
+    const sql = requirePg(this.pg);
 
-    if (!raw) {
+    const rows = await sql`
+      SELECT * FROM candidate_moments
+      WHERE id = ${input.momentId} AND project_id = ${input.projectId}
+      LIMIT 1
+    `;
+    if (!rows[0]) {
       throw new AppError(404, "MOMENT_NOT_FOUND", "Candidate moment not found.");
     }
 
-    const current = toCandidateMomentDto(raw);
+    const current = toCandidateMomentDto(rows[0]);
 
     let nextStart = current.startSec;
     let nextEnd = current.endSec;
@@ -1022,44 +1072,38 @@ export class AnalysisService {
     const nextSelected =
       input.selected !== undefined ? input.selected : current.selected;
 
-    this.db
-      .prepare(
-        `UPDATE candidate_moments
-         SET start_sec = ?, end_sec = ?, suggested_start_sec = ?, suggested_end_sec = ?,
-             auto_fixed = ?, fix_confidence = ?, fix_note = ?, selected = ?
-         WHERE id = ? AND project_id = ?`
-      )
-      .run(
-        nextStart,
-        nextEnd,
-        nextSuggestedStart,
-        nextSuggestedEnd,
-        nextAutoFixed ? 1 : 0,
-        nextFixConfidence,
-        nextFixNote,
-        nextSelected ? 1 : 0,
-        current.id,
-        input.projectId
-      );
+    const updatedRows = await runPgTransaction(sql, async (tx) => {
+      const updated = await tx`
+        UPDATE candidate_moments
+        SET start_sec = ${nextStart},
+            end_sec = ${nextEnd},
+            suggested_start_sec = ${nextSuggestedStart},
+            suggested_end_sec = ${nextSuggestedEnd},
+            auto_fixed = ${nextAutoFixed},
+            fix_confidence = ${nextFixConfidence},
+            fix_note = ${nextFixNote},
+            selected = ${nextSelected}
+        WHERE id = ${current.id} AND project_id = ${input.projectId}
+        RETURNING *
+      `;
 
-    if (
-      input.startSec !== undefined ||
-      input.endSec !== undefined ||
-      input.applySuggestedFix ||
-      input.selected !== undefined
-    ) {
-      markProjectAlteredSqlite(this.db, {
-        projectId: input.projectId,
-        userId: input.userId,
-        workspaceId: details.project.workspaceId
-      });
-    }
+      if (
+        input.startSec !== undefined ||
+        input.endSec !== undefined ||
+        input.applySuggestedFix ||
+        input.selected !== undefined
+      ) {
+        await markProjectAlteredPg(tx, {
+          projectId: input.projectId,
+          userId: input.userId,
+          workspaceId: details.project.workspaceId
+        });
+      }
 
-    const updated = this.db
-      .prepare(`SELECT * FROM candidate_moments WHERE id = ?`)
-      .get(current.id);
+      return updated;
+    });
 
-    return { moment: toCandidateMomentDto(updated) };
+    return { moment: toCandidateMomentDto(updatedRows[0]) };
   }
 
   async bulkUpdateMoments(input: {
@@ -1086,9 +1130,10 @@ export class AnalysisService {
     }
 
     const jobId = current.job.id;
+    const sql = requirePg(this.pg);
     let updatedCount = 0;
 
-    runInTransaction(this.db, () => {
+    await runPgTransaction(sql, async (tx) => {
       if (input.action === "select" || input.action === "reject") {
         const ids = input.momentIds ?? [];
         if (ids.length === 0) {
@@ -1098,15 +1143,20 @@ export class AnalysisService {
             "Provide at least one moment ID for bulk selection."
           );
         }
-        const selectedValue = input.action === "select" ? 1 : 0;
-        const stmt = this.db.prepare(
-          `UPDATE candidate_moments SET selected = ? WHERE id = ? AND project_id = ? AND job_id = ?`
-        );
-        for (const id of ids) {
-          const res = stmt.run(selectedValue, id, input.projectId, jobId);
-          updatedCount += Number(res.changes ?? 0);
+        const selectedValue = input.action === "select";
+        const validIds = ids.filter((id) => isUuid(id));
+        if (validIds.length > 0) {
+          const res = await tx<Array<{ id: string }>>`
+            UPDATE candidate_moments
+            SET selected = ${selectedValue}
+            WHERE id = ANY(${validIds}::uuid[])
+              AND project_id = ${input.projectId}
+              AND job_id = ${jobId}
+            RETURNING id
+          `;
+          updatedCount += res.length;
         }
-        markProjectAlteredSqlite(this.db, {
+        await markProjectAlteredPg(tx, {
           projectId: input.projectId,
           userId: input.userId,
           workspaceId: current.project.workspaceId
@@ -1121,20 +1171,24 @@ export class AnalysisService {
           );
         }
         const qualifying = current.moments.slice(0, topN);
-        const qualifyingIds = new Set(qualifying.map((m) => m.id));
+        const qualifyingIds = qualifying.map((m) => m.id).filter((id) => isUuid(id));
 
-        this.db
-          .prepare(
-            `UPDATE candidate_moments SET selected = 0 WHERE project_id = ? AND job_id = ?`
-          )
-          .run(input.projectId, jobId);
+        await tx`
+          UPDATE candidate_moments
+          SET selected = false
+          WHERE project_id = ${input.projectId} AND job_id = ${jobId}
+        `;
 
-        const selectStmt = this.db.prepare(
-          `UPDATE candidate_moments SET selected = 1 WHERE id = ? AND project_id = ? AND job_id = ?`
-        );
-        for (const id of qualifyingIds) {
-          const res = selectStmt.run(id, input.projectId, jobId);
-          updatedCount += Number(res.changes ?? 0);
+        if (qualifyingIds.length > 0) {
+          const res = await tx<Array<{ id: string }>>`
+            UPDATE candidate_moments
+            SET selected = true
+            WHERE id = ANY(${qualifyingIds}::uuid[])
+              AND project_id = ${input.projectId}
+              AND job_id = ${jobId}
+            RETURNING id
+          `;
+          updatedCount += res.length;
         }
       }
     });
