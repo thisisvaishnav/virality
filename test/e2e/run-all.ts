@@ -6,6 +6,7 @@ import { runFreeTrialE2e } from "./free-trial.e2e.js";
 import { runLandingDemoE2e } from "./landing-demo.e2e.js";
 import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runMomentReviewE2e } from "./moment-review.e2e.js";
+import { runPublishingBoardE2e } from "./publishing-board.e2e.js";
 import { runRenderEditorE2e } from "./render-editor.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
@@ -56,6 +57,10 @@ async function main(): Promise<void> {
       {
         name: "workspaces",
         run: () => runWorkspacesE2e(browser)
+      },
+      {
+        name: "publishing-board",
+        run: () => runPublishingBoardE2e(browser)
       }
     ];
 

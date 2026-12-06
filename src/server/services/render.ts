@@ -19,6 +19,7 @@ import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
 import type { SourceService } from "./source.js";
 import type { TrialService } from "./trial.js";
+import type { WorkspaceService } from "./workspace.js";
 
 const captionCueSchema = z.object({
   startSec: z.number().min(0),
@@ -76,7 +77,7 @@ function parseJsonSafe<T>(raw: string, schema: z.ZodType<T>, fallback: T): T {
   }
 }
 
-function toClipDto(raw: unknown): ClipDto {
+export function toClipDto(raw: unknown): ClipDto {
   const row = clipRowSchema.parse(raw);
   const captionCues = parseJsonSafe(row.caption_cues_json, z.array(captionCueSchema), []);
   const appearance = parseJsonSafe(row.appearance_json, appearanceSchema, {
@@ -153,6 +154,7 @@ export class RenderService {
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
   private readonly trial: TrialService;
+  private readonly workspaces?: WorkspaceService;
   private readonly activeTasks = new Set<Promise<void>>();
   private isClosed = false;
 
@@ -163,7 +165,8 @@ export class RenderService {
     sourceService: SourceService,
     ledger: LedgerService,
     analytics: AnalyticsService,
-    trial: TrialService
+    trial: TrialService,
+    workspaces?: WorkspaceService
   ) {
     this.db = db;
     this.clock = clock;
@@ -172,6 +175,7 @@ export class RenderService {
     this.ledger = ledger;
     this.analytics = analytics;
     this.trial = trial;
+    this.workspaces = workspaces;
   }
 
   shutdown(): void {
@@ -621,6 +625,14 @@ export class RenderService {
       });
     }
 
+    if (this.workspaces && !this.trial.isTrialUser(input.userId)) {
+      this.workspaces.recordProjectRunObservation({
+        workspaceId: details.project.workspaceId,
+        projectId: details.project.id,
+        userId: input.userId
+      });
+    }
+
     return this.listProjectClips(input.projectId, input.userId);
   }
 
@@ -748,6 +760,20 @@ export class RenderService {
       aspectRatio,
       allowAutoRetry: true
     });
+
+    if (
+      this.workspaces &&
+      (input.startSec !== undefined ||
+        input.endSec !== undefined ||
+        input.cropOffsetX !== undefined ||
+        input.appearance !== undefined)
+    ) {
+      this.workspaces.markProjectAltered({
+        projectId: clip.projectId,
+        userId: input.userId,
+        workspaceId: clip.workspaceId
+      });
+    }
 
     return this.getClip(clip.id, input.userId);
   }

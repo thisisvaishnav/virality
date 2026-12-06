@@ -156,6 +156,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     expires_at TEXT,
     source_retention_expires_at TEXT,
     clip_retention_expires_at TEXT,
+    user_altered_run INTEGER NOT NULL DEFAULT 0,
+    run_evaluated INTEGER NOT NULL DEFAULT 0,
     deleted_at TEXT,
     created_at TEXT NOT NULL
   );`,
@@ -317,6 +319,12 @@ export function applySchema(db: DatabaseSync): void {
     .all() as Array<{ name: string }>;
   if (!projectCols.some((col) => col.name === "config_json")) {
     db.exec(`ALTER TABLE projects ADD COLUMN config_json TEXT`);
+  }
+  if (!projectCols.some((col) => col.name === "user_altered_run")) {
+    db.exec(`ALTER TABLE projects ADD COLUMN user_altered_run INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!projectCols.some((col) => col.name === "run_evaluated")) {
+    db.exec(`ALTER TABLE projects ADD COLUMN run_evaluated INTEGER NOT NULL DEFAULT 0`);
   }
 
   const clipCols = db

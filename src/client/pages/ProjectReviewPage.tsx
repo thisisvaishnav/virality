@@ -11,6 +11,7 @@ import {
 import { AppShell } from "../components/AppShell.js";
 import { ClipEditorPanel } from "../components/ClipEditorPanel.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
+import { PublishClipModal } from "../components/PublishClipModal.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link } from "../lib/router.js";
@@ -90,6 +91,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [clipsData, setClipsData] = useState<ProjectClipsResultDto | null>(null);
   const [startingRender, setStartingRender] = useState(false);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
+  const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
 
   const loadMoments = async () => {
     setLoading(true);
@@ -797,6 +799,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     {clipsData.summary.failed} failed
                   </span>
                 ) : null}
+                <Link to="/app/board" className="btn btn-sm" data-testid="review-board-link">
+                  Approval Board
+                </Link>
               </div>
             </div>
 
@@ -889,16 +894,22 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                             </a>
                           )
                         ) : null}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`post-clip-btn-${clip.id}`}
+                          onClick={() =>
+                            isExpired
+                              ? setPaywallFeature("expired")
+                              : isTrialUser
+                              ? setPaywallFeature("post")
+                              : setPublishingClipId(clip.id)
+                          }
+                        >
+                          Publish
+                        </button>
                         {isTrialUser ? (
                           <>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              data-testid={`post-clip-btn-${clip.id}`}
-                              onClick={() => setPaywallFeature(isExpired ? "expired" : "post")}
-                            >
-                              Post
-                            </button>
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -1138,6 +1149,30 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </div>
         )}
       </div>
+
+      <PublishClipModal
+        clipId={publishingClipId}
+        onClose={() => setPublishingClipId(null)}
+        onPublished={(result) => {
+          setActionNotice(
+            result.mode === "schedule"
+              ? `Scheduled "${result.clip.title}" for publishing.`
+              : `Published "${result.clip.title}" to ${result.publishJobs
+                  .map((j) => j.destinationLabel)
+                  .join(" & ")}.`
+          );
+          setClipsData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  clips: prev.clips.map((c) =>
+                    c.id === result.clip.id ? result.clip : c
+                  )
+                }
+              : prev
+          );
+        }}
+      />
 
       <ContextualPaywall
         feature={paywallFeature}

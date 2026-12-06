@@ -235,6 +235,28 @@ export interface CreateWorkspaceInput {
 
 export type UpdateWorkspaceInput = Partial<CreateWorkspaceInput>;
 
+/** Marks a project as having user alterations and resets the workspace's unchanged-run streak. */
+export function markWorkspaceProjectAltered(
+  db: AppDatabase,
+  input: { projectId: string; userId: string; workspaceId: string }
+): void {
+  runInTransaction(db, () => {
+    db.prepare(
+      `UPDATE projects SET user_altered_run = 1 WHERE id = ? AND user_id = ?`
+    ).run(input.projectId, input.userId);
+
+    db.prepare(
+      `UPDATE workspaces
+       SET unchanged_runs_count = 0,
+           auto_generate_suggested_at = CASE
+             WHEN auto_generate_enabled = 0 THEN NULL
+             ELSE auto_generate_suggested_at
+           END
+       WHERE id = ? AND owner_user_id = ?`
+    ).run(input.workspaceId, input.userId);
+  });
+}
+
 export class WorkspaceService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
@@ -1008,5 +1030,120 @@ export class WorkspaceService {
       .prepare(`UPDATE users SET team_seats_json = ? WHERE id = ?`)
       .run(JSON.stringify(nextMembers), userId);
     return this.getSeatSummary(userId);
+  }
+
+  markProjectAltered(input: {
+    projectId: string;
+    userId: string;
+    workspaceId: string;
+  }): void {
+    markWorkspaceProjectAltered(this.db, input);
+  }
+
+  recordProjectRunObservation(input: {
+    workspaceId: string;
+    projectId: string;
+    userId: string;
+    threshold?: number;
+  }): void {
+    const threshold = input.threshold ?? 3;
+    const nowIso = this.clock.now().toISOString();
+
+    runInTransaction(this.db, () => {
+      const proj = this.db
+        .prepare(
+          `SELECT user_altered_run, run_evaluated FROM projects WHERE id = ? AND user_id = ?`
+        )
+        .get(input.projectId, input.userId) as
+        | { user_altered_run: number; run_evaluated: number }
+        | undefined;
+
+      if (!proj || proj.run_evaluated === 1) {
+        return;
+      }
+
+      this.db
+        .prepare(`UPDATE projects SET run_evaluated = 1 WHERE id = ? AND user_id = ?`)
+        .run(input.projectId, input.userId);
+
+      const ws = this.db
+        .prepare(
+          `SELECT auto_generate_enabled, auto_generate_suggested_at, unchanged_runs_count
+           FROM workspaces WHERE id = ? AND owner_user_id = ?`
+        )
+        .get(input.workspaceId, input.userId) as
+        | {
+            auto_generate_enabled: number;
+            auto_generate_suggested_at: string | null;
+            unchanged_runs_count: number;
+          }
+        | undefined;
+
+      if (!ws) {
+        return;
+      }
+
+      if (proj.user_altered_run === 1) {
+        this.db
+          .prepare(
+            `UPDATE workspaces
+             SET unchanged_runs_count = 0,
+                 auto_generate_suggested_at = CASE
+                   WHEN auto_generate_enabled = 0 THEN NULL
+                   ELSE auto_generate_suggested_at
+                 END
+             WHERE id = ? AND owner_user_id = ?`
+          )
+          .run(input.workspaceId, input.userId);
+        return;
+      }
+
+      const nextCount = ws.unchanged_runs_count + 1;
+      const shouldSuggest =
+        ws.auto_generate_enabled === 0 &&
+        ws.auto_generate_suggested_at === null &&
+        nextCount >= threshold;
+
+      this.db
+        .prepare(
+          `UPDATE workspaces
+           SET unchanged_runs_count = ?,
+               auto_generate_suggested_at = COALESCE(auto_generate_suggested_at, ?)
+           WHERE id = ? AND owner_user_id = ?`
+        )
+        .run(nextCount, shouldSuggest ? nowIso : null, input.workspaceId, input.userId);
+    });
+  }
+
+  decideAutoGenerate(
+    userId: string,
+    workspaceId: string,
+    decision: "approve" | "decline" | "disable"
+  ): WorkspaceDto {
+    this.requireWorkspace(workspaceId, userId);
+    const nowIso = this.clock.now().toISOString();
+
+    if (decision === "approve") {
+      this.db
+        .prepare(
+          `UPDATE workspaces
+           SET auto_generate_enabled = 1,
+               auto_generate_suggested_at = COALESCE(auto_generate_suggested_at, ?)
+           WHERE id = ? AND owner_user_id = ?`
+        )
+        .run(nowIso, workspaceId, userId);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE workspaces
+           SET auto_generate_enabled = 0,
+               auto_generate_suggested_at = NULL,
+               unchanged_runs_count = 0
+           WHERE id = ? AND owner_user_id = ?`
+        )
+        .run(workspaceId, userId);
+    }
+
+    return this.requireWorkspace(workspaceId, userId);
   }
 }

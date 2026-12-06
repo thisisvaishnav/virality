@@ -12,6 +12,7 @@ import { AppError } from "../services/errors.js";
 import type { QueueService } from "../services/queue.js";
 import type { RenderService } from "../services/render.js";
 import type { SourceService } from "../services/source.js";
+import type { WorkspaceService } from "../services/workspace.js";
 import { extractRequestFingerprint } from "../services/trial.js";
 import { createAuthMiddleware, type AppVariables } from "./middleware.js";
 
@@ -90,7 +91,8 @@ export function createProjectRoutes(
   sourceService: SourceService,
   analysisService: AnalysisService,
   renderService: RenderService,
-  queueService?: QueueService
+  queueService?: QueueService,
+  workspaceService?: WorkspaceService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authService);
@@ -201,6 +203,23 @@ export function createProjectRoutes(
       overrides,
       fingerprint
     });
+
+    const ws = workspaceService?.findByIdForUser(
+      result.project.workspaceId,
+      auth.user.id
+    );
+    if (
+      ws?.autoGenerateEnabled &&
+      !result.project.isTrial &&
+      result.moments.length > 0
+    ) {
+      renderService.startRenderBatch({
+        projectId,
+        userId: auth.user.id,
+        topN: Math.min(3, result.moments.length)
+      });
+    }
+
     return c.json(result, 201);
   });
 

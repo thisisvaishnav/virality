@@ -648,6 +648,18 @@ export class TrialService {
     }
   }
 
+  assertPublishAllowed(userId: string): void {
+    if (!this.isTrialUser(userId)) {
+      return;
+    }
+    throw new AppError(
+      403,
+      "TRIAL_UPGRADE_REQUIRED",
+      "Direct publishing to YouTube Shorts and Instagram Reels requires Pro or Agency.",
+      { feature: "post" }
+    );
+  }
+
   selectDiverseTrialCandidates<T extends ScoredCandidate>(
     sortedQualifying: T[]
   ): T[] {

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
+import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
 import { ConfigurePage } from "./pages/ConfigurePage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
@@ -8,7 +9,7 @@ import { FaqPage } from "./pages/FaqPage.js";
 import { JobWaitPage } from "./pages/JobWaitPage.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
-import { AppStubPage, PublicStubPage } from "./pages/PlaceholderPages.js";
+import { PublicStubPage } from "./pages/PlaceholderPages.js";
 import { PricingPage } from "./pages/PricingPage.js";
 import { PrivacyPage } from "./pages/PrivacyPage.js";
 import { ProjectReviewPage } from "./pages/ProjectReviewPage.js";
@@ -93,10 +94,7 @@ function RouterView() {
     case "/app/board":
       return (
         <RequireAuth>
-          <AppStubPage
-            title="Approval Board"
-            description="Review Ready, Needs Review, Approved, Scheduled, and Published clips per workspace."
-          />
+          <ApprovalBoardPage />
         </RequireAuth>
       );
     case "/app/workspaces":

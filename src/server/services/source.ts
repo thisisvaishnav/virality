@@ -673,6 +673,29 @@ export class SourceService {
       .prepare(`UPDATE projects SET config_json = ? WHERE id = ? AND user_id = ?`)
       .run(JSON.stringify(nextConfig), project.id, input.userId);
 
+    const configDiffersFromWorkspace =
+      nextConfig.clipType !== workspace.defaultClipType ||
+      nextConfig.durationMode !== workspace.durationMode ||
+      nextConfig.resolvedDurationMinSec !== workspace.durationMinSec ||
+      nextConfig.resolvedDurationMaxSec !== workspace.durationMaxSec ||
+      nextConfig.aspectRatio !== workspace.aspectRatio ||
+      nextConfig.language !== workspace.language ||
+      nextConfig.qualityMode !== workspace.qualityMode ||
+      nextConfig.autoHook !== workspace.autoHook ||
+      nextConfig.smartReframing !== workspace.smartReframing ||
+      nextConfig.aiMusic !== workspace.aiMusic ||
+      nextConfig.captionStyle !== workspace.captionStyle ||
+      nextConfig.splitScreenEnabled !== workspace.splitScreenEnabled ||
+      nextConfig.splitRatio !== workspace.splitRatio;
+
+    if (configDiffersFromWorkspace) {
+      this.workspaces.markProjectAltered({
+        projectId: project.id,
+        userId: input.userId,
+        workspaceId: workspace.id
+      });
+    }
+
     const balance = this.ledger.getBalanceSummary(input.userId);
     const costPreview = this.ledger.estimateCost({
       userId: input.userId,
