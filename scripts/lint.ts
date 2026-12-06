@@ -227,6 +227,14 @@ function isTrackableBacktickRepoPath(candidate: string): boolean {
   );
 }
 
+function isAbsentGitignoredAgentPath(absRoot: string, targetPath: string): boolean {
+  const normalized = toPosixPath(targetPath).replace(/^\.\//, "");
+  return (
+    (normalized === ".agent" || normalized.startsWith(".agent/")) &&
+    !existsSync(join(absRoot, ".agent"))
+  );
+}
+
 /**
  * Verifies relative markdown links and backticked repository paths in `AGENTS.md`
  * or `CODING_STANDARDS.md` resolve on disk.
@@ -270,6 +278,10 @@ export function checkDocLinks(
         continue;
       }
       const resolved = resolve(docDir, targetPath);
+      const repoRel = relative(absRoot, resolved);
+      if (isAbsentGitignoredAgentPath(absRoot, repoRel)) {
+        continue;
+      }
       if (!existsSync(resolved)) {
         violations.push({
           rule: "valid-doc-links",
@@ -293,6 +305,9 @@ export function checkDocLinks(
         continue;
       }
       const normalized = targetPath.replace(/^\.\//, "");
+      if (isAbsentGitignoredAgentPath(absRoot, normalized)) {
+        continue;
+      }
       const resolved = resolve(absRoot, normalized);
       if (!existsSync(resolved)) {
         violations.push({
