@@ -72,6 +72,14 @@ export function resolveChromeExecutable(): string {
       return candidate;
     }
   }
+  try {
+    const playwrightExecutable = chromium.executablePath();
+    if (playwrightExecutable && existsSync(playwrightExecutable)) {
+      return playwrightExecutable;
+    }
+  } catch {
+    // Fall through to explicit error if Playwright executable resolution is unavailable.
+  }
   throw new Error(
     "Chrome executable not found. Set CHROME_PATH to a Chrome/Chromium binary."
   );
