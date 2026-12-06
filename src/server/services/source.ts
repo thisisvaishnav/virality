@@ -29,7 +29,15 @@ import type {
   YouTubeMetadataPort
 } from "../adapters/ports.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  toPgJsonValue,
+  type PgSql
+} from "../db/pg-client.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
@@ -39,7 +47,7 @@ import type { WorkspaceService } from "./workspace.js";
 const sourceRowSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
-  user_id: z.string(),
+  account_id: z.string(),
   kind: z.enum(SOURCE_KINDS),
   youtube_url: z.string().nullable(),
   youtube_video_id: z.string().nullable(),
@@ -50,24 +58,24 @@ const sourceRowSchema = z.object({
   status: z.enum(SOURCE_STATUSES),
   failure_code: z.string().nullable(),
   failure_reason: z.string().nullable(),
-  retention_expires_at: z.string().nullable().optional(),
-  deleted_at: z.string().nullable().optional(),
-  created_at: z.string()
+  retention_expires_at: pgNullableTimestampSchema.optional(),
+  deleted_at: pgNullableTimestampSchema.optional(),
+  created_at: pgTimestampSchema
 });
 
 const projectRowSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
-  user_id: z.string(),
+  account_id: z.string(),
   source_id: z.string(),
   title: z.string(),
-  is_trial: z.number(),
+  is_trial: z.boolean(),
   status: z.enum(PROJECT_STATUSES),
-  expires_at: z.string().nullable(),
-  source_retention_expires_at: z.string().nullable().optional(),
-  clip_retention_expires_at: z.string().nullable().optional(),
-  deleted_at: z.string().nullable().optional(),
-  created_at: z.string()
+  expires_at: pgNullableTimestampSchema,
+  source_retention_expires_at: pgNullableTimestampSchema.optional(),
+  clip_retention_expires_at: pgNullableTimestampSchema.optional(),
+  deleted_at: pgNullableTimestampSchema.optional(),
+  created_at: pgTimestampSchema
 });
 
 const storedConfigSchema = z.object({
@@ -92,6 +100,21 @@ const storedConfigSchema = z.object({
   splitRatio: z.string().min(1)
 });
 
+const countRowSchema = z.object({
+  cnt: z.coerce.number()
+});
+
+function unwrapJson(raw: unknown): unknown {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return raw;
+}
+
 function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   const row = sourceRowSchema.parse(raw);
   const retentionExpiresAt = row.retention_expires_at ?? null;
@@ -103,7 +126,7 @@ function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   return {
     id: row.id,
     workspaceId: row.workspace_id,
-    userId: row.user_id,
+    userId: row.account_id,
     kind: row.kind,
     youtubeUrl: row.youtube_url,
     youtubeVideoId: row.youtube_video_id,
@@ -141,7 +164,7 @@ function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
     row.status === "expired"
   );
 
-  const isTrialActiveOrExpired = row.is_trial === 1 && row.expires_at !== null;
+  const isTrialActiveOrExpired = row.is_trial && row.expires_at !== null;
   const isExpired = isTrialActiveOrExpired
     ? row.status === "expired" || sourceMetrics.isExpired
     : row.status === "expired" ||
@@ -152,10 +175,10 @@ function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
   return {
     id: row.id,
     workspaceId: row.workspace_id,
-    userId: row.user_id,
+    userId: row.account_id,
     sourceId: row.source_id,
     title: row.title,
-    isTrial: row.is_trial === 1,
+    isTrial: row.is_trial,
     status: row.status,
     expiresAt: row.expires_at,
     sourceRetentionExpiresAt,
@@ -260,7 +283,7 @@ export interface UpdateProjectConfigInput {
 }
 
 export class SourceService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
   private readonly youtubeMetadata: YouTubeMetadataPort;
   private readonly mediaUpload: MediaUploadPort;
@@ -270,7 +293,7 @@ export class SourceService {
   private readonly trial: TrialService;
 
   constructor(
-    db: AppDatabase,
+    pg: PgSql | null,
     clock: Clock,
     youtubeMetadata: YouTubeMetadataPort,
     mediaUpload: MediaUploadPort,
@@ -279,7 +302,7 @@ export class SourceService {
     analytics: AnalyticsService,
     trial: TrialService
   ) {
-    this.db = db;
+    this.pg = pg;
     this.clock = clock;
     this.youtubeMetadata = youtubeMetadata;
     this.mediaUpload = mediaUpload;
@@ -289,19 +312,15 @@ export class SourceService {
     this.trial = trial;
   }
 
-  private resolveWorkspace(userId: string, workspaceId: string): WorkspaceDto {
-    const ws = this.workspaces.findByIdForUser(workspaceId, userId);
+  private async resolveWorkspace(
+    userId: string,
+    workspaceId: string
+  ): Promise<WorkspaceDto> {
+    const ws = await this.workspaces.findByIdForUser(workspaceId, userId);
     if (!ws) {
       throw new AppError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
     }
     return ws;
-  }
-
-  private isTrialPlan(userId: string): boolean {
-    const row = this.db
-      .prepare(`SELECT plan FROM users WHERE id = ?`)
-      .get(userId) as { plan: string } | undefined;
-    return row?.plan === "free_trial";
   }
 
   async inspectYouTubeOnly(url: string): Promise<YouTubeInspectResultDto> {
@@ -330,10 +349,14 @@ export class SourceService {
     workspaceId: string;
     url: string;
   }): Promise<SourceIngestResultDto> {
-    const workspace = this.resolveWorkspace(input.userId, input.workspaceId);
+    if (!isUuid(input.userId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const workspace = await this.resolveWorkspace(input.userId, input.workspaceId);
     const trimmedUrl = input.url.trim();
     const result = await this.youtubeMetadata.inspectUrl(trimmedUrl);
     const nowIso = this.clock.now().toISOString();
+    const sql = requirePg(this.pg);
 
     if (!result.ok) {
       const mapped = mapYouTubeFailure(result.code);
@@ -342,25 +365,28 @@ export class SourceService {
 
       if (mapped.persistFailure) {
         failedSourceId = randomUUID();
-        this.db
-          .prepare(
-            `INSERT INTO sources (
-              id, workspace_id, user_id, kind, youtube_url, youtube_video_id,
-              title, thumbnail_url, duration_sec, file_path, status,
-              failure_code, failure_reason, created_at
-            ) VALUES (?, ?, ?, 'youtube', ?, ?, ?, NULL, 0, NULL, 'error', ?, ?, ?)`
+        await sql`
+          INSERT INTO sources (
+            id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
+            title, thumbnail_url, duration_sec, file_path, status,
+            failure_code, failure_reason, created_at
+          ) VALUES (
+            ${failedSourceId},
+            ${workspace.id},
+            ${input.userId},
+            'youtube',
+            ${trimmedUrl},
+            ${videoId},
+            'Unavailable YouTube Video',
+            NULL,
+            0,
+            NULL,
+            'error',
+            ${mapped.apiCode},
+            ${result.reason},
+            ${nowIso}
           )
-          .run(
-            failedSourceId,
-            workspace.id,
-            input.userId,
-            trimmedUrl,
-            videoId,
-            "Unavailable YouTube Video",
-            mapped.apiCode,
-            result.reason,
-            nowIso
-          );
+        `;
       }
 
       throw new AppError(mapped.status, mapped.apiCode, result.reason, {
@@ -373,7 +399,7 @@ export class SourceService {
 
     const sourceId = randomUUID();
     const projectId = randomUUID();
-    const isTrial = this.isTrialPlan(input.userId);
+    const isTrial = await this.trial.isTrialUser(input.userId);
     const trialExpiresAt = isTrial ? this.trial.getTrialExpiryForNewSource() : null;
     const paidSourceRetentionAt = isTrial
       ? null
@@ -381,52 +407,53 @@ export class SourceService {
     const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO sources (
-            id, workspace_id, user_id, kind, youtube_url, youtube_video_id,
-            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
-          ) VALUES (?, ?, ?, 'youtube', ?, ?, ?, ?, ?, NULL, 'ready', ?, ?)`
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        INSERT INTO sources (
+          id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
+          title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+        ) VALUES (
+          ${sourceId},
+          ${workspace.id},
+          ${input.userId},
+          'youtube',
+          ${trimmedUrl},
+          ${result.videoId},
+          ${result.title},
+          ${result.thumbnailUrl},
+          ${result.durationSec},
+          NULL,
+          'ready',
+          ${sourceRetentionAt},
+          ${nowIso}
         )
-        .run(
-          sourceId,
-          workspace.id,
-          input.userId,
-          trimmedUrl,
-          result.videoId,
-          result.title,
-          result.thumbnailUrl,
-          result.durationSec,
-          sourceRetentionAt,
-          nowIso
-        );
+      `;
 
-      this.db
-        .prepare(
-          `INSERT INTO projects (
-            id, workspace_id, user_id, source_id, title, is_trial, status, config_json,
-            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?, NULL, ?)`
+      await tx`
+        INSERT INTO projects (
+          id, workspace_id, account_id, source_id, title, is_trial, status, config,
+          expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+        ) VALUES (
+          ${projectId},
+          ${workspace.id},
+          ${input.userId},
+          ${sourceId},
+          ${result.title},
+          ${isTrial},
+          'configuring',
+          ${tx.json(toPgJsonValue(defaultConfig))},
+          ${trialExpiresAt},
+          ${paidSourceRetentionAt},
+          NULL,
+          ${nowIso}
         )
-        .run(
-          projectId,
-          workspace.id,
-          input.userId,
-          sourceId,
-          result.title,
-          isTrial ? 1 : 0,
-          JSON.stringify(defaultConfig),
-          trialExpiresAt,
-          paidSourceRetentionAt,
-          nowIso
-        );
+      `;
     });
 
-    const source = this.getSourceById(sourceId, input.userId);
-    const project = this.getProjectRow(projectId, input.userId);
-    const balance = this.ledger.getBalanceSummary(input.userId);
-    const costPreview = this.ledger.estimateCost({
+    const source = await this.getSourceById(sourceId, input.userId);
+    const project = await this.getProjectRow(projectId, input.userId);
+    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
+    const costPreview = await this.ledger.estimateCostAsync({
       userId: input.userId,
       sourceId: source.id,
       language: defaultConfig.language,
@@ -448,7 +475,10 @@ export class SourceService {
     workspaceId: string;
     upload: MediaUploadInput;
   }): Promise<SourceIngestResultDto> {
-    const workspace = this.resolveWorkspace(input.userId, input.workspaceId);
+    if (!isUuid(input.userId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const workspace = await this.resolveWorkspace(input.userId, input.workspaceId);
     const result = await this.mediaUpload.inspectUpload(input.upload);
     if (!result.ok) {
       throw new AppError(
@@ -461,58 +491,62 @@ export class SourceService {
     const nowIso = this.clock.now().toISOString();
     const sourceId = randomUUID();
     const projectId = randomUUID();
-    const isTrial = this.isTrialPlan(input.userId);
+    const isTrial = await this.trial.isTrialUser(input.userId);
     const trialExpiresAt = isTrial ? this.trial.getTrialExpiryForNewSource() : null;
     const paidSourceRetentionAt = isTrial
       ? null
       : addDaysIso(this.clock.now(), PAID_SOURCE_RETENTION_DAYS);
     const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
+    const sql = requirePg(this.pg);
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO sources (
-            id, workspace_id, user_id, kind, youtube_url, youtube_video_id,
-            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
-          ) VALUES (?, ?, ?, 'upload', NULL, NULL, ?, NULL, ?, ?, 'ready', ?, ?)`
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        INSERT INTO sources (
+          id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
+          title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+        ) VALUES (
+          ${sourceId},
+          ${workspace.id},
+          ${input.userId},
+          'upload',
+          NULL,
+          NULL,
+          ${result.title},
+          NULL,
+          ${result.durationSec},
+          ${result.filePath},
+          'ready',
+          ${sourceRetentionAt},
+          ${nowIso}
         )
-        .run(
-          sourceId,
-          workspace.id,
-          input.userId,
-          result.title,
-          result.durationSec,
-          result.filePath,
-          sourceRetentionAt,
-          nowIso
-        );
+      `;
 
-      this.db
-        .prepare(
-          `INSERT INTO projects (
-            id, workspace_id, user_id, source_id, title, is_trial, status, config_json,
-            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?, NULL, ?)`
+      await tx`
+        INSERT INTO projects (
+          id, workspace_id, account_id, source_id, title, is_trial, status, config,
+          expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+        ) VALUES (
+          ${projectId},
+          ${workspace.id},
+          ${input.userId},
+          ${sourceId},
+          ${result.title},
+          ${isTrial},
+          'configuring',
+          ${tx.json(toPgJsonValue(defaultConfig))},
+          ${trialExpiresAt},
+          ${paidSourceRetentionAt},
+          NULL,
+          ${nowIso}
         )
-        .run(
-          projectId,
-          workspace.id,
-          input.userId,
-          sourceId,
-          result.title,
-          isTrial ? 1 : 0,
-          JSON.stringify(defaultConfig),
-          trialExpiresAt,
-          paidSourceRetentionAt,
-          nowIso
-        );
+      `;
     });
 
-    const source = this.getSourceById(sourceId, input.userId);
-    const project = this.getProjectRow(projectId, input.userId);
-    const balance = this.ledger.getBalanceSummary(input.userId);
-    const costPreview = this.ledger.estimateCost({
+    const source = await this.getSourceById(sourceId, input.userId);
+    const project = await this.getProjectRow(projectId, input.userId);
+    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
+    const costPreview = await this.ledger.estimateCostAsync({
       userId: input.userId,
       sourceId: source.id,
       language: defaultConfig.language,
@@ -529,86 +563,119 @@ export class SourceService {
     };
   }
 
-  getSourceById(sourceId: string, userId: string): SourceDto {
-    this.trial.syncExpiry(userId);
-    const raw = this.db
-      .prepare(
-        `SELECT * FROM sources
-         WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-      )
-      .get(sourceId, userId);
-    if (!raw) {
+  async getSourceById(sourceId: string, userId: string): Promise<SourceDto> {
+    if (!isUuid(sourceId) || !isUuid(userId)) {
       throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
     }
-    return toSourceDto(raw, this.clock.now().getTime());
-  }
-
-  private getSourceForProjectRow(sourceId: string, userId: string): SourceDto {
-    const raw = this.db
-      .prepare(`SELECT * FROM sources WHERE id = ? AND user_id = ?`)
-      .get(sourceId, userId);
-    if (!raw) {
+    await this.trial.syncExpiry(userId);
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT * FROM sources
+      WHERE id = ${sourceId} AND account_id = ${userId}
+        AND deleted_at IS NULL AND status != 'deleted'
+      LIMIT 1
+    `;
+    if (!rows[0]) {
       throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
     }
-    return toSourceDto(raw, this.clock.now().getTime());
+    return toSourceDto(rows[0], this.clock.now().getTime());
   }
 
-  private getProjectRow(projectId: string, userId: string): ProjectDto {
-    this.trial.syncExpiry(userId);
-    const raw = this.db
-      .prepare(
-        `SELECT * FROM projects
-         WHERE id = ? AND user_id = ? AND status != 'deleted' AND deleted_at IS NULL`
-      )
-      .get(projectId, userId);
-    if (!raw) {
+  private async getSourceForProjectRow(
+    sourceId: string,
+    userId: string
+  ): Promise<SourceDto> {
+    if (!isUuid(sourceId) || !isUuid(userId)) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT * FROM sources
+      WHERE id = ${sourceId} AND account_id = ${userId}
+      LIMIT 1
+    `;
+    if (!rows[0]) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+    return toSourceDto(rows[0], this.clock.now().getTime());
+  }
+
+  private async getProjectRow(projectId: string, userId: string): Promise<ProjectDto> {
+    if (!isUuid(projectId) || !isUuid(userId)) {
       throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
     }
-    return toProjectDto(raw, this.clock.now().getTime());
+    await this.trial.syncExpiry(userId);
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT * FROM projects
+      WHERE id = ${projectId} AND account_id = ${userId}
+        AND status != 'deleted' AND deleted_at IS NULL
+      LIMIT 1
+    `;
+    if (!rows[0]) {
+      throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    }
+    return toProjectDto(rows[0], this.clock.now().getTime());
   }
 
-  listProjectsForUser(userId: string, workspaceId?: string): ProjectDto[] {
-    this.trial.syncExpiry(userId);
+  async listProjectsForUser(
+    userId: string,
+    workspaceId?: string
+  ): Promise<ProjectDto[]> {
+    if (!isUuid(userId)) {
+      return [];
+    }
+    if (workspaceId !== undefined && !isUuid(workspaceId)) {
+      return [];
+    }
+    await this.trial.syncExpiry(userId);
+    const sql = requirePg(this.pg);
     const nowMs = this.clock.now().getTime();
     const rows = workspaceId
-      ? this.db
-          .prepare(
-            `SELECT * FROM projects
-             WHERE user_id = ? AND workspace_id = ? AND status != 'deleted' AND deleted_at IS NULL
-             ORDER BY created_at DESC`
-          )
-          .all(userId, workspaceId)
-      : this.db
-          .prepare(
-            `SELECT * FROM projects
-             WHERE user_id = ? AND status != 'deleted' AND deleted_at IS NULL
-             ORDER BY created_at DESC`
-          )
-          .all(userId);
+      ? await sql`
+          SELECT * FROM projects
+          WHERE account_id = ${userId} AND workspace_id = ${workspaceId}
+            AND status != 'deleted' AND deleted_at IS NULL
+          ORDER BY created_at DESC, seq DESC
+        `
+      : await sql`
+          SELECT * FROM projects
+          WHERE account_id = ${userId}
+            AND status != 'deleted' AND deleted_at IS NULL
+          ORDER BY created_at DESC, seq DESC
+        `;
     return rows.map((row) => toProjectDto(row, nowMs));
   }
 
-  getProjectDetails(projectId: string, userId: string): {
+  async getProjectDetails(
+    projectId: string,
+    userId: string
+  ): Promise<{
     project: ProjectDto;
     source: SourceDto;
     config: ProjectConfigDto;
     costPreview: ConfigureContextDto["costPreview"];
     balance: ConfigureContextDto["balance"];
-  } {
-    const project = this.getProjectRow(projectId, userId);
-    const source = this.getSourceForProjectRow(project.sourceId, userId);
-    const workspace = this.resolveWorkspace(userId, project.workspaceId);
+  }> {
+    const project = await this.getProjectRow(projectId, userId);
+    const source = await this.getSourceForProjectRow(project.sourceId, userId);
+    const workspace = await this.resolveWorkspace(userId, project.workspaceId);
+    const sql = requirePg(this.pg);
 
-    const rawConfig = this.db
-      .prepare(`SELECT config_json FROM projects WHERE id = ? AND user_id = ?`)
-      .get(project.id, userId) as { config_json: string | null } | undefined;
+    const rawConfigRows = await sql`
+      SELECT config FROM projects
+      WHERE id = ${project.id} AND account_id = ${userId}
+      LIMIT 1
+    `;
+    const rawConfig = rawConfigRows[0] as { config: unknown } | undefined;
+    const unwrappedConfig = rawConfig?.config ? unwrapJson(rawConfig.config) : null;
 
-    const config = rawConfig?.config_json
-      ? resolveProjectConfig(storedConfigSchema.parse(JSON.parse(rawConfig.config_json)), workspace)
+    const config = unwrappedConfig
+      ? resolveProjectConfig(storedConfigSchema.parse(unwrappedConfig), workspace)
       : buildDefaultConfigFromWorkspace(workspace, source.durationSec);
 
-    const balance = this.ledger.getBalanceSummary(userId);
-    const costPreview = this.ledger.estimateCost({
+    const balance = await this.ledger.getBalanceSummaryAsync(userId);
+    const costPreview = await this.ledger.estimateCostAsync({
       userId,
       sourceId: source.id,
       language: config.language,
@@ -619,7 +686,7 @@ export class SourceService {
     return { project, source, config, costPreview, balance };
   }
 
-  getConfigureContext(input: {
+  async getConfigureContext(input: {
     userId: string;
     activeWorkspaceId: string;
     projectId?: string;
@@ -627,17 +694,17 @@ export class SourceService {
     timeframeEndSec?: number;
     language?: string;
     trackView?: boolean;
-  }): ConfigureContextDto {
-    let workspace = this.resolveWorkspace(input.userId, input.activeWorkspaceId);
+  }): Promise<ConfigureContextDto> {
+    let workspace = await this.resolveWorkspace(input.userId, input.activeWorkspaceId);
     let project: ProjectDto | null = null;
     let source: SourceDto | null = null;
     let config: ProjectConfigDto;
 
     if (input.projectId) {
-      const details = this.getProjectDetails(input.projectId, input.userId);
+      const details = await this.getProjectDetails(input.projectId, input.userId);
       project = details.project;
       source = details.source;
-      workspace = this.resolveWorkspace(input.userId, project.workspaceId);
+      workspace = await this.resolveWorkspace(input.userId, project.workspaceId);
       config = details.config;
     } else {
       config = buildDefaultConfigFromWorkspace(
@@ -650,8 +717,8 @@ export class SourceService {
     const endSec = input.timeframeEndSec ?? config.timeframeEndSec;
     const lang = input.language ?? config.language;
 
-    const balance = this.ledger.getBalanceSummary(input.userId);
-    const costPreview = this.ledger.estimateCost({
+    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
+    const costPreview = await this.ledger.estimateCostAsync({
       userId: input.userId,
       sourceId: source?.id ?? null,
       language: lang,
@@ -660,7 +727,7 @@ export class SourceService {
     });
 
     if (input.trackView) {
-      this.analytics.track({
+      await this.analytics.track({
         userId: input.userId,
         workspaceId: workspace.id,
         projectId: project?.id ?? null,
@@ -672,7 +739,7 @@ export class SourceService {
       });
     }
 
-    const presets = this.workspaces.listPresets(input.userId, workspace.id);
+    const presets = await this.workspaces.listPresets(input.userId, workspace.id);
 
     return {
       workspace,
@@ -685,22 +752,22 @@ export class SourceService {
     };
   }
 
-  updateProjectConfig(input: {
+  async updateProjectConfig(input: {
     projectId: string;
     userId: string;
     patch: UpdateProjectConfigInput;
-  }): {
+  }): Promise<{
     project: ProjectDto;
     source: SourceDto;
     config: ProjectConfigDto;
     costPreview: ConfigureContextDto["costPreview"];
     balance: ConfigureContextDto["balance"];
-  } {
-    this.trial.assertProjectNotExpired(input.projectId, input.userId);
-    const project = this.getProjectRow(input.projectId, input.userId);
-    this.trial.assertSourceNotExpiredOrDeleted(project.sourceId, input.userId);
-    const source = this.getSourceById(project.sourceId, input.userId);
-    const workspace = this.resolveWorkspace(input.userId, project.workspaceId);
+  }> {
+    await this.trial.assertProjectNotExpired(input.projectId, input.userId);
+    const project = await this.getProjectRow(input.projectId, input.userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(project.sourceId, input.userId);
+    const source = await this.getSourceById(project.sourceId, input.userId);
+    const workspace = await this.resolveWorkspace(input.userId, project.workspaceId);
 
     const isAuto = input.patch.durationMode === "auto";
     const resolvedMin = isAuto
@@ -761,9 +828,12 @@ export class SourceService {
       splitRatio: input.patch.splitRatio || workspace.splitRatio
     };
 
-    this.db
-      .prepare(`UPDATE projects SET config_json = ? WHERE id = ? AND user_id = ?`)
-      .run(JSON.stringify(nextConfig), project.id, input.userId);
+    const sql = requirePg(this.pg);
+    await sql`
+      UPDATE projects
+      SET config = ${sql.json(toPgJsonValue(nextConfig))}
+      WHERE id = ${project.id} AND account_id = ${input.userId}
+    `;
 
     const configDiffersFromWorkspace =
       nextConfig.clipType !== workspace.defaultClipType ||
@@ -781,15 +851,15 @@ export class SourceService {
       nextConfig.splitRatio !== workspace.splitRatio;
 
     if (configDiffersFromWorkspace) {
-      this.workspaces.markProjectAltered({
+      await this.workspaces.markProjectAltered({
         projectId: project.id,
         userId: input.userId,
         workspaceId: workspace.id
       });
     }
 
-    const balance = this.ledger.getBalanceSummary(input.userId);
-    const costPreview = this.ledger.estimateCost({
+    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
+    const costPreview = await this.ledger.estimateCostAsync({
       userId: input.userId,
       sourceId: source.id,
       language: nextConfig.language,
@@ -806,54 +876,54 @@ export class SourceService {
     };
   }
 
-  deleteSource(
+  async deleteSource(
     sourceId: string,
     userId: string
-  ): {
+  ): Promise<{
     ok: true;
     deleted: true;
     sourceId: string;
     preservedPublishedPostsCount: number;
-  } {
-    const row = this.db
-      .prepare(
-        `SELECT id FROM sources
-         WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-      )
-      .get(sourceId, userId) as { id: string } | undefined;
+  }> {
+    if (!isUuid(sourceId) || !isUuid(userId)) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ id: string }>>`
+      SELECT id FROM sources
+      WHERE id = ${sourceId} AND account_id = ${userId}
+        AND deleted_at IS NULL AND status != 'deleted'
+      LIMIT 1
+    `;
 
-    if (!row) {
+    if (!rows[0]) {
       throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
     }
 
     const nowIso = this.clock.now().toISOString();
     let preservedPublishedPostsCount = 0;
 
-    runInTransaction(this.db, () => {
-      const publishedRow = this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt
-           FROM publish_jobs pj
-           JOIN clips c ON c.id = pj.clip_id
-           JOIN projects p ON p.id = c.project_id
-           WHERE p.source_id = ? AND p.user_id = ? AND pj.status = 'published'`
-        )
-        .get(sourceId, userId) as { cnt: number };
-      preservedPublishedPostsCount = publishedRow.cnt;
+    await runPgTransaction(sql, async (tx) => {
+      const publishedRows = await tx`
+        SELECT COUNT(*)::int AS cnt
+        FROM publish_jobs pj
+        JOIN clips c ON c.id = pj.clip_id
+        JOIN projects p ON p.id = c.project_id
+        WHERE p.source_id = ${sourceId} AND p.account_id = ${userId} AND pj.status = 'published'
+      `;
+      preservedPublishedPostsCount = countRowSchema.parse(publishedRows[0]).cnt;
 
-      this.db
-        .prepare(
-          `UPDATE sources
-           SET status = 'deleted',
-               deleted_at = ?,
-               file_path = NULL
-           WHERE id = ? AND user_id = ?`
-        )
-        .run(nowIso, sourceId, userId);
+      await tx`
+        UPDATE sources
+        SET status = 'deleted',
+            deleted_at = ${nowIso},
+            file_path = NULL
+        WHERE id = ${sourceId} AND account_id = ${userId}
+      `;
 
-      this.db
-        .prepare(`DELETE FROM cached_transcripts WHERE source_id = ?`)
-        .run(sourceId);
+      await tx`
+        DELETE FROM cached_transcripts WHERE source_id = ${sourceId}
+      `;
     });
 
     return {
@@ -864,22 +934,26 @@ export class SourceService {
     };
   }
 
-  deleteProject(
+  async deleteProject(
     projectId: string,
     userId: string
-  ): {
+  ): Promise<{
     ok: true;
     deleted: true;
     projectId: string;
     preservedPublishedPostsCount: number;
-  } {
-    const row = this.db
-      .prepare(
-        `SELECT id, source_id FROM projects
-         WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-      )
-      .get(projectId, userId) as { id: string; source_id: string } | undefined;
-
+  }> {
+    if (!isUuid(projectId) || !isUuid(userId)) {
+      throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ id: string; source_id: string }>>`
+      SELECT id, source_id FROM projects
+      WHERE id = ${projectId} AND account_id = ${userId}
+        AND deleted_at IS NULL AND status != 'deleted'
+      LIMIT 1
+    `;
+    const row = rows[0];
     if (!row) {
       throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
     }
@@ -887,65 +961,55 @@ export class SourceService {
     const nowIso = this.clock.now().toISOString();
     let preservedPublishedPostsCount = 0;
 
-    runInTransaction(this.db, () => {
-      const publishedRow = this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt
-           FROM publish_jobs pj
-           JOIN clips c ON c.id = pj.clip_id
-           WHERE c.project_id = ? AND pj.status = 'published'`
-        )
-        .get(projectId) as { cnt: number };
-      preservedPublishedPostsCount = publishedRow.cnt;
+    await runPgTransaction(sql, async (tx) => {
+      const publishedRows = await tx`
+        SELECT COUNT(*)::int AS cnt
+        FROM publish_jobs pj
+        JOIN clips c ON c.id = pj.clip_id
+        WHERE c.project_id = ${projectId} AND pj.status = 'published'
+      `;
+      preservedPublishedPostsCount = countRowSchema.parse(publishedRows[0]).cnt;
 
       // Remove only unpublished draft/scheduled/failed publish_jobs; never delete or alter published posts.
-      this.db
-        .prepare(
-          `DELETE FROM publish_jobs
-           WHERE status != 'published'
-             AND clip_id IN (SELECT id FROM clips WHERE project_id = ?)`
-        )
-        .run(projectId);
+      await tx`
+        DELETE FROM publish_jobs
+        WHERE status != 'published'
+          AND clip_id IN (SELECT id FROM clips WHERE project_id = ${projectId})
+      `;
 
-      this.db
-        .prepare(
-          `UPDATE clips
-           SET deleted_at = ?,
-               media_bytes = NULL,
-               media_url = NULL,
-               vtt_content = NULL,
-               caption_cues_json = '[]'
-           WHERE project_id = ? AND deleted_at IS NULL`
-        )
-        .run(nowIso, projectId);
+      await tx`
+        UPDATE clips
+        SET deleted_at = ${nowIso},
+            media_bytes = NULL,
+            media_url = NULL,
+            vtt_content = NULL,
+            caption_cues = '[]'::jsonb
+        WHERE project_id = ${projectId} AND deleted_at IS NULL
+      `;
 
-      this.db
-        .prepare(`DELETE FROM candidate_moments WHERE project_id = ?`)
-        .run(projectId);
+      await tx`
+        DELETE FROM candidate_moments WHERE project_id = ${projectId}
+      `;
 
-      this.db
-        .prepare(`DELETE FROM cached_transcripts WHERE source_id = ?`)
-        .run(row.source_id);
+      await tx`
+        DELETE FROM cached_transcripts WHERE source_id = ${row.source_id}
+      `;
 
-      this.db
-        .prepare(
-          `UPDATE sources
-           SET status = 'deleted',
-               deleted_at = ?,
-               file_path = NULL
-           WHERE id = ? AND user_id = ?`
-        )
-        .run(nowIso, row.source_id, userId);
+      await tx`
+        UPDATE sources
+        SET status = 'deleted',
+            deleted_at = ${nowIso},
+            file_path = NULL
+        WHERE id = ${row.source_id} AND account_id = ${userId}
+      `;
 
-      this.db
-        .prepare(
-          `UPDATE projects
-           SET status = 'deleted',
-               deleted_at = ?,
-               config_json = NULL
-           WHERE id = ? AND user_id = ?`
-        )
-        .run(nowIso, projectId, userId);
+      await tx`
+        UPDATE projects
+        SET status = 'deleted',
+            deleted_at = ${nowIso},
+            config = NULL
+        WHERE id = ${projectId} AND account_id = ${userId}
+      `;
     });
 
     return {

@@ -242,13 +242,13 @@ export class RenderService {
     ];
   }
 
-  private getOwnedClipContext(clipId: string, userId: string): {
+  private async getOwnedClipContext(clipId: string, userId: string): Promise<{
     clip: ClipDto;
     sourceId: string;
     sourceDurationSec: number;
     aspectRatio: AspectRatio;
     projectUserId: string;
-  } {
+  }> {
     const row = this.db
       .prepare(
         `SELECT c.*, p.user_id AS owner_user_id, p.source_id AS source_id
@@ -265,7 +265,7 @@ export class RenderService {
     }
 
     const clip = toClipDto(row, this.clock.now().getTime());
-    const details = this.sourceService.getProjectDetails(clip.projectId, userId);
+    const details = await this.sourceService.getProjectDetails(clip.projectId, userId);
     return {
       clip,
       sourceId: row.source_id,
@@ -353,7 +353,7 @@ export class RenderService {
     try {
       if (result.ok) {
         const mediaUrl = `/api/clips/${input.clipId}/download`;
-        runInTransaction(this.db, () => {
+        const shouldTrackFirstClip = runInTransaction(this.db, () => {
           this.db
             .prepare(
               `UPDATE clips
@@ -381,20 +381,22 @@ export class RenderService {
             )
             .get(current.projectId);
 
-          if (!alreadyTracked) {
-            this.analytics.track({
-              userId: input.userId,
-              workspaceId: current.workspaceId,
-              projectId: current.projectId,
-              eventName: "first_clip_rendered",
-              properties: {
-                clipId: current.id,
-                resolution: current.resolution,
-                watermarked: current.watermarked
-              }
-            });
-          }
+          return !alreadyTracked;
         });
+
+        if (shouldTrackFirstClip) {
+          await this.analytics.track({
+            userId: input.userId,
+            workspaceId: current.workspaceId,
+            projectId: current.projectId,
+            eventName: "first_clip_rendered",
+            properties: {
+              clipId: current.id,
+              resolution: current.resolution,
+              watermarked: current.watermarked
+            }
+          });
+        }
       } else {
         this.db
           .prepare(
@@ -406,7 +408,7 @@ export class RenderService {
           )
           .run(autoRetryCount, result.reason, input.clipId);
 
-        this.analytics.track({
+        await this.analytics.track({
           userId: input.userId,
           workspaceId: current.workspaceId,
           projectId: current.projectId,
@@ -468,15 +470,15 @@ export class RenderService {
    * Queues selected (or top N) candidate moments into `clips` rows and starts
    * progressive asynchronous rendering so completed clips surface immediately.
    */
-  startRenderBatch(input: {
+  async startRenderBatch(input: {
     projectId: string;
     userId: string;
     momentIds?: string[];
     topN?: number;
-  }): ProjectClipsResultDto {
-    this.trial.assertProjectNotExpired(input.projectId, input.userId);
-    const details = this.sourceService.getProjectDetails(input.projectId, input.userId);
-    this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
+  }): Promise<ProjectClipsResultDto> {
+    await this.trial.assertProjectNotExpired(input.projectId, input.userId);
+    const details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
     const latestJob = this.db
       .prepare(
         `SELECT id FROM analysis_jobs
@@ -504,7 +506,7 @@ export class RenderService {
 
     let targetMoments: MomentCandidateRow[];
     if (input.topN !== undefined) {
-      this.trial.assertRenderCountAllowed(input.userId, input.topN);
+      await this.trial.assertRenderCountAllowed(input.userId, input.topN);
       const qualifying = allMoments.filter((m) => m.is_weaker_candidate === 0);
       targetMoments = qualifying.slice(0, Math.max(1, Math.min(20, input.topN)));
       const targetSet = new Set(targetMoments.map((m) => m.id));
@@ -543,7 +545,7 @@ export class RenderService {
       );
     }
 
-    this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
+    await this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
 
     const { resolution, watermarked } = this.resolveOutputTierForUser(input.userId);
     const cachedCues = this.getCachedCues(details.source.id, details.config.language);
@@ -555,7 +557,7 @@ export class RenderService {
     };
     const now = this.clock.now();
     const nowIso = now.toISOString();
-    const isTrial = this.trial.isTrialUser(input.userId);
+    const isTrial = await this.trial.isTrialUser(input.userId);
     const clipRetentionExpiresAt = isTrial
       ? details.project.expiresAt
       : addDaysIso(now, PAID_CLIP_RETENTION_DAYS);
@@ -655,19 +657,22 @@ export class RenderService {
       });
     }
 
-    if (this.workspaces && !this.trial.isTrialUser(input.userId)) {
-      this.workspaces.recordProjectRunObservation({
+    if (this.workspaces && !isTrial) {
+      await this.workspaces.recordProjectRunObservation({
         workspaceId: details.project.workspaceId,
         projectId: details.project.id,
         userId: input.userId
       });
     }
 
-    return this.listProjectClips(input.projectId, input.userId);
+    return await this.listProjectClips(input.projectId, input.userId);
   }
 
-  listProjectClips(projectId: string, userId: string): ProjectClipsResultDto {
-    this.sourceService.getProjectDetails(projectId, userId);
+  async listProjectClips(
+    projectId: string,
+    userId: string
+  ): Promise<ProjectClipsResultDto> {
+    await this.sourceService.getProjectDetails(projectId, userId);
 
     const rows = this.db
       .prepare(
@@ -688,17 +693,17 @@ export class RenderService {
     };
   }
 
-  getClip(clipId: string, userId: string): { clip: ClipDto } {
-    const { clip } = this.getOwnedClipContext(clipId, userId);
+  async getClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
+    const { clip } = await this.getOwnedClipContext(clipId, userId);
     return { clip };
   }
 
   async updateClip(input: UpdateClipInput): Promise<{ clip: ClipDto }> {
     const { clip, sourceId, sourceDurationSec, aspectRatio, projectUserId } =
-      this.getOwnedClipContext(input.clipId, input.userId);
+      await this.getOwnedClipContext(input.clipId, input.userId);
 
-    this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
-    this.trial.assertClipEditAllowed({
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
+    await this.trial.assertClipEditAllowed({
       userId: input.userId,
       currentCropOffsetX: clip.cropOffsetX,
       nextCropOffsetX: input.cropOffsetX,
@@ -799,19 +804,19 @@ export class RenderService {
         input.cropOffsetX !== undefined ||
         input.appearance !== undefined)
     ) {
-      this.workspaces.markProjectAltered({
+      await this.workspaces.markProjectAltered({
         projectId: clip.projectId,
         userId: input.userId,
         workspaceId: clip.workspaceId
       });
     }
 
-    return this.getClip(clip.id, input.userId);
+    return await this.getClip(clip.id, input.userId);
   }
 
-  retryClip(clipId: string, userId: string): { clip: ClipDto } {
-    const { clip, sourceId, aspectRatio } = this.getOwnedClipContext(clipId, userId);
-    this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
+  async retryClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
+    const { clip, sourceId, aspectRatio } = await this.getOwnedClipContext(clipId, userId);
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
 
     this.db
       .prepare(
@@ -830,10 +835,10 @@ export class RenderService {
       allowAutoRetry: false
     });
 
-    return this.getClip(clip.id, userId);
+    return await this.getClip(clip.id, userId);
   }
 
-  getClipDownload(
+  async getClipDownload(
     clipId: string,
     userId: string,
     options?: {
@@ -841,13 +846,13 @@ export class RenderService {
       requestedResolution?: string;
       requestedClean?: boolean;
     }
-  ): {
+  ): Promise<{
     clip: ClipDto;
     mediaBytes: Uint8Array;
-  } {
-    const { clip } = this.getOwnedClipContext(clipId, userId);
-    this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
-    this.trial.assertDownloadOptionAllowed({
+  }> {
+    const { clip } = await this.getOwnedClipContext(clipId, userId);
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
+    await this.trial.assertDownloadOptionAllowed({
       userId,
       requestedResolution: options?.requestedResolution,
       requestedClean: options?.requestedClean
@@ -873,8 +878,8 @@ export class RenderService {
       );
     }
 
-    if (!options?.inline && this.trial.isTrialUser(userId)) {
-      this.analytics.track({
+    if (!options?.inline && (await this.trial.isTrialUser(userId))) {
+      await this.analytics.track({
         userId,
         workspaceId: clip.workspaceId,
         projectId: clip.projectId,
@@ -893,9 +898,9 @@ export class RenderService {
     };
   }
 
-  getClipCaptions(clipId: string, userId: string): string {
-    const { clip } = this.getOwnedClipContext(clipId, userId);
-    this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
+  async getClipCaptions(clipId: string, userId: string): Promise<string> {
+    const { clip } = await this.getOwnedClipContext(clipId, userId);
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
     if (clip.renderStatus !== "ready") {
       throw new AppError(409, "CLIP_NOT_READY", "Clip captions are not ready yet.");
     }

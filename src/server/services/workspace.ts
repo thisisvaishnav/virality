@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
-import type { Clock, EmailPort, SocialPublishPort } from "../adapters/ports.js";
 import { DEFAULT_WORKSPACE_CONFIG, PLANS } from "../../shared/plans.js";
 import {
   ASPECT_RATIOS,
   CLIP_TYPES,
   DURATION_MODES,
+  PLAN_TIERS,
   QUALITY_MODES,
+  SEAT_STATUSES,
   SOCIAL_PLATFORMS,
   type PostingSchedulePreferencesDto,
   type SocialConnectionDto,
@@ -20,11 +20,22 @@ import {
   type WorkspacePresetDto,
   type WorkspaceSeatSummaryDto
 } from "../../shared/types.js";
+import type { Clock, EmailPort, SocialPublishPort } from "../adapters/ports.js";
+import type { AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  toPgJsonValue,
+  type PgQueryable,
+  type PgSql
+} from "../db/pg-client.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import {
   addTeamSeat,
-  getSeatSummary,
   removeTeamSeat,
   resendSeatInvite
 } from "./seat-helpers.js";
@@ -58,16 +69,16 @@ export const workspacePresetConfigSchema = z.object({
 
 const workspaceRowSchema = z.object({
   id: z.string(),
-  owner_user_id: z.string(),
+  account_id: z.string(),
   name: z.string(),
   creator_name: z.string(),
-  is_default: z.number(),
+  is_default: z.boolean(),
   caption_style: z.string(),
   font_family: z.string(),
   primary_color: z.string(),
   accent_color: z.string(),
   logo_url: z.string().nullable(),
-  watermark_enabled: z.number(),
+  watermark_enabled: z.boolean(),
   default_clip_type: z.enum(CLIP_TYPES),
   aspect_ratio: z.enum(ASPECT_RATIOS),
   duration_mode: z.enum(DURATION_MODES),
@@ -75,25 +86,25 @@ const workspaceRowSchema = z.object({
   duration_max_sec: z.number(),
   language: z.string(),
   quality_mode: z.enum(QUALITY_MODES),
-  auto_hook: z.number(),
-  smart_reframing: z.number(),
-  ai_music: z.number(),
-  split_screen_enabled: z.number(),
+  auto_hook: z.boolean(),
+  smart_reframing: z.boolean(),
+  ai_music: z.boolean(),
+  split_screen_enabled: z.boolean(),
   split_screen_preset: z.string().nullable(),
   split_ratio: z.string(),
-  posting_schedule_json: z.string().nullable().optional(),
-  auto_generate_suggested_at: z.string().nullable(),
-  auto_generate_enabled: z.number(),
+  posting_schedule: z.unknown().nullable().optional(),
+  auto_generate_suggested_at: pgNullableTimestampSchema,
+  auto_generate_enabled: z.boolean(),
   unchanged_runs_count: z.number(),
-  created_at: z.string()
+  created_at: pgTimestampSchema
 });
 
 const presetRowSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
   name: z.string(),
-  config_json: z.string(),
-  created_at: z.string()
+  config: z.unknown(),
+  created_at: pgTimestampSchema
 });
 
 const socialConnectionRowSchema = z.object({
@@ -102,7 +113,33 @@ const socialConnectionRowSchema = z.object({
   platform: z.enum(SOCIAL_PLATFORMS),
   account_label: z.string(),
   handle: z.string(),
-  connected_at: z.string()
+  connected_at: pgTimestampSchema
+});
+
+const accountLimitRowSchema = z.object({
+  plan: z.enum(PLAN_TIERS)
+});
+
+const accountSeatSummaryRowSchema = z.object({
+  id: z.string(),
+  owner_email: z.string(),
+  plan: z.enum(PLAN_TIERS),
+  extra_seats: z.number(),
+  created_at: pgTimestampSchema
+});
+
+const seatRowSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  status: z.enum(SEAT_STATUSES),
+  invited_at: pgTimestampSchema,
+  accepted_at: pgNullableTimestampSchema,
+  suspended_at: pgNullableTimestampSchema
+});
+
+const countRowSchema = z.object({
+  cnt: z.coerce.number()
 });
 
 export interface SocialActorContext {
@@ -111,31 +148,43 @@ export interface SocialActorContext {
   actorIsOwner: boolean;
 }
 
-function parsePostingSchedule(raw: string | null | undefined): PostingSchedulePreferencesDto | null {
-  if (!raw) {
+function unwrapJson(raw: unknown): unknown {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return raw;
+}
+
+function parsePostingSchedule(raw: unknown): PostingSchedulePreferencesDto | null {
+  if (raw === null || raw === undefined) {
     return null;
   }
-  try {
-    return postingScheduleSchema.parse(JSON.parse(raw));
-  } catch {
+  const value = unwrapJson(raw);
+  if (value === null || value === undefined) {
     return null;
   }
+  const parsed = postingScheduleSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 function toWorkspaceDto(raw: unknown): WorkspaceDto {
   const row = workspaceRowSchema.parse(raw);
   return {
     id: row.id,
-    ownerUserId: row.owner_user_id,
+    ownerUserId: row.account_id,
     name: row.name,
     creatorName: row.creator_name,
-    isDefault: row.is_default === 1,
+    isDefault: row.is_default,
     captionStyle: row.caption_style,
     fontFamily: row.font_family,
     primaryColor: row.primary_color,
     accentColor: row.accent_color,
     logoUrl: row.logo_url,
-    watermarkEnabled: row.watermark_enabled === 1,
+    watermarkEnabled: row.watermark_enabled,
     defaultClipType: row.default_clip_type,
     aspectRatio: row.aspect_ratio,
     durationMode: row.duration_mode,
@@ -143,15 +192,15 @@ function toWorkspaceDto(raw: unknown): WorkspaceDto {
     durationMaxSec: row.duration_max_sec,
     language: row.language,
     qualityMode: row.quality_mode,
-    autoHook: row.auto_hook === 1,
-    smartReframing: row.smart_reframing === 1,
-    aiMusic: row.ai_music === 1,
-    splitScreenEnabled: row.split_screen_enabled === 1,
+    autoHook: row.auto_hook,
+    smartReframing: row.smart_reframing,
+    aiMusic: row.ai_music,
+    splitScreenEnabled: row.split_screen_enabled,
     splitScreenPreset: row.split_screen_preset,
     splitRatio: row.split_ratio,
-    postingSchedule: parsePostingSchedule(row.posting_schedule_json),
+    postingSchedule: parsePostingSchedule(row.posting_schedule),
     autoGenerateSuggestedAt: row.auto_generate_suggested_at,
-    autoGenerateEnabled: row.auto_generate_enabled === 1,
+    autoGenerateEnabled: row.auto_generate_enabled,
     unchangedRunsCount: row.unchanged_runs_count,
     createdAt: row.created_at
   };
@@ -163,7 +212,7 @@ function toPresetDto(raw: unknown): WorkspacePresetDto {
     id: row.id,
     workspaceId: row.workspace_id,
     name: row.name,
-    config: workspacePresetConfigSchema.parse(JSON.parse(row.config_json)),
+    config: workspacePresetConfigSchema.parse(unwrapJson(row.config)),
     createdAt: row.created_at
   };
 }
@@ -231,96 +280,133 @@ export interface CreateWorkspaceInput {
 export type UpdateWorkspaceInput = Partial<CreateWorkspaceInput>;
 
 /** Marks a project as having user alterations and resets the workspace's unchanged-run streak. */
-export function markWorkspaceProjectAltered(
-  db: AppDatabase,
+export async function markWorkspaceProjectAltered(
+  queryable: PgQueryable,
   input: { projectId: string; userId: string; workspaceId: string }
-): void {
-  runInTransaction(db, () => {
-    db.prepare(
-      `UPDATE projects SET user_altered_run = 1 WHERE id = ? AND user_id = ?`
-    ).run(input.projectId, input.userId);
+): Promise<void> {
+  if (!isUuid(input.projectId) || !isUuid(input.userId) || !isUuid(input.workspaceId)) {
+    return;
+  }
 
-    db.prepare(
-      `UPDATE workspaces
-       SET unchanged_runs_count = 0,
-           auto_generate_suggested_at = CASE
-             WHEN auto_generate_enabled = 0 THEN NULL
-             ELSE auto_generate_suggested_at
-           END
-       WHERE id = ? AND owner_user_id = ?`
-    ).run(input.workspaceId, input.userId);
-  });
+  await queryable`
+    UPDATE projects
+    SET user_altered_run = true
+    WHERE id = ${input.projectId} AND account_id = ${input.userId}
+  `;
+
+  await queryable`
+    UPDATE workspaces
+    SET unchanged_runs_count = 0,
+        auto_generate_suggested_at = CASE
+          WHEN auto_generate_enabled = false THEN NULL
+          ELSE auto_generate_suggested_at
+        END
+    WHERE id = ${input.workspaceId} AND account_id = ${input.userId}
+  `;
 }
 
 export class WorkspaceService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
   private readonly analytics: AnalyticsService;
   private readonly socialPublish?: SocialPublishPort;
   private readonly emailPort?: EmailPort;
+  private readonly legacyDb?: AppDatabase;
 
   constructor(
-    db: AppDatabase,
+    pg: PgSql | null,
     clock: Clock,
     analytics: AnalyticsService,
     socialPublish?: SocialPublishPort,
-    emailPort?: EmailPort
+    emailPort?: EmailPort,
+    legacyDb?: AppDatabase
   ) {
-    this.db = db;
+    this.pg = pg;
     this.clock = clock;
     this.analytics = analytics;
     this.socialPublish = socialPublish;
     this.emailPort = emailPort;
+    this.legacyDb = legacyDb;
   }
 
-  listForUser(userId: string): WorkspaceDto[] {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM workspaces WHERE owner_user_id = ? ORDER BY is_default DESC, created_at ASC`
-      )
-      .all(userId);
-    return rows.map(toWorkspaceDto);
+  async listForUser(userId: string, queryable?: PgQueryable): Promise<WorkspaceDto[]> {
+    if (!isUuid(userId)) {
+      return [];
+    }
+    const q = queryable ?? requirePg(this.pg);
+    const rows = await q`
+      SELECT * FROM workspaces
+      WHERE account_id = ${userId}
+      ORDER BY is_default DESC, created_at ASC, seq ASC
+    `;
+    return rows.map((row) => toWorkspaceDto(row));
   }
 
-  findByIdForUser(workspaceId: string, userId: string): WorkspaceDto | null {
-    const row = this.db
-      .prepare(`SELECT * FROM workspaces WHERE id = ? AND owner_user_id = ?`)
-      .get(workspaceId, userId);
-    return row ? toWorkspaceDto(row) : null;
+  async findByIdForUser(
+    workspaceId: string,
+    userId: string,
+    queryable?: PgQueryable
+  ): Promise<WorkspaceDto | null> {
+    if (!isUuid(workspaceId) || !isUuid(userId)) {
+      return null;
+    }
+    const q = queryable ?? requirePg(this.pg);
+    const rows = await q`
+      SELECT * FROM workspaces
+      WHERE id = ${workspaceId} AND account_id = ${userId}
+      LIMIT 1
+    `;
+    return rows[0] ? toWorkspaceDto(rows[0]) : null;
   }
 
-  private requireWorkspace(workspaceId: string, userId: string): WorkspaceDto {
-    const ws = this.findByIdForUser(workspaceId, userId);
+  private async requireWorkspace(
+    workspaceId: string,
+    userId: string,
+    queryable?: PgQueryable
+  ): Promise<WorkspaceDto> {
+    const ws = await this.findByIdForUser(workspaceId, userId, queryable);
     if (!ws) {
       throw new AppError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
     }
     return ws;
   }
 
-  getLimitsForUser(userId: string): WorkspaceLimitsDto {
-    const userRow = this.db
-      .prepare(`SELECT plan FROM users WHERE id = ?`)
-      .get(userId) as { plan: WorkspaceLimitsDto["plan"] } | undefined;
-    if (!userRow) {
+  async getLimitsForUser(
+    userId: string,
+    queryable?: PgQueryable
+  ): Promise<WorkspaceLimitsDto> {
+    if (!isUuid(userId)) {
       throw new AppError(404, "USER_NOT_FOUND", "User not found.");
     }
-    const usedRow = this.db
-      .prepare(`SELECT COUNT(*) AS cnt FROM workspaces WHERE owner_user_id = ?`)
-      .get(userId) as { cnt: number };
-    const planDef = PLANS[userRow.plan];
-    const enforcesCap = userRow.plan !== "free_trial";
-    const canCreateMore = !enforcesCap || usedRow.cnt < planDef.maxWorkspaces;
+    const q = queryable ?? requirePg(this.pg);
+    const accountRows = await q`
+      SELECT plan FROM accounts WHERE id = ${userId} LIMIT 1
+    `;
+    if (!accountRows[0]) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const account = accountLimitRowSchema.parse(accountRows[0]);
+    const usedRows = await q`
+      SELECT COUNT(*)::int AS cnt FROM workspaces WHERE account_id = ${userId}
+    `;
+    const usedCount = countRowSchema.parse(usedRows[0]).cnt;
+    const planDef = PLANS[account.plan];
+    const enforcesCap = account.plan !== "free_trial";
+    const canCreateMore = !enforcesCap || usedCount < planDef.maxWorkspaces;
     return {
-      plan: userRow.plan,
+      plan: account.plan,
       maxWorkspaces: planDef.maxWorkspaces,
-      usedWorkspaces: usedRow.cnt,
+      usedWorkspaces: usedCount,
       canCreateMore,
       enforcesCap
     };
   }
 
-  private assertCanCreateWorkspace(userId: string): void {
-    const limits = this.getLimitsForUser(userId);
+  private async assertCanCreateWorkspace(
+    userId: string,
+    queryable?: PgQueryable
+  ): Promise<void> {
+    const limits = await this.getLimitsForUser(userId, queryable);
     if (!limits.canCreateMore) {
       const upgradeHint =
         limits.plan === "pro"
@@ -345,68 +431,63 @@ export class WorkspaceService {
     }
   }
 
-  provisionDefaultWorkspace(userId: string): WorkspaceDto {
-    const existing = this.listForUser(userId);
+  async provisionDefaultWorkspace(userId: string): Promise<WorkspaceDto> {
+    const existing = await this.listForUser(userId);
     const defaultExisting = existing.find((ws) => ws.isDefault) ?? existing[0];
     if (defaultExisting) {
       return defaultExisting;
     }
 
+    const sql = requirePg(this.pg);
     const id = randomUUID();
     const nowIso = this.clock.now().toISOString();
     const cfg = DEFAULT_WORKSPACE_CONFIG;
 
-    this.db
-      .prepare(
-        `INSERT INTO workspaces (
-          id, owner_user_id, name, creator_name, is_default,
+    const inserted = await runPgTransaction(sql, async (tx) => {
+      const rows = await tx`
+        INSERT INTO workspaces (
+          id, account_id, name, creator_name, is_default,
           caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
           default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
           language, quality_mode, auto_hook, smart_reframing, ai_music,
-          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        userId,
-        cfg.name,
-        cfg.creatorName,
-        1,
-        cfg.captionStyle,
-        cfg.fontFamily,
-        cfg.primaryColor,
-        cfg.accentColor,
-        cfg.logoUrl,
-        cfg.watermarkEnabled ? 1 : 0,
-        cfg.defaultClipType,
-        cfg.aspectRatio,
-        cfg.durationMode,
-        cfg.durationMinSec,
-        cfg.durationMaxSec,
-        cfg.language,
-        cfg.qualityMode,
-        cfg.autoHook ? 1 : 0,
-        cfg.smartReframing ? 1 : 0,
-        cfg.aiMusic ? 1 : 0,
-        cfg.splitScreenEnabled ? 1 : 0,
-        cfg.splitScreenPreset,
-        cfg.splitRatio,
-        null,
-        nowIso
+          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule, created_at
+        ) VALUES (
+          ${id}, ${userId}, ${cfg.name}, ${cfg.creatorName}, true,
+          ${cfg.captionStyle}, ${cfg.fontFamily}, ${cfg.primaryColor}, ${cfg.accentColor}, ${cfg.logoUrl}, ${cfg.watermarkEnabled},
+          ${cfg.defaultClipType}, ${cfg.aspectRatio}, ${cfg.durationMode}, ${cfg.durationMinSec}, ${cfg.durationMaxSec},
+          ${cfg.language}, ${cfg.qualityMode}, ${cfg.autoHook}, ${cfg.smartReframing}, ${cfg.aiMusic},
+          ${cfg.splitScreenEnabled}, ${cfg.splitScreenPreset}, ${cfg.splitRatio}, NULL, ${nowIso}
+        )
+        RETURNING *
+      `;
+
+      await tx`
+        UPDATE accounts
+        SET active_workspace_id = COALESCE(active_workspace_id, ${id})
+        WHERE id = ${userId}
+      `;
+
+      await this.analytics.track(
+        {
+          userId,
+          workspaceId: id,
+          eventName: "workspace_created",
+          properties: { isDefault: true, duplicatedFromWorkspaceId: null }
+        },
+        tx
       );
 
-    this.analytics.track({
-      userId,
-      workspaceId: id,
-      eventName: "workspace_created",
-      properties: { isDefault: true, duplicatedFromWorkspaceId: null }
+      return toWorkspaceDto(rows[0]);
     });
 
-    return this.requireWorkspace(id, userId);
+    return inserted;
   }
 
-  createWorkspace(userId: string, input: CreateWorkspaceInput): WorkspaceDto {
-    this.assertCanCreateWorkspace(userId);
+  async createWorkspace(
+    userId: string,
+    input: CreateWorkspaceInput
+  ): Promise<WorkspaceDto> {
+    const sql = requirePg(this.pg);
     const cfg = DEFAULT_WORKSPACE_CONFIG;
     const durationMinSec = input.durationMinSec ?? cfg.durationMinSec;
     const durationMaxSec = input.durationMaxSec ?? cfg.durationMaxSec;
@@ -419,60 +500,68 @@ export class WorkspaceService {
       ? (input.splitScreenPreset ?? cfg.splitScreenPreset)
       : null;
 
-    this.db
-      .prepare(
-        `INSERT INTO workspaces (
-          id, owner_user_id, name, creator_name, is_default,
+    return await runPgTransaction(sql, async (tx) => {
+      await tx`SELECT id FROM accounts WHERE id = ${userId} FOR UPDATE`;
+      await this.assertCanCreateWorkspace(userId, tx);
+
+      const rows = await tx`
+        INSERT INTO workspaces (
+          id, account_id, name, creator_name, is_default,
           caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
           default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
           language, quality_mode, auto_hook, smart_reframing, ai_music,
-          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule_json, created_at
-        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        userId,
-        input.name.trim(),
-        (input.creatorName ?? cfg.creatorName).trim(),
-        input.captionStyle ?? cfg.captionStyle,
-        input.fontFamily ?? cfg.fontFamily,
-        input.primaryColor ?? cfg.primaryColor,
-        input.accentColor ?? cfg.accentColor,
-        input.logoUrl ?? cfg.logoUrl,
-        (input.watermarkEnabled ?? cfg.watermarkEnabled) ? 1 : 0,
-        input.defaultClipType ?? cfg.defaultClipType,
-        input.aspectRatio ?? cfg.aspectRatio,
-        input.durationMode ?? cfg.durationMode,
-        durationMinSec,
-        durationMaxSec,
-        input.language ?? cfg.language,
-        input.qualityMode ?? cfg.qualityMode,
-        (input.autoHook ?? cfg.autoHook) ? 1 : 0,
-        (input.smartReframing ?? cfg.smartReframing) ? 1 : 0,
-        (input.aiMusic ?? cfg.aiMusic) ? 1 : 0,
-        splitScreenEnabled ? 1 : 0,
-        splitScreenPreset,
-        input.splitRatio ?? cfg.splitRatio,
-        input.postingSchedule ? JSON.stringify(input.postingSchedule) : null,
-        nowIso
+          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule, created_at
+        ) VALUES (
+          ${id},
+          ${userId},
+          ${input.name.trim()},
+          ${(input.creatorName ?? cfg.creatorName).trim()},
+          false,
+          ${input.captionStyle ?? cfg.captionStyle},
+          ${input.fontFamily ?? cfg.fontFamily},
+          ${input.primaryColor ?? cfg.primaryColor},
+          ${input.accentColor ?? cfg.accentColor},
+          ${input.logoUrl ?? cfg.logoUrl},
+          ${input.watermarkEnabled ?? cfg.watermarkEnabled},
+          ${input.defaultClipType ?? cfg.defaultClipType},
+          ${input.aspectRatio ?? cfg.aspectRatio},
+          ${input.durationMode ?? cfg.durationMode},
+          ${durationMinSec},
+          ${durationMaxSec},
+          ${input.language ?? cfg.language},
+          ${input.qualityMode ?? cfg.qualityMode},
+          ${input.autoHook ?? cfg.autoHook},
+          ${input.smartReframing ?? cfg.smartReframing},
+          ${input.aiMusic ?? cfg.aiMusic},
+          ${splitScreenEnabled},
+          ${splitScreenPreset},
+          ${input.splitRatio ?? cfg.splitRatio},
+          ${input.postingSchedule ? tx.json(toPgJsonValue(input.postingSchedule)) : null},
+          ${nowIso}
+        )
+        RETURNING *
+      `;
+
+      await this.analytics.track(
+        {
+          userId,
+          workspaceId: id,
+          eventName: "workspace_created",
+          properties: { isDefault: false, duplicatedFromWorkspaceId: null }
+        },
+        tx
       );
 
-    this.analytics.track({
-      userId,
-      workspaceId: id,
-      eventName: "workspace_created",
-      properties: { isDefault: false, duplicatedFromWorkspaceId: null }
+      return toWorkspaceDto(rows[0]);
     });
-
-    return this.requireWorkspace(id, userId);
   }
 
-  updateWorkspace(
+  async updateWorkspace(
     userId: string,
     workspaceId: string,
     patch: UpdateWorkspaceInput
-  ): WorkspaceDto {
-    const existing = this.requireWorkspace(workspaceId, userId);
+  ): Promise<WorkspaceDto> {
+    const existing = await this.requireWorkspace(workspaceId, userId);
     const nextMin = patch.durationMinSec ?? existing.durationMinSec;
     const nextMax = patch.durationMaxSec ?? existing.durationMaxSec;
     this.validateDurationRange(nextMin, nextMax);
@@ -489,65 +578,43 @@ export class WorkspaceService {
         ? patch.postingSchedule
         : existing.postingSchedule;
 
-    this.db
-      .prepare(
-        `UPDATE workspaces SET
-          name = ?,
-          creator_name = ?,
-          caption_style = ?,
-          font_family = ?,
-          primary_color = ?,
-          accent_color = ?,
-          logo_url = ?,
-          watermark_enabled = ?,
-          default_clip_type = ?,
-          aspect_ratio = ?,
-          duration_mode = ?,
-          duration_min_sec = ?,
-          duration_max_sec = ?,
-          language = ?,
-          quality_mode = ?,
-          auto_hook = ?,
-          smart_reframing = ?,
-          ai_music = ?,
-          split_screen_enabled = ?,
-          split_screen_preset = ?,
-          split_ratio = ?,
-          posting_schedule_json = ?
-        WHERE id = ? AND owner_user_id = ?`
-      )
-      .run(
-        patch.name !== undefined ? patch.name.trim() : existing.name,
-        patch.creatorName !== undefined ? patch.creatorName.trim() : existing.creatorName,
-        patch.captionStyle ?? existing.captionStyle,
-        patch.fontFamily ?? existing.fontFamily,
-        patch.primaryColor ?? existing.primaryColor,
-        patch.accentColor ?? existing.accentColor,
-        patch.logoUrl !== undefined ? patch.logoUrl : existing.logoUrl,
-        (patch.watermarkEnabled ?? existing.watermarkEnabled) ? 1 : 0,
-        patch.defaultClipType ?? existing.defaultClipType,
-        patch.aspectRatio ?? existing.aspectRatio,
-        patch.durationMode ?? existing.durationMode,
-        nextMin,
-        nextMax,
-        patch.language ?? existing.language,
-        patch.qualityMode ?? existing.qualityMode,
-        (patch.autoHook ?? existing.autoHook) ? 1 : 0,
-        (patch.smartReframing ?? existing.smartReframing) ? 1 : 0,
-        (patch.aiMusic ?? existing.aiMusic) ? 1 : 0,
-        nextSplitEnabled ? 1 : 0,
-        nextSplitPreset,
-        patch.splitRatio ?? existing.splitRatio,
-        nextPostingSchedule ? JSON.stringify(nextPostingSchedule) : null,
-        workspaceId,
-        userId
-      );
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      UPDATE workspaces SET
+        name = ${patch.name !== undefined ? patch.name.trim() : existing.name},
+        creator_name = ${patch.creatorName !== undefined ? patch.creatorName.trim() : existing.creatorName},
+        caption_style = ${patch.captionStyle ?? existing.captionStyle},
+        font_family = ${patch.fontFamily ?? existing.fontFamily},
+        primary_color = ${patch.primaryColor ?? existing.primaryColor},
+        accent_color = ${patch.accentColor ?? existing.accentColor},
+        logo_url = ${patch.logoUrl !== undefined ? patch.logoUrl : existing.logoUrl},
+        watermark_enabled = ${patch.watermarkEnabled ?? existing.watermarkEnabled},
+        default_clip_type = ${patch.defaultClipType ?? existing.defaultClipType},
+        aspect_ratio = ${patch.aspectRatio ?? existing.aspectRatio},
+        duration_mode = ${patch.durationMode ?? existing.durationMode},
+        duration_min_sec = ${nextMin},
+        duration_max_sec = ${nextMax},
+        language = ${patch.language ?? existing.language},
+        quality_mode = ${patch.qualityMode ?? existing.qualityMode},
+        auto_hook = ${patch.autoHook ?? existing.autoHook},
+        smart_reframing = ${patch.smartReframing ?? existing.smartReframing},
+        ai_music = ${patch.aiMusic ?? existing.aiMusic},
+        split_screen_enabled = ${nextSplitEnabled},
+        split_screen_preset = ${nextSplitPreset},
+        split_ratio = ${patch.splitRatio ?? existing.splitRatio},
+        posting_schedule = ${nextPostingSchedule ? sql.json(toPgJsonValue(nextPostingSchedule)) : null}
+      WHERE id = ${workspaceId} AND account_id = ${userId}
+      RETURNING *
+    `;
 
-    return this.requireWorkspace(workspaceId, userId);
+    return toWorkspaceDto(rows[0]);
   }
 
-  deleteWorkspace(userId: string, workspaceId: string): { fallbackWorkspaceId: string } {
-    const target = this.requireWorkspace(workspaceId, userId);
+  async deleteWorkspace(
+    userId: string,
+    workspaceId: string
+  ): Promise<{ fallbackWorkspaceId: string }> {
+    const target = await this.requireWorkspace(workspaceId, userId);
     if (target.isDefault) {
       throw new AppError(
         400,
@@ -556,7 +623,7 @@ export class WorkspaceService {
       );
     }
 
-    const all = this.listForUser(userId);
+    const all = await this.listForUser(userId);
     if (all.length <= 1) {
       throw new AppError(
         400,
@@ -565,19 +632,28 @@ export class WorkspaceService {
       );
     }
 
-    const fallback = all.find((ws) => ws.id !== workspaceId && ws.isDefault) ??
+    const fallback =
+      all.find((ws) => ws.id !== workspaceId && ws.isDefault) ??
       all.find((ws) => ws.id !== workspaceId)!;
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `UPDATE sessions SET active_workspace_id = ? WHERE user_id = ? AND active_workspace_id = ?`
-        )
-        .run(fallback.id, userId, workspaceId);
+    const sql = requirePg(this.pg);
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        UPDATE accounts
+        SET active_workspace_id = ${fallback.id}
+        WHERE id = ${userId} AND active_workspace_id = ${workspaceId}
+      `;
 
-      this.db
-        .prepare(`DELETE FROM workspaces WHERE id = ? AND owner_user_id = ?`)
-        .run(workspaceId, userId);
+      await tx`
+        UPDATE account_seats
+        SET active_workspace_id = ${fallback.id}
+        WHERE account_id = ${userId} AND active_workspace_id = ${workspaceId}
+      `;
+
+      await tx`
+        DELETE FROM workspaces
+        WHERE id = ${workspaceId} AND account_id = ${userId}
+      `;
     });
 
     return { fallbackWorkspaceId: fallback.id };
@@ -589,100 +665,111 @@ export class WorkspaceService {
    * NEVER copies social_connections, OAuth tokens, credentials, sources,
    * projects, candidate_moments, clips, or publish_jobs.
    */
-  duplicateWorkspace(
+  async duplicateWorkspace(
     userId: string,
     sourceWorkspaceId: string,
     overrides?: { name?: string; creatorName?: string }
-  ): WorkspaceOverviewItemDto {
-    this.assertCanCreateWorkspace(userId);
-    const source = this.requireWorkspace(sourceWorkspaceId, userId);
+  ): Promise<WorkspaceOverviewItemDto> {
+    const sql = requirePg(this.pg);
+    const source = await this.requireWorkspace(sourceWorkspaceId, userId);
     const newId = randomUUID();
     const nowIso = this.clock.now().toISOString();
     const nextName = overrides?.name?.trim() || `${source.name} (Copy)`;
     const nextCreatorName =
       overrides?.creatorName !== undefined ? overrides.creatorName.trim() : source.creatorName;
 
-    const sourcePresets = this.listPresets(userId, source.id);
+    const sourcePresets = await this.listPresets(userId, source.id);
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO workspaces (
-            id, owner_user_id, name, creator_name, is_default,
-            caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
-            default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
-            language, quality_mode, auto_hook, smart_reframing, ai_music,
-            split_screen_enabled, split_screen_preset, split_ratio, posting_schedule_json,
-            auto_generate_suggested_at, auto_generate_enabled, unchanged_runs_count, created_at
-          ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?)`
+    await runPgTransaction(sql, async (tx) => {
+      await tx`SELECT id FROM accounts WHERE id = ${userId} FOR UPDATE`;
+      await this.assertCanCreateWorkspace(userId, tx);
+
+      await tx`
+        INSERT INTO workspaces (
+          id, account_id, name, creator_name, is_default,
+          caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
+          default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
+          language, quality_mode, auto_hook, smart_reframing, ai_music,
+          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule,
+          auto_generate_suggested_at, auto_generate_enabled, unchanged_runs_count, created_at
+        ) VALUES (
+          ${newId},
+          ${userId},
+          ${nextName},
+          ${nextCreatorName},
+          false,
+          ${source.captionStyle},
+          ${source.fontFamily},
+          ${source.primaryColor},
+          ${source.accentColor},
+          ${source.logoUrl},
+          ${source.watermarkEnabled},
+          ${source.defaultClipType},
+          ${source.aspectRatio},
+          ${source.durationMode},
+          ${source.durationMinSec},
+          ${source.durationMaxSec},
+          ${source.language},
+          ${source.qualityMode},
+          ${source.autoHook},
+          ${source.smartReframing},
+          ${source.aiMusic},
+          ${source.splitScreenEnabled},
+          ${source.splitScreenPreset},
+          ${source.splitRatio},
+          ${source.postingSchedule ? tx.json(toPgJsonValue(source.postingSchedule)) : null},
+          NULL,
+          false,
+          0,
+          ${nowIso}
         )
-        .run(
-          newId,
-          userId,
-          nextName,
-          nextCreatorName,
-          source.captionStyle,
-          source.fontFamily,
-          source.primaryColor,
-          source.accentColor,
-          source.logoUrl,
-          source.watermarkEnabled ? 1 : 0,
-          source.defaultClipType,
-          source.aspectRatio,
-          source.durationMode,
-          source.durationMinSec,
-          source.durationMaxSec,
-          source.language,
-          source.qualityMode,
-          source.autoHook ? 1 : 0,
-          source.smartReframing ? 1 : 0,
-          source.aiMusic ? 1 : 0,
-          source.splitScreenEnabled ? 1 : 0,
-          source.splitScreenPreset,
-          source.splitRatio,
-          source.postingSchedule ? JSON.stringify(source.postingSchedule) : null,
-          nowIso
-        );
+      `;
 
-      const insertPreset = this.db.prepare(
-        `INSERT INTO workspace_presets (id, workspace_id, name, config_json, created_at)
-         VALUES (?, ?, ?, ?, ?)`
-      );
       for (const preset of sourcePresets) {
-        insertPreset.run(
-          randomUUID(),
-          newId,
-          preset.name,
-          JSON.stringify(preset.config),
-          nowIso
-        );
+        await tx`
+          INSERT INTO workspace_presets (id, workspace_id, name, config, created_at)
+          VALUES (
+            ${randomUUID()},
+            ${newId},
+            ${preset.name},
+            ${tx.json(toPgJsonValue(preset.config))},
+            ${nowIso}
+          )
+        `;
       }
 
-      this.analytics.track({
-        userId,
-        workspaceId: newId,
-        eventName: "workspace_created",
-        properties: { isDefault: false, duplicatedFromWorkspaceId: source.id }
-      });
+      await this.analytics.track(
+        {
+          userId,
+          workspaceId: newId,
+          eventName: "workspace_created",
+          properties: { isDefault: false, duplicatedFromWorkspaceId: source.id }
+        },
+        tx
+      );
     });
 
-    return this.getOverview(userId, newId);
+    return await this.getOverview(userId, newId);
   }
 
-  listPresets(userId: string, workspaceId: string): WorkspacePresetDto[] {
-    this.requireWorkspace(workspaceId, userId);
-    const rows = this.db
-      .prepare(`SELECT * FROM workspace_presets WHERE workspace_id = ? ORDER BY created_at ASC`)
-      .all(workspaceId);
-    return rows.map(toPresetDto);
+  async listPresets(userId: string, workspaceId: string): Promise<WorkspacePresetDto[]> {
+    await this.requireWorkspace(workspaceId, userId);
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT id, workspace_id, name, config, created_at
+      FROM workspace_presets
+      WHERE workspace_id = ${workspaceId}
+      ORDER BY created_at ASC, seq ASC
+    `;
+    return rows.map((row) => toPresetDto(row));
   }
 
-  createPreset(
+  async createPreset(
     userId: string,
     workspaceId: string,
     input: { name: string; config?: Partial<WorkspacePresetConfigDto> }
-  ): WorkspacePresetDto {
-    const ws = this.requireWorkspace(workspaceId, userId);
+  ): Promise<WorkspacePresetDto> {
+    const ws = await this.requireWorkspace(workspaceId, userId);
     const merged = workspacePresetConfigSchema.parse({
       ...presetConfigFromWorkspace(ws),
       ...(input.config ?? {})
@@ -692,38 +779,42 @@ export class WorkspaceService {
       merged.splitScreenPreset = null;
     }
 
+    const sql = requirePg(this.pg);
     const id = randomUUID();
     const nowIso = this.clock.now().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO workspace_presets (id, workspace_id, name, config_json, created_at)
-         VALUES (?, ?, ?, ?, ?)`
-      )
-      .run(id, workspaceId, input.name.trim(), JSON.stringify(merged), nowIso);
+    const rows = await sql`
+      INSERT INTO workspace_presets (id, workspace_id, name, config, created_at)
+      VALUES (${id}, ${workspaceId}, ${input.name.trim()}, ${sql.json(toPgJsonValue(merged))}, ${nowIso})
+      RETURNING id, workspace_id, name, config, created_at
+    `;
 
-    const row = this.db
-      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
-      .get(id, workspaceId);
-    if (!row) {
+    if (!rows[0]) {
       throw new AppError(500, "INTERNAL_ERROR", "Failed to read created preset.");
     }
-    return toPresetDto(row);
+    return toPresetDto(rows[0]);
   }
 
-  updatePreset(
+  async updatePreset(
     userId: string,
     workspaceId: string,
     presetId: string,
     input: { name?: string; config?: Partial<WorkspacePresetConfigDto> }
-  ): WorkspacePresetDto {
-    this.requireWorkspace(workspaceId, userId);
-    const existingRaw = this.db
-      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
-      .get(presetId, workspaceId);
-    if (!existingRaw) {
+  ): Promise<WorkspacePresetDto> {
+    await this.requireWorkspace(workspaceId, userId);
+    if (!isUuid(presetId)) {
       throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
     }
-    const existing = toPresetDto(existingRaw);
+    const sql = requirePg(this.pg);
+    const existingRows = await sql`
+      SELECT id, workspace_id, name, config, created_at
+      FROM workspace_presets
+      WHERE id = ${presetId} AND workspace_id = ${workspaceId}
+      LIMIT 1
+    `;
+    if (!existingRows[0]) {
+      throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
+    }
+    const existing = toPresetDto(existingRows[0]);
     const merged = workspacePresetConfigSchema.parse({
       ...existing.config,
       ...(input.config ?? {})
@@ -733,35 +824,37 @@ export class WorkspaceService {
       merged.splitScreenPreset = null;
     }
 
-    this.db
-      .prepare(`UPDATE workspace_presets SET name = ?, config_json = ? WHERE id = ? AND workspace_id = ?`)
-      .run(
-        input.name !== undefined ? input.name.trim() : existing.name,
-        JSON.stringify(merged),
-        presetId,
-        workspaceId
-      );
-
-    const updated = this.db
-      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
-      .get(presetId, workspaceId);
-    return toPresetDto(updated);
+    const updatedRows = await sql`
+      UPDATE workspace_presets
+      SET name = ${input.name !== undefined ? input.name.trim() : existing.name},
+          config = ${sql.json(toPgJsonValue(merged))}
+      WHERE id = ${presetId} AND workspace_id = ${workspaceId}
+      RETURNING id, workspace_id, name, config, created_at
+    `;
+    return toPresetDto(updatedRows[0]);
   }
 
-  applyPreset(
+  async applyPreset(
     userId: string,
     workspaceId: string,
     presetId: string
-  ): { workspace: WorkspaceDto; preset: WorkspacePresetDto } {
-    this.requireWorkspace(workspaceId, userId);
-    const raw = this.db
-      .prepare(`SELECT * FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
-      .get(presetId, workspaceId);
-    if (!raw) {
+  ): Promise<{ workspace: WorkspaceDto; preset: WorkspacePresetDto }> {
+    await this.requireWorkspace(workspaceId, userId);
+    if (!isUuid(presetId)) {
       throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
     }
-    const preset = toPresetDto(raw);
-    const workspace = this.updateWorkspace(userId, workspaceId, {
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT id, workspace_id, name, config, created_at
+      FROM workspace_presets
+      WHERE id = ${presetId} AND workspace_id = ${workspaceId}
+      LIMIT 1
+    `;
+    if (!rows[0]) {
+      throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
+    }
+    const preset = toPresetDto(rows[0]);
+    const workspace = await this.updateWorkspace(userId, workspaceId, {
       defaultClipType: preset.config.clipType,
       durationMode: preset.config.durationMode,
       durationMinSec: preset.config.durationMinSec,
@@ -783,60 +876,77 @@ export class WorkspaceService {
     return { workspace, preset };
   }
 
-  deletePreset(userId: string, workspaceId: string, presetId: string): void {
-    this.requireWorkspace(workspaceId, userId);
-    const res = this.db
-      .prepare(`DELETE FROM workspace_presets WHERE id = ? AND workspace_id = ?`)
-      .run(presetId, workspaceId);
-    if (res.changes === 0) {
+  async deletePreset(
+    userId: string,
+    workspaceId: string,
+    presetId: string
+  ): Promise<void> {
+    await this.requireWorkspace(workspaceId, userId);
+    if (!isUuid(presetId)) {
+      throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
+    }
+    const sql = requirePg(this.pg);
+    const deleted = await sql<Array<{ id: string }>>`
+      DELETE FROM workspace_presets
+      WHERE id = ${presetId} AND workspace_id = ${workspaceId}
+      RETURNING id
+    `;
+    if (deleted.length === 0) {
       throw new AppError(404, "PRESET_NOT_FOUND", "Workspace preset not found.");
     }
   }
 
-  listSocialConnections(userId: string, workspaceId: string): SocialConnectionDto[] {
-    this.requireWorkspace(workspaceId, userId);
-    const rows = this.db
-      .prepare(
-        `SELECT id, workspace_id, platform, account_label, handle, connected_at
-         FROM social_connections
-         WHERE workspace_id = ?
-         ORDER BY connected_at ASC`
-      )
-      .all(workspaceId);
-    return rows.map(toSocialConnectionDto);
+  async listSocialConnections(
+    userId: string,
+    workspaceId: string
+  ): Promise<SocialConnectionDto[]> {
+    await this.requireWorkspace(workspaceId, userId);
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT id, workspace_id, platform, account_label, handle, connected_at
+      FROM social_connections
+      WHERE workspace_id = ${workspaceId}
+      ORDER BY connected_at ASC, seq ASC
+    `;
+    return rows.map((row) => toSocialConnectionDto(row));
   }
 
-  private recordMemberSocialAuditInTx(input: {
-    userId: string;
-    workspace: WorkspaceDto;
-    platform: SocialPlatform;
-    action: "connected" | "disconnected";
-    actor?: SocialActorContext;
-  }): string | null {
+  private async recordMemberSocialAuditInTx(
+    tx: PgQueryable,
+    input: {
+      userId: string;
+      workspace: WorkspaceDto;
+      platform: SocialPlatform;
+      action: "connected" | "disconnected";
+      actor?: SocialActorContext;
+    }
+  ): Promise<string | null> {
     const actor = input.actor;
     if (!actor || actor.actorIsOwner) {
       return null;
     }
 
     const actorSeatId = actor.actorSeatId ?? "unknown_seat";
-    this.analytics.track({
-      userId: input.userId,
-      workspaceId: input.workspace.id,
-      eventName: "social_connection_updated",
-      properties: {
-        actorSeatId,
-        actorEmail: actor.actorEmail,
+    await this.analytics.track(
+      {
+        userId: input.userId,
         workspaceId: input.workspace.id,
-        platform: input.platform,
-        action: input.action
-      }
-    });
+        eventName: "social_connection_updated",
+        properties: {
+          actorSeatId,
+          actorEmail: actor.actorEmail,
+          workspaceId: input.workspace.id,
+          platform: input.platform,
+          action: input.action
+        }
+      },
+      tx
+    );
 
-    const ownerRow = this.db
-      .prepare(`SELECT email FROM users WHERE id = ?`)
-      .get(input.userId) as { email: string } | undefined;
-
-    return ownerRow?.email ?? null;
+    const ownerRows = await tx<Array<{ owner_email: string }>>`
+      SELECT owner_email FROM accounts WHERE id = ${input.userId} LIMIT 1
+    `;
+    return ownerRows[0]?.owner_email ?? null;
   }
 
   private async sendOwnerSocialConnectionAlert(input: {
@@ -867,7 +977,7 @@ export class WorkspaceService {
     input: { platform: SocialPlatform; accountLabel?: string; handle?: string },
     actor?: SocialActorContext
   ): Promise<SocialConnectionDto> {
-    const workspace = this.requireWorkspace(workspaceId, userId);
+    const workspace = await this.requireWorkspace(workspaceId, userId);
     if (!this.socialPublish) {
       throw new AppError(500, "SOCIAL_PORT_UNAVAILABLE", "Social publish adapter is not configured.");
     }
@@ -880,29 +990,29 @@ export class WorkspaceService {
     });
     const nowIso = this.clock.now().toISOString();
     const id = randomUUID();
+    const sql = requirePg(this.pg);
 
-    const ownerEmail = runInTransaction(this.db, () => {
-      this.db
-        .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
-        .run(workspaceId, input.platform);
+    const ownerEmail = await runPgTransaction(sql, async (tx) => {
+      await tx`
+        DELETE FROM social_connections
+        WHERE workspace_id = ${workspaceId} AND platform = ${input.platform}
+      `;
 
-      this.db
-        .prepare(
-          `INSERT INTO social_connections (
-            id, workspace_id, platform, account_label, handle, oauth_token_ref, connected_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      await tx`
+        INSERT INTO social_connections (
+          id, workspace_id, platform, account_label, handle, oauth_token_ref, connected_at
+        ) VALUES (
+          ${id},
+          ${workspaceId},
+          ${info.platform},
+          ${info.accountLabel},
+          ${info.handle},
+          ${info.oauthTokenRef},
+          ${nowIso}
         )
-        .run(
-          id,
-          workspaceId,
-          info.platform,
-          info.accountLabel,
-          info.handle,
-          info.oauthTokenRef,
-          nowIso
-        );
+      `;
 
-      return this.recordMemberSocialAuditInTx({
+      return await this.recordMemberSocialAuditInTx(tx, {
         userId,
         workspace,
         platform: input.platform,
@@ -919,13 +1029,13 @@ export class WorkspaceService {
       actor
     });
 
-    const row = this.db
-      .prepare(
-        `SELECT id, workspace_id, platform, account_label, handle, connected_at
-         FROM social_connections WHERE id = ?`
-      )
-      .get(id);
-    return toSocialConnectionDto(row);
+    const rows = await sql`
+      SELECT id, workspace_id, platform, account_label, handle, connected_at
+      FROM social_connections
+      WHERE id = ${id}
+      LIMIT 1
+    `;
+    return toSocialConnectionDto(rows[0]);
   }
 
   async disconnectSocialDestination(
@@ -934,17 +1044,21 @@ export class WorkspaceService {
     platform: SocialPlatform,
     actor?: SocialActorContext
   ): Promise<void> {
-    const workspace = this.requireWorkspace(workspaceId, userId);
-    const ownerEmail = runInTransaction(this.db, () => {
-      const res = this.db
-        .prepare(`DELETE FROM social_connections WHERE workspace_id = ? AND platform = ?`)
-        .run(workspaceId, platform);
+    const workspace = await this.requireWorkspace(workspaceId, userId);
+    const sql = requirePg(this.pg);
 
-      if (res.changes === 0) {
+    const ownerEmail = await runPgTransaction(sql, async (tx) => {
+      const deleted = await tx<Array<{ id: string }>>`
+        DELETE FROM social_connections
+        WHERE workspace_id = ${workspaceId} AND platform = ${platform}
+        RETURNING id
+      `;
+
+      if (deleted.length === 0) {
         return null;
       }
 
-      return this.recordMemberSocialAuditInTx({
+      return await this.recordMemberSocialAuditInTx(tx, {
         userId,
         workspace,
         platform,
@@ -962,187 +1076,253 @@ export class WorkspaceService {
     });
   }
 
-  getOverview(userId: string, workspaceId: string): WorkspaceOverviewItemDto {
-    const workspace = this.requireWorkspace(workspaceId, userId);
-    const presets = this.listPresets(userId, workspaceId);
-    const socialConnections = this.listSocialConnections(userId, workspaceId);
+  async getOverview(
+    userId: string,
+    workspaceId: string
+  ): Promise<WorkspaceOverviewItemDto> {
+    const workspace = await this.requireWorkspace(workspaceId, userId);
+    const presets = await this.listPresets(userId, workspaceId);
+    const socialConnections = await this.listSocialConnections(userId, workspaceId);
+    const sql = requirePg(this.pg);
 
-    const sources = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM sources
-           WHERE workspace_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-        )
-        .get(workspaceId) as { cnt: number }
-    ).cnt;
-    const projects = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM projects
-           WHERE workspace_id = ? AND deleted_at IS NULL AND status != 'deleted'`
-        )
-        .get(workspaceId) as { cnt: number }
-    ).cnt;
-    const clips = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM clips
-           WHERE workspace_id = ? AND deleted_at IS NULL`
-        )
-        .get(workspaceId) as { cnt: number }
-    ).cnt;
-    const publishJobs = (
-      this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM publish_jobs WHERE workspace_id = ?`)
-        .get(workspaceId) as { cnt: number }
-    ).cnt;
+    const [sourcesRow, projectsRow, clipsRow, publishJobsRow] = await Promise.all([
+      sql`
+        SELECT COUNT(*)::int AS cnt FROM sources
+        WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND status != 'deleted'
+      `,
+      sql`
+        SELECT COUNT(*)::int AS cnt FROM projects
+        WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND status != 'deleted'
+      `,
+      sql`
+        SELECT COUNT(*)::int AS cnt FROM clips
+        WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL
+      `,
+      sql`
+        SELECT COUNT(*)::int AS cnt FROM publish_jobs
+        WHERE workspace_id = ${workspaceId}
+      `
+    ]);
 
     return {
       workspace,
       presets,
       socialConnections,
-      counts: { sources, projects, clips, publishJobs }
+      counts: {
+        sources: countRowSchema.parse(sourcesRow[0]).cnt,
+        projects: countRowSchema.parse(projectsRow[0]).cnt,
+        clips: countRowSchema.parse(clipsRow[0]).cnt,
+        publishJobs: countRowSchema.parse(publishJobsRow[0]).cnt
+      }
     };
   }
 
-  listOverviewsForUser(userId: string): WorkspaceOverviewItemDto[] {
-    return this.listForUser(userId).map((ws) => this.getOverview(userId, ws.id));
+  async listOverviewsForUser(userId: string): Promise<WorkspaceOverviewItemDto[]> {
+    const workspaces = await this.listForUser(userId);
+    return await Promise.all(workspaces.map((ws) => this.getOverview(userId, ws.id)));
   }
 
-  getSeatSummary(userId: string): WorkspaceSeatSummaryDto {
-    return getSeatSummary(this.db, userId);
+  async getSeatSummary(userId: string): Promise<WorkspaceSeatSummaryDto> {
+    if (!isUuid(userId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const sql = requirePg(this.pg);
+    const accountRows = await sql`
+      SELECT id, owner_email, plan, extra_seats, created_at
+      FROM accounts
+      WHERE id = ${userId}
+      LIMIT 1
+    `;
+    if (!accountRows[0]) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const account = accountSeatSummaryRowSchema.parse(accountRows[0]);
+    const seatRows = await sql`
+      SELECT id, email, name, status, invited_at, accepted_at, suspended_at
+      FROM account_seats
+      WHERE account_id = ${userId}
+      ORDER BY invited_at ASC, seq ASC
+    `;
+    const memberRows = seatRows.map((row) => seatRowSchema.parse(row));
+    const planDef = PLANS[account.plan];
+    const totalSeats = planDef.includedSeats + account.extra_seats;
+    const ownerSeat: TeamSeatDto = {
+      id: `owner_${account.id}`,
+      email: account.owner_email,
+      name: "Account Owner",
+      isOwner: true,
+      addedAt: account.created_at,
+      status: "active",
+      acceptedAt: account.created_at,
+      suspendedAt: null
+    };
+    const memberSeats: TeamSeatDto[] = memberRows.map((row) => ({
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      isOwner: false,
+      addedAt: row.invited_at,
+      status: row.status,
+      acceptedAt: row.accepted_at,
+      suspendedAt: row.suspended_at
+    }));
+    const seats = [ownerSeat, ...memberSeats];
+    const usedSeats =
+      1 + memberRows.filter((s) => s.status === "invited" || s.status === "active").length;
+
+    return {
+      plan: account.plan,
+      includedSeats: planDef.includedSeats,
+      extraSeats: account.extra_seats,
+      totalSeats,
+      usedSeats,
+      seats
+    };
   }
 
   async addTeamSeat(
     userId: string,
     input: { email: string; name?: string }
   ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
-    return addTeamSeat(this.db, this.clock, this.emailPort, userId, input);
+    if (!this.legacyDb) {
+      throw new AppError(500, "INTERNAL_ERROR", "Seat mutations require Postgres seat service migration (#29).");
+    }
+    return addTeamSeat(this.legacyDb, this.clock, this.emailPort, userId, input);
   }
 
   async resendSeatInvite(
     userId: string,
     seatId: string
   ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
-    return resendSeatInvite(this.db, this.clock, this.emailPort, userId, seatId);
+    if (!this.legacyDb) {
+      throw new AppError(500, "INTERNAL_ERROR", "Seat mutations require Postgres seat service migration (#29).");
+    }
+    return resendSeatInvite(this.legacyDb, this.clock, this.emailPort, userId, seatId);
   }
 
-  removeTeamSeat(userId: string, seatId: string): WorkspaceSeatSummaryDto {
-    return removeTeamSeat(this.db, userId, seatId);
+  async removeTeamSeat(
+    userId: string,
+    seatId: string
+  ): Promise<WorkspaceSeatSummaryDto> {
+    if (!this.legacyDb) {
+      throw new AppError(500, "INTERNAL_ERROR", "Seat mutations require Postgres seat service migration (#29).");
+    }
+    return removeTeamSeat(this.legacyDb, userId, seatId);
   }
 
-  markProjectAltered(input: {
+  async markProjectAltered(input: {
     projectId: string;
     userId: string;
     workspaceId: string;
-  }): void {
-    markWorkspaceProjectAltered(this.db, input);
+  }): Promise<void> {
+    const sql = requirePg(this.pg);
+    await markWorkspaceProjectAltered(sql, input);
   }
 
-  recordProjectRunObservation(input: {
+  async recordProjectRunObservation(input: {
     workspaceId: string;
     projectId: string;
     userId: string;
     threshold?: number;
-  }): void {
+  }): Promise<void> {
+    if (!isUuid(input.workspaceId) || !isUuid(input.projectId) || !isUuid(input.userId)) {
+      return;
+    }
     const threshold = input.threshold ?? 3;
     const nowIso = this.clock.now().toISOString();
+    const sql = requirePg(this.pg);
 
-    runInTransaction(this.db, () => {
-      const proj = this.db
-        .prepare(
-          `SELECT user_altered_run, run_evaluated FROM projects WHERE id = ? AND user_id = ?`
-        )
-        .get(input.projectId, input.userId) as
-        | { user_altered_run: number; run_evaluated: number }
+    await runPgTransaction(sql, async (tx) => {
+      const projRows = await tx`
+        SELECT user_altered_run, run_evaluated
+        FROM projects
+        WHERE id = ${input.projectId} AND account_id = ${input.userId}
+        LIMIT 1
+      `;
+      const proj = projRows[0] as
+        | { user_altered_run: boolean; run_evaluated: boolean }
         | undefined;
-
-      if (!proj || proj.run_evaluated === 1) {
+      if (!proj || proj.run_evaluated) {
         return;
       }
 
-      this.db
-        .prepare(`UPDATE projects SET run_evaluated = 1 WHERE id = ? AND user_id = ?`)
-        .run(input.projectId, input.userId);
+      await tx`
+        UPDATE projects
+        SET run_evaluated = true
+        WHERE id = ${input.projectId} AND account_id = ${input.userId}
+      `;
 
-      const ws = this.db
-        .prepare(
-          `SELECT auto_generate_enabled, auto_generate_suggested_at, unchanged_runs_count
-           FROM workspaces WHERE id = ? AND owner_user_id = ?`
-        )
-        .get(input.workspaceId, input.userId) as
+      const wsRows = await tx`
+        SELECT auto_generate_enabled, auto_generate_suggested_at, unchanged_runs_count
+        FROM workspaces
+        WHERE id = ${input.workspaceId} AND account_id = ${input.userId}
+        LIMIT 1
+      `;
+      const ws = wsRows[0] as
         | {
-            auto_generate_enabled: number;
-            auto_generate_suggested_at: string | null;
+            auto_generate_enabled: boolean;
+            auto_generate_suggested_at: string | Date | null;
             unchanged_runs_count: number;
           }
         | undefined;
-
       if (!ws) {
         return;
       }
 
-      if (proj.user_altered_run === 1) {
-        this.db
-          .prepare(
-            `UPDATE workspaces
-             SET unchanged_runs_count = 0,
-                 auto_generate_suggested_at = CASE
-                   WHEN auto_generate_enabled = 0 THEN NULL
-                   ELSE auto_generate_suggested_at
-                 END
-             WHERE id = ? AND owner_user_id = ?`
-          )
-          .run(input.workspaceId, input.userId);
+      if (proj.user_altered_run) {
+        await tx`
+          UPDATE workspaces
+          SET unchanged_runs_count = 0,
+              auto_generate_suggested_at = CASE
+                WHEN auto_generate_enabled = false THEN NULL
+                ELSE auto_generate_suggested_at
+              END
+          WHERE id = ${input.workspaceId} AND account_id = ${input.userId}
+        `;
         return;
       }
 
       const nextCount = ws.unchanged_runs_count + 1;
       const shouldSuggest =
-        ws.auto_generate_enabled === 0 &&
+        !ws.auto_generate_enabled &&
         ws.auto_generate_suggested_at === null &&
         nextCount >= threshold;
 
-      this.db
-        .prepare(
-          `UPDATE workspaces
-           SET unchanged_runs_count = ?,
-               auto_generate_suggested_at = COALESCE(auto_generate_suggested_at, ?)
-           WHERE id = ? AND owner_user_id = ?`
-        )
-        .run(nextCount, shouldSuggest ? nowIso : null, input.workspaceId, input.userId);
+      await tx`
+        UPDATE workspaces
+        SET unchanged_runs_count = ${nextCount},
+            auto_generate_suggested_at = COALESCE(auto_generate_suggested_at, ${shouldSuggest ? nowIso : null})
+        WHERE id = ${input.workspaceId} AND account_id = ${input.userId}
+      `;
     });
   }
 
-  decideAutoGenerate(
+  async decideAutoGenerate(
     userId: string,
     workspaceId: string,
     decision: "approve" | "decline" | "disable"
-  ): WorkspaceDto {
-    this.requireWorkspace(workspaceId, userId);
+  ): Promise<WorkspaceDto> {
+    await this.requireWorkspace(workspaceId, userId);
     const nowIso = this.clock.now().toISOString();
+    const sql = requirePg(this.pg);
 
     if (decision === "approve") {
-      this.db
-        .prepare(
-          `UPDATE workspaces
-           SET auto_generate_enabled = 1,
-               auto_generate_suggested_at = COALESCE(auto_generate_suggested_at, ?)
-           WHERE id = ? AND owner_user_id = ?`
-        )
-        .run(nowIso, workspaceId, userId);
+      await sql`
+        UPDATE workspaces
+        SET auto_generate_enabled = true,
+            auto_generate_suggested_at = COALESCE(auto_generate_suggested_at, ${nowIso})
+        WHERE id = ${workspaceId} AND account_id = ${userId}
+      `;
     } else {
-      this.db
-        .prepare(
-          `UPDATE workspaces
-           SET auto_generate_enabled = 0,
-               auto_generate_suggested_at = NULL,
-               unchanged_runs_count = 0
-           WHERE id = ? AND owner_user_id = ?`
-        )
-        .run(workspaceId, userId);
+      await sql`
+        UPDATE workspaces
+        SET auto_generate_enabled = false,
+            auto_generate_suggested_at = NULL,
+            unchanged_runs_count = 0
+        WHERE id = ${workspaceId} AND account_id = ${userId}
+      `;
     }
 
-    return this.requireWorkspace(workspaceId, userId);
+    return await this.requireWorkspace(workspaceId, userId);
   }
 }

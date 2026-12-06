@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import type {
@@ -67,28 +66,13 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
       requiredMinutes
     };
 
-    deps.analytics.track({
-      userId: null,
-      workspaceId: null,
-      eventName: "landing_video_pasted",
-      properties
-    });
-
     if (deps.pg) {
-      const nowIso = (deps.clock ? deps.clock.now() : new Date()).toISOString();
-      await deps.pg`
-        INSERT INTO analytics_events (
-          id, account_id, workspace_id, project_id, event_name, properties, created_at
-        ) VALUES (
-          ${randomUUID()},
-          NULL,
-          NULL,
-          NULL,
-          'landing_video_pasted',
-          ${deps.pg.json(properties)},
-          ${nowIso}
-        )
-      `;
+      await deps.analytics.track({
+        userId: null,
+        workspaceId: null,
+        eventName: "landing_video_pasted",
+        properties
+      });
     }
 
     const preview: YouTubeMetadataPreviewDto = {

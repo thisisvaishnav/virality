@@ -1,8 +1,37 @@
 import postgres from "postgres";
+import { z } from "zod";
+import { AppError } from "../services/errors.js";
 
 export type PgSql = postgres.Sql;
 export type PgTransaction = postgres.TransactionSql;
 export type PgQueryable = postgres.ISql;
+export type PgJsonValue = postgres.JSONValue;
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string | null | undefined): value is string {
+  return typeof value === "string" && UUID_REGEX.test(value);
+}
+
+export function requirePg(sql: PgSql | null | undefined): PgSql {
+  if (!sql) {
+    throw new AppError(500, "INTERNAL_ERROR", "Postgres client is not configured.");
+  }
+  return sql;
+}
+
+export function toPgJsonValue(value: unknown): PgJsonValue {
+  if (value === undefined) {
+    return null;
+  }
+  return JSON.parse(JSON.stringify(value)) as PgJsonValue;
+}
+
+export const pgTimestampSchema = z
+  .union([z.date(), z.string()])
+  .transform((val) => (val instanceof Date ? val.toISOString() : val));
+
+export const pgNullableTimestampSchema = pgTimestampSchema.nullable();
 
 export interface CreatePgClientOptions {
   /** Optional PostgreSQL schema to prepend to connection `search_path`. */

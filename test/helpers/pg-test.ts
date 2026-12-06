@@ -89,11 +89,14 @@ export async function createPgTestContext(
     sql,
     async insertAuthUser(id = randomUUID(), email = `user-${id}@example.com`) {
       const normalized = email.trim().toLowerCase();
-      await sql`
-        INSERT INTO auth.users (id, email)
-        VALUES (${id}, ${normalized})
-        ON CONFLICT (id) DO NOTHING
-      `;
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${TEST_AUTH_PROVISION_LOCK_ID})`;
+        await tx`
+          INSERT INTO auth.users (id, email)
+          VALUES (${id}, ${normalized})
+          ON CONFLICT (id) DO NOTHING
+        `;
+      });
       createdAuthUserIds.push(id);
       return { id, email: normalized };
     },

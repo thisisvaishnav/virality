@@ -79,7 +79,7 @@ export function createBillingRoutes(
       );
     }
 
-    billingService.trackUpgradeIntent({
+    await billingService.trackUpgradeIntent({
       userId: auth.user.id,
       workspaceId: auth.activeWorkspace.id,
       targetPlan: parsed.data?.targetPlan,

@@ -184,19 +184,19 @@ export class PublishingService {
     return this.buildBoardClip(row, jobsByClip);
   }
 
-  getBoard(
+  async getBoard(
     userId: string,
     workspaceId: string,
     statusFilter?: ApprovalStatus
-  ): BoardResponseDto {
-    const workspace = this.workspaces.findByIdForUser(workspaceId, userId);
+  ): Promise<BoardResponseDto> {
+    const workspace = await this.workspaces.findByIdForUser(workspaceId, userId);
     if (!workspace) {
       throw new AppError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
     }
 
-    this.trial.syncExpiry(userId);
+    await this.trial.syncExpiry(userId);
 
-    const socialConnections = this.workspaces.listSocialConnections(userId, workspaceId);
+    const socialConnections = await this.workspaces.listSocialConnections(userId, workspaceId);
     const jobsByClip = this.getPublishJobsByClipForWorkspace(workspaceId);
 
     const clipRows = this.db
@@ -253,7 +253,7 @@ export class PublishingService {
       })
       .slice(0, 8);
 
-    const workspaceProjects = this.sourceService.listProjectsForUser(userId, workspaceId);
+    const workspaceProjects = await this.sourceService.listProjectsForUser(userId, workspaceId);
     const projectsNeedingApproval = workspaceProjects.filter(
       (p) =>
         !p.isExpired &&
@@ -272,17 +272,17 @@ export class PublishingService {
     };
   }
 
-  updateClipApprovalStatus(input: {
+  async updateClipApprovalStatus(input: {
     clipId: string;
     userId: string;
     approvalStatus: ApprovalStatus;
-  }): { clip: BoardClipDto } {
+  }): Promise<{ clip: BoardClipDto }> {
     if (!APPROVAL_STATUSES.includes(input.approvalStatus)) {
       throw new AppError(400, "INVALID_APPROVAL_STATUS", "Invalid approval status.");
     }
 
     const current = this.getOwnedBoardClip(input.clipId, input.userId);
-    this.trial.assertClipNotExpired(current.id, current.projectId, input.userId);
+    await this.trial.assertClipNotExpired(current.id, current.projectId, input.userId);
 
     if (
       current.renderStatus !== "ready" &&
@@ -324,8 +324,8 @@ export class PublishingService {
       }
     });
 
-    if (input.approvalStatus === "approved" && !this.trial.isTrialUser(input.userId)) {
-      this.workspaces.recordProjectRunObservation({
+    if (input.approvalStatus === "approved" && !(await this.trial.isTrialUser(input.userId))) {
+      await this.workspaces.recordProjectRunObservation({
         workspaceId: current.workspaceId,
         projectId: current.projectId,
         userId: input.userId
@@ -340,8 +340,8 @@ export class PublishingService {
     userId: string;
   }): Promise<PublishPrepareResponseDto> {
     const clip = this.getOwnedBoardClip(input.clipId, input.userId);
-    this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
-    this.trial.assertPublishAllowed(input.userId);
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
+    await this.trial.assertPublishAllowed(input.userId);
 
     if (clip.renderStatus !== "ready") {
       throw new AppError(
@@ -351,12 +351,12 @@ export class PublishingService {
       );
     }
 
-    const workspace = this.workspaces.findByIdForUser(clip.workspaceId, input.userId);
+    const workspace = await this.workspaces.findByIdForUser(clip.workspaceId, input.userId);
     if (!workspace) {
       throw new AppError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
     }
 
-    const socialConnections = this.workspaces.listSocialConnections(
+    const socialConnections = await this.workspaces.listSocialConnections(
       input.userId,
       clip.workspaceId
     );
@@ -416,8 +416,8 @@ export class PublishingService {
     recommendedTime?: string | null;
   }): Promise<PublishClipResponseDto> {
     const clip = this.getOwnedBoardClip(input.clipId, input.userId);
-    this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
-    this.trial.assertPublishAllowed(input.userId);
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
+    await this.trial.assertPublishAllowed(input.userId);
 
     if (input.workspaceId && input.workspaceId !== clip.workspaceId) {
       throw new AppError(
@@ -465,7 +465,7 @@ export class PublishingService {
       );
     }
 
-    this.analytics.track({
+    await this.analytics.track({
       userId: input.userId,
       workspaceId: clip.workspaceId,
       projectId: clip.projectId,
@@ -477,7 +477,7 @@ export class PublishingService {
       }
     });
 
-    const connections = this.workspaces.listSocialConnections(
+    const connections = await this.workspaces.listSocialConnections(
       input.userId,
       clip.workspaceId
     );
@@ -598,7 +598,7 @@ export class PublishingService {
       }
     });
 
-    this.analytics.track({
+    await this.analytics.track({
       userId: input.userId,
       workspaceId: clip.workspaceId,
       projectId: clip.projectId,
@@ -611,8 +611,8 @@ export class PublishingService {
       }
     });
 
-    if (!this.trial.isTrialUser(input.userId)) {
-      this.workspaces.recordProjectRunObservation({
+    if (!(await this.trial.isTrialUser(input.userId))) {
+      await this.workspaces.recordProjectRunObservation({
         workspaceId: clip.workspaceId,
         projectId: clip.projectId,
         userId: input.userId

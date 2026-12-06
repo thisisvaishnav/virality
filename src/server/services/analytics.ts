@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgTimestampSchema,
+  requirePg,
+  toPgJsonValue,
+  type PgQueryable,
+  type PgSql
+} from "../db/pg-client.js";
 import type { Clock } from "../adapters/ports.js";
 import {
   ALL_ANALYTICS_EVENT_NAMES,
@@ -13,22 +20,27 @@ const VALID_EVENTS: ReadonlySet<string> = new Set(ALL_ANALYTICS_EVENT_NAMES);
 
 const analyticsRowSchema = z.object({
   id: z.string(),
-  user_id: z.string().nullable(),
+  account_id: z.string().nullable(),
   workspace_id: z.string().nullable(),
   project_id: z.string().nullable(),
   event_name: z.enum(ALL_ANALYTICS_EVENT_NAMES),
-  properties_json: z.string(),
-  created_at: z.string()
+  properties: z.unknown(),
+  created_at: pgTimestampSchema
 });
 
-function parseProperties(raw: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+function parseProperties(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed JSON and fall back to empty object
     }
-  } catch {
-    // Ignore malformed JSON and fall back to empty object
   }
   return {};
 }
@@ -48,116 +60,133 @@ export interface ListEventsFilter {
 }
 
 export class AnalyticsService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
 
-  constructor(db: AppDatabase, clock: Clock) {
-    this.db = db;
+  constructor(pg: PgSql | null, clock: Clock) {
+    this.pg = pg;
     this.clock = clock;
   }
 
-  track(input: TrackEventInput): void {
+  async track(
+    input: TrackEventInput,
+    queryable?: PgQueryable
+  ): Promise<void> {
     if (!VALID_EVENTS.has(input.eventName)) {
       throw new Error(`Invalid analytics event name: ${input.eventName}`);
     }
 
-    const stmt = this.db.prepare(
-      `INSERT INTO analytics_events (id, user_id, workspace_id, project_id, event_name, properties_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-    stmt.run(
-      randomUUID(),
-      input.userId ?? null,
-      input.workspaceId ?? null,
-      input.projectId ?? null,
-      input.eventName,
-      JSON.stringify(input.properties ?? {}),
-      this.clock.now().toISOString()
-    );
+    const q = queryable ?? requirePg(this.pg);
+    const accountId = input.userId && isUuid(input.userId) ? input.userId : null;
+    const workspaceId =
+      input.workspaceId && isUuid(input.workspaceId) ? input.workspaceId : null;
+    const projectId =
+      input.projectId && isUuid(input.projectId) ? input.projectId : null;
+    const nowIso = this.clock.now().toISOString();
+
+    await q`
+      INSERT INTO analytics_events (
+        id, account_id, workspace_id, project_id, event_name, properties, created_at
+      ) VALUES (
+        ${randomUUID()},
+        ${accountId},
+        ${workspaceId},
+        ${projectId},
+        ${input.eventName},
+        ${q.json(toPgJsonValue(input.properties ?? {}))},
+        ${nowIso}
+      )
+    `;
   }
 
   /**
-   * Attributes an anonymous `landing_video_pasted` event to a newly verified user
-   * when they complete signup with that pending YouTube source.
+   * Attributes an anonymous `landing_video_pasted` event to a newly verified owner
+   * when they complete bootstrap with that pending YouTube source.
    */
-  attributeLandingPaste(input: {
-    userId: string;
-    workspaceId: string;
-    videoId?: string | null;
-  }): boolean {
-    const row = input.videoId
-      ? (this.db
-          .prepare(
-            `SELECT id FROM analytics_events
-             WHERE event_name = 'landing_video_pasted'
-               AND user_id IS NULL
-               AND json_extract(properties_json, '$.videoId') = ?
-             ORDER BY created_at DESC, rowid DESC
-             LIMIT 1`
-          )
-          .get(input.videoId) as { id: string } | undefined)
-      : (this.db
-          .prepare(
-            `SELECT id FROM analytics_events
-             WHERE event_name = 'landing_video_pasted'
-               AND user_id IS NULL
-             ORDER BY created_at DESC, rowid DESC
-             LIMIT 1`
-          )
-          .get() as { id: string } | undefined);
-
-    if (!row) {
+  async attributeLandingPaste(
+    input: {
+      userId: string;
+      workspaceId: string;
+      videoId?: string | null;
+    },
+    queryable?: PgQueryable
+  ): Promise<boolean> {
+    if (!isUuid(input.userId) || !isUuid(input.workspaceId)) {
       return false;
     }
 
-    const result = this.db
-      .prepare(
-        `UPDATE analytics_events
-         SET user_id = ?, workspace_id = COALESCE(workspace_id, ?)
-         WHERE id = ? AND user_id IS NULL`
-      )
-      .run(input.userId, input.workspaceId, row.id);
-    return result.changes > 0;
+    const q = queryable ?? requirePg(this.pg);
+    const rows = input.videoId
+      ? await q<Array<{ id: string }>>`
+          SELECT id FROM analytics_events
+          WHERE event_name = 'landing_video_pasted'
+            AND account_id IS NULL
+            AND properties->>'videoId' = ${input.videoId}
+          ORDER BY created_at DESC, seq DESC
+          LIMIT 1
+        `
+      : await q<Array<{ id: string }>>`
+          SELECT id FROM analytics_events
+          WHERE event_name = 'landing_video_pasted'
+            AND account_id IS NULL
+          ORDER BY created_at DESC, seq DESC
+          LIMIT 1
+        `;
+
+    const target = rows[0];
+    if (!target) {
+      return false;
+    }
+
+    const updated = await q<Array<{ id: string }>>`
+      UPDATE analytics_events
+      SET account_id = ${input.userId},
+          workspace_id = COALESCE(workspace_id, ${input.workspaceId})
+      WHERE id = ${target.id} AND account_id IS NULL
+      RETURNING id
+    `;
+    return updated.length > 0;
   }
 
-  listEventsForUser(filter: ListEventsFilter): AnalyticsEventsResponseDto {
-    const clauses: string[] = [`user_id = ?`];
-    const params: Array<string> = [filter.userId];
+  async listEventsForUser(filter: ListEventsFilter): Promise<AnalyticsEventsResponseDto> {
+    const countsByEvent = Object.fromEntries(
+      ALL_ANALYTICS_EVENT_NAMES.map((name) => [name, 0])
+    ) as Record<TrackedAnalyticsEventName, number>;
 
-    if (filter.projectId) {
-      clauses.push(`project_id = ?`);
-      params.push(filter.projectId);
-    }
-    if (filter.eventName) {
-      clauses.push(`event_name = ?`);
-      params.push(filter.eventName);
+    if (!isUuid(filter.userId) || (filter.projectId && !isUuid(filter.projectId))) {
+      return {
+        events: [],
+        summary: {
+          totalCount: 0,
+          countsByEvent,
+          firstStrongMomentSeen: false,
+          trialClipDownloaded: false
+        }
+      };
     }
 
-    const rows = this.db
-      .prepare(
-        `SELECT id, user_id, workspace_id, project_id, event_name, properties_json, created_at
-         FROM analytics_events
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY created_at ASC, rowid ASC`
-      )
-      .all(...params);
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT id, account_id, workspace_id, project_id, event_name, properties, created_at
+      FROM analytics_events
+      WHERE account_id = ${filter.userId}
+        ${filter.projectId ? sql`AND project_id = ${filter.projectId}` : sql``}
+        ${filter.eventName ? sql`AND event_name = ${filter.eventName}` : sql``}
+      ORDER BY created_at ASC, seq ASC
+    `;
 
     const events: AnalyticsEventDto[] = rows.map((raw) => {
       const parsed = analyticsRowSchema.parse(raw);
       return {
         id: parsed.id,
-        userId: parsed.user_id,
+        userId: parsed.account_id,
         workspaceId: parsed.workspace_id,
         projectId: parsed.project_id,
         eventName: parsed.event_name,
-        properties: parseProperties(parsed.properties_json),
+        properties: parseProperties(parsed.properties),
         createdAt: parsed.created_at
       };
     });
-
-    const countsByEvent = Object.fromEntries(
-      ALL_ANALYTICS_EVENT_NAMES.map((name) => [name, 0])
-    ) as Record<TrackedAnalyticsEventName, number>;
 
     for (const evt of events) {
       countsByEvent[evt.eventName] += 1;
