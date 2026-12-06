@@ -52,6 +52,15 @@ export class BillingService {
     this.emailPort = emailPort;
   }
 
+  private async dispatchInviteEmails(invites: TeamInviteEmailInput[]): Promise<void> {
+    if (!this.emailPort) {
+      return;
+    }
+    for (const invite of invites) {
+      await this.emailPort.sendTeamInviteEmail(invite);
+    }
+  }
+
   private getUser(userId: string): UserDto {
     const raw = this.db
       .prepare(
@@ -271,11 +280,7 @@ export class BillingService {
       });
     });
 
-    if (this.emailPort) {
-      for (const invite of pendingInviteEmails) {
-        await this.emailPort.sendTeamInviteEmail(invite);
-      }
-    }
+    await this.dispatchInviteEmails(pendingInviteEmails);
 
     return {
       subscriptionRef: checkout.subscriptionRef,
@@ -357,11 +362,7 @@ export class BillingService {
       return restoreSuspendedSeatsFifo(this.db, this.clock, input.userId, user.email);
     });
 
-    if (this.emailPort) {
-      for (const invite of pendingInviteEmails) {
-        await this.emailPort.sendTeamInviteEmail(invite);
-      }
-    }
+    await this.dispatchInviteEmails(pendingInviteEmails);
 
     const summary = this.getBillingSummary(input.userId);
     const perSeatCents = PLANS.agency.extraSeatMonthlyCents ?? 2900;

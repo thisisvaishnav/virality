@@ -1,6 +1,5 @@
 import type {
   AnalysisJobDto,
-  AnalyticsEventName,
   AnalyticsEventsResponseDto,
   ApprovalStatus,
   AspectRatio,
@@ -34,6 +33,7 @@ import type {
   SignupResultDto,
   SocialConnectionDto,
   SocialPlatform,
+  TrackedAnalyticsEventName,
   SourceDto,
   SourceIngestResultDto,
   TeamSeatDto,
@@ -395,7 +395,7 @@ export const api = {
 
   getAnalyticsEvents(params?: {
     projectId?: string;
-    eventName?: AnalyticsEventName;
+    eventName?: TrackedAnalyticsEventName;
   }): Promise<AnalyticsEventsResponseDto> {
     const query = new URLSearchParams();
     if (params?.projectId) query.set("projectId", params.projectId);

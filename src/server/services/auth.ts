@@ -4,7 +4,6 @@ import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { Clock, EmailPort } from "../adapters/ports.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
-  SEAT_STATUSES,
   type AuthSessionDto,
   type InvitePreviewDto,
   type PendingSource,
@@ -18,7 +17,11 @@ import type { WorkspaceService } from "./workspace.js";
 import type { AnalyticsService } from "./analytics.js";
 import type { RequestFingerprint, TrialService } from "./trial.js";
 import { AppError } from "./errors.js";
-import { hashInviteToken } from "./seat-helpers.js";
+import {
+  isEmailTakenAcrossAccountsAndSeats,
+  lookupValidInviteSeat,
+  teamSeatRowSchema
+} from "./seat-helpers.js";
 import { toUserDto, userRowSchema } from "./user-dto.js";
 
 const VERIFICATION_TTL_HOURS = 24;
@@ -48,20 +51,6 @@ const sessionRowSchema = z.object({
   pending_source_meta_json: z.string().nullable(),
   expires_at: z.string(),
   created_at: z.string()
-});
-
-const teamSeatRowSchema = z.object({
-  id: z.string(),
-  account_user_id: z.string(),
-  email: z.string(),
-  name: z.string(),
-  password_hash: z.string().nullable(),
-  status: z.enum(SEAT_STATUSES),
-  invite_token_hash: z.string().nullable(),
-  invite_expires_at: z.string().nullable(),
-  invited_at: z.string(),
-  accepted_at: z.string().nullable(),
-  suspended_at: z.string().nullable()
 });
 
 type SessionRow = z.infer<typeof sessionRowSchema>;
@@ -119,9 +108,12 @@ export function resolveSessionActor(
   }
 
   return {
-    user,
+    user: {
+      ...user,
+      hideWaitingGame: seat.hide_waiting_game === 1
+    },
     actor: {
-      type: "seat",
+      type: "member",
       userId: user.id,
       seatId: seat.id,
       email: seat.email,
@@ -211,21 +203,6 @@ export class AuthService {
 
   async signup(input: SignupInput): Promise<SignupResultDto> {
     const normalizedEmail = input.email.trim().toLowerCase();
-    const existingUser = this.db
-      .prepare(`SELECT id FROM users WHERE LOWER(email) = ?`)
-      .get(normalizedEmail);
-    const existingSeat = this.db
-      .prepare(`SELECT id FROM team_seats WHERE LOWER(email) = ?`)
-      .get(normalizedEmail);
-    if (existingUser || existingSeat) {
-      throw new AppError(409, "EMAIL_EXISTS", "An account with this email already exists.");
-    }
-
-    this.trial.assertSignupEligible({
-      email: normalizedEmail,
-      fingerprint: input.fingerprint
-    });
-
     const userId = randomUUID();
     const verificationId = randomUUID();
     const token = randomBytes(24).toString("hex");
@@ -237,6 +214,15 @@ export class AuthService {
       pendingUrl && input.pendingSourceMeta ? JSON.stringify(input.pendingSourceMeta) : null;
 
     runInTransaction(this.db, () => {
+      if (isEmailTakenAcrossAccountsAndSeats(this.db, normalizedEmail)) {
+        throw new AppError(409, "EMAIL_EXISTS", "An account with this email already exists.");
+      }
+
+      this.trial.assertSignupEligible({
+        email: normalizedEmail,
+        fingerprint: input.fingerprint
+      });
+
       this.db
         .prepare(
           `INSERT INTO users (id, email, password_hash, email_verified_at, plan, created_at)
@@ -394,44 +380,11 @@ export class AuthService {
   }
 
   inspectInvite(rawToken: string): InvitePreviewDto {
-    const trimmed = rawToken.trim();
-    if (!trimmed) {
-      throw new AppError(400, "INVALID_INVITE_TOKEN", "Invite link is invalid.");
-    }
-
-    const tokenHash = hashInviteToken(trimmed);
-    const rawSeat = this.db
-      .prepare(`SELECT * FROM team_seats WHERE invite_token_hash = ?`)
-      .get(tokenHash);
-    if (!rawSeat) {
-      throw new AppError(
-        400,
-        "INVALID_INVITE_TOKEN",
-        "Invite link is invalid or has already been used."
-      );
-    }
-
-    const seat = teamSeatRowSchema.parse(rawSeat);
-    if (seat.status !== "invited" || !seat.invite_expires_at) {
-      throw new AppError(
-        400,
-        "INVALID_INVITE_TOKEN",
-        "Invite link is invalid or has already been used."
-      );
-    }
-
-    if (Date.parse(seat.invite_expires_at) <= this.clock.now().getTime()) {
-      throw new AppError(
-        400,
-        "TOKEN_EXPIRED",
-        "Invite link has expired. Ask the account owner to resend your invite."
-      );
-    }
-
+    const { seat } = lookupValidInviteSeat(this.db, rawToken, this.clock.now());
     return {
       email: seat.email,
       name: seat.name,
-      expiresAt: seat.invite_expires_at
+      expiresAt: seat.invite_expires_at!
     };
   }
 
@@ -444,36 +397,8 @@ export class AuthService {
       throw new AppError(400, "VALIDATION_ERROR", "Password must be at least 8 characters.");
     }
 
-    const trimmedToken = input.token.trim();
-    if (!trimmedToken) {
-      throw new AppError(400, "INVALID_INVITE_TOKEN", "Invite link is invalid.");
-    }
-
-    const tokenHash = hashInviteToken(trimmedToken);
-    const rawSeat = this.db
-      .prepare(`SELECT * FROM team_seats WHERE invite_token_hash = ?`)
-      .get(tokenHash);
-    if (!rawSeat) {
-      throw new AppError(
-        400,
-        "INVALID_INVITE_TOKEN",
-        "Invite link is invalid or has already been used."
-      );
-    }
-
-    const seat = teamSeatRowSchema.parse(rawSeat);
-    if (seat.status !== "invited") {
-      throw new AppError(409, "TOKEN_ALREADY_USED", "This invite link has already been used.");
-    }
-
     const now = this.clock.now();
-    if (!seat.invite_expires_at || Date.parse(seat.invite_expires_at) <= now.getTime()) {
-      throw new AppError(
-        400,
-        "TOKEN_EXPIRED",
-        "Invite link has expired. Ask the account owner to resend your invite."
-      );
-    }
+    const { seat, tokenHash } = lookupValidInviteSeat(this.db, input.token, now);
 
     const normalizedEmail = input.email.trim().toLowerCase();
     if (seat.email.toLowerCase() !== normalizedEmail) {
@@ -685,10 +610,39 @@ export class AuthService {
       .run(sessionId);
   }
 
-  setHideWaitingGame(userId: string, hideWaitingGame: boolean): UserDto {
+  setHideWaitingGame(
+    userId: string,
+    hideWaitingGame: boolean,
+    seatId: string | null = null
+  ): UserDto {
+    const flag = hideWaitingGame ? 1 : 0;
+
+    if (seatId !== null) {
+      const res = this.db
+        .prepare(
+          `UPDATE team_seats SET hide_waiting_game = ? WHERE id = ? AND account_user_id = ?`
+        )
+        .run(flag, seatId, userId);
+      if (res.changes === 0) {
+        throw new AppError(404, "SEAT_NOT_FOUND", "Team seat not found.");
+      }
+
+      const rawUser = this.db
+        .prepare(`SELECT * FROM users WHERE id = ?`)
+        .get(userId);
+      if (!rawUser) {
+        throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+      }
+      const user = toUserDto(rawUser);
+      return {
+        ...user,
+        hideWaitingGame
+      };
+    }
+
     this.db
       .prepare(`UPDATE users SET hide_waiting_game = ? WHERE id = ?`)
-      .run(hideWaitingGame ? 1 : 0, userId);
+      .run(flag, userId);
 
     const rawUser = this.db
       .prepare(`SELECT * FROM users WHERE id = ?`)

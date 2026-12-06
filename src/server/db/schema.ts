@@ -73,26 +73,12 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     invite_expires_at TEXT,
     invited_at TEXT NOT NULL,
     accepted_at TEXT,
-    suspended_at TEXT
+    suspended_at TEXT,
+    hide_waiting_game INTEGER NOT NULL DEFAULT 0
   );`,
 
   `CREATE INDEX IF NOT EXISTS idx_team_seats_account_user_id ON team_seats(account_user_id);`,
   `CREATE INDEX IF NOT EXISTS idx_team_seats_invite_token_hash ON team_seats(invite_token_hash);`,
-
-  `CREATE TABLE IF NOT EXISTS seat_audit_logs (
-    id TEXT PRIMARY KEY,
-    account_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-    actor_seat_id TEXT NOT NULL,
-    actor_email TEXT NOT NULL,
-    event_type TEXT NOT NULL,
-    platform TEXT NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('connected', 'disconnected')),
-    details_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL
-  );`,
-
-  `CREATE INDEX IF NOT EXISTS idx_seat_audit_logs_account_user_id ON seat_audit_logs(account_user_id);`,
 
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -382,6 +368,13 @@ export function applySchema(db: DatabaseSync): void {
     .all() as Array<{ name: string }>;
   if (!sessionCols.some((col) => col.name === "seat_id")) {
     db.exec(`ALTER TABLE sessions ADD COLUMN seat_id TEXT REFERENCES team_seats(id) ON DELETE CASCADE`);
+  }
+
+  const teamSeatCols = db
+    .prepare(`PRAGMA table_info(team_seats)`)
+    .all() as Array<{ name: string }>;
+  if (!teamSeatCols.some((col) => col.name === "hide_waiting_game")) {
+    db.exec(`ALTER TABLE team_seats ADD COLUMN hide_waiting_game INTEGER NOT NULL DEFAULT 0`);
   }
 
   const jobCols = db

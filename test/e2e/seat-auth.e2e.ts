@@ -179,7 +179,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       "Member switching workspace must not mutate Owner's active workspace"
     );
 
-    // Member visits /app/workspaces: Owner-only controls hidden + clear note displayed
+    // Member visits /app/workspaces: Owner-only controls & teammate roster hidden + clear note displayed
     await memberPage.getByRole("link", { name: "Workspaces", exact: true }).click();
     await memberPage.waitForURL("**/app/workspaces");
     const memberSeatPanel =
@@ -188,6 +188,9 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       memberSeatPanel,
       /Account owner controls billing, seats, and workspace deletion\./
     );
+    assert.doesNotMatch(memberSeatPanel, new RegExp(ownerEmail));
+    assert.doesNotMatch(memberSeatPanel, new RegExp(memberEmail));
+    assert.equal(await memberPage.getByTestId("seat-capacity-badge").count(), 0);
     assert.equal(await memberPage.getByTestId("add-seat-btn").count(), 0);
     assert.equal(await memberPage.getByTestId("buy-extra-seat-btn").count(), 0);
     assert.equal(await memberPage.getByRole("button", { name: "Remove" }).count(), 0);

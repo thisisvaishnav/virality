@@ -54,6 +54,12 @@ export const ANALYTICS_EVENT_NAMES = [
 ] as const;
 export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number];
 
+export const ALL_ANALYTICS_EVENT_NAMES = [
+  ...ANALYTICS_EVENT_NAMES,
+  "social_connection_updated"
+] as const;
+export type TrackedAnalyticsEventName = (typeof ALL_ANALYTICS_EVENT_NAMES)[number];
+
 export interface UserDto {
   id: string;
   email: string;
@@ -147,7 +153,7 @@ export const SEAT_STATUSES = ["invited", "active", "suspended"] as const;
 export type SeatStatus = (typeof SEAT_STATUSES)[number];
 
 export interface SessionActorDto {
-  type: "owner" | "seat";
+  type: "owner" | "member";
   userId: string;
   seatId: string | null;
   email: string;
@@ -214,7 +220,7 @@ export interface WorkspaceListResponseDto {
   activeWorkspaceId: string;
   overviews: WorkspaceOverviewItemDto[];
   limits: WorkspaceLimitsDto;
-  seats: WorkspaceSeatSummaryDto;
+  seats: WorkspaceSeatSummaryDto | null;
 }
 
 export interface PendingSourceMeta {
@@ -851,14 +857,14 @@ export interface AnalyticsEventDto {
   userId: string | null;
   workspaceId: string | null;
   projectId: string | null;
-  eventName: AnalyticsEventName;
+  eventName: TrackedAnalyticsEventName;
   properties: Record<string, unknown>;
   createdAt: string;
 }
 
 export interface AnalyticsEventsSummaryDto {
   totalCount: number;
-  countsByEvent: Record<AnalyticsEventName, number>;
+  countsByEvent: Record<TrackedAnalyticsEventName, number>;
   firstStrongMomentSeen: boolean;
   trialClipDownloaded: boolean;
 }

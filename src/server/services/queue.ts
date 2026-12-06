@@ -344,7 +344,11 @@ export class QueueService {
     };
   }
 
-  getJobStatus(jobId: string, userId: string): JobStatusResponseDto {
+  getJobStatus(
+    jobId: string,
+    userId: string,
+    seatId: string | null = null
+  ): JobStatusResponseDto {
     const rawJob = this.db
       .prepare(`SELECT * FROM analysis_jobs WHERE id = ? AND user_id = ?`)
       .get(jobId, userId);
@@ -355,15 +359,20 @@ export class QueueService {
 
     const job = toAnalysisJobDto(rawJob);
     const details = this.sourceService.getProjectDetails(job.projectId, userId);
-    const userRow = this.db
-      .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
-      .get(userId) as { hide_waiting_game: number } | undefined;
+    const prefRow =
+      seatId !== null
+        ? (this.db
+            .prepare(`SELECT hide_waiting_game FROM team_seats WHERE id = ? AND account_user_id = ?`)
+            .get(seatId, userId) as { hide_waiting_game: number } | undefined)
+        : (this.db
+            .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
+            .get(userId) as { hide_waiting_game: number } | undefined);
 
     return {
       job,
       project: details.project,
       source: details.source,
-      hideWaitingGame: userRow?.hide_waiting_game === 1,
+      hideWaitingGame: prefRow?.hide_waiting_game === 1,
       congestionNotice: buildCongestionNotice(job)
     };
   }

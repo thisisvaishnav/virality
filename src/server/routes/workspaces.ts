@@ -91,7 +91,9 @@ export function createWorkspaceRoutes(
     const workspaces = workspaceService.listForUser(auth.user.id);
     const overviews = workspaceService.listOverviewsForUser(auth.user.id);
     const limits = workspaceService.getLimitsForUser(auth.user.id);
-    const seats = workspaceService.getSeatSummary(auth.user.id);
+    const seats = auth.actor.isOwner
+      ? workspaceService.getSeatSummary(auth.user.id)
+      : null;
     return c.json(
       {
         workspaces,
