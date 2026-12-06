@@ -1,10 +1,14 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { BILLING_INTERVALS } from "../../shared/types.js";
+import { BILLING_INTERVALS, PLAN_TIERS } from "../../shared/types.js";
 import type { AuthService } from "../services/auth.js";
 import type { BillingService } from "../services/billing.js";
 import { AppError } from "../services/errors.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import { createAuthMiddleware, requireOwner, type AppVariables } from "./middleware.js";
+
+const downgradePreviewQuerySchema = z.object({
+  targetPlan: z.enum(PLAN_TIERS).default("pro")
+});
 
 const checkoutBodySchema = z.object({
   plan: z.enum(["pro", "agency"]),
@@ -33,12 +37,29 @@ export function createBillingRoutes(
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authService);
 
-  router.use("*", requireAuth);
+  router.use("*", requireAuth, requireOwner());
 
   router.get("/summary", (c) => {
     const auth = c.get("auth");
     const summary = billingService.getBillingSummary(auth.user.id);
     return c.json(summary, 200);
+  });
+
+  router.get("/downgrade-preview", (c) => {
+    const auth = c.get("auth");
+    const parsed = downgradePreviewQuerySchema.safeParse({
+      targetPlan: c.req.query("targetPlan")
+    });
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid targetPlan query parameter.",
+        parsed.error.flatten()
+      );
+    }
+    const preview = billingService.getDowngradePreview(auth.user.id, parsed.data.targetPlan);
+    return c.json(preview, 200);
   });
 
   router.post("/upgrade-intent", async (c) => {

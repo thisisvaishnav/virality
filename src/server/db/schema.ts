@@ -62,9 +62,42 @@ const SCHEMA_STATEMENTS: readonly string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_workspaces_owner_user_id ON workspaces(owner_user_id);`,
 
+  `CREATE TABLE IF NOT EXISTS team_seats (
+    id TEXT PRIMARY KEY,
+    account_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT,
+    status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited', 'active', 'suspended')),
+    invite_token_hash TEXT UNIQUE,
+    invite_expires_at TEXT,
+    invited_at TEXT NOT NULL,
+    accepted_at TEXT,
+    suspended_at TEXT
+  );`,
+
+  `CREATE INDEX IF NOT EXISTS idx_team_seats_account_user_id ON team_seats(account_user_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_team_seats_invite_token_hash ON team_seats(invite_token_hash);`,
+
+  `CREATE TABLE IF NOT EXISTS seat_audit_logs (
+    id TEXT PRIMARY KEY,
+    account_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    actor_seat_id TEXT NOT NULL,
+    actor_email TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('connected', 'disconnected')),
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  );`,
+
+  `CREATE INDEX IF NOT EXISTS idx_seat_audit_logs_account_user_id ON seat_audit_logs(account_user_id);`,
+
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    seat_id TEXT REFERENCES team_seats(id) ON DELETE CASCADE,
     active_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
     pending_source_url TEXT,
     pending_source_meta_json TEXT,
@@ -344,10 +377,74 @@ export function applySchema(db: DatabaseSync): void {
     db.exec(`ALTER TABLE users ADD COLUMN team_seats_json TEXT`);
   }
 
+  const sessionCols = db
+    .prepare(`PRAGMA table_info(sessions)`)
+    .all() as Array<{ name: string }>;
+  if (!sessionCols.some((col) => col.name === "seat_id")) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN seat_id TEXT REFERENCES team_seats(id) ON DELETE CASCADE`);
+  }
+
   const jobCols = db
     .prepare(`PRAGMA table_info(analysis_jobs)`)
     .all() as Array<{ name: string }>;
   if (!jobCols.some((col) => col.name === "billing_meta_json")) {
     db.exec(`ALTER TABLE analysis_jobs ADD COLUMN billing_meta_json TEXT`);
+  }
+
+  migrateLegacyTeamSeats(db);
+}
+
+export function migrateLegacyTeamSeatsForUser(
+  db: DatabaseSync,
+  userId: string,
+  teamSeatsJson: string | null | undefined
+): void {
+  if (!teamSeatsJson) {
+    return;
+  }
+
+  const insertStmt = db.prepare(
+    `INSERT OR IGNORE INTO team_seats (
+      id, account_user_id, email, name, password_hash, status, invite_token_hash, invite_expires_at, invited_at
+    ) VALUES (?, ?, ?, ?, NULL, 'invited', NULL, NULL, ?)`
+  );
+
+  try {
+    const parsed = JSON.parse(teamSeatsJson);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (
+          item &&
+          typeof item === "object" &&
+          typeof item.id === "string" &&
+          typeof item.email === "string" &&
+          typeof item.name === "string" &&
+          typeof item.addedAt === "string"
+        ) {
+          insertStmt.run(
+            item.id,
+            userId,
+            item.email.trim().toLowerCase(),
+            item.name,
+            item.addedAt
+          );
+        }
+      }
+    }
+    db.prepare(`UPDATE users SET team_seats_json = NULL WHERE id = ?`).run(userId);
+  } catch {
+    // Preserve malformed legacy data without blocking startup
+  }
+}
+
+function migrateLegacyTeamSeats(db: DatabaseSync): void {
+  const legacyUsers = db
+    .prepare(
+      `SELECT id, team_seats_json FROM users WHERE team_seats_json IS NOT NULL AND team_seats_json != ''`
+    )
+    .all() as Array<{ id: string; team_seats_json: string }>;
+
+  for (const row of legacyUsers) {
+    migrateLegacyTeamSeatsForUser(db, row.id, row.team_seats_json);
   }
 }

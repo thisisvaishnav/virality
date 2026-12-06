@@ -4,9 +4,12 @@ import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { Clock, EmailPort } from "../adapters/ports.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
+  SEAT_STATUSES,
   type AuthSessionDto,
+  type InvitePreviewDto,
   type PendingSource,
   type PendingSourceMeta,
+  type SessionActorDto,
   type SignupResultDto,
   type UserDto,
   type VerifyEmailResultDto
@@ -15,6 +18,7 @@ import type { WorkspaceService } from "./workspace.js";
 import type { AnalyticsService } from "./analytics.js";
 import type { RequestFingerprint, TrialService } from "./trial.js";
 import { AppError } from "./errors.js";
+import { hashInviteToken } from "./seat-helpers.js";
 import { toUserDto, userRowSchema } from "./user-dto.js";
 
 const VERIFICATION_TTL_HOURS = 24;
@@ -38,12 +42,94 @@ const verificationRowSchema = z.object({
 const sessionRowSchema = z.object({
   id: z.string(),
   user_id: z.string(),
+  seat_id: z.string().nullable().default(null),
   active_workspace_id: z.string().nullable(),
   pending_source_url: z.string().nullable(),
   pending_source_meta_json: z.string().nullable(),
   expires_at: z.string(),
   created_at: z.string()
 });
+
+const teamSeatRowSchema = z.object({
+  id: z.string(),
+  account_user_id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  password_hash: z.string().nullable(),
+  status: z.enum(SEAT_STATUSES),
+  invite_token_hash: z.string().nullable(),
+  invite_expires_at: z.string().nullable(),
+  invited_at: z.string(),
+  accepted_at: z.string().nullable(),
+  suspended_at: z.string().nullable()
+});
+
+type SessionRow = z.infer<typeof sessionRowSchema>;
+
+/**
+ * Single shared actor resolver for all authenticated sessions.
+ * Validates the Account Owner or active Member seat; revokes invalid/suspended seat sessions.
+ */
+export function resolveSessionActor(
+  db: AppDatabase,
+  sessionRow: SessionRow
+): { user: UserDto; actor: SessionActorDto } | null {
+  const rawUser = db
+    .prepare(`SELECT * FROM users WHERE id = ?`)
+    .get(sessionRow.user_id);
+  if (!rawUser) {
+    return null;
+  }
+
+  const user = toUserDto(rawUser);
+  if (!user.emailVerified) {
+    return null;
+  }
+
+  if (sessionRow.seat_id === null) {
+    return {
+      user,
+      actor: {
+        type: "owner",
+        userId: user.id,
+        seatId: null,
+        email: user.email,
+        name: "Account Owner",
+        isOwner: true
+      }
+    };
+  }
+
+  const rawSeat = db
+    .prepare(`SELECT * FROM team_seats WHERE id = ?`)
+    .get(sessionRow.seat_id);
+  if (!rawSeat) {
+    db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionRow.id);
+    return null;
+  }
+
+  const seat = teamSeatRowSchema.parse(rawSeat);
+  if (
+    seat.account_user_id !== user.id ||
+    seat.status !== "active" ||
+    seat.password_hash === null
+  ) {
+    db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionRow.id);
+    return null;
+  }
+
+  return {
+    user,
+    actor: {
+      type: "seat",
+      userId: user.id,
+      seatId: seat.id,
+      email: seat.email,
+      name: seat.name,
+      isOwner: false
+    }
+  };
+}
 
 const pendingSourceMetaSchema = z.object({
   videoId: z.string().optional(),
@@ -125,10 +211,13 @@ export class AuthService {
 
   async signup(input: SignupInput): Promise<SignupResultDto> {
     const normalizedEmail = input.email.trim().toLowerCase();
-    const existing = this.db
-      .prepare(`SELECT id FROM users WHERE email = ?`)
+    const existingUser = this.db
+      .prepare(`SELECT id FROM users WHERE LOWER(email) = ?`)
       .get(normalizedEmail);
-    if (existing) {
+    const existingSeat = this.db
+      .prepare(`SELECT id FROM team_seats WHERE LOWER(email) = ?`)
+      .get(normalizedEmail);
+    if (existingUser || existingSeat) {
       throw new AppError(409, "EMAIL_EXISTS", "An account with this email already exists.");
     }
 
@@ -210,7 +299,7 @@ export class AuthService {
       now.getTime() + SESSION_TTL_DAYS * 24 * 3_600_000
     ).toISOString();
 
-    const { user, defaultWorkspace, allWorkspaces } = runInTransaction(this.db, () => {
+    const { userId, pendingSource } = runInTransaction(this.db, () => {
       const claim = this.db
         .prepare(
           `UPDATE email_verifications SET verified_at = ? WHERE id = ? AND verified_at IS NULL`
@@ -229,8 +318,8 @@ export class AuthService {
       this.db
         .prepare(
           `INSERT INTO sessions (
-            id, user_id, active_workspace_id, pending_source_url, pending_source_meta_json, expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+            id, user_id, seat_id, active_workspace_id, pending_source_url, pending_source_meta_json, expires_at, created_at
+          ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`
         )
         .run(
           sessionId,
@@ -281,64 +370,225 @@ export class AuthService {
       }
 
       return {
-        user: userDto,
-        defaultWorkspace: defaultWs,
-        allWorkspaces: this.workspaces.listForUser(verification.user_id),
-        activeWorkspaceConnections: this.workspaces.listSocialConnections(
-          verification.user_id,
-          defaultWs.id
+        userId: userDto.id,
+        pendingSource: parsePendingSource(
+          verification.pending_source_url,
+          verification.pending_source_meta_json
         )
       };
     });
 
-    const pendingSource = parsePendingSource(
-      verification.pending_source_url,
-      verification.pending_source_meta_json
-    );
-    const trial = this.trial.getTrialStatus(user.id);
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new AppError(500, "INTERNAL_ERROR", "Failed to resolve verified session.");
+    }
 
     return {
       sessionId,
       result: {
-        user,
-        activeWorkspace: defaultWorkspace,
-        workspaces: allWorkspaces,
+        ...session,
         pendingSource,
-        trial,
-        activeWorkspaceConnections: this.workspaces.listSocialConnections(
-          user.id,
-          defaultWorkspace.id
-        ),
         redirectTo: pendingSource ? "/app/configure" : "/app"
       }
     };
   }
 
-  login(email: string, password: string): { sessionId: string; session: AuthSessionDto } {
-    const normalizedEmail = email.trim().toLowerCase();
-    const rawUser = this.db
-      .prepare(`SELECT * FROM users WHERE email = ?`)
-      .get(normalizedEmail);
-    if (!rawUser) {
-      throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+  inspectInvite(rawToken: string): InvitePreviewDto {
+    const trimmed = rawToken.trim();
+    if (!trimmed) {
+      throw new AppError(400, "INVALID_INVITE_TOKEN", "Invite link is invalid.");
     }
 
-    const row = authUserRowSchema.parse(rawUser);
-    if (!verifyPassword(password, row.password_hash)) {
-      throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
-    }
-
-    if (row.email_verified_at === null) {
+    const tokenHash = hashInviteToken(trimmed);
+    const rawSeat = this.db
+      .prepare(`SELECT * FROM team_seats WHERE invite_token_hash = ?`)
+      .get(tokenHash);
+    if (!rawSeat) {
       throw new AppError(
-        403,
-        "EMAIL_NOT_VERIFIED",
-        "Verify your email address before signing in."
+        400,
+        "INVALID_INVITE_TOKEN",
+        "Invite link is invalid or has already been used."
       );
     }
 
-    const workspaces = this.workspaces.listForUser(row.id);
-    const activeWorkspace = workspaces[0] ?? this.workspaces.provisionDefaultWorkspace(row.id);
-    const allWorkspaces = workspaces.length > 0 ? workspaces : [activeWorkspace];
+    const seat = teamSeatRowSchema.parse(rawSeat);
+    if (seat.status !== "invited" || !seat.invite_expires_at) {
+      throw new AppError(
+        400,
+        "INVALID_INVITE_TOKEN",
+        "Invite link is invalid or has already been used."
+      );
+    }
+
+    if (Date.parse(seat.invite_expires_at) <= this.clock.now().getTime()) {
+      throw new AppError(
+        400,
+        "TOKEN_EXPIRED",
+        "Invite link has expired. Ask the account owner to resend your invite."
+      );
+    }
+
+    return {
+      email: seat.email,
+      name: seat.name,
+      expiresAt: seat.invite_expires_at
+    };
+  }
+
+  acceptInvite(input: {
+    token: string;
+    email: string;
+    password: string;
+  }): { sessionId: string; session: AuthSessionDto } {
+    if (input.password.length < 8) {
+      throw new AppError(400, "VALIDATION_ERROR", "Password must be at least 8 characters.");
+    }
+
+    const trimmedToken = input.token.trim();
+    if (!trimmedToken) {
+      throw new AppError(400, "INVALID_INVITE_TOKEN", "Invite link is invalid.");
+    }
+
+    const tokenHash = hashInviteToken(trimmedToken);
+    const rawSeat = this.db
+      .prepare(`SELECT * FROM team_seats WHERE invite_token_hash = ?`)
+      .get(tokenHash);
+    if (!rawSeat) {
+      throw new AppError(
+        400,
+        "INVALID_INVITE_TOKEN",
+        "Invite link is invalid or has already been used."
+      );
+    }
+
+    const seat = teamSeatRowSchema.parse(rawSeat);
+    if (seat.status !== "invited") {
+      throw new AppError(409, "TOKEN_ALREADY_USED", "This invite link has already been used.");
+    }
+
+    const now = this.clock.now();
+    if (!seat.invite_expires_at || Date.parse(seat.invite_expires_at) <= now.getTime()) {
+      throw new AppError(
+        400,
+        "TOKEN_EXPIRED",
+        "Invite link has expired. Ask the account owner to resend your invite."
+      );
+    }
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    if (seat.email.toLowerCase() !== normalizedEmail) {
+      throw new AppError(
+        400,
+        "INVITE_EMAIL_MISMATCH",
+        "Email address does not match this team invite."
+      );
+    }
+
+    const nowIso = now.toISOString();
+    const sessionId = randomBytes(24).toString("hex");
+    const sessionExpiresAt = new Date(
+      now.getTime() + SESSION_TTL_DAYS * 24 * 3_600_000
+    ).toISOString();
+    const passwordHash = hashPassword(input.password);
+
+    runInTransaction(this.db, () => {
+      const claim = this.db
+        .prepare(
+          `UPDATE team_seats
+           SET password_hash = ?,
+               status = 'active',
+               invite_token_hash = NULL,
+               invite_expires_at = NULL,
+               accepted_at = ?
+           WHERE id = ? AND status = 'invited' AND invite_token_hash = ?`
+        )
+        .run(passwordHash, nowIso, seat.id, tokenHash);
+
+      if (claim.changes !== 1) {
+        throw new AppError(409, "TOKEN_ALREADY_USED", "This invite link has already been used.");
+      }
+
+      const workspaces = this.workspaces.listForUser(seat.account_user_id);
+      const defaultWorkspace =
+        workspaces[0] ?? this.workspaces.provisionDefaultWorkspace(seat.account_user_id);
+
+      this.db
+        .prepare(
+          `INSERT INTO sessions (id, user_id, seat_id, active_workspace_id, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          sessionId,
+          seat.account_user_id,
+          seat.id,
+          defaultWorkspace.id,
+          sessionExpiresAt,
+          nowIso
+        );
+    });
+
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new AppError(500, "INTERNAL_ERROR", "Failed to create member session.");
+    }
+    return { sessionId, session };
+  }
+
+  login(email: string, password: string): { sessionId: string; session: AuthSessionDto } {
+    const normalizedEmail = email.trim().toLowerCase();
+    const rawUser = this.db
+      .prepare(`SELECT * FROM users WHERE LOWER(email) = ?`)
+      .get(normalizedEmail);
+
+    let userId: string;
+    let seatId: string | null = null;
+
+    if (rawUser) {
+      const row = authUserRowSchema.parse(rawUser);
+      if (!verifyPassword(password, row.password_hash)) {
+        throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+      }
+      if (row.email_verified_at === null) {
+        throw new AppError(
+          403,
+          "EMAIL_NOT_VERIFIED",
+          "Verify your email address before signing in."
+        );
+      }
+      userId = row.id;
+    } else {
+      const rawSeat = this.db
+        .prepare(`SELECT * FROM team_seats WHERE LOWER(email) = ?`)
+        .get(normalizedEmail);
+      if (!rawSeat) {
+        throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+      }
+      const seat = teamSeatRowSchema.parse(rawSeat);
+      if (!seat.password_hash || !verifyPassword(password, seat.password_hash)) {
+        throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+      }
+      if (seat.status === "suspended") {
+        throw new AppError(
+          403,
+          "SEAT_SUSPENDED",
+          "Your team seat is currently suspended. Ask the account owner to reactivate Agency seats."
+        );
+      }
+      if (seat.status !== "active") {
+        throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+      }
+      const ownerRow = this.db
+        .prepare(`SELECT email_verified_at FROM users WHERE id = ?`)
+        .get(seat.account_user_id) as { email_verified_at: string | null } | undefined;
+      if (!ownerRow || ownerRow.email_verified_at === null) {
+        throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+      }
+      userId = seat.account_user_id;
+      seatId = seat.id;
+    }
+
+    const workspaces = this.workspaces.listForUser(userId);
+    const activeWorkspace = workspaces[0] ?? this.workspaces.provisionDefaultWorkspace(userId);
 
     const now = this.clock.now();
     const sessionId = randomBytes(24).toString("hex");
@@ -346,25 +596,17 @@ export class AuthService {
 
     this.db
       .prepare(
-        `INSERT INTO sessions (id, user_id, active_workspace_id, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?)`
+        `INSERT INTO sessions (id, user_id, seat_id, active_workspace_id, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
       )
-      .run(sessionId, row.id, activeWorkspace.id, expiresAt, now.toISOString());
+      .run(sessionId, userId, seatId, activeWorkspace.id, expiresAt, now.toISOString());
 
-    return {
-      sessionId,
-      session: {
-        user: toUserDto(rawUser),
-        activeWorkspace,
-        workspaces: allWorkspaces,
-        pendingSource: null,
-        trial: this.trial.getTrialStatus(row.id),
-        activeWorkspaceConnections: this.workspaces.listSocialConnections(
-          row.id,
-          activeWorkspace.id
-        )
-      }
-    };
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new AppError(500, "INTERNAL_ERROR", "Failed to resolve login session.");
+    }
+
+    return { sessionId, session };
   }
 
   logout(sessionId: string): void {
@@ -385,18 +627,12 @@ export class AuthService {
       return null;
     }
 
-    const rawUser = this.db
-      .prepare(`SELECT * FROM users WHERE id = ?`)
-      .get(sessionRow.user_id);
-    if (!rawUser) {
+    const resolved = resolveSessionActor(this.db, sessionRow);
+    if (!resolved) {
       return null;
     }
 
-    const user = toUserDto(rawUser);
-    if (!user.emailVerified) {
-      return null;
-    }
-
+    const { user, actor } = resolved;
     const workspaces = this.workspaces.listForUser(user.id);
     const activeWorkspace =
       (sessionRow.active_workspace_id
@@ -409,6 +645,7 @@ export class AuthService {
 
     return {
       user,
+      actor,
       activeWorkspace,
       workspaces: allWorkspaces,
       pendingSource: parsePendingSource(

@@ -44,10 +44,12 @@ export function VerifyEmailPage() {
         setResult(res);
         setSession({
           user: res.user,
+          actor: res.actor,
           activeWorkspace: res.activeWorkspace,
           workspaces: res.workspaces,
           pendingSource: res.pendingSource,
-          trial: res.trial
+          trial: res.trial,
+          activeWorkspaceConnections: res.activeWorkspaceConnections
         });
         setStatus("verified");
         navigate(res.redirectTo, { replace: true });

@@ -15,7 +15,7 @@ import {
   type WorkspaceService
 } from "../services/workspace.js";
 import { parseJsonBody } from "./http.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import { createAuthMiddleware, requireOwner, type AppVariables } from "./middleware.js";
 
 const workspacePayloadSchema = z.object({
   name: z.string().trim().min(1, "Workspace name is required.").max(80),
@@ -117,23 +117,35 @@ export function createWorkspaceRoutes(
     return c.json({ workspace, overview }, 201);
   });
 
-  // Seat management endpoints (registered before /:id to avoid path collision)
-  router.get("/seats", (c) => {
+  // Seat management endpoints (registered before /:id to avoid path collision; Owner-only)
+  router.get("/seats", requireOwner(), (c) => {
     const auth = c.get("auth");
     const summary = workspaceService.getSeatSummary(auth.user.id);
     return c.json(summary, 200);
   });
 
-  router.post("/seats", async (c) => {
+  router.post("/seats", requireOwner(), async (c) => {
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, addSeatSchema);
-    const result = workspaceService.addTeamSeat(auth.user.id, body);
+    const result = await workspaceService.addTeamSeat(auth.user.id, body);
     return c.json(result, 201);
   });
 
-  router.delete("/seats/:seatId", (c) => {
+  router.post("/seats/:seatId/resend", requireOwner(), async (c) => {
     const auth = c.get("auth");
-    const summary = workspaceService.removeTeamSeat(auth.user.id, c.req.param("seatId"));
+    const result = await workspaceService.resendSeatInvite(
+      auth.user.id,
+      c.req.param("seatId") ?? ""
+    );
+    return c.json(result, 200);
+  });
+
+  router.delete("/seats/:seatId", requireOwner(), (c) => {
+    const auth = c.get("auth");
+    const summary = workspaceService.removeTeamSeat(
+      auth.user.id,
+      c.req.param("seatId") ?? ""
+    );
     return c.json({ ok: true, summary }, 200);
   });
 
@@ -154,11 +166,11 @@ export function createWorkspaceRoutes(
     return c.json({ workspace }, 200);
   });
 
-  router.delete("/:id", (c) => {
+  router.delete("/:id", requireOwner(), (c) => {
     const auth = c.get("auth");
     const { fallbackWorkspaceId } = workspaceService.deleteWorkspace(
       auth.user.id,
-      c.req.param("id")
+      c.req.param("id") ?? ""
     );
     return c.json({ ok: true, activeWorkspaceId: fallbackWorkspaceId }, 200);
   });
@@ -243,12 +255,17 @@ export function createWorkspaceRoutes(
     const connection = await workspaceService.connectSocialDestination(
       auth.user.id,
       c.req.param("id"),
-      body
+      body,
+      {
+        actorSeatId: auth.actor.seatId,
+        actorEmail: auth.actor.email,
+        actorIsOwner: auth.actor.isOwner
+      }
     );
     return c.json({ connection }, 201);
   });
 
-  router.delete("/:id/connections/:platform", (c) => {
+  router.delete("/:id/connections/:platform", async (c) => {
     const auth = c.get("auth");
     const parsedPlatform = z.enum(SOCIAL_PLATFORMS).safeParse(c.req.param("platform"));
     if (!parsedPlatform.success) {
@@ -259,10 +276,15 @@ export function createWorkspaceRoutes(
         parsedPlatform.error.flatten()
       );
     }
-    workspaceService.disconnectSocialDestination(
+    await workspaceService.disconnectSocialDestination(
       auth.user.id,
       c.req.param("id"),
-      parsedPlatform.data
+      parsedPlatform.data,
+      {
+        actorSeatId: auth.actor.seatId,
+        actorEmail: auth.actor.email,
+        actorIsOwner: auth.actor.isOwner
+      }
     );
     return c.json({ ok: true }, 200);
   });

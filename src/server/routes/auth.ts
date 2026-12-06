@@ -34,6 +34,12 @@ const loginBodySchema = z.object({
   password: z.string().min(1, "Password is required.")
 });
 
+const acceptInviteBodySchema = z.object({
+  token: z.string().min(1, "Invite token is required."),
+  email: z.string().email("Enter a valid email address."),
+  password: z.string().min(8, "Password must be at least 8 characters.")
+});
+
 const activeWorkspaceBodySchema = z.object({
   workspaceId: z.string().min(1)
 });
@@ -64,6 +70,24 @@ export function createAuthRoutes(authService: AuthService): Hono<{ Variables: Ap
       maxAge: 7 * 24 * 60 * 60
     });
     return c.json(result, 200);
+  });
+
+  router.get("/invites/inspect", (c) => {
+    const token = c.req.query("token") ?? "";
+    const preview = authService.inspectInvite(token);
+    return c.json(preview, 200);
+  });
+
+  router.post("/accept-invite", async (c) => {
+    const body = await parseJsonBody(c.req.raw, acceptInviteBodySchema);
+    const { sessionId, session } = authService.acceptInvite(body);
+    setCookie(c, SESSION_COOKIE_NAME, sessionId, {
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+      maxAge: 7 * 24 * 60 * 60
+    });
+    return c.json(session, 200);
   });
 
   router.post("/login", async (c) => {

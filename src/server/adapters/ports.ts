@@ -157,6 +157,25 @@ export interface JobCompleteEmailInput {
   clipCount: number;
 }
 
+export interface TeamInviteEmailInput {
+  to: string;
+  token: string;
+  inviteUrl: string;
+  memberName: string;
+  invitedByEmail: string;
+  expiresAt: string;
+}
+
+export interface SocialConnectionAlertEmailInput {
+  to: string;
+  workspaceId: string;
+  workspaceName: string;
+  platform: SocialPlatform;
+  action: "connected" | "disconnected";
+  actorEmail: string;
+  actorSeatId: string | null;
+}
+
 export type SentEmail =
   | {
       id: string;
@@ -178,12 +197,41 @@ export type SentEmail =
       projectId: string;
       projectUrl: string;
       sentAt: string;
+    }
+  | {
+      id: string;
+      kind: "team_invite";
+      to: string;
+      subject: string;
+      text: string;
+      token: string;
+      inviteUrl: string;
+      memberName: string;
+      invitedByEmail: string;
+      expiresAt: string;
+      sentAt: string;
+    }
+  | {
+      id: string;
+      kind: "social_connection_alert";
+      to: string;
+      subject: string;
+      text: string;
+      workspaceId: string;
+      workspaceName: string;
+      platform: SocialPlatform;
+      action: "connected" | "disconnected";
+      actorEmail: string;
+      actorSeatId: string | null;
+      sentAt: string;
     };
 
 export interface EmailPort {
   readonly outbox: readonly SentEmail[];
   sendVerificationEmail(input: VerificationEmailInput): Promise<void>;
   sendJobCompleteEmail(input: JobCompleteEmailInput): Promise<void>;
+  sendTeamInviteEmail(input: TeamInviteEmailInput): Promise<void>;
+  sendSocialConnectionAlertEmail(input: SocialConnectionAlertEmailInput): Promise<void>;
 }
 
 export interface SocialConnectionInfo {
