@@ -12,6 +12,7 @@ import { runRetentionDeletionE2e } from "./retention-deletion.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
 import { runWorkspacesE2e } from "./workspaces.e2e.js";
+import { runSeatAuthE2e } from "./seat-auth.e2e.js";
 import { runAnalyticsBenchmarkE2e } from "./analytics-benchmark.e2e.js";
 
 async function main(): Promise<void> {
@@ -59,6 +60,10 @@ async function main(): Promise<void> {
       {
         name: "workspaces",
         run: () => runWorkspacesE2e(browser)
+      },
+      {
+        name: "seat-auth",
+        run: () => runSeatAuthE2e(browser)
       },
       {
         name: "publishing-board",

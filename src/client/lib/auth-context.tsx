@@ -7,11 +7,12 @@ import {
   useState,
   type ReactNode
 } from "react";
-import type { AuthSessionDto } from "../../shared/types.js";
+import type { AuthSessionDto, SessionActorDto } from "../../shared/types.js";
 import { api } from "./api.js";
 
 interface AuthContextValue {
   session: AuthSessionDto | null;
+  actor: SessionActorDto | null;
   loading: boolean;
   refreshSession: () => Promise<AuthSessionDto | null>;
   setSession: (next: AuthSessionDto | null) => void;
@@ -75,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         session,
+        actor: session?.actor ?? null,
         loading,
         refreshSession,
         setSession,

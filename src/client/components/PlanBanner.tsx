@@ -30,6 +30,10 @@ export function PlanBanner() {
 
   const plan = PLANS[session.user.plan];
   const trial = session.trial;
+  const isOwner = session.actor.isOwner;
+  const actorLabel = isOwner
+    ? session.user.email
+    : `${session.actor.email} (Member)`;
 
   const handleUpgradeClick = () => {
     void api
@@ -64,16 +68,22 @@ export function PlanBanner() {
       >
         <div className="container plan-banner-inner">
           <span>
-            <strong>{plan.name}</strong> · {session.user.email} · {summaryText}
+            <strong>{plan.name}</strong> · {actorLabel} · {summaryText}
           </span>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            data-testid="plan-banner-upgrade-btn"
-            onClick={handleUpgradeClick}
-          >
-            Upgrade to Pro
-          </button>
+          {isOwner ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="plan-banner-upgrade-btn"
+              onClick={handleUpgradeClick}
+            >
+              Upgrade to Pro
+            </button>
+          ) : (
+            <span className="muted" style={{ fontSize: "0.8125rem" }}>
+              Billing managed by owner
+            </span>
+          )}
         </div>
       </div>
     );
@@ -85,15 +95,21 @@ export function PlanBanner() {
         <span>
           <strong>{plan.name}</strong>
           {session.user.billingInterval === "annual" ? " (Annual 20% off)" : ""} ·{" "}
-          {session.user.email} · {plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
+          {actorLabel} · {plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
           {plan.maxWorkspaces} workspaces
           {session.user.plan === "agency"
             ? ` · ${plan.includedSeats + session.user.extraSeats} seats`
             : ""}
         </span>
-        <Link to="/app/billing" className="badge">
-          Manage plan
-        </Link>
+        {isOwner ? (
+          <Link to="/app/billing" className="badge">
+            Manage plan
+          </Link>
+        ) : (
+          <span className="muted" style={{ fontSize: "0.8125rem" }}>
+            Owner-managed billing
+          </span>
+        )}
       </div>
     </div>
   );
