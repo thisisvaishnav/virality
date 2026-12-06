@@ -143,12 +143,41 @@ export interface SocialConnectionDto {
   connectedAt: string;
 }
 
+export const SEAT_STATUSES = ["invited", "active", "suspended"] as const;
+export type SeatStatus = (typeof SEAT_STATUSES)[number];
+
+export interface SessionActorDto {
+  type: "owner" | "seat";
+  userId: string;
+  seatId: string | null;
+  email: string;
+  name: string;
+  isOwner: boolean;
+}
+
 export interface TeamSeatDto {
   id: string;
   email: string;
   name: string;
   isOwner: boolean;
   addedAt: string;
+  status: SeatStatus;
+  acceptedAt?: string | null;
+  suspendedAt?: string | null;
+}
+
+export interface InvitePreviewDto {
+  email: string;
+  name: string;
+  expiresAt: string;
+}
+
+export interface DowngradePreviewDto {
+  currentPlan: PlanTier;
+  targetPlan: PlanTier;
+  seatsToSuspendCount: number;
+  extraSeatsToReset: number;
+  message: string;
 }
 
 export interface WorkspaceSeatSummaryDto {
@@ -239,6 +268,7 @@ export interface TrialStatusDto {
 
 export interface AuthSessionDto {
   user: UserDto;
+  actor: SessionActorDto;
   activeWorkspace: WorkspaceDto;
   workspaces: WorkspaceDto[];
   pendingSource: PendingSource | null;

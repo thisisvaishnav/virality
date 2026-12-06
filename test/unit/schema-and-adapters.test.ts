@@ -8,7 +8,7 @@ import {
 } from "../../src/server/adapters/stubs.js";
 
 describe("Database schema and adapter foundations", () => {
-  it("applies the full SQLite schema idempotently with all 16 tables", () => {
+  it("applies the full SQLite schema idempotently with all 19 tables and seat_id column on sessions", () => {
     const db = openDatabase(":memory:");
     try {
       applySchema(db);
@@ -29,15 +29,49 @@ describe("Database schema and adapter foundations", () => {
         "minute_ledger",
         "projects",
         "publish_jobs",
+        "seat_audit_logs",
         "sessions",
         "social_connections",
         "sources",
+        "team_seats",
         "topup_packs",
         "trial_guards",
         "users",
         "workspace_presets",
         "workspaces"
       ]);
+
+      const sessionCols = db
+        .prepare(`PRAGMA table_info(sessions)`)
+        .all() as Array<{ name: string }>;
+      expect(sessionCols.some((col) => col.name === "seat_id")).toBe(true);
+
+      // Legacy users.team_seats_json rows migrate cleanly into team_seats
+      const legacySeats = JSON.stringify([
+        {
+          id: "legacy_seat_1",
+          email: "Legacy.Member@Example.com",
+          name: "Legacy Member",
+          addedAt: "2026-01-10T00:00:00.000Z"
+        }
+      ]);
+      db.prepare(
+        `INSERT INTO users (id, email, password_hash, plan, team_seats_json, created_at)
+         VALUES ('u_legacy', 'legacy.owner@example.com', 'hash', 'agency', ?, '2026-01-01T00:00:00.000Z')`
+      ).run(legacySeats);
+      applySchema(db);
+
+      const migrated = db
+        .prepare(`SELECT id, account_user_id, email, name, status, invited_at FROM team_seats WHERE id = 'legacy_seat_1'`)
+        .get() as Record<string, unknown>;
+      expect(migrated).toEqual({
+        id: "legacy_seat_1",
+        account_user_id: "u_legacy",
+        email: "legacy.member@example.com",
+        name: "Legacy Member",
+        status: "invited",
+        invited_at: "2026-01-10T00:00:00.000Z"
+      });
     } finally {
       db.close();
     }

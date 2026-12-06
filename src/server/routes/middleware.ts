@@ -26,3 +26,17 @@ export function createAuthMiddleware(authService: AuthService) {
     await next();
   };
 }
+
+export function requireOwner() {
+  return async (c: Context<{ Variables: AppVariables }>, next: Next) => {
+    const auth = c.get("auth");
+    if (!auth || !auth.actor.isOwner) {
+      throw new AppError(
+        403,
+        "OWNER_REQUIRED",
+        "Only the account owner can perform this action."
+      );
+    }
+    await next();
+  };
+}

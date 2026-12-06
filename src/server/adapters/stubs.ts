@@ -12,7 +12,9 @@ import type {
   RenderClipOutput,
   RenderPort,
   SentEmail,
+  SocialConnectionAlertEmailInput,
   SocialPublishPort,
+  TeamInviteEmailInput,
   TranscriptionScoringInput,
   TranscriptionScoringPort,
   TranscriptionScoringResult,
@@ -646,6 +648,39 @@ export class StubEmailAdapter implements EmailPort {
       text: `${input.clipCount} clips are ready to review at ${input.projectUrl}`,
       projectId: input.projectId,
       projectUrl: input.projectUrl,
+      sentAt: this.clock.now().toISOString()
+    });
+  }
+
+  async sendTeamInviteEmail(input: TeamInviteEmailInput): Promise<void> {
+    this._outbox.push({
+      id: randomUUID(),
+      kind: "team_invite",
+      to: input.to,
+      subject: `${input.invitedByEmail} invited you to collaborate on Virality`,
+      text: `Accept your team invite for ${input.memberName} at ${input.inviteUrl} (expires ${input.expiresAt})`,
+      token: input.token,
+      inviteUrl: input.inviteUrl,
+      memberName: input.memberName,
+      invitedByEmail: input.invitedByEmail,
+      expiresAt: input.expiresAt,
+      sentAt: this.clock.now().toISOString()
+    });
+  }
+
+  async sendSocialConnectionAlertEmail(input: SocialConnectionAlertEmailInput): Promise<void> {
+    this._outbox.push({
+      id: randomUUID(),
+      kind: "social_connection_alert",
+      to: input.to,
+      subject: `Social destination ${input.action} on "${input.workspaceName}"`,
+      text: `${input.actorEmail} ${input.action} ${input.platform} on workspace "${input.workspaceName}".`,
+      workspaceId: input.workspaceId,
+      workspaceName: input.workspaceName,
+      platform: input.platform,
+      action: input.action,
+      actorEmail: input.actorEmail,
+      actorSeatId: input.actorSeatId,
       sentAt: this.clock.now().toISOString()
     });
   }

@@ -122,9 +122,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   const analytics = new AnalyticsService(db, clock);
   const trial = new TrialService(db, clock);
-  const workspaces = new WorkspaceService(db, clock, analytics, socialPublish);
+  const workspaces = new WorkspaceService(db, clock, analytics, socialPublish, email);
   const ledger = new LedgerService(db, clock);
-  const billingService = new BillingService(db, billing, ledger, analytics, clock);
+  const billingService = new BillingService(db, billing, ledger, analytics, clock, email);
   const source = new SourceService(
     db,
     clock,

@@ -7,15 +7,17 @@ import {
 import {
   type BillingInterval,
   type BillingSummaryDto,
+  type DowngradePreviewDto,
   type PlanTier,
   type TopupPackDto,
   type UserDto
 } from "../../shared/types.js";
-import type { BillingPort, Clock } from "../adapters/ports.js";
+import type { BillingPort, Clock, EmailPort, TeamInviteEmailInput } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
+import { restoreSuspendedSeatsFifo } from "./seat-helpers.js";
 import { toUserDto } from "./user-dto.js";
 
 const DEFAULT_CLOCK: Clock = {
@@ -32,19 +34,22 @@ export class BillingService {
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
   private readonly clock: Clock;
+  private readonly emailPort?: EmailPort;
 
   constructor(
     db: AppDatabase,
     billingPort: BillingPort,
     ledger: LedgerService,
     analytics: AnalyticsService,
-    clock: Clock = DEFAULT_CLOCK
+    clock: Clock = DEFAULT_CLOCK,
+    emailPort?: EmailPort
   ) {
     this.db = db;
     this.billingPort = billingPort;
     this.ledger = ledger;
     this.analytics = analytics;
     this.clock = clock;
+    this.emailPort = emailPort;
   }
 
   private getUser(userId: string): UserDto {
@@ -78,6 +83,37 @@ export class BillingService {
       extraSeatMonthlyCents: planDef.extraSeatMonthlyCents,
       topupPacks,
       ledger
+    };
+  }
+
+  getDowngradePreview(userId: string, targetPlan: PlanTier): DowngradePreviewDto {
+    const user = this.getUser(userId);
+    const isDowngradeOffAgency = user.plan === "agency" && targetPlan !== "agency";
+    const seatsToSuspendCount = isDowngradeOffAgency
+      ? (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM team_seats
+               WHERE account_user_id = ? AND status IN ('invited', 'active')`
+            )
+            .get(userId) as { cnt: number }
+        ).cnt
+      : 0;
+    const extraSeatsToReset = isDowngradeOffAgency ? user.extraSeats : 0;
+
+    let message = "No active or pending teammate seats will be affected.";
+    if (seatsToSuspendCount > 0) {
+      message = `${seatsToSuspendCount} teammate${seatsToSuspendCount === 1 ? "" : "s"} will lose access. Their seats will be suspended and restored automatically if you return to Agency.`;
+    } else if (extraSeatsToReset > 0) {
+      message = `${extraSeatsToReset} extra seat${extraSeatsToReset === 1 ? "" : "s"} will be reset.`;
+    }
+
+    return {
+      currentPlan: user.plan,
+      targetPlan,
+      seatsToSuspendCount,
+      extraSeatsToReset,
+      message
     };
   }
 
@@ -125,6 +161,8 @@ export class BillingService {
     const annualTotalCents =
       input.interval === "annual" ? monthlyEquivalentCents * 12 : null;
 
+    let pendingInviteEmails: TeamInviteEmailInput[] = [];
+
     runInTransaction(this.db, () => {
       this.ledger.applyPlanChange({
         userId: input.userId,
@@ -132,11 +170,38 @@ export class BillingService {
         interval: input.interval
       });
 
-      // Reset extra_seats if downgrading out of Agency (which doesn't allow extra seats)
+      // Reset extra_seats and suspend member seats if downgrading out of Agency
       if (input.plan !== "agency" && prevUser.extraSeats > 0) {
         this.db
           .prepare(`UPDATE users SET extra_seats = 0 WHERE id = ?`)
           .run(input.userId);
+      }
+
+      if (prevUser.plan === "agency" && input.plan !== "agency") {
+        const suspendedAtIso = this.clock.now().toISOString();
+        this.db
+          .prepare(
+            `UPDATE team_seats
+             SET status = 'suspended',
+                 suspended_at = ?,
+                 invite_token_hash = NULL,
+                 invite_expires_at = NULL
+             WHERE account_user_id = ? AND status IN ('invited', 'active')`
+          )
+          .run(suspendedAtIso, input.userId);
+
+        this.db
+          .prepare(`DELETE FROM sessions WHERE user_id = ? AND seat_id IS NOT NULL`)
+          .run(input.userId);
+      }
+
+      if (input.plan === "agency") {
+        pendingInviteEmails = restoreSuspendedSeatsFifo(
+          this.db,
+          this.clock,
+          input.userId,
+          prevUser.email
+        );
       }
 
       // Restore non-deleted trial projects/sources/clips upon upgrading to a paid plan
@@ -205,6 +270,12 @@ export class BillingService {
         }
       });
     });
+
+    if (this.emailPort) {
+      for (const invite of pendingInviteEmails) {
+        await this.emailPort.sendTeamInviteEmail(invite);
+      }
+    }
 
     return {
       subscriptionRef: checkout.subscriptionRef,
@@ -278,9 +349,19 @@ export class BillingService {
       seats: input.addSeats
     });
 
-    this.db
-      .prepare(`UPDATE users SET extra_seats = extra_seats + ? WHERE id = ?`)
-      .run(input.addSeats, input.userId);
+    const pendingInviteEmails = runInTransaction(this.db, () => {
+      this.db
+        .prepare(`UPDATE users SET extra_seats = extra_seats + ? WHERE id = ?`)
+        .run(input.addSeats, input.userId);
+
+      return restoreSuspendedSeatsFifo(this.db, this.clock, input.userId, user.email);
+    });
+
+    if (this.emailPort) {
+      for (const invite of pendingInviteEmails) {
+        await this.emailPort.sendTeamInviteEmail(invite);
+      }
+    }
 
     const summary = this.getBillingSummary(input.userId);
     const perSeatCents = PLANS.agency.extraSeatMonthlyCents ?? 2900;
