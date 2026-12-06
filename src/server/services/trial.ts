@@ -424,10 +424,8 @@ export class TrialService {
     ).toISOString();
   }
 
-  assertAndConsumeTrialAttempt(input: {
+  assertTrialAnalysisEligible(input: {
     userId: string;
-    projectId: string;
-    sourceId: string;
     selectedDurationSec: number;
     fingerprint?: RequestFingerprint;
   }): void {
@@ -485,7 +483,21 @@ export class TrialService {
         }
       );
     }
+  }
 
+  consumeTrialAttempt(input: {
+    userId: string;
+    projectId: string;
+    sourceId: string;
+    fingerprint?: RequestFingerprint;
+  }): void {
+    const user = this.getUserPlanRow(input.userId);
+    if (!user || user.plan !== "free_trial") {
+      return;
+    }
+
+    const guard = this.ensureGuardRow(input.userId, user.email, input.fingerprint);
+    const now = this.clock.now();
     const nowIso = now.toISOString();
     const expiresAt = new Date(
       now.getTime() + TRIAL_RETENTION_HOURS * 3_600_000
@@ -515,6 +527,17 @@ export class TrialService {
     this.db
       .prepare(`UPDATE sources SET retention_expires_at = ? WHERE id = ? AND user_id = ?`)
       .run(expiresAt, input.sourceId, input.userId);
+  }
+
+  assertAndConsumeTrialAttempt(input: {
+    userId: string;
+    projectId: string;
+    sourceId: string;
+    selectedDurationSec: number;
+    fingerprint?: RequestFingerprint;
+  }): void {
+    this.assertTrialAnalysisEligible(input);
+    this.consumeTrialAttempt(input);
   }
 
   assertProjectNotExpired(projectId: string, userId: string): void {

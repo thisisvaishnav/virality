@@ -462,13 +462,13 @@ export function ConfigurePage() {
       if (!updated) {
         return;
       }
-      await api.analyzeProject(updated.project.id, {
+      const queued = await api.enqueueAnalysis(updated.project.id, {
         clipType,
         qualityMode,
         timeframeStartSec: updated.config.timeframeStartSec,
         timeframeEndSec: updated.config.timeframeEndSec
       });
-      navigate(`/app/projects/${updated.project.id}`);
+      navigate(`/app/jobs/${queued.job.id}`);
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
         setSaveError(err.message);

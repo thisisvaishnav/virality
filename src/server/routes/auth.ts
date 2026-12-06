@@ -38,6 +38,10 @@ const activeWorkspaceBodySchema = z.object({
   workspaceId: z.string().min(1)
 });
 
+const preferencesBodySchema = z.object({
+  hideWaitingGame: z.boolean()
+});
+
 export function createAuthRoutes(authService: AuthService): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authService);
@@ -98,6 +102,13 @@ export function createAuthRoutes(authService: AuthService): Hono<{ Variables: Ap
   router.delete("/pending-source", requireAuth, (c) => {
     authService.clearPendingSource(c.get("sessionId"));
     return c.json({ ok: true }, 200);
+  });
+
+  router.patch("/preferences", requireAuth, async (c) => {
+    const body = await parseJsonBody(c.req.raw, preferencesBodySchema);
+    const auth = c.get("auth");
+    const user = authService.setHideWaitingGame(auth.user.id, body.hideWaitingGame);
+    return c.json({ user }, 200);
   });
 
   return router;

@@ -28,6 +28,7 @@ import { AnalysisService } from "./services/analysis.js";
 import { AuthService } from "./services/auth.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
+import { QueueService, type QueueOptions } from "./services/queue.js";
 import { RenderService } from "./services/render.js";
 import { SourceService } from "./services/source.js";
 import { TrialService } from "./services/trial.js";
@@ -36,6 +37,7 @@ import type { TrustClaimsDto } from "../shared/types.js";
 import { createAnalyticsRoutes } from "./routes/analytics.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createClipRoutes } from "./routes/clips.js";
+import { createJobRoutes } from "./routes/jobs.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createPublicRoutes } from "./routes/public.js";
 import { createSourceRoutes } from "./routes/sources.js";
@@ -56,6 +58,7 @@ export interface AppServices {
   ledger: LedgerService;
   source: SourceService;
   analysis: AnalysisService;
+  queue: QueueService;
   renderService: RenderService;
   trial: TrialService;
   auth: AuthService;
@@ -74,6 +77,7 @@ export interface AppOverrides {
   socialPublish?: SocialPublishPort;
   billing?: BillingPort;
   trustClaims?: Partial<TrustClaimsDto>;
+  queueOptions?: QueueOptions;
   clientDistDir?: string;
   enableDevOutbox?: boolean;
 }
@@ -130,7 +134,16 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     source,
     ledger,
     analytics,
-    trial
+    trial,
+    email
+  );
+  const queue = new QueueService(
+    db,
+    clock,
+    analysis,
+    source,
+    analytics,
+    overrides.queueOptions
   );
   const renderService = new RenderService(db, clock, render, source, analytics, trial);
   const auth = new AuthService(db, clock, email, workspaces, analytics, trial);
@@ -157,6 +170,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     source,
     analysis,
+    queue,
     renderService,
     trial,
     auth,
@@ -197,9 +211,10 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));
-  app.route("/api/projects", createProjectRoutes(auth, source, analysis, renderService));
+  app.route("/api/projects", createProjectRoutes(auth, source, analysis, renderService, queue));
   app.route("/api/clips", createClipRoutes(auth, renderService));
   app.route("/api/analytics", createAnalyticsRoutes(auth, analytics));
+  app.route("/api/jobs", createJobRoutes(auth, queue));
 
   const devOutboxEnabled =
     overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";
@@ -258,6 +273,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     services,
     close: () => {
       renderService.shutdown();
+      queue.stop();
       if (ownsDb) {
         db.close();
       }

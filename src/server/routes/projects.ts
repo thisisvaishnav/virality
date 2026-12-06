@@ -9,6 +9,7 @@ import {
 import type { AnalysisService } from "../services/analysis.js";
 import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
+import type { QueueService } from "../services/queue.js";
 import type { RenderService } from "../services/render.js";
 import type { SourceService } from "../services/source.js";
 import { extractRequestFingerprint } from "../services/trial.js";
@@ -26,7 +27,9 @@ const analyzeBodySchema = z
     clipType: z.enum(CLIP_TYPES).optional(),
     qualityMode: z.enum(QUALITY_MODES).optional(),
     timeframeStartSec: z.number().min(0).optional(),
-    timeframeEndSec: z.number().min(1).optional()
+    timeframeEndSec: z.number().min(1).optional(),
+    async: z.boolean().optional(),
+    mode: z.enum(["sync", "async"]).optional()
   })
   .optional();
 
@@ -86,7 +89,8 @@ export function createProjectRoutes(
   authService: AuthService,
   sourceService: SourceService,
   analysisService: AnalysisService,
-  renderService: RenderService
+  renderService: RenderService,
+  queueService?: QueueService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authService);
@@ -171,10 +175,30 @@ export function createProjectRoutes(
     }
 
     const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
+    const isAsync = parsed.data?.async === true || parsed.data?.mode === "async";
+    const overrides = parsed.data
+      ? {
+          clipType: parsed.data.clipType,
+          qualityMode: parsed.data.qualityMode,
+          timeframeStartSec: parsed.data.timeframeStartSec,
+          timeframeEndSec: parsed.data.timeframeEndSec
+        }
+      : undefined;
+
+    if (isAsync && queueService) {
+      const queued = queueService.enqueueJob({
+        projectId,
+        userId: auth.user.id,
+        overrides,
+        fingerprint
+      });
+      return c.json(queued, 202);
+    }
+
     const result = await analysisService.analyzeProject({
       projectId,
       userId: auth.user.id,
-      overrides: parsed.data,
+      overrides,
       fingerprint
     });
     return c.json(result, 201);
