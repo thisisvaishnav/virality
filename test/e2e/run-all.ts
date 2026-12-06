@@ -79,7 +79,13 @@ async function main(): Promise<void> {
       }
     ];
 
-    for (const suite of suites) {
+    const filters = process.argv.slice(2).map((arg) => arg.trim().toLowerCase()).filter(Boolean);
+    const selectedSuites =
+      filters.length > 0
+        ? suites.filter((s) => filters.some((f) => s.name.includes(f)))
+        : suites;
+
+    for (const suite of selectedSuites) {
       const startedAt = Date.now();
       await suite.run();
       const elapsedMs = Date.now() - startedAt;

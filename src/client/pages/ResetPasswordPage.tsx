@@ -3,9 +3,7 @@ import { PublicHeader } from "../components/PublicHeader.js";
 import { useAuth } from "../lib/auth-context.js";
 import { parseAuthCallbackParams } from "../lib/auth-helpers.js";
 import { Link, navigate, useLocation } from "../lib/router.js";
-import { getSupabaseClient } from "../lib/supabase.js";
-
-const inFlightExchanges = new Map<string, Promise<void>>();
+import { getSupabaseClient, resolveCallbackSession } from "../lib/supabase.js";
 
 export function ResetPasswordPage() {
   const { search } = useLocation();
@@ -32,27 +30,11 @@ export function ResetPasswordPage() {
     const init = async () => {
       try {
         const supabase = await getSupabaseClient();
-        if (params.code) {
-          let promise = inFlightExchanges.get(params.code);
-          if (!promise) {
-            promise = supabase.auth.exchangeCodeForSession(params.code).then(({ error }) => {
-              if (error) {
-                throw new Error(error.message);
-              }
-            });
-            inFlightExchanges.set(params.code, promise);
-          }
-          await promise;
-        }
-
-        const { data, error } = await supabase.auth.getSession();
-        if (error) {
-          throw new Error(error.message);
-        }
+        const session = await resolveCallbackSession(supabase, params.code);
         if (!active) {
           return;
         }
-        if (data.session) {
+        if (session) {
           setReady(true);
         } else {
           setErrorMessage("Recovery session is missing or expired. Request a new reset email.");

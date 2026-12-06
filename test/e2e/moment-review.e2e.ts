@@ -1,35 +1,11 @@
 import assert from "node:assert/strict";
-import type { Browser, Page } from "playwright-core";
-import type { SentEmail } from "../../src/server/adapters/ports.js";
-import { startE2eServer } from "./harness.js";
-
-async function signupAndVerify(
-  page: Page,
-  baseUrl: string,
-  emailAddress: string
-): Promise<void> {
-  await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
-  await page.getByLabel("Work email").fill(emailAddress);
-  await page.getByLabel("Password").fill("super-secure-password");
-  await page
-    .getByRole("button", { name: "Create account & send verification" })
-    .click();
-
-  await page.getByTestId("verification-pending").waitFor({ state: "visible" });
-
-  const outboxRes = await page.request.get(
-    `${baseUrl}/api/dev/outbox?to=${encodeURIComponent(emailAddress)}`
-  );
-  const outboxJson = (await outboxRes.json()) as { emails: SentEmail[] };
-  const email = outboxJson.emails[0];
-  assert.equal(email?.kind, "verification");
-  if (email?.kind !== "verification") {
-    throw new Error("Expected verification email");
-  }
-
-  await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
-}
+import type { Browser } from "playwright-core";
+import {
+  getBearerHeaders,
+  signupAndVerifyOwner,
+  startE2eServer,
+  upgradeToProViaApi
+} from "./harness.js";
 
 export async function runMomentReviewE2e(browser: Browser): Promise<void> {
   // Flow 1: Configure -> Generate clips -> Moment Review (clip type weight shift, score breakdown, smart fixes, boundary edit, Generate top N)
@@ -39,11 +15,9 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
     const page = await context.newPage();
 
     try {
-      await signupAndVerify(page, server.baseUrl, "review.e2e@example.com");
+      await signupAndVerifyOwner(page, server.baseUrl, "review.e2e@example.com");
       // Moment Review multi-run & 20-clip ceiling tests exercise paid Pro capacity
-      await server.instance.services.pg!`
-        UPDATE accounts SET plan = 'pro' WHERE email = 'review.e2e@example.com'
-      `;
+      await upgradeToProViaApi(page, server.baseUrl);
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 
@@ -167,10 +141,8 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
     const page = await context.newPage();
 
     try {
-      await signupAndVerify(page, server.baseUrl, "zero.and.cap.e2e@example.com");
-      await server.instance.services.pg!`
-        UPDATE accounts SET plan = 'pro' WHERE email = 'zero.and.cap.e2e@example.com'
-      `;
+      await signupAndVerifyOwner(page, server.baseUrl, "zero.and.cap.e2e@example.com");
+      await upgradeToProViaApi(page, server.baseUrl);
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
 
@@ -201,8 +173,9 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
         /Strong hook, weak context/
       );
 
-      // 20-clip hard ceiling on long_vid_001 (upgrade to Pro so 45-min video fits within monthly minutes)
+      // 20-clip hard ceiling on long_vid_001 (Pro 300 monthly minutes)
       await page.request.post(`${server.baseUrl}/api/billing/checkout`, {
+        headers: await getBearerHeaders(page),
         data: { plan: "pro", interval: "monthly" }
       });
       await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });

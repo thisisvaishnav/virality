@@ -9,7 +9,7 @@ import {
   ANALYTICS_EVENT_NAMES,
   type AnalyticsEventsResponseDto
 } from "../../src/shared/types.js";
-import { startE2eServer } from "./harness.js";
+import { getBearerHeaders, startE2eServer } from "./harness.js";
 
 export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> {
   const render = new StubRenderAdapter();
@@ -69,7 +69,8 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
     const midFlowEventsRes = await page.request.get(
-      `${server.baseUrl}/api/analytics/events`
+      `${server.baseUrl}/api/analytics/events`,
+      { headers: await getBearerHeaders(page) }
     );
     assert.equal(midFlowEventsRes.status(), 200);
     const midFlowEvents =
@@ -95,11 +96,14 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
       .first()
       .getAttribute("href");
     assert.ok(dlHref);
-    const dlRes = await page.request.get(`${server.baseUrl}${dlHref}`);
+    const dlRes = await page.request.get(`${server.baseUrl}${dlHref}`, {
+      headers: await getBearerHeaders(page)
+    });
     assert.equal(dlRes.status(), 200);
 
     const postTrialEventsRes = await page.request.get(
-      `${server.baseUrl}/api/analytics/events`
+      `${server.baseUrl}/api/analytics/events`,
+      { headers: await getBearerHeaders(page) }
     );
     assert.equal(postTrialEventsRes.status(), 200);
     const postTrialEvents =
@@ -167,8 +171,10 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await page.getByTestId("publish-modal").waitFor({ state: "detached" });
 
     // 11. Trigger controlled render failure -> processing_failed
+    const headers = await getBearerHeaders(page);
     const momentsApiRes = await page.request.get(
-      `${server.baseUrl}/api/projects/${proProjectId}/moments`
+      `${server.baseUrl}/api/projects/${proProjectId}/moments`,
+      { headers }
     );
     const momentsApiBody = (await momentsApiRes.json()) as {
       moments: Array<{ id: string }>;
@@ -178,7 +184,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
 
     const failRenderRes = await page.request.post(
       `${server.baseUrl}/api/projects/${proProjectId}/render`,
-      { data: { momentIds: [failingMomentId] } }
+      { headers, data: { momentIds: [failingMomentId] } }
     );
     assert.equal(failRenderRes.status(), 202);
 
@@ -194,7 +200,8 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
 
     // 12. Verify all 13 analytics events via authenticated GET /api/analytics/events
     const finalEventsRes = await page.request.get(
-      `${server.baseUrl}/api/analytics/events`
+      `${server.baseUrl}/api/analytics/events`,
+      { headers }
     );
     assert.equal(finalEventsRes.status(), 200);
     const finalEvents =
