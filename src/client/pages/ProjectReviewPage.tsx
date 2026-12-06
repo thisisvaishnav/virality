@@ -4,12 +4,15 @@ import {
   QUALITY_MODE_LABELS,
   type CandidateMomentDto,
   type ClipDto,
+  type PaywallFeature,
   type ProjectClipsResultDto,
   type ProjectMomentsResultDto
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { ClipEditorPanel } from "../components/ClipEditorPanel.js";
+import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { ApiClientError, api } from "../lib/api.js";
+import { useAuth } from "../lib/auth-context.js";
 import { Link } from "../lib/router.js";
 
 function formatSeconds(totalSec: number): string {
@@ -64,11 +67,13 @@ function ScoreBreakdownDrawer({
 }
 
 export function ProjectReviewPage({ projectId }: { projectId: string }) {
+  const { session, refreshSession } = useAuth();
   const [data, setData] = useState<ProjectMomentsResultDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [paywallFeature, setPaywallFeature] = useState<PaywallFeature | null>(null);
 
   const [activeMomentId, setActiveMomentId] = useState<string | null>(null);
   const [expandedScores, setExpandedScores] = useState<Record<string, boolean>>({});
@@ -94,6 +99,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         api.getProjectMoments(projectId),
         api.getProjectClips(projectId)
       ]);
+      void refreshSession();
       setData(result);
       setClipsData(clipsResult);
       const firstMoment = result.moments[0] ?? result.weakerMoments[0] ?? null;
@@ -186,7 +192,14 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     });
   };
 
+  const isTrialUser = session?.user.plan === "free_trial";
+  const isExpired = Boolean(data?.project.isExpired || data?.project.status === "expired");
+
   const handleToggleSelect = async (moment: CandidateMomentDto) => {
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
     setActionError(null);
     setActionNotice(null);
     try {
@@ -195,13 +208,21 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       });
       replaceMoment(res.moment);
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Could not update selection."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Could not update selection."
+        );
+      }
     }
   };
 
   const handleAcceptSuggestedFix = async (moment: CandidateMomentDto) => {
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
     setActionError(null);
     setActionNotice(null);
     try {
@@ -215,15 +236,23 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         )} – ${formatSeconds(res.moment.endSec)}).`
       );
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Could not apply suggested trim."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Could not apply suggested trim."
+        );
+      }
     }
   };
 
   const handleSaveBoundaries = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!activeMoment) return;
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
     setSavingBoundaries(true);
     setActionError(null);
     setActionNotice(null);
@@ -240,9 +269,13 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         )} – ${formatSeconds(res.moment.endSec)}.`
       );
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Invalid clip boundaries."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Invalid clip boundaries."
+        );
+      }
     } finally {
       setSavingBoundaries(false);
     }
@@ -250,6 +283,10 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
 
   const handleBulkSelect = async (action: "select" | "reject", ids: string[]) => {
     if (ids.length === 0) return;
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
     setActionError(null);
     setActionNotice(null);
     try {
@@ -263,15 +300,24 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           : `Updated selection (${res.selectedCount} selected).`
       );
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Bulk update failed."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Bulk update failed."
+        );
+      }
     }
   };
 
   const handleGenerateTopN = async () => {
     if (!data || data.moments.length === 0) return;
-    const clampedN = Math.max(1, Math.min(data.moments.length, topNInput));
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
+    const maxCap = Math.min(data.qualityFraming.maxClipsCeiling, data.moments.length);
+    const clampedN = Math.max(1, Math.min(maxCap, topNInput));
     setActionError(null);
     setActionNotice(null);
     setStartingRender(true);
@@ -291,9 +337,13 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         } progressively.`
       );
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Generate top N failed."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Generate top N failed."
+        );
+      }
     } finally {
       setStartingRender(false);
     }
@@ -301,6 +351,10 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
 
   const handleRenderSelected = async () => {
     if (!data) return;
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
     const chosenIds = [
       ...data.moments.filter((m) => m.selected),
       ...data.weakerMoments.filter((m) => m.selected)
@@ -321,24 +375,36 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         }.`
       );
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Could not start rendering."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Could not start rendering."
+        );
+      }
     } finally {
       setStartingRender(false);
     }
   };
 
   const handleRetryClip = async (clipId: string) => {
+    if (isExpired) {
+      setPaywallFeature("expired");
+      return;
+    }
     setActionError(null);
     try {
       await api.retryClip(clipId);
       const refreshed = await api.getProjectClips(projectId);
       setClipsData(refreshed);
     } catch (err: unknown) {
-      setActionError(
-        err instanceof ApiClientError ? err.message : "Could not retry clip render."
-      );
+      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
+        setPaywallFeature("expired");
+      } else {
+        setActionError(
+          err instanceof ApiClientError ? err.message : "Could not retry clip render."
+        );
+      }
     }
   };
 
@@ -523,15 +589,24 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
               <span className="badge badge-lime">{qualityFraming.headline}</span>
               <span className="badge">{CLIP_TYPE_LABELS[config.clipType]}</span>
               <span className="badge">{QUALITY_MODE_LABELS[config.qualityMode]}</span>
+              {isExpired ? (
+                <span className="badge badge-warn" data-testid="project-expired-status">
+                  Expired (24h trial ended)
+                </span>
+              ) : null}
             </div>
             <h1 style={{ margin: 0, fontSize: "1.75rem" }}>
               Moment Review — {project.title}
             </h1>
             <p className="muted" style={{ margin: 0 }}>
               {moments.length > 0
-                ? `Showing ${moments.length} quality moment${
-                    moments.length === 1 ? "" : "s"
-                  } (up to 20 quality clips, never padded).`
+                ? isTrialUser
+                  ? `Showing ${moments.length} diverse trial moment${
+                      moments.length === 1 ? "" : "s"
+                    } (up to 3 clips, never padded · 720p watermarked · 24h retention).`
+                  : `Showing ${moments.length} quality moment${
+                      moments.length === 1 ? "" : "s"
+                    } (up to 20 quality clips, never padded).`
                 : "Zero moments met the active quality bar for this run."}
             </p>
           </div>
@@ -540,6 +615,31 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             Adjust settings in Configure
           </Link>
         </div>
+
+        {isExpired ? (
+          <div className="error-banner stack-sm" data-testid="expired-project-banner" role="status">
+            <div className="row-between">
+              <strong>Trial expired after 24 hours — project actions are locked</strong>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <Link to="/app/workspaces" className="btn btn-sm">
+                  Prepare workspaces
+                </Link>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  data-testid="expired-banner-upgrade-btn"
+                  onClick={() => setPaywallFeature("expired")}
+                >
+                  Upgrade to restore
+                </button>
+              </div>
+            </div>
+            <span>
+              Your discovered moments and clip summaries remain visible. Editing, rendering,
+              downloading, and publishing require an active Pro or Agency plan.
+            </span>
+          </div>
+        ) : null}
 
         {/* Visual Timeline of Marked Moments */}
         <section className="card stack-sm" data-testid="moment-visual-timeline">
@@ -644,13 +744,16 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 id="generate-top-n-input"
                 type="number"
                 min={1}
-                max={Math.min(20, moments.length)}
+                max={Math.min(qualityFraming.maxClipsCeiling, moments.length)}
                 className="input"
                 style={{ width: "76px", padding: "6px 10px" }}
                 value={topNInput}
                 onChange={(event) =>
                   setTopNInput(
-                    Math.max(1, Math.min(20, Number(event.target.value) || 1))
+                    Math.max(
+                      1,
+                      Math.min(qualityFraming.maxClipsCeiling, Number(event.target.value) || 1)
+                    )
                   )
                 }
               />
@@ -759,19 +862,64 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                           type="button"
                           className="btn btn-sm"
                           data-testid={`edit-clip-btn-${clip.id}`}
-                          onClick={() => setEditingClipId(clip.id)}
+                          onClick={() =>
+                            isExpired ? setPaywallFeature("expired") : setEditingClipId(clip.id)
+                          }
                         >
                           Edit clip
                         </button>
                         {clip.mediaUrl ? (
-                          <a
-                            href={clip.mediaUrl}
-                            download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
-                            className="btn btn-primary btn-sm"
-                            data-testid={`download-clip-btn-${clip.id}`}
-                          >
-                            Download clip
-                          </a>
+                          isExpired ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              data-testid={`download-clip-locked-${clip.id}`}
+                              onClick={() => setPaywallFeature("expired")}
+                            >
+                              Download locked
+                            </button>
+                          ) : (
+                            <a
+                              href={clip.mediaUrl}
+                              download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
+                              className="btn btn-primary btn-sm"
+                              data-testid={`download-clip-btn-${clip.id}`}
+                            >
+                              Download clip
+                            </a>
+                          )
+                        ) : null}
+                        {isTrialUser ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              data-testid={`post-clip-btn-${clip.id}`}
+                              onClick={() => setPaywallFeature(isExpired ? "expired" : "post")}
+                            >
+                              Post
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              data-testid={`export-1080p-btn-${clip.id}`}
+                              onClick={() =>
+                                setPaywallFeature(isExpired ? "expired" : "resolution_1080p")
+                              }
+                            >
+                              1080p
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              data-testid={`clean-export-btn-${clip.id}`}
+                              onClick={() =>
+                                setPaywallFeature(isExpired ? "expired" : "clean_export")
+                              }
+                            >
+                              Clean export
+                            </button>
+                          </>
                         ) : null}
                       </div>
                     ) : null}
@@ -805,6 +953,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     clip={activeClip}
                     aspectRatio={config.aspectRatio}
                     sourceDurationSec={totalDuration}
+                    isTrialUser={isTrialUser}
+                    isExpired={isExpired}
+                    onRequestPaywall={setPaywallFeature}
                     onUpdated={handleClipUpdated}
                     onClose={() => setEditingClipId(null)}
                   />
@@ -987,6 +1138,12 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </div>
         )}
       </div>
+
+      <ContextualPaywall
+        feature={paywallFeature}
+        projectId={projectId}
+        onClose={() => setPaywallFeature(null)}
+      />
     </AppShell>
   );
 }

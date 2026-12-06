@@ -124,6 +124,10 @@ function parseCsvList(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
+/**
+ * Multi-client Workspaces management surface: brand kits, defaults, named Configure
+ * presets, credential-safe duplication, plan workspace/seat enforcement, and trial prep.
+ */
 export function WorkspacesPage() {
   const { session, refreshSession, switchWorkspace } = useAuth();
 
@@ -135,7 +139,8 @@ export function WorkspacesPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
-  const [createMode, setCreateMode] = useState(false);
+  // Start in Create mode by default so trial users can prepare a new workspace in one step
+  const [createMode, setCreateMode] = useState(true);
   const [form, setForm] = useState<WorkspaceFormState>(emptyWorkspaceForm);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -143,38 +148,46 @@ export function WorkspacesPage() {
   const [seatEmail, setSeatEmail] = useState("");
   const [seatName, setSeatName] = useState("");
 
-  const loadWorkspaces = useCallback(async (preferWorkspaceId?: string) => {
-    setError(null);
-    try {
-      const data = await api.listWorkspaces();
-      setOverviews(data.overviews);
-      setLimits(data.limits);
-      setSeats(data.seats);
+  const loadWorkspaces = useCallback(
+    async (preferWorkspaceId?: string) => {
+      setError(null);
+      try {
+        const data = await api.listWorkspaces();
+        setOverviews(data.overviews);
+        setLimits(data.limits);
+        setSeats(data.seats);
 
-      const targetId =
-        preferWorkspaceId ?? selectedWorkspaceId ?? data.activeWorkspaceId;
-      const matched =
-        data.overviews.find((item) => item.workspace.id === targetId) ??
-        data.overviews[0];
-      if (matched && !createMode) {
-        setSelectedWorkspaceId(matched.workspace.id);
-        setForm(formFromWorkspace(matched.workspace));
+        const targetId =
+          preferWorkspaceId ?? selectedWorkspaceId ?? data.activeWorkspaceId;
+        const matched =
+          data.overviews.find((item) => item.workspace.id === targetId) ??
+          data.overviews[0];
+        if (matched) {
+          setSelectedWorkspaceId(matched.workspace.id);
+          if (!createMode) {
+            setForm(formFromWorkspace(matched.workspace));
+          }
+        }
+      } catch (err: unknown) {
+        setError(
+          err instanceof ApiClientError ? err.message : "Could not load workspaces."
+        );
+      } finally {
+        setLoading(false);
       }
-    } catch (err: unknown) {
-      setError(
-        err instanceof ApiClientError ? err.message : "Could not load workspaces."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [createMode, selectedWorkspaceId]);
+    },
+    [createMode, selectedWorkspaceId]
+  );
 
   useEffect(() => {
     void loadWorkspaces();
   }, [loadWorkspaces]);
 
   const selectedOverview =
-    overviews.find((item) => item.workspace.id === selectedWorkspaceId) ?? null;
+    overviews.find((item) => item.workspace.id === selectedWorkspaceId) ??
+    overviews.find((item) => item.workspace.id === session?.activeWorkspace.id) ??
+    overviews[0] ??
+    null;
 
   const selectWorkspaceForEdit = (ws: WorkspaceDto) => {
     setCreateMode(false);
@@ -367,6 +380,7 @@ export function WorkspacesPage() {
     setBusyKey(`apply_preset_${presetId}`);
     try {
       const res = await api.applyWorkspacePreset(workspaceId, presetId);
+      setCreateMode(false);
       setForm(formFromWorkspace(res.workspace));
       await refreshSession();
       await loadWorkspaces(workspaceId);
@@ -402,10 +416,11 @@ export function WorkspacesPage() {
     setNotice(null);
     setBusyKey(`conn_${ws.id}_${platform}`);
     try {
-      const handleBase = (ws.creatorName || ws.name || "creator")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_+|_+$/g, "") || "creator";
+      const handleBase =
+        (ws.creatorName || ws.name || "creator")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "") || "creator";
       const res = await api.connectSocialDestination(ws.id, {
         platform,
         accountLabel:
@@ -462,7 +477,9 @@ export function WorkspacesPage() {
       setSeatEmail("");
       setSeatName("");
       setSeats(res.summary);
-      setNotice(`Added team member ${res.seat.email} (${res.summary.usedSeats}/${res.summary.totalSeats} seats).`);
+      setNotice(
+        `Added team member ${res.seat.email} (${res.summary.usedSeats}/${res.summary.totalSeats} seats).`
+      );
     } catch (err: unknown) {
       setError(
         err instanceof ApiClientError ? err.message : "Could not add team seat."
@@ -521,7 +538,7 @@ export function WorkspacesPage() {
             </h1>
             <p className="muted" style={{ margin: 0 }}>
               Every client gets their own isolated setup, saved styles, named Configure
-              presets, and credential-safe duplication.
+              presets, and credential-safe duplication—even to prepare before upgrading.
             </p>
           </div>
           <button
@@ -541,7 +558,7 @@ export function WorkspacesPage() {
         ) : null}
 
         {notice ? (
-          <div className="pending-source-banner" data-testid="workspaces-notice-banner">
+          <div className="pending-source-banner" data-testid="workspace-created-banner">
             <strong>{notice}</strong>
           </div>
         ) : null}
@@ -677,7 +694,7 @@ export function WorkspacesPage() {
         ) : (
           <div className="workspaces-layout">
             {/* Left column: Workspace roster */}
-            <div className="stack-md" data-testid="workspaces-list">
+            <div className="stack-md" data-testid="workspaces-list-section">
               {overviews.map((item) => {
                 const ws = item.workspace;
                 const isActive = ws.id === session.activeWorkspace.id;
@@ -871,7 +888,7 @@ export function WorkspacesPage() {
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="ws-creator-name">Creator / client name</label>
+                    <label htmlFor="ws-creator-name">Creator name</label>
                     <input
                       id="ws-creator-name"
                       type="text"
@@ -1281,7 +1298,7 @@ export function WorkspacesPage() {
                   <button
                     type="submit"
                     className="btn btn-primary"
-                    data-testid="save-workspace-btn"
+                    data-testid={createMode ? "create-workspace-btn" : "save-workspace-btn"}
                     disabled={busyKey === "save_ws"}
                   >
                     {busyKey === "save_ws"
@@ -1294,7 +1311,7 @@ export function WorkspacesPage() {
               </form>
 
               {/* Named Configure Presets for selected workspace */}
-              {!createMode && selectedOverview ? (
+              {selectedOverview ? (
                 <section className="card stack-md" data-testid="workspace-presets-panel">
                   <div className="row-between">
                     <h2 style={{ margin: 0, fontSize: "1.125rem" }}>

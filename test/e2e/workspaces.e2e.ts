@@ -59,13 +59,13 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     // 3. Create Client Alpha workspace with distinct brand kit, enhancements, and schedule
     await page.getByTestId("new-workspace-btn").click();
     await page.getByLabel("Workspace name").fill("Client Alpha");
-    await page.getByLabel("Creator / client name").fill("Alex Rivera");
+    await page.getByLabel("Creator name").fill("Alex Rivera");
     await page.getByLabel("Caption style").selectOption("high_contrast");
     await page.getByLabel("Default clip type").selectOption("topic_clips");
     await page.getByLabel("Framing / aspect ratio").selectOption("1:1");
     await page.getByLabel(/AI Music/).check();
     await page.getByLabel("Cadence note").fill("3 Shorts per week");
-    await page.getByTestId("save-workspace-btn").click();
+    await page.getByTestId("create-workspace-btn").click();
 
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="workspace-capacity-badge"]');
@@ -146,7 +146,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     });
 
     const dupNotice =
-      (await page.getByTestId("workspaces-notice-banner").textContent()) ?? "";
+      (await page.getByTestId("workspace-created-banner").textContent()) ?? "";
     assert.match(dupNotice, /2 preset\(s\) copied; social destinations are disconnected/);
 
     // Switch active workspace via WorkspaceSwitcher to the duplicate
@@ -176,13 +176,16 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     // 6. Pro 3-workspace limit blocks creating a 4th workspace
     await page.getByTestId("new-workspace-btn").click();
     await page.getByLabel("Workspace name").fill("Blocked Fourth");
-    await page.getByTestId("save-workspace-btn").click();
+    await page.getByTestId("create-workspace-btn").click();
     const limitBanner =
       (await page.getByTestId("workspaces-error-banner").textContent()) ?? "";
     assert.match(limitBanner, /3 workspaces \(3\/3 used\)/);
 
     // 7. Upgrade to Agency -> 3/10 workspaces & 3 included seats + 1 extra seat add-on
-    await page.getByRole("link", { name: "Billing" }).click();
+    await page
+      .getByRole("navigation", { name: "Workspace navigation" })
+      .getByRole("link", { name: "Billing" })
+      .click();
     await page.waitForURL("**/app/billing");
     await page.getByTestId("checkout-agency-btn").click();
     await page.waitForFunction(() => {

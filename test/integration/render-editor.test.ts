@@ -444,11 +444,15 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
       enableDevOutbox: true
     });
 
-    const { cookie } = await createVerifiedSession(
+    const { cookie, userId } = await createVerifiedSession(
       instance,
       email,
       "editor@example.com"
     );
+    // Full post-render editor (crop reframing + appearance styling) belongs to paid plans
+    instance.services.db
+      .prepare(`UPDATE users SET plan = 'pro' WHERE id = ?`)
+      .run(userId);
     const { projectId, momentIds } = await createAnalyzedProject(instance, cookie);
 
     await instance.app.request(`/api/projects/${projectId}/render`, {

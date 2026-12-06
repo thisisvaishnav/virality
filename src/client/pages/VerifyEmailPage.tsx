@@ -46,7 +46,8 @@ export function VerifyEmailPage() {
           user: res.user,
           activeWorkspace: res.activeWorkspace,
           workspaces: res.workspaces,
-          pendingSource: res.pendingSource
+          pendingSource: res.pendingSource,
+          trial: res.trial
         });
         setStatus("verified");
         navigate(res.redirectTo, { replace: true });

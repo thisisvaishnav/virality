@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { launchBrowser } from "./harness.js";
 import { runAuthOnboardingE2e } from "./auth-onboarding.e2e.js";
 import { runBillingMinutesE2e } from "./billing-minutes.e2e.js";
+import { runFreeTrialE2e } from "./free-trial.e2e.js";
 import { runLandingDemoE2e } from "./landing-demo.e2e.js";
 import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runMomentReviewE2e } from "./moment-review.e2e.js";
@@ -47,6 +48,10 @@ async function main(): Promise<void> {
       {
         name: "billing-minutes",
         run: () => runBillingMinutesE2e(browser)
+      },
+      {
+        name: "free-trial",
+        run: () => runFreeTrialE2e(browser)
       },
       {
         name: "workspaces",

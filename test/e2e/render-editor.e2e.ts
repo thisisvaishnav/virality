@@ -154,9 +154,6 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       await page.getByLabel("Trim start (sec)").fill("8");
       await page.getByLabel("Trim end (sec)").fill("36");
       await page.getByLabel(/Caption line 1/i).fill("Updated E2E hook caption.");
-      await page.getByRole("button", { name: "Pan right (+30%)" }).click();
-      await page.getByLabel("Caption style").selectOption("high_contrast");
-      await page.getByLabel("Accent color").fill("#ff9f1c");
       await page.getByTestId("save-clip-edits-btn").click();
 
       await page.getByTestId("clip-editor-saved-banner").waitFor({ state: "visible" });
@@ -164,7 +161,7 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
         (await page.getByTestId("clip-editor-caption-preview").textContent()) ?? "";
       assert.match(previewText, /Updated E2E hook caption\./);
 
-      // Verify download link returns valid 720p watermarked MP4 bytes with updated crop
+      // Verify download link returns valid 720p watermarked MP4 bytes
       const downloadHref = await page
         .getByTestId("editor-download-clip-btn")
         .getAttribute("href");
@@ -174,7 +171,6 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       assert.equal(dlRes.headers()["content-type"], "video/mp4");
       assert.equal(dlRes.headers()["x-virality-resolution"], "720p");
       assert.equal(dlRes.headers()["x-virality-watermarked"], "true");
-      assert.equal(dlRes.headers()["x-virality-crop-offset-x"], "30");
       const bytes = await dlRes.body();
       assert.equal(bytes.subarray(4, 8).toString("ascii"), "ftyp");
     } finally {
@@ -194,6 +190,7 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       server.instance.services.db
         .prepare(`UPDATE users SET plan = 'pro' WHERE email = ?`)
         .run("render.pro@example.com");
+      await page.reload({ waitUntil: "networkidle" });
 
       await analyzeDefaultVideo(page);
       await page.getByLabel("Top N:").fill("1");
@@ -209,6 +206,15 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
         (await page.locator('[data-testid^="clip-card-"]').first().textContent()) ?? "";
       assert.match(clipCardText, /1080p · Clean/i);
 
+      // Paid Pro editor unlocks crop reframing & custom appearance styling
+      await page.locator('[data-testid^="edit-clip-btn-"]').first().click();
+      await page.getByTestId("clip-editor-panel").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Pan right (+30%)" }).click();
+      await page.getByLabel("Caption style").selectOption("high_contrast");
+      await page.getByLabel("Accent color").fill("#ff9f1c");
+      await page.getByTestId("save-clip-edits-btn").click();
+      await page.getByTestId("clip-editor-saved-banner").waitFor({ state: "visible" });
+
       const dlHref = await page
         .locator('[data-testid^="download-clip-btn-"]')
         .first()
@@ -218,6 +224,7 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       assert.equal(dlRes.status(), 200);
       assert.equal(dlRes.headers()["x-virality-resolution"], "1080p");
       assert.equal(dlRes.headers()["x-virality-watermarked"], "false");
+      assert.equal(dlRes.headers()["x-virality-crop-offset-x"], "30");
     } finally {
       await context.close();
       await server.close();

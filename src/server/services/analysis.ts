@@ -27,6 +27,11 @@ import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta, LedgerService } from "./ledger.js";
 import type { SourceService, UpdateProjectConfigInput } from "./source.js";
+import {
+  TRIAL_MAX_CLIPS_PER_RUN,
+  type RequestFingerprint,
+  type TrialService
+} from "./trial.js";
 
 const MAX_CANDIDATES_PER_RUN = 20;
 const MAX_WEAKER_CANDIDATES = 10;
@@ -187,11 +192,12 @@ function buildZeroResultExplanation(qualityMode: QualityMode, clipType: ClipType
 
 function buildQualityFraming(
   config: ProjectConfigDto,
-  qualifyingCount: number
+  qualifyingCount: number,
+  isTrial: boolean
 ): QualityFramingDto {
   return {
-    maxClipsCeiling: MAX_CANDIDATES_PER_RUN,
-    headline: "Up to 20 quality clips",
+    maxClipsCeiling: isTrial ? TRIAL_MAX_CLIPS_PER_RUN : MAX_CANDIDATES_PER_RUN,
+    headline: isTrial ? "Up to 3 diverse trial clips" : "Up to 20 quality clips",
     qualityMode: config.qualityMode,
     clipType: config.clipType,
     zeroResultExplanation:
@@ -229,6 +235,7 @@ export class AnalysisService {
   private readonly sourceService: SourceService;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
+  private readonly trial: TrialService;
   private readonly emailPort?: EmailPort;
 
   constructor(
@@ -238,6 +245,7 @@ export class AnalysisService {
     sourceService: SourceService,
     ledger: LedgerService,
     analytics: AnalyticsService,
+    trial: TrialService,
     emailPort?: EmailPort
   ) {
     this.db = db;
@@ -246,6 +254,7 @@ export class AnalysisService {
     this.sourceService = sourceService;
     this.ledger = ledger;
     this.analytics = analytics;
+    this.trial = trial;
     this.emailPort = emailPort;
   }
 
@@ -290,7 +299,12 @@ export class AnalysisService {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
+    fingerprint?: RequestFingerprint;
+    validateTrial?: boolean;
   }): PreparedAnalysisContext {
+    if (input.validateTrial !== false) {
+      this.trial.assertProjectNotExpired(input.projectId, input.userId);
+    }
     let details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     if (details.source.status !== "ready") {
       throw new AppError(
@@ -298,6 +312,38 @@ export class AnalysisService {
         "SOURCE_NOT_READY",
         "Source video is not ready for moment analysis."
       );
+    }
+
+    const effectiveStartSec =
+      input.overrides?.timeframeStartSec ?? details.config.timeframeStartSec;
+    const effectiveEndSec =
+      input.overrides?.timeframeEndSec ?? details.config.timeframeEndSec;
+    const effectiveDurationSec = Math.max(0, effectiveEndSec - effectiveStartSec);
+
+    if (input.validateTrial !== false) {
+      try {
+        this.trial.assertTrialAnalysisEligible({
+          userId: input.userId,
+          selectedDurationSec: effectiveDurationSec,
+          fingerprint: input.fingerprint
+        });
+      } catch (err) {
+        if (err instanceof AppError && err.code === "TRIAL_SOURCE_CAP_EXCEEDED") {
+          const capCostPreview = this.ledger.estimateCost({
+            userId: input.userId,
+            sourceId: details.source.id,
+            language: details.config.language,
+            timeframeStartSec: effectiveStartSec,
+            timeframeEndSec: effectiveEndSec
+          });
+          throw new AppError(err.status, err.code, err.message, {
+            ...(typeof err.details === "object" && err.details !== null ? err.details : {}),
+            costPreview: capCostPreview,
+            options: capCostPreview.outOfMinutes
+          });
+        }
+        throw err;
+      }
     }
 
     if (input.overrides) {
@@ -433,9 +479,22 @@ export class AnalysisService {
     });
   }
 
+  consumeTrialAttemptForContext(
+    context: PreparedAnalysisContext,
+    fingerprint?: RequestFingerprint
+  ): void {
+    this.trial.consumeTrialAttempt({
+      userId: context.project.userId,
+      projectId: context.project.id,
+      sourceId: context.source.id,
+      fingerprint
+    });
+  }
+
   filterAndRankCandidates(
     analysisOutput: TranscriptionScoringResult,
-    qualityMode: QualityMode
+    qualityMode: QualityMode,
+    userId?: string
   ): { qualifying: ScoredCandidate[]; weaker: ScoredCandidate[] } {
     const threshold = HIDDEN_QUALITY_THRESHOLDS[qualityMode];
     const sortedAll = [...analysisOutput.candidates].sort((a, b) => {
@@ -445,9 +504,13 @@ export class AnalysisService {
       return a.startSec - b.startSec;
     });
 
-    const qualifying = sortedAll
-      .filter((c) => !c.isWeakerCandidate && c.overallScore >= threshold)
-      .slice(0, MAX_CANDIDATES_PER_RUN);
+    const isTrial = userId ? this.trial.isTrialUser(userId) : false;
+    const filteredQualifying = sortedAll.filter(
+      (c) => !c.isWeakerCandidate && c.overallScore >= threshold
+    );
+    const qualifying = isTrial
+      ? this.trial.selectDiverseTrialCandidates(filteredQualifying)
+      : filteredQualifying.slice(0, MAX_CANDIDATES_PER_RUN);
 
     const weaker =
       qualifying.length === 0
@@ -600,6 +663,7 @@ export class AnalysisService {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
+    fingerprint?: RequestFingerprint;
   }): Promise<ProjectMomentsResultDto> {
     const context = this.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
@@ -612,6 +676,7 @@ export class AnalysisService {
       jobId,
       costPreview.billedMinutes
     );
+    this.consumeTrialAttemptForContext(context, input.fingerprint);
 
     this.analytics.track({
       userId: input.userId,
@@ -695,7 +760,8 @@ export class AnalysisService {
 
     const { qualifying, weaker } = this.filterAndRankCandidates(
       analysisOutput,
-      config.qualityMode
+      config.qualityMode,
+      input.userId
     );
 
     const nowIso = this.clock.now().toISOString();
@@ -779,9 +845,11 @@ export class AnalysisService {
           .map(toCandidateMomentDto)
       : [];
 
+    const isTrial = this.trial.isTrialUser(userId);
+    const clipLimit = isTrial ? TRIAL_MAX_CLIPS_PER_RUN : MAX_CANDIDATES_PER_RUN;
     const moments = allMoments
       .filter((m) => !m.isWeakerCandidate)
-      .slice(0, MAX_CANDIDATES_PER_RUN);
+      .slice(0, clipLimit);
     const weakerMoments =
       moments.length === 0
         ? allMoments.filter((m) => m.isWeakerCandidate)
@@ -797,10 +865,10 @@ export class AnalysisService {
       moments,
       weakerMoments,
       qualityFraming: job
-        ? buildQualityFraming(details.config, moments.length)
+        ? buildQualityFraming(details.config, moments.length, isTrial)
         : {
-            maxClipsCeiling: MAX_CANDIDATES_PER_RUN,
-            headline: "Up to 20 quality clips",
+            maxClipsCeiling: clipLimit,
+            headline: isTrial ? "Up to 3 diverse trial clips" : "Up to 20 quality clips",
             qualityMode: details.config.qualityMode,
             clipType: details.config.clipType,
             zeroResultExplanation: null,
@@ -820,6 +888,7 @@ export class AnalysisService {
     applySuggestedFix?: boolean;
     selected?: boolean;
   }): { moment: CandidateMomentDto } {
+    this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     const raw = this.db
       .prepare(
@@ -926,6 +995,7 @@ export class AnalysisService {
     moments: CandidateMomentDto[];
     weakerMoments: CandidateMomentDto[];
   } {
+    this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const current = this.getProjectMoments(input.projectId, input.userId);
     if (!current.job) {
       throw new AppError(

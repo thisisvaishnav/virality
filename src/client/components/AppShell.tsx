@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { PLANS } from "../../shared/plans.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link, navigate, useLocation } from "../lib/router.js";
 import { BrandMark } from "./BrandMark.js";
+import { PlanBanner } from "./PlanBanner.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 
 const APP_NAV_ITEMS = [
@@ -20,8 +20,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!session) {
     return null;
   }
-
-  const plan = PLANS[session.user.plan];
 
   const handleLogout = async () => {
     await logout();
@@ -58,25 +56,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <div className="plan-banner" data-testid="plan-banner">
-        <div className="container plan-banner-inner">
-          <span>
-            <strong>{plan.name}</strong>
-            {session.user.billingInterval === "annual" ? " (Annual 20% off)" : ""} ·{" "}
-            {session.user.email} ·{" "}
-            {session.user.plan === "free_trial"
-              ? "1 free attempt · 720p watermarked · 24h retention"
-              : `${plan.monthlyMinutes.toLocaleString()} processing min/mo · ${plan.maxWorkspaces} workspaces${
-                  session.user.plan === "agency"
-                    ? ` · ${plan.includedSeats + session.user.extraSeats} seats`
-                    : ""
-                }`}
-          </span>
-          <Link to="/app/billing" className="badge">
-            Manage plan
-          </Link>
-        </div>
-      </div>
+      <PlanBanner />
 
       <main className="app-main">
         <div className="container">{children}</div>
