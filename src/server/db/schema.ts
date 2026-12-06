@@ -152,6 +152,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     title TEXT NOT NULL,
     is_trial INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'configuring',
+    config_json TEXT,
     expires_at TEXT,
     source_retention_expires_at TEXT,
     clip_retention_expires_at TEXT,
@@ -308,5 +309,11 @@ const SCHEMA_STATEMENTS: readonly string[] = [
 export function applySchema(db: DatabaseSync): void {
   for (const sql of SCHEMA_STATEMENTS) {
     db.exec(sql);
+  }
+  const projectCols = db
+    .prepare(`PRAGMA table_info(projects)`)
+    .all() as Array<{ name: string }>;
+  if (!projectCols.some((col) => col.name === "config_json")) {
+    db.exec(`ALTER TABLE projects ADD COLUMN config_json TEXT`);
   }
 }

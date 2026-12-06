@@ -1,0 +1,146 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AuthService } from "../services/auth.js";
+import { AppError } from "../services/errors.js";
+import type { SourceService } from "../services/source.js";
+import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+
+const youtubeIngestSchema = z.object({
+  url: z.string().trim().min(1, "Enter a YouTube URL."),
+  workspaceId: z.string().optional(),
+  resumePending: z.boolean().optional()
+});
+
+const youtubeInspectSchema = z.object({
+  url: z.string().trim().min(1, "Enter a YouTube URL.")
+});
+
+const jsonUploadSchema = z.object({
+  fileName: z.string().trim().min(1),
+  mimeType: z.string().trim().default("video/mp4"),
+  sizeBytes: z.number().int(),
+  durationHintSec: z.number().int().positive().optional(),
+  workspaceId: z.string().optional(),
+  resumePending: z.boolean().optional()
+});
+
+export function createSourceRoutes(
+  authService: AuthService,
+  sourceService: SourceService
+): Hono<{ Variables: AppVariables }> {
+  const router = new Hono<{ Variables: AppVariables }>();
+  const requireAuth = createAuthMiddleware(authService);
+
+  router.use("*", requireAuth);
+
+  router.post("/youtube/inspect", async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = youtubeInspectSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(400, "VALIDATION_ERROR", "Enter a YouTube URL.");
+    }
+    const result = await sourceService.inspectYouTubeOnly(parsed.data.url);
+    return c.json(result, 200);
+  });
+
+  router.post("/youtube", async (c) => {
+    const auth = c.get("auth");
+    const sessionId = c.get("sessionId");
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = youtubeIngestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(400, "VALIDATION_ERROR", "Enter a valid YouTube URL.");
+    }
+
+    const result = await sourceService.ingestYouTube({
+      userId: auth.user.id,
+      workspaceId: parsed.data.workspaceId ?? auth.activeWorkspace.id,
+      url: parsed.data.url
+    });
+
+    if (parsed.data.resumePending) {
+      authService.clearPendingSource(sessionId);
+    }
+
+    return c.json(result, 201);
+  });
+
+  router.post("/upload", async (c) => {
+    const auth = c.get("auth");
+    const sessionId = c.get("sessionId");
+    const contentType = c.req.header("content-type") ?? "";
+
+    let fileName: string;
+    let mimeType: string;
+    let sizeBytes: number;
+    let durationHintSec: number | undefined;
+    let workspaceId: string | undefined;
+    let resumePending = false;
+
+    if (contentType.includes("multipart/form-data")) {
+      const body = await c.req.parseBody();
+      const fileField = body["file"];
+      if (!fileField || typeof fileField === "string") {
+        throw new AppError(400, "INVALID_FILE", "Select a video file to upload.");
+      }
+      fileName = fileField.name;
+      mimeType = fileField.type || "application/octet-stream";
+      sizeBytes = fileField.size;
+
+      const durationRaw = body["durationHintSec"];
+      if (typeof durationRaw === "string" && durationRaw.trim().length > 0) {
+        const parsedDuration = Number(durationRaw);
+        if (Number.isFinite(parsedDuration) && parsedDuration > 0) {
+          durationHintSec = Math.floor(parsedDuration);
+        }
+      }
+      if (typeof body["workspaceId"] === "string" && body["workspaceId"].trim()) {
+        workspaceId = body["workspaceId"].trim();
+      }
+      resumePending =
+        body["resumePending"] === "true" || body["resumePending"] === "1";
+    } else {
+      const rawBody = await c.req.json().catch(() => null);
+      const parsed = jsonUploadSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        throw new AppError(
+          400,
+          "VALIDATION_ERROR",
+          "Invalid manual upload payload.",
+          parsed.error.flatten()
+        );
+      }
+      fileName = parsed.data.fileName;
+      mimeType = parsed.data.mimeType;
+      sizeBytes = parsed.data.sizeBytes;
+      durationHintSec = parsed.data.durationHintSec;
+      workspaceId = parsed.data.workspaceId;
+      resumePending = parsed.data.resumePending ?? false;
+    }
+
+    const result = await sourceService.ingestUpload({
+      userId: auth.user.id,
+      workspaceId: workspaceId ?? auth.activeWorkspace.id,
+      upload: {
+        fileName,
+        mimeType,
+        sizeBytes,
+        ...(durationHintSec !== undefined ? { durationHintSec } : {})
+      }
+    });
+
+    if (resumePending) {
+      authService.clearPendingSource(sessionId);
+    }
+
+    return c.json(result, 201);
+  });
+
+  router.get("/:id", (c) => {
+    const auth = c.get("auth");
+    const source = sourceService.getSourceById(c.req.param("id"), auth.user.id);
+    return c.json({ source }, 200);
+  });
+
+  return router;
+}

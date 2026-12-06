@@ -135,3 +135,147 @@ export interface ApiErrorBody {
     details?: unknown;
   };
 }
+
+export const SOURCE_KINDS = ["youtube", "upload"] as const;
+export type SourceKind = (typeof SOURCE_KINDS)[number];
+
+export const SOURCE_STATUSES = ["ready", "error", "expired", "deleted"] as const;
+export type SourceStatus = (typeof SOURCE_STATUSES)[number];
+
+export const PROJECT_STATUSES = [
+  "configuring",
+  "queued",
+  "processing",
+  "needs_review",
+  "approved",
+  "expired",
+  "deleted"
+] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+
+export const CAPTION_STYLES = [
+  { id: "bold_lime", label: "Bold Lime Highlight" },
+  { id: "clean_minimal", label: "Clean Minimal Sans" },
+  { id: "high_contrast", label: "High-Contrast Broadcast" },
+  { id: "boxed_word", label: "Boxed Word Pop" }
+] as const;
+
+export const SPLIT_SCREEN_PRESETS = [
+  { id: "kinetic_abstract", label: "Kinetic Abstract Loop" },
+  { id: "nature_calm", label: "Calm Nature Backdrop" },
+  { id: "studio_gradient", label: "Studio Motion Gradient" },
+  { id: "craft_process", label: "Overhead Craft Loop" }
+] as const;
+
+export const SPLIT_RATIOS = ["50:50", "60:40", "70:30"] as const;
+export type SplitRatio = (typeof SPLIT_RATIOS)[number];
+
+export const SUPPORTED_LANGUAGES = [
+  { code: "en", label: "English" },
+  { code: "es", label: "Spanish" },
+  { code: "fr", label: "French" },
+  { code: "de", label: "German" },
+  { code: "pt", label: "Portuguese" },
+  { code: "ja", label: "Japanese" },
+  { code: "hi", label: "Hindi" }
+] as const;
+
+export interface SourceDto {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  kind: SourceKind;
+  youtubeUrl: string | null;
+  youtubeVideoId: string | null;
+  title: string;
+  thumbnailUrl: string | null;
+  durationSec: number;
+  filePath: string | null;
+  status: SourceStatus;
+  failureCode: string | null;
+  failureReason: string | null;
+  createdAt: string;
+}
+
+export interface ProjectConfigDto {
+  clipType: ClipType;
+  durationMode: DurationMode;
+  durationMinSec: number;
+  durationMaxSec: number;
+  resolvedDurationMinSec: number;
+  resolvedDurationMaxSec: number;
+  aspectRatio: AspectRatio;
+  language: string;
+  qualityMode: QualityMode;
+  timeframeStartSec: number;
+  timeframeEndSec: number;
+  autoHook: boolean;
+  smartReframing: boolean;
+  aiMusic: boolean;
+  captionStyle: string;
+  fontFamily: string;
+  primaryColor: string;
+  accentColor: string;
+  splitScreenEnabled: boolean;
+  splitScreenPreset: string | null;
+  splitRatio: string;
+}
+
+export interface ProjectDto {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  sourceId: string;
+  title: string;
+  isTrial: boolean;
+  status: ProjectStatus;
+  createdAt: string;
+}
+
+export interface BalanceSummaryDto {
+  plan: PlanTier;
+  monthlyLimitMinutes: number;
+  monthlyRemainingMinutes: number;
+  topupRemainingMinutes: number;
+  remainingMinutes: number;
+  resetDate: string;
+  isTrialAllowance: boolean;
+}
+
+export interface CostPreviewDto {
+  timeframeStartSec: number;
+  timeframeEndSec: number;
+  selectedDurationSec: number;
+  estimatedMinutes: number;
+  reusedMinutes: number;
+  billedMinutes: number;
+  remainingAfterRunMinutes: number;
+  exceedsBalance: boolean;
+  exceedsTrialCap: boolean;
+}
+
+export interface ConfigureContextDto {
+  workspace: WorkspaceDto;
+  balance: BalanceSummaryDto;
+  project: ProjectDto | null;
+  source: SourceDto | null;
+  config: ProjectConfigDto;
+  costPreview: CostPreviewDto;
+}
+
+export interface SourceIngestResultDto {
+  source: SourceDto;
+  project: ProjectDto;
+  config: ProjectConfigDto;
+  costPreview: CostPreviewDto;
+  balance: BalanceSummaryDto;
+}
+
+export interface YouTubeInspectResultDto {
+  ok: true;
+  videoId: string;
+  title: string;
+  thumbnailUrl: string;
+  durationSec: number;
+  requiredMinutes: number;
+}
