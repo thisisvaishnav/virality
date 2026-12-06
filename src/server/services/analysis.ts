@@ -32,6 +32,7 @@ import {
   type RequestFingerprint,
   type TrialService
 } from "./trial.js";
+import { markWorkspaceProjectAltered } from "./workspace.js";
 
 const MAX_CANDIDATES_PER_RUN = 20;
 const MAX_WEAKER_CANDIDATES = 10;
@@ -975,6 +976,19 @@ export class AnalysisService {
         input.projectId
       );
 
+    if (
+      input.startSec !== undefined ||
+      input.endSec !== undefined ||
+      input.applySuggestedFix ||
+      input.selected !== undefined
+    ) {
+      markWorkspaceProjectAltered(this.db, {
+        projectId: input.projectId,
+        userId: input.userId,
+        workspaceId: details.project.workspaceId
+      });
+    }
+
     const updated = this.db
       .prepare(`SELECT * FROM candidate_moments WHERE id = ?`)
       .get(current.id);
@@ -1026,6 +1040,11 @@ export class AnalysisService {
           const res = stmt.run(selectedValue, id, input.projectId, jobId);
           updatedCount += Number(res.changes ?? 0);
         }
+        markWorkspaceProjectAltered(this.db, {
+          projectId: input.projectId,
+          userId: input.userId,
+          workspaceId: current.project.workspaceId
+        });
       } else {
         const topN = Math.floor(input.topN ?? 0);
         if (topN < 1 || topN > MAX_CANDIDATES_PER_RUN) {

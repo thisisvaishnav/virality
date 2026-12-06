@@ -30,6 +30,7 @@ import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
 import { QueueService, type QueueOptions } from "./services/queue.js";
+import { PublishingService } from "./services/publishing.js";
 import { RenderService } from "./services/render.js";
 import { SourceService } from "./services/source.js";
 import { TrialService } from "./services/trial.js";
@@ -42,6 +43,7 @@ import { createClipRoutes } from "./routes/clips.js";
 import { createJobRoutes } from "./routes/jobs.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createPublicRoutes } from "./routes/public.js";
+import { createBoardRoutes } from "./routes/publishing.js";
 import { createSourceRoutes } from "./routes/sources.js";
 import { createWorkspaceRoutes } from "./routes/workspaces.js";
 
@@ -63,6 +65,7 @@ export interface AppServices {
   analysis: AnalysisService;
   queue: QueueService;
   renderService: RenderService;
+  publishingService: PublishingService;
   trial: TrialService;
   auth: AuthService;
   trustClaims: TrustClaimsDto;
@@ -149,7 +152,39 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics,
     overrides.queueOptions
   );
-  const renderService = new RenderService(db, clock, render, source, ledger, analytics, trial);
+  const renderService = new RenderService(
+    db,
+    clock,
+    render,
+    source,
+    ledger,
+    analytics,
+    trial,
+    workspaces
+  );
+  queue.setOnAnalysisCompleted(({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
+    if (isTrial || qualifyingCount === 0) {
+      return;
+    }
+    const ws = workspaces.findByIdForUser(workspaceId, userId);
+    if (ws?.autoGenerateEnabled) {
+      renderService.startRenderBatch({
+        projectId,
+        userId,
+        topN: Math.min(3, qualifyingCount)
+      });
+    }
+  });
+  const publishingService = new PublishingService({
+    db,
+    clock,
+    socialPublish,
+    workspaces,
+    sourceService: source,
+    queueService: queue,
+    trial,
+    analytics
+  });
   const auth = new AuthService(db, clock, email, workspaces, analytics, trial);
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
@@ -177,6 +212,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analysis,
     queue,
     renderService,
+    publishingService,
     trial,
     auth,
     trustClaims
@@ -217,8 +253,12 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/billing", createBillingRoutes(auth, billingService));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));
-  app.route("/api/projects", createProjectRoutes(auth, source, analysis, renderService, queue));
-  app.route("/api/clips", createClipRoutes(auth, renderService));
+  app.route(
+    "/api/projects",
+    createProjectRoutes(auth, source, analysis, renderService, queue, workspaces)
+  );
+  app.route("/api/clips", createClipRoutes(auth, renderService, publishingService));
+  app.route("/api/board", createBoardRoutes(auth, publishingService));
   app.route("/api/analytics", createAnalyticsRoutes(auth, analytics));
   app.route("/api/jobs", createJobRoutes(auth, queue));
 

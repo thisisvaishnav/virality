@@ -118,6 +118,13 @@ export class QueueService {
   private currentLoopPromise: Promise<void> | null = null;
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTimerResolve: (() => void) | null = null;
+  private onAnalysisCompleted?: (input: {
+    projectId: string;
+    userId: string;
+    workspaceId: string;
+    isTrial: boolean;
+    qualifyingCount: number;
+  }) => void;
 
   constructor(
     db: AppDatabase,
@@ -143,6 +150,18 @@ export class QueueService {
     if (!this.closed) {
       this.recalculateQueueMetrics();
     }
+  }
+
+  setOnAnalysisCompleted(
+    handler: (input: {
+      projectId: string;
+      userId: string;
+      workspaceId: string;
+      isTrial: boolean;
+      qualifyingCount: number;
+    }) => void
+  ): void {
+    this.onAnalysisCompleted = handler;
   }
 
   getStageDelayMsForTier(_tier: QueueTier, _isCongested: boolean): number {
@@ -544,6 +563,14 @@ export class QueueService {
         jobId: job.id,
         context,
         qualifying
+      });
+
+      this.onAnalysisCompleted?.({
+        projectId: context.project.id,
+        userId: context.project.userId,
+        workspaceId: context.project.workspaceId,
+        isTrial: context.project.isTrial,
+        qualifyingCount: qualifying.length
       });
     } catch (err: unknown) {
       if (this.closed) {
