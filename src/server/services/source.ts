@@ -566,13 +566,16 @@ export class SourceService {
       });
     }
 
+    const presets = this.workspaces.listPresets(input.userId, workspace.id);
+
     return {
       workspace,
       balance,
       project,
       source,
       config,
-      costPreview
+      costPreview,
+      presets
     };
   }
 

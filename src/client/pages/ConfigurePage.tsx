@@ -18,7 +18,8 @@ import {
   type ProjectDto,
   type QualityMode,
   type SourceDto,
-  type SourceIngestResultDto
+  type SourceIngestResultDto,
+  type WorkspacePresetDto
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { LookPreview } from "../components/LookPreview.js";
@@ -26,7 +27,7 @@ import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { navigate, useLocation } from "../lib/router.js";
+import { Link, navigate, useLocation } from "../lib/router.js";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
   viral_clips: "Broadly strong short-form moments prioritized across hook, retention, and clarity.",
@@ -133,6 +134,10 @@ export function ConfigurePage() {
     ws?.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id
   );
   const [splitRatio, setSplitRatio] = useState<string>(ws?.splitRatio ?? "50:50");
+  const [presets, setPresets] = useState<WorkspacePresetDto[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
+  const [newPresetName, setNewPresetName] = useState<string>("");
+  const [savingPreset, setSavingPreset] = useState<boolean>(false);
 
   // Sync URL from pending source when session arrives
   useEffect(() => {
@@ -146,6 +151,7 @@ export function ConfigurePage() {
     if (!ws) {
       return;
     }
+    setSelectedPresetId("");
     setClipType(ws.defaultClipType);
     setDurationMode(ws.durationMode);
     setDurationMinSec(ws.durationMinSec);
@@ -237,6 +243,7 @@ export function ConfigurePage() {
       .then((ctx) => {
         setBalance(ctx.balance);
         setCostPreview(ctx.costPreview);
+        setPresets(ctx.presets ?? []);
       })
       .catch(() => {
         // Non-fatal preview refresh failure
@@ -499,6 +506,93 @@ export function ConfigurePage() {
   const resolvedMaxSec =
     durationMode === "auto" ? ws.durationMaxSec : durationMaxSec;
 
+  const handleSelectPreset = (presetId: string) => {
+    setSelectedPresetId(presetId);
+    setSaveError(null);
+    if (!presetId) {
+      setClipType(ws.defaultClipType);
+      setDurationMode(ws.durationMode);
+      setDurationMinSec(ws.durationMinSec);
+      setDurationMaxSec(ws.durationMaxSec);
+      setAspectRatio(ws.aspectRatio);
+      setLanguage(ws.language);
+      setQualityMode(ws.qualityMode);
+      setAutoHook(ws.autoHook);
+      setSmartReframing(ws.smartReframing);
+      setAiMusic(ws.aiMusic);
+      setCaptionStyle(ws.captionStyle);
+      setSplitScreenEnabled(ws.splitScreenEnabled);
+      setSplitScreenPreset(ws.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
+      setSplitRatio(ws.splitRatio);
+      setSavedNotice(`Reset settings to workspace "${ws.name}" defaults.`);
+      return;
+    }
+    const preset = presets.find((p) => p.id === presetId);
+    if (!preset) {
+      return;
+    }
+    setClipType(preset.config.clipType);
+    setDurationMode(preset.config.durationMode);
+    setDurationMinSec(preset.config.durationMinSec);
+    setDurationMaxSec(preset.config.durationMaxSec);
+    setAspectRatio(preset.config.aspectRatio);
+    setLanguage(preset.config.language);
+    setQualityMode(preset.config.qualityMode);
+    setAutoHook(preset.config.autoHook);
+    setSmartReframing(preset.config.smartReframing);
+    setAiMusic(preset.config.aiMusic);
+    setCaptionStyle(preset.config.captionStyle);
+    setSplitScreenEnabled(preset.config.splitScreenEnabled);
+    setSplitScreenPreset(preset.config.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
+    setSplitRatio(preset.config.splitRatio);
+    setSavedNotice(`Applied named preset "${preset.name}".`);
+  };
+
+  const handleSaveAsPreset = async () => {
+    const trimmed = newPresetName.trim();
+    if (!trimmed) {
+      return;
+    }
+    setSavingPreset(true);
+    setSaveError(null);
+    try {
+      const res = await api.createWorkspacePreset(ws.id, {
+        name: trimmed,
+        config: {
+          clipType,
+          durationMode,
+          durationMinSec: resolvedMinSec,
+          durationMaxSec: resolvedMaxSec,
+          aspectRatio,
+          language,
+          qualityMode,
+          autoHook,
+          smartReframing,
+          aiMusic,
+          captionStyle,
+          fontFamily: ws.fontFamily,
+          primaryColor: ws.primaryColor,
+          accentColor: ws.accentColor,
+          splitScreenEnabled,
+          splitScreenPreset: splitScreenEnabled ? splitScreenPreset : null,
+          splitRatio
+        }
+      });
+      setPresets((prev) => [...prev, res.preset]);
+      setSelectedPresetId(res.preset.id);
+      setNewPresetName("");
+      setSavedNotice(`Saved "${res.preset.name}" to ${ws.name} presets.`);
+    } catch (err: unknown) {
+      setSaveError(
+        err instanceof ApiClientError ? err.message : "Could not save named preset."
+      );
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const activePreset = presets.find((p) => p.id === selectedPresetId) ?? null;
+
   return (
     <AppShell>
       <div className="stack-lg">
@@ -736,6 +830,61 @@ export function ConfigurePage() {
 
         {/* 4-Section Configure Form */}
         <form className="stack-lg" onSubmit={handleSaveConfig}>
+          {/* Named Workspace Preset Selector */}
+          <section className="card stack-sm" data-testid="configure-preset-bar">
+            <div className="row-between">
+              <div className="stack-sm" style={{ gap: "2px" }}>
+                <label
+                  htmlFor="configure-preset-select"
+                  style={{ fontWeight: 600, fontSize: "0.9375rem" }}
+                >
+                  Named Configure preset ({ws.name})
+                </label>
+                <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                  Switch between saved client setups or save these overrides as a reusable preset.
+                </span>
+              </div>
+              <Link to="/app/workspaces" className="badge">
+                Manage workspaces &amp; presets
+              </Link>
+            </div>
+            <div className="source-url-form">
+              <select
+                id="configure-preset-select"
+                data-testid="configure-preset-select"
+                className="input"
+                style={{ flex: "1 1 220px" }}
+                value={selectedPresetId}
+                onChange={(event) => handleSelectPreset(event.target.value)}
+              >
+                <option value="">Workspace defaults ({ws.name})</option>
+                {presets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                aria-label="New preset name"
+                className="input"
+                style={{ flex: "1 1 180px" }}
+                placeholder="Save current as preset..."
+                value={newPresetName}
+                onChange={(event) => setNewPresetName(event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="configure-save-preset-btn"
+                disabled={savingPreset || !newPresetName.trim()}
+                onClick={() => void handleSaveAsPreset()}
+              >
+                {savingPreset ? "Saving..." : "Save preset"}
+              </button>
+            </div>
+          </section>
+
           {/* 1. Clip Type (prominently first) */}
           <section className="card card-prominent stack-md" data-testid="configure-section-clip-type">
             <div className="row-between">
@@ -1047,9 +1196,9 @@ export function ConfigurePage() {
               <LookPreview
                 aspectRatio={aspectRatio}
                 captionStyle={captionStyle}
-                fontFamily={ws.fontFamily}
-                primaryColor={ws.primaryColor}
-                accentColor={ws.accentColor}
+                fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
+                primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
+                accentColor={activePreset?.config.accentColor ?? ws.accentColor}
                 autoHook={autoHook}
                 smartReframing={smartReframing}
                 aiMusic={aiMusic}

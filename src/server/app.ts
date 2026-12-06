@@ -114,7 +114,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const analytics = new AnalyticsService(db, clock);
-  const workspaces = new WorkspaceService(db, clock, analytics);
+  const workspaces = new WorkspaceService(db, clock, analytics, socialPublish);
   const ledger = new LedgerService(db, clock);
   const billingService = new BillingService(db, billing, ledger, analytics);
   const source = new SourceService(

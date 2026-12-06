@@ -67,6 +67,13 @@ export interface UserDto {
   createdAt: string;
 }
 
+export interface PostingSchedulePreferencesDto {
+  timezone: string;
+  preferredDays: string[];
+  preferredTimes: string[];
+  cadenceNote: string;
+}
+
 export interface WorkspaceDto {
   id: string;
   ownerUserId: string;
@@ -92,10 +99,93 @@ export interface WorkspaceDto {
   splitScreenEnabled: boolean;
   splitScreenPreset: string | null;
   splitRatio: string;
+  postingSchedule: PostingSchedulePreferencesDto | null;
   autoGenerateSuggestedAt: string | null;
   autoGenerateEnabled: boolean;
   unchangedRunsCount: number;
   createdAt: string;
+}
+
+export interface WorkspacePresetConfigDto {
+  clipType: ClipType;
+  durationMode: DurationMode;
+  durationMinSec: number;
+  durationMaxSec: number;
+  aspectRatio: AspectRatio;
+  language: string;
+  qualityMode: QualityMode;
+  autoHook: boolean;
+  smartReframing: boolean;
+  aiMusic: boolean;
+  captionStyle: string;
+  fontFamily: string;
+  primaryColor: string;
+  accentColor: string;
+  splitScreenEnabled: boolean;
+  splitScreenPreset: string | null;
+  splitRatio: string;
+}
+
+export interface WorkspacePresetDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  config: WorkspacePresetConfigDto;
+  createdAt: string;
+}
+
+export interface SocialConnectionDto {
+  id: string;
+  workspaceId: string;
+  platform: SocialPlatform;
+  accountLabel: string;
+  handle: string;
+  connectedAt: string;
+}
+
+export interface TeamSeatDto {
+  id: string;
+  email: string;
+  name: string;
+  isOwner: boolean;
+  addedAt: string;
+}
+
+export interface WorkspaceSeatSummaryDto {
+  plan: PlanTier;
+  includedSeats: number;
+  extraSeats: number;
+  totalSeats: number;
+  usedSeats: number;
+  seats: TeamSeatDto[];
+}
+
+export interface WorkspaceLimitsDto {
+  plan: PlanTier;
+  maxWorkspaces: number;
+  usedWorkspaces: number;
+  canCreateMore: boolean;
+  enforcesCap: boolean;
+}
+
+export interface WorkspaceOverviewItemDto {
+  workspace: WorkspaceDto;
+  presets: WorkspacePresetDto[];
+  socialConnections: SocialConnectionDto[];
+  counts: {
+    sources: number;
+    projects: number;
+    clips: number;
+    publishJobs: number;
+  };
+}
+
+export interface WorkspaceListResponseDto {
+  workspaces: WorkspaceDto[];
+  activeWorkspaceId: string;
+  overviews: WorkspaceOverviewItemDto[];
+  limits: WorkspaceLimitsDto;
+  seats: WorkspaceSeatSummaryDto;
 }
 
 export interface PendingSourceMeta {
@@ -116,6 +206,7 @@ export interface AuthSessionDto {
   activeWorkspace: WorkspaceDto;
   workspaces: WorkspaceDto[];
   pendingSource: PendingSource | null;
+  activeWorkspaceConnections?: SocialConnectionDto[];
 }
 
 export interface SignupResultDto {
@@ -351,6 +442,7 @@ export interface ConfigureContextDto {
   source: SourceDto | null;
   config: ProjectConfigDto;
   costPreview: CostPreviewDto;
+  presets?: WorkspacePresetDto[];
 }
 
 export interface SourceIngestResultDto {

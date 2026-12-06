@@ -11,6 +11,7 @@ import type {
   EnqueueAnalysisResultDto,
   JobStatusResponseDto,
   PendingSourceMeta,
+  PostingSchedulePreferencesDto,
   ProjectClipsResultDto,
   ProjectConfigDto,
   ProjectDto,
@@ -18,13 +19,21 @@ import type {
   PublicConfigDto,
   QualityMode,
   SignupResultDto,
+  SocialConnectionDto,
+  SocialPlatform,
   SourceDto,
   SourceIngestResultDto,
+  TeamSeatDto,
   TopupPackDto,
   TranscriptCueDto,
   UserDto,
   VerifyEmailResultDto,
   WorkspaceDto,
+  WorkspaceListResponseDto,
+  WorkspaceOverviewItemDto,
+  WorkspacePresetConfigDto,
+  WorkspacePresetDto,
+  WorkspaceSeatSummaryDto,
   YouTubeInspectResultDto,
   YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
@@ -142,10 +151,173 @@ export const api = {
     });
   },
 
-  listWorkspaces(): Promise<{ workspaces: WorkspaceDto[]; activeWorkspaceId: string }> {
-    return requestJson<{ workspaces: WorkspaceDto[]; activeWorkspaceId: string }>(
-      "/api/workspaces"
+  listWorkspaces(): Promise<WorkspaceListResponseDto> {
+    return requestJson<WorkspaceListResponseDto>("/api/workspaces");
+  },
+
+  createWorkspace(input: {
+    name: string;
+    creatorName?: string;
+    captionStyle?: string;
+    fontFamily?: string;
+    primaryColor?: string;
+    accentColor?: string;
+    logoUrl?: string | null;
+    watermarkEnabled?: boolean;
+    defaultClipType?: WorkspaceDto["defaultClipType"];
+    aspectRatio?: WorkspaceDto["aspectRatio"];
+    durationMode?: WorkspaceDto["durationMode"];
+    durationMinSec?: number;
+    durationMaxSec?: number;
+    language?: string;
+    qualityMode?: WorkspaceDto["qualityMode"];
+    autoHook?: boolean;
+    smartReframing?: boolean;
+    aiMusic?: boolean;
+    splitScreenEnabled?: boolean;
+    splitScreenPreset?: string | null;
+    splitRatio?: string;
+    postingSchedule?: PostingSchedulePreferencesDto | null;
+    activate?: boolean;
+  }): Promise<{ workspace: WorkspaceDto; overview: WorkspaceOverviewItemDto }> {
+    return requestJson("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+  },
+
+  updateWorkspace(
+    workspaceId: string,
+    patch: Partial<{
+      name: string;
+      creatorName: string;
+      captionStyle: string;
+      fontFamily: string;
+      primaryColor: string;
+      accentColor: string;
+      logoUrl: string | null;
+      watermarkEnabled: boolean;
+      defaultClipType: WorkspaceDto["defaultClipType"];
+      aspectRatio: WorkspaceDto["aspectRatio"];
+      durationMode: WorkspaceDto["durationMode"];
+      durationMinSec: number;
+      durationMaxSec: number;
+      language: string;
+      qualityMode: WorkspaceDto["qualityMode"];
+      autoHook: boolean;
+      smartReframing: boolean;
+      aiMusic: boolean;
+      splitScreenEnabled: boolean;
+      splitScreenPreset: string | null;
+      splitRatio: string;
+      postingSchedule: PostingSchedulePreferencesDto | null;
+    }>
+  ): Promise<{ workspace: WorkspaceDto }> {
+    return requestJson(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    });
+  },
+
+  deleteWorkspace(
+    workspaceId: string
+  ): Promise<{ ok: true; activeWorkspaceId: string }> {
+    return requestJson(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+      method: "DELETE"
+    });
+  },
+
+  duplicateWorkspace(
+    workspaceId: string,
+    overrides?: { name?: string; creatorName?: string }
+  ): Promise<WorkspaceOverviewItemDto> {
+    return requestJson(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/duplicate`,
+      {
+        method: "POST",
+        body: JSON.stringify(overrides ?? {})
+      }
     );
+  },
+
+  createWorkspacePreset(
+    workspaceId: string,
+    input: { name: string; config?: Partial<WorkspacePresetConfigDto> }
+  ): Promise<{ preset: WorkspacePresetDto }> {
+    return requestJson(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/presets`,
+      {
+        method: "POST",
+        body: JSON.stringify(input)
+      }
+    );
+  },
+
+  applyWorkspacePreset(
+    workspaceId: string,
+    presetId: string
+  ): Promise<{ workspace: WorkspaceDto; preset: WorkspacePresetDto }> {
+    return requestJson(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/presets/${encodeURIComponent(presetId)}/apply`,
+      {
+        method: "POST"
+      }
+    );
+  },
+
+  deleteWorkspacePreset(
+    workspaceId: string,
+    presetId: string
+  ): Promise<{ ok: true }> {
+    return requestJson(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/presets/${encodeURIComponent(presetId)}`,
+      {
+        method: "DELETE"
+      }
+    );
+  },
+
+  connectSocialDestination(
+    workspaceId: string,
+    input: { platform: SocialPlatform; accountLabel?: string; handle?: string }
+  ): Promise<{ connection: SocialConnectionDto }> {
+    return requestJson(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/connections`,
+      {
+        method: "POST",
+        body: JSON.stringify(input)
+      }
+    );
+  },
+
+  disconnectSocialDestination(
+    workspaceId: string,
+    platform: SocialPlatform
+  ): Promise<{ ok: true }> {
+    return requestJson(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/connections/${encodeURIComponent(platform)}`,
+      {
+        method: "DELETE"
+      }
+    );
+  },
+
+  addTeamSeat(input: {
+    email: string;
+    name?: string;
+  }): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
+    return requestJson("/api/workspaces/seats", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+  },
+
+  removeTeamSeat(
+    seatId: string
+  ): Promise<{ ok: true; summary: WorkspaceSeatSummaryDto }> {
+    return requestJson(`/api/workspaces/seats/${encodeURIComponent(seatId)}`, {
+      method: "DELETE"
+    });
   },
 
   inspectYouTube(url: string): Promise<YouTubeInspectResultDto> {

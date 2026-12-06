@@ -329,6 +329,13 @@ export function applySchema(db: DatabaseSync): void {
     db.exec(`ALTER TABLE clips ADD COLUMN vtt_content TEXT`);
   }
 
+  const userCols = db
+    .prepare(`PRAGMA table_info(users)`)
+    .all() as Array<{ name: string }>;
+  if (!userCols.some((col) => col.name === "team_seats_json")) {
+    db.exec(`ALTER TABLE users ADD COLUMN team_seats_json TEXT`);
+  }
+
   const jobCols = db
     .prepare(`PRAGMA table_info(analysis_jobs)`)
     .all() as Array<{ name: string }>;

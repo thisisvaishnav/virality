@@ -14,6 +14,7 @@ import { PrivacyPage } from "./pages/PrivacyPage.js";
 import { ProjectReviewPage } from "./pages/ProjectReviewPage.js";
 import { SignupPage } from "./pages/SignupPage.js";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
+import { WorkspacesPage } from "./pages/WorkspacesPage.js";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { session, loading } = useAuth();
@@ -101,10 +102,7 @@ function RouterView() {
     case "/app/workspaces":
       return (
         <RequireAuth>
-          <AppStubPage
-            title="Client Workspaces"
-            description="Manage per-creator styles, presets, and credential-safe workspace duplication."
-          />
+          <WorkspacesPage />
         </RequireAuth>
       );
     case "/app/billing":

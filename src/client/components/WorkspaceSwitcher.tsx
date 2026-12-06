@@ -7,7 +7,9 @@ export function WorkspaceSwitcher() {
     return null;
   }
 
-  const { activeWorkspace, workspaces } = session;
+  const { activeWorkspace, workspaces, activeWorkspaceConnections = [] } = session;
+  const ytConn = activeWorkspaceConnections.find((c) => c.platform === "youtube");
+  const igConn = activeWorkspaceConnections.find((c) => c.platform === "instagram");
 
   return (
     <div className="workspace-switcher" data-testid="workspace-switcher">
@@ -23,12 +25,31 @@ export function WorkspaceSwitcher() {
       >
         {workspaces.map((ws) => (
           <option key={ws.id} value={ws.id}>
-            {ws.name}
+            {ws.creatorName ? `${ws.name} (${ws.creatorName})` : ws.name}
           </option>
         ))}
       </select>
+      {activeWorkspace.creatorName ? (
+        <span className="badge" data-testid="workspace-switcher-creator">
+          {activeWorkspace.creatorName}
+        </span>
+      ) : null}
       <span className="badge badge-lime">
         {CLIP_TYPE_LABELS[activeWorkspace.defaultClipType]}
+      </span>
+      <span
+        className="workspace-destinations-pill"
+        data-testid="workspace-switcher-destinations"
+        title="Connected publishing destinations for active workspace"
+      >
+        {ytConn || igConn
+          ? [
+              ytConn ? `YT: ${ytConn.handle}` : null,
+              igConn ? `IG: ${igConn.handle}` : null
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Destinations disconnected"}
       </span>
     </div>
   );
