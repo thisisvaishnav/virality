@@ -111,6 +111,39 @@ describe("docs navigation and judgement standards", () => {
     }
   });
 
+  it("passes when .agent/worktrees/ exists without .agent/specs/ and fails when .agent/specs/ exists with a broken .agent/specs/nonexistent.md link", () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), "virality-agent-worktrees-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: tempRoot });
+      writeFileSync(join(tempRoot, ".gitignore"), ".agent/\n", "utf8");
+      mkdirSync(join(tempRoot, ".agent/worktrees/issue-19"), { recursive: true });
+
+      const docText =
+        "- Spec: `.agent/specs/virality_product_spec.md`\n- Missing: [broken](.agent/specs/nonexistent.md)\n";
+
+      // .agent/ is gitignored and .agent/specs/ does not exist locally -> skipped
+      expect(checkDocLinks(tempRoot, "AGENTS.md", docText)).toEqual([]);
+
+      // Once .agent/specs/ exists locally, broken links inside it are caught
+      mkdirSync(join(tempRoot, ".agent/specs"), { recursive: true });
+      const violations = checkDocLinks(tempRoot, "AGENTS.md", docText);
+      expect(violations).toHaveLength(2);
+      expect(violations.map((v) => v.rule)).toEqual([
+        "valid-doc-links",
+        "valid-doc-links"
+      ]);
+      expect(violations[1]?.message).toContain(".agent/specs/nonexistent.md");
+
+      // When .agent/ is NOT gitignored, absent .agent/specs/ links are not skipped
+      rmSync(join(tempRoot, ".agent/specs"), { recursive: true, force: true });
+      writeFileSync(join(tempRoot, ".gitignore"), "", "utf8");
+      const unignoredViolations = checkDocLinks(tempRoot, "AGENTS.md", docText);
+      expect(unignoredViolations).toHaveLength(2);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("gitignores .handoff/ so local handoff artifacts do not dirty git status", () => {
     const gitignore = readFileSync(join(REPO_ROOT, ".gitignore"), "utf8");
     expect(gitignore.split(/\r?\n/)).toContain(".handoff/");
