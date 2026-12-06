@@ -713,5 +713,38 @@ export const api = {
         body: JSON.stringify({ decision })
       }
     );
+  },
+
+  deleteClip(clipId: string): Promise<{
+    ok: true;
+    deleted: true;
+    clipId: string;
+    preservedPublishedPostsCount: number;
+  }> {
+    return requestJson(`/api/clips/${encodeURIComponent(clipId)}`, {
+      method: "DELETE"
+    });
+  },
+
+  deleteSource(sourceId: string): Promise<{
+    ok: true;
+    deleted: true;
+    sourceId: string;
+    preservedPublishedPostsCount: number;
+  }> {
+    return requestJson(`/api/sources/${encodeURIComponent(sourceId)}`, {
+      method: "DELETE"
+    });
+  },
+
+  deleteProject(projectId: string): Promise<{
+    ok: true;
+    deleted: true;
+    projectId: string;
+    preservedPublishedPostsCount: number;
+  }> {
+    return requestJson(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: "DELETE"
+    });
   }
 };

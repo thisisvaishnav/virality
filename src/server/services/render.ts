@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  PAID_CLIP_RETENTION_DAYS,
+  addDaysIso,
+  computeRetentionMetrics
+} from "../../shared/retention.js";
+import {
   APPROVAL_STATUSES,
   CLIP_RESOLUTIONS,
   RENDER_STATUSES,
@@ -53,6 +58,7 @@ const clipRowSchema = z.object({
   approval_status: z.enum(APPROVAL_STATUSES),
   media_url: z.string().nullable(),
   vtt_content: z.string().nullable().optional(),
+  retention_expires_at: z.string().nullable().optional(),
   created_at: z.string()
 });
 
@@ -77,7 +83,7 @@ function parseJsonSafe<T>(raw: string, schema: z.ZodType<T>, fallback: T): T {
   }
 }
 
-export function toClipDto(raw: unknown): ClipDto {
+export function toClipDto(raw: unknown, nowMs = Date.now()): ClipDto {
   const row = clipRowSchema.parse(raw);
   const captionCues = parseJsonSafe(row.caption_cues_json, z.array(captionCueSchema), []);
   const appearance = parseJsonSafe(row.appearance_json, appearanceSchema, {
@@ -87,6 +93,8 @@ export function toClipDto(raw: unknown): ClipDto {
     accentColor: "#c5fa52"
   });
   const isReady = row.render_status === "ready";
+  const retentionExpiresAt = row.retention_expires_at ?? null;
+  const retentionMetrics = computeRetentionMetrics(retentionExpiresAt, nowMs);
   return {
     id: row.id,
     projectId: row.project_id,
@@ -107,6 +115,10 @@ export function toClipDto(raw: unknown): ClipDto {
     approvalStatus: row.approval_status,
     mediaUrl: isReady ? (row.media_url ?? `/api/clips/${row.id}/download`) : null,
     vttUrl: isReady ? `/api/clips/${row.id}/captions.vtt` : null,
+    retentionExpiresAt,
+    isExpired: retentionMetrics.isExpired,
+    remainingDays: retentionMetrics.remainingDays,
+    remainingHours: retentionMetrics.remainingHours,
     createdAt: row.created_at
   };
 }
@@ -252,7 +264,7 @@ export class RenderService {
       throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
     }
 
-    const clip = toClipDto(row);
+    const clip = toClipDto(row, this.clock.now().getTime());
     const details = this.sourceService.getProjectDetails(clip.projectId, userId);
     return {
       clip,
@@ -278,7 +290,7 @@ export class RenderService {
         const raw = this.db
           .prepare(`SELECT * FROM clips WHERE id = ? AND deleted_at IS NULL`)
           .get(input.clipId);
-        return raw ? toClipDto(raw) : null;
+        return raw ? toClipDto(raw, this.clock.now().getTime()) : null;
       } catch {
         return null;
       }
@@ -464,6 +476,7 @@ export class RenderService {
   }): ProjectClipsResultDto {
     this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = this.sourceService.getProjectDetails(input.projectId, input.userId);
+    this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
     const latestJob = this.db
       .prepare(
         `SELECT id FROM analysis_jobs
@@ -540,11 +553,26 @@ export class RenderService {
       primaryColor: details.config.primaryColor,
       accentColor: details.config.accentColor
     };
-    const nowIso = this.clock.now().toISOString();
+    const now = this.clock.now();
+    const nowIso = now.toISOString();
+    const isTrial = this.trial.isTrialUser(input.userId);
+    const clipRetentionExpiresAt = isTrial
+      ? details.project.expiresAt
+      : addDaysIso(now, PAID_CLIP_RETENTION_DAYS);
 
     const queuedClipIds: string[] = [];
 
     runInTransaction(this.db, () => {
+      if (!isTrial && clipRetentionExpiresAt) {
+        this.db
+          .prepare(
+            `UPDATE projects
+             SET clip_retention_expires_at = ?
+             WHERE id = ? AND user_id = ?`
+          )
+          .run(clipRetentionExpiresAt, input.projectId, input.userId);
+      }
+
       for (const moment of targetMoments) {
         const existing = this.db
           .prepare(
@@ -571,7 +599,8 @@ export class RenderService {
                    render_error = NULL,
                    media_url = NULL,
                    media_bytes = NULL,
-                   vtt_content = NULL
+                   vtt_content = NULL,
+                   retention_expires_at = COALESCE(retention_expires_at, ?)
                WHERE id = ?`
             )
             .run(
@@ -581,6 +610,7 @@ export class RenderService {
               JSON.stringify(cues),
               resolution,
               watermarked ? 1 : 0,
+              clipRetentionExpiresAt,
               existing.id
             );
           queuedClipIds.push(existing.id);
@@ -607,7 +637,7 @@ export class RenderService {
               JSON.stringify(defaultAppearance),
               resolution,
               watermarked ? 1 : 0,
-              details.project.expiresAt,
+              clipRetentionExpiresAt,
               nowIso
             );
           queuedClipIds.push(clipId);
@@ -649,7 +679,8 @@ export class RenderService {
       )
       .all(projectId);
 
-    const clips = rows.map(toClipDto);
+    const nowMs = this.clock.now().getTime();
+    const clips = rows.map((row) => toClipDto(row, nowMs));
     return {
       projectId,
       clips,
@@ -666,7 +697,7 @@ export class RenderService {
     const { clip, sourceId, sourceDurationSec, aspectRatio, projectUserId } =
       this.getOwnedClipContext(input.clipId, input.userId);
 
-    this.trial.assertProjectNotExpired(clip.projectId, input.userId);
+    this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     this.trial.assertClipEditAllowed({
       userId: input.userId,
       currentCropOffsetX: clip.cropOffsetX,
@@ -780,7 +811,7 @@ export class RenderService {
 
   retryClip(clipId: string, userId: string): { clip: ClipDto } {
     const { clip, sourceId, aspectRatio } = this.getOwnedClipContext(clipId, userId);
-    this.trial.assertProjectNotExpired(clip.projectId, userId);
+    this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
 
     this.db
       .prepare(
@@ -815,7 +846,7 @@ export class RenderService {
     mediaBytes: Uint8Array;
   } {
     const { clip } = this.getOwnedClipContext(clipId, userId);
-    this.trial.assertProjectNotExpired(clip.projectId, userId);
+    this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
     this.trial.assertDownloadOptionAllowed({
       userId,
       requestedResolution: options?.requestedResolution,
@@ -864,7 +895,7 @@ export class RenderService {
 
   getClipCaptions(clipId: string, userId: string): string {
     const { clip } = this.getOwnedClipContext(clipId, userId);
-    this.trial.assertProjectNotExpired(clip.projectId, userId);
+    this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
     if (clip.renderStatus !== "ready") {
       throw new AppError(409, "CLIP_NOT_READY", "Clip captions are not ready yet.");
     }
@@ -872,5 +903,66 @@ export class RenderService {
       .prepare(`SELECT vtt_content FROM clips WHERE id = ?`)
       .get(clip.id) as { vtt_content: string | null } | undefined;
     return row?.vtt_content ?? "WEBVTT\n";
+  }
+
+  deleteClip(
+    clipId: string,
+    userId: string
+  ): {
+    ok: true;
+    deleted: true;
+    clipId: string;
+    preservedPublishedPostsCount: number;
+  } {
+    const row = this.db
+      .prepare(
+        `SELECT c.id
+         FROM clips c
+         JOIN projects p ON p.id = c.project_id
+         WHERE c.id = ? AND p.user_id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND p.status != 'deleted'`
+      )
+      .get(clipId, userId) as { id: string } | undefined;
+
+    if (!row) {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
+
+    const nowIso = this.clock.now().toISOString();
+    let preservedPublishedPostsCount = 0;
+
+    runInTransaction(this.db, () => {
+      const publishedRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM publish_jobs WHERE clip_id = ? AND status = 'published'`
+        )
+        .get(clipId) as { cnt: number };
+      preservedPublishedPostsCount = publishedRow.cnt;
+
+      this.db
+        .prepare(
+          `DELETE FROM publish_jobs
+           WHERE clip_id = ? AND status != 'published'`
+        )
+        .run(clipId);
+
+      this.db
+        .prepare(
+          `UPDATE clips
+           SET deleted_at = ?,
+               media_bytes = NULL,
+               media_url = NULL,
+               vtt_content = NULL,
+               caption_cues_json = '[]'
+           WHERE id = ?`
+        )
+        .run(nowIso, clipId);
+    });
+
+    return {
+      ok: true,
+      deleted: true,
+      clipId,
+      preservedPublishedPostsCount
+    };
   }
 }

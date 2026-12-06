@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { computeRetentionMetrics } from "../../shared/retention.js";
 import {
   APPROVAL_STATUSES,
   PROJECT_STATUSES,
@@ -138,12 +139,14 @@ export class PublishingService {
     raw: Record<string, unknown>,
     jobsByClip: Map<string, PublishJobDto[]>
   ): BoardClipDto {
-    const base = toClipDto(raw);
-    const extra = boardClipExtraSchema.parse(raw);
     const nowMs = this.clock.now().getTime();
+    const base = toClipDto(raw, nowMs);
+    const extra = boardClipExtraSchema.parse(raw);
+    const clipMetrics = computeRetentionMetrics(base.retentionExpiresAt, nowMs);
     const isExpired =
       extra.project_status === "expired" ||
-      (extra.project_expires_at !== null && Date.parse(extra.project_expires_at) <= nowMs);
+      (extra.project_expires_at !== null && Date.parse(extra.project_expires_at) <= nowMs) ||
+      clipMetrics.isExpired;
 
     return {
       ...base,
@@ -279,7 +282,7 @@ export class PublishingService {
     }
 
     const current = this.getOwnedBoardClip(input.clipId, input.userId);
-    this.trial.assertProjectNotExpired(current.projectId, input.userId);
+    this.trial.assertClipNotExpired(current.id, current.projectId, input.userId);
 
     if (
       current.renderStatus !== "ready" &&
@@ -337,7 +340,7 @@ export class PublishingService {
     userId: string;
   }): Promise<PublishPrepareResponseDto> {
     const clip = this.getOwnedBoardClip(input.clipId, input.userId);
-    this.trial.assertProjectNotExpired(clip.projectId, input.userId);
+    this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     this.trial.assertPublishAllowed(input.userId);
 
     if (clip.renderStatus !== "ready") {
@@ -413,7 +416,7 @@ export class PublishingService {
     recommendedTime?: string | null;
   }): Promise<PublishClipResponseDto> {
     const clip = this.getOwnedBoardClip(input.clipId, input.userId);
-    this.trial.assertProjectNotExpired(clip.projectId, input.userId);
+    this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     this.trial.assertPublishAllowed(input.userId);
 
     if (input.workspaceId && input.workspaceId !== clip.workspaceId) {

@@ -28,7 +28,7 @@ export function PrivacyPage() {
         </div>
 
         <div className="grid-2">
-          <section className="card stack-sm">
+          <section className="card stack-sm" data-testid="privacy-retention-section">
             <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Retention windows</h2>
             <ul className="pricing-specs">
               <li>
@@ -38,29 +38,32 @@ export function PrivacyPage() {
               <li>
                 <strong>Paid plans (Pro &amp; Agency):</strong> Source videos are retained
                 for <strong>30 days</strong> for non-destructive reruns; rendered clips are
-                retained for <strong>90 days</strong> with visible countdowns.
+                retained for <strong>90 days</strong> with visible countdowns in your
+                dashboard, project review, and approval board.
               </li>
             </ul>
           </section>
 
-          <section className="card stack-sm">
+          <section className="card stack-sm" data-testid="privacy-deletion-section">
             <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Deletion guarantees</h2>
             <ul className="pricing-specs">
               <li>
-                Delete an individual clip, source video, or entire project at any time.
+                Delete an individual clip, source video, or entire project at any time with
+                explicit impact confirmation.
               </li>
               <li>
                 Project deletion wipes source assets, cached transcripts, candidate
-                moments, clips, and draft publishing copy inside Virality.
+                moments, rendered clips and captions, and unpublished draft or scheduled
+                publishing copy inside Virality.
               </li>
               <li>
-                Deleting a Virality project never modifies or removes posts already
-                published on YouTube Shorts or Instagram Reels.
+                Deleting a Virality clip, source, or project never modifies or removes
+                posts already published on YouTube Shorts or Instagram Reels.
               </li>
             </ul>
           </section>
 
-          <section className="card stack-sm">
+          <section className="card stack-sm" data-testid="privacy-workspace-section">
             <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
               Workspace isolation &amp; credentials
             </h2>
@@ -71,11 +74,25 @@ export function PrivacyPage() {
             </p>
           </section>
 
-          <section className="card stack-sm">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
-              Model training &amp; failed-job refunds
-            </h2>
-            <p className="muted" style={{ margin: 0, fontSize: "0.9375rem" }}>
+          <section className="card stack-sm" data-testid="privacy-training-section">
+            <div className="row-between">
+              <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
+                Model training &amp; failed-job refunds
+              </h2>
+              <span
+                className={`badge ${trustClaims.noModelTraining ? "badge-lime" : "badge-warn"}`}
+                data-testid="privacy-training-status"
+              >
+                {trustClaims.noModelTraining
+                  ? "Vendor-verified: No training"
+                  : "Verification pending"}
+              </span>
+            </div>
+            <p
+              className="muted"
+              data-testid="privacy-training-claim"
+              style={{ margin: 0, fontSize: "0.9375rem" }}
+            >
               {trustClaims.noModelTraining
                 ? "Never used for model training: uploaded client footage and transcripts are processed strictly to deliver your clips across verified vendors."
                 : "No-training guarantees are published only when every vendor in the active processing chain is confirmed."}

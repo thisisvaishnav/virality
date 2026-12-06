@@ -134,6 +134,13 @@ export function createProjectRoutes(
     return c.json(details, 200);
   });
 
+  router.delete("/:id", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const result = sourceService.deleteProject(projectId, auth.user.id);
+    return c.json(result, 200);
+  });
+
   router.put("/:id/config", async (c) => {
     const auth = c.get("auth");
     const sessionId = c.get("sessionId");

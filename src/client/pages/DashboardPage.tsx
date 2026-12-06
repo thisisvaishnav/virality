@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { formatRetentionRemaining } from "../../shared/retention.js";
 import {
   CLIP_TYPE_LABELS,
   type AnalysisJobDto,
@@ -7,15 +8,79 @@ import {
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { AutoGenerateProposalBanner } from "../components/AutoGenerateProposalBanner.js";
+import {
+  DeleteConfirmationModal,
+  type DeleteTarget
+} from "../components/DeleteConfirmationModal.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link } from "../lib/router.js";
+
+function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
+  if (project.isTrial) {
+    const label = project.isExpired
+      ? "Expired (24h)"
+      : formatRetentionRemaining({
+          isExpired: project.isExpired,
+          remainingDays: project.sourceRemainingDays,
+          remainingHours: project.sourceRemainingHours,
+          isTrial: true
+        });
+    if (!label) return null;
+    return (
+      <span
+        className={`badge ${project.isExpired ? "badge-warn" : ""}`}
+        data-testid={`project-trial-retention-${project.id}`}
+      >
+        Trial: {label}
+      </span>
+    );
+  }
+
+  const sourceLabel = project.sourceRetentionExpiresAt
+    ? formatRetentionRemaining({
+        isExpired: project.isSourceExpired,
+        remainingDays: project.sourceRemainingDays,
+        remainingHours: project.sourceRemainingHours
+      })
+    : null;
+  const clipLabel = project.clipRetentionExpiresAt
+    ? formatRetentionRemaining({
+        isExpired: project.isClipExpired,
+        remainingDays: project.clipRemainingDays,
+        remainingHours: project.clipRemainingHours
+      })
+    : null;
+
+  return (
+    <>
+      {sourceLabel ? (
+        <span
+          className={`badge ${project.isSourceExpired ? "badge-warn" : ""}`}
+          data-testid={`project-source-retention-${project.id}`}
+        >
+          Source: {sourceLabel}
+        </span>
+      ) : null}
+      {clipLabel ? (
+        <span
+          className={`badge ${project.isClipExpired ? "badge-warn" : ""}`}
+          data-testid={`project-clip-retention-${project.id}`}
+        >
+          Clips: {clipLabel}
+        </span>
+      ) : null}
+    </>
+  );
+}
 
 export function DashboardPage() {
   const { session } = useAuth();
   const [board, setBoard] = useState<BoardResponseDto | null>(null);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [jobs, setJobs] = useState<AnalysisJobDto[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const ws = session?.activeWorkspace;
 
   const loadDashboard = useCallback(async () => {
@@ -103,6 +168,18 @@ export function DashboardPage() {
           onUpdated={() => void loadDashboard()}
         />
 
+        {actionNotice ? (
+          <div
+            className="card-subtle"
+            data-testid="dashboard-action-notice"
+            style={{ borderColor: "rgba(197, 250, 82, 0.4)" }}
+          >
+            <span style={{ fontSize: "0.875rem", color: "var(--lime)" }}>
+              {actionNotice}
+            </span>
+          </div>
+        ) : null}
+
         {/* Primary Operational Work: Processing Queue + Projects/Clips Needing Approval */}
         <div className="grid-2">
           <section className="card stack-sm" data-testid="dashboard-processing-queue">
@@ -174,11 +251,12 @@ export function DashboardPage() {
                               className="badge badge-warn"
                               data-testid={`project-expired-badge-${proj.id}`}
                             >
-                              Expired (24h trial ended)
+                              {proj.isTrial ? "Expired (24h trial ended)" : "Expired"}
                             </span>
                           ) : (
                             <span className="badge badge-lime">Needs review</span>
                           )}
+                          <ProjectRetentionBadges project={proj} />
                         </div>
                         <span className="muted" style={{ fontSize: "0.8125rem" }}>
                           Status: {proj.status}
@@ -236,28 +314,45 @@ export function DashboardPage() {
                               className="badge badge-warn"
                               data-testid={`project-expired-badge-${proj.id}`}
                             >
-                              Expired (24h trial ended)
+                              {proj.isTrial ? "Expired (24h trial ended)" : "Expired"}
                             </span>
                           ) : null}
+                          <ProjectRetentionBadges project={proj} />
                         </div>
                         <span className="muted" style={{ fontSize: "0.8125rem" }}>
                           Status: {proj.status}
                         </span>
                       </div>
-                      <Link
-                        to={
-                          proj.status === "configuring" && !expired
-                            ? `/app/configure?projectId=${proj.id}`
-                            : `/app/projects/${proj.id}`
-                        }
-                        className="btn btn-sm"
-                      >
-                        {expired
-                          ? "View expired project"
-                          : proj.status === "configuring"
-                          ? "Resume Configure"
-                          : "Open project"}
-                      </Link>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        <Link
+                          to={
+                            proj.status === "configuring" && !expired
+                              ? `/app/configure?projectId=${proj.id}`
+                              : `/app/projects/${proj.id}`
+                          }
+                          className="btn btn-sm"
+                        >
+                          {expired
+                            ? "View expired project"
+                            : proj.status === "configuring"
+                            ? "Resume Configure"
+                            : "Open project"}
+                        </Link>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`dashboard-delete-project-${proj.id}`}
+                          onClick={() =>
+                            setDeleteTarget({
+                              kind: "project",
+                              id: proj.id,
+                              title: proj.title
+                            })
+                          }
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -306,6 +401,19 @@ export function DashboardPage() {
           </section>
         </div>
       </div>
+      <DeleteConfirmationModal
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={({ target, preservedPublishedPostsCount }) => {
+          setDeleteTarget(null);
+          setActionNotice(
+            preservedPublishedPostsCount > 0
+              ? `Deleted project "${target.title}" from Virality. ${preservedPublishedPostsCount} already-published social post(s) remain untouched.`
+              : `Deleted project "${target.title}" from Virality.`
+          );
+          void loadDashboard();
+        }}
+      />
     </AppShell>
   );
 }

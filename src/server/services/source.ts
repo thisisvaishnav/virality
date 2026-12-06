@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  PAID_SOURCE_RETENTION_DAYS,
+  addDaysIso,
+  computeRetentionMetrics
+} from "../../shared/retention.js";
+import {
   ASPECT_RATIOS,
   CLIP_TYPES,
   DURATION_MODES,
@@ -45,6 +50,8 @@ const sourceRowSchema = z.object({
   status: z.enum(SOURCE_STATUSES),
   failure_code: z.string().nullable(),
   failure_reason: z.string().nullable(),
+  retention_expires_at: z.string().nullable().optional(),
+  deleted_at: z.string().nullable().optional(),
   created_at: z.string()
 });
 
@@ -57,6 +64,9 @@ const projectRowSchema = z.object({
   is_trial: z.number(),
   status: z.enum(PROJECT_STATUSES),
   expires_at: z.string().nullable(),
+  source_retention_expires_at: z.string().nullable().optional(),
+  clip_retention_expires_at: z.string().nullable().optional(),
+  deleted_at: z.string().nullable().optional(),
   created_at: z.string()
 });
 
@@ -82,8 +92,14 @@ const storedConfigSchema = z.object({
   splitRatio: z.string().min(1)
 });
 
-function toSourceDto(raw: unknown): SourceDto {
+function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   const row = sourceRowSchema.parse(raw);
+  const retentionExpiresAt = row.retention_expires_at ?? null;
+  const metrics = computeRetentionMetrics(
+    retentionExpiresAt,
+    nowMs,
+    row.status === "expired"
+  );
   return {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -98,12 +114,41 @@ function toSourceDto(raw: unknown): SourceDto {
     status: row.status,
     failureCode: row.failure_code,
     failureReason: row.failure_reason,
+    retentionExpiresAt,
+    deletedAt: row.deleted_at ?? null,
+    isExpired: metrics.isExpired,
+    remainingDays: metrics.remainingDays,
+    remainingHours: metrics.remainingHours,
     createdAt: row.created_at
   };
 }
 
-function toProjectDto(raw: unknown): ProjectDto {
+function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
   const row = projectRowSchema.parse(raw);
+  const sourceRetentionExpiresAt =
+    row.source_retention_expires_at ?? row.expires_at ?? null;
+  const clipRetentionExpiresAt =
+    row.clip_retention_expires_at ?? row.expires_at ?? null;
+
+  const sourceMetrics = computeRetentionMetrics(
+    sourceRetentionExpiresAt,
+    nowMs,
+    row.status === "expired"
+  );
+  const clipMetrics = computeRetentionMetrics(
+    clipRetentionExpiresAt,
+    nowMs,
+    row.status === "expired"
+  );
+
+  const isTrialActiveOrExpired = row.is_trial === 1 && row.expires_at !== null;
+  const isExpired = isTrialActiveOrExpired
+    ? row.status === "expired" || sourceMetrics.isExpired
+    : row.status === "expired" ||
+      (sourceMetrics.isExpired &&
+        row.clip_retention_expires_at !== null &&
+        clipMetrics.isExpired);
+
   return {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -113,7 +158,19 @@ function toProjectDto(raw: unknown): ProjectDto {
     isTrial: row.is_trial === 1,
     status: row.status,
     expiresAt: row.expires_at,
-    isExpired: row.status === "expired",
+    sourceRetentionExpiresAt,
+    clipRetentionExpiresAt,
+    isExpired,
+    isSourceExpired: isTrialActiveOrExpired ? isExpired : sourceMetrics.isExpired,
+    isClipExpired: isTrialActiveOrExpired
+      ? isExpired
+      : row.clip_retention_expires_at !== null
+      ? clipMetrics.isExpired
+      : false,
+    sourceRemainingDays: sourceMetrics.remainingDays,
+    clipRemainingDays: clipMetrics.remainingDays,
+    sourceRemainingHours: sourceMetrics.remainingHours,
+    clipRemainingHours: clipMetrics.remainingHours,
     createdAt: row.created_at
   };
 }
@@ -318,6 +375,10 @@ export class SourceService {
     const projectId = randomUUID();
     const isTrial = this.isTrialPlan(input.userId);
     const trialExpiresAt = isTrial ? this.trial.getTrialExpiryForNewSource() : null;
+    const paidSourceRetentionAt = isTrial
+      ? null
+      : addDaysIso(this.clock.now(), PAID_SOURCE_RETENTION_DAYS);
+    const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
     runInTransaction(this.db, () => {
@@ -337,15 +398,16 @@ export class SourceService {
           result.title,
           result.thumbnailUrl,
           result.durationSec,
-          trialExpiresAt,
+          sourceRetentionAt,
           nowIso
         );
 
       this.db
         .prepare(
           `INSERT INTO projects (
-            id, workspace_id, user_id, source_id, title, is_trial, status, config_json, expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?)`
+            id, workspace_id, user_id, source_id, title, is_trial, status, config_json,
+            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?, NULL, ?)`
         )
         .run(
           projectId,
@@ -356,6 +418,7 @@ export class SourceService {
           isTrial ? 1 : 0,
           JSON.stringify(defaultConfig),
           trialExpiresAt,
+          paidSourceRetentionAt,
           nowIso
         );
     });
@@ -400,6 +463,10 @@ export class SourceService {
     const projectId = randomUUID();
     const isTrial = this.isTrialPlan(input.userId);
     const trialExpiresAt = isTrial ? this.trial.getTrialExpiryForNewSource() : null;
+    const paidSourceRetentionAt = isTrial
+      ? null
+      : addDaysIso(this.clock.now(), PAID_SOURCE_RETENTION_DAYS);
+    const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
     runInTransaction(this.db, () => {
@@ -417,15 +484,16 @@ export class SourceService {
           result.title,
           result.durationSec,
           result.filePath,
-          trialExpiresAt,
+          sourceRetentionAt,
           nowIso
         );
 
       this.db
         .prepare(
           `INSERT INTO projects (
-            id, workspace_id, user_id, source_id, title, is_trial, status, config_json, expires_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?)`
+            id, workspace_id, user_id, source_id, title, is_trial, status, config_json,
+            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'configuring', ?, ?, ?, NULL, ?)`
         )
         .run(
           projectId,
@@ -436,6 +504,7 @@ export class SourceService {
           isTrial ? 1 : 0,
           JSON.stringify(defaultConfig),
           trialExpiresAt,
+          paidSourceRetentionAt,
           nowIso
         );
     });
@@ -461,40 +530,62 @@ export class SourceService {
   }
 
   getSourceById(sourceId: string, userId: string): SourceDto {
+    this.trial.syncExpiry(userId);
+    const raw = this.db
+      .prepare(
+        `SELECT * FROM sources
+         WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
+      )
+      .get(sourceId, userId);
+    if (!raw) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+    return toSourceDto(raw, this.clock.now().getTime());
+  }
+
+  private getSourceForProjectRow(sourceId: string, userId: string): SourceDto {
     const raw = this.db
       .prepare(`SELECT * FROM sources WHERE id = ? AND user_id = ?`)
       .get(sourceId, userId);
     if (!raw) {
       throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
     }
-    return toSourceDto(raw);
+    return toSourceDto(raw, this.clock.now().getTime());
   }
 
   private getProjectRow(projectId: string, userId: string): ProjectDto {
     this.trial.syncExpiry(userId);
     const raw = this.db
-      .prepare(`SELECT * FROM projects WHERE id = ? AND user_id = ? AND status != 'deleted'`)
+      .prepare(
+        `SELECT * FROM projects
+         WHERE id = ? AND user_id = ? AND status != 'deleted' AND deleted_at IS NULL`
+      )
       .get(projectId, userId);
     if (!raw) {
       throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
     }
-    return toProjectDto(raw);
+    return toProjectDto(raw, this.clock.now().getTime());
   }
 
   listProjectsForUser(userId: string, workspaceId?: string): ProjectDto[] {
     this.trial.syncExpiry(userId);
+    const nowMs = this.clock.now().getTime();
     const rows = workspaceId
       ? this.db
           .prepare(
-            `SELECT * FROM projects WHERE user_id = ? AND workspace_id = ? AND status != 'deleted' ORDER BY created_at DESC`
+            `SELECT * FROM projects
+             WHERE user_id = ? AND workspace_id = ? AND status != 'deleted' AND deleted_at IS NULL
+             ORDER BY created_at DESC`
           )
           .all(userId, workspaceId)
       : this.db
           .prepare(
-            `SELECT * FROM projects WHERE user_id = ? AND status != 'deleted' ORDER BY created_at DESC`
+            `SELECT * FROM projects
+             WHERE user_id = ? AND status != 'deleted' AND deleted_at IS NULL
+             ORDER BY created_at DESC`
           )
           .all(userId);
-    return rows.map(toProjectDto);
+    return rows.map((row) => toProjectDto(row, nowMs));
   }
 
   getProjectDetails(projectId: string, userId: string): {
@@ -505,7 +596,7 @@ export class SourceService {
     balance: ConfigureContextDto["balance"];
   } {
     const project = this.getProjectRow(projectId, userId);
-    const source = this.getSourceById(project.sourceId, userId);
+    const source = this.getSourceForProjectRow(project.sourceId, userId);
     const workspace = this.resolveWorkspace(userId, project.workspaceId);
 
     const rawConfig = this.db
@@ -607,6 +698,7 @@ export class SourceService {
   } {
     this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const project = this.getProjectRow(input.projectId, input.userId);
+    this.trial.assertSourceNotExpiredOrDeleted(project.sourceId, input.userId);
     const source = this.getSourceById(project.sourceId, input.userId);
     const workspace = this.resolveWorkspace(input.userId, project.workspaceId);
 
@@ -711,6 +803,156 @@ export class SourceService {
       config: nextConfig,
       costPreview,
       balance
+    };
+  }
+
+  deleteSource(
+    sourceId: string,
+    userId: string
+  ): {
+    ok: true;
+    deleted: true;
+    sourceId: string;
+    preservedPublishedPostsCount: number;
+  } {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM sources
+         WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
+      )
+      .get(sourceId, userId) as { id: string } | undefined;
+
+    if (!row) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+
+    const nowIso = this.clock.now().toISOString();
+    let preservedPublishedPostsCount = 0;
+
+    runInTransaction(this.db, () => {
+      const publishedRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM publish_jobs pj
+           JOIN clips c ON c.id = pj.clip_id
+           JOIN projects p ON p.id = c.project_id
+           WHERE p.source_id = ? AND p.user_id = ? AND pj.status = 'published'`
+        )
+        .get(sourceId, userId) as { cnt: number };
+      preservedPublishedPostsCount = publishedRow.cnt;
+
+      this.db
+        .prepare(
+          `UPDATE sources
+           SET status = 'deleted',
+               deleted_at = ?,
+               file_path = NULL
+           WHERE id = ? AND user_id = ?`
+        )
+        .run(nowIso, sourceId, userId);
+
+      this.db
+        .prepare(`DELETE FROM cached_transcripts WHERE source_id = ?`)
+        .run(sourceId);
+    });
+
+    return {
+      ok: true,
+      deleted: true,
+      sourceId,
+      preservedPublishedPostsCount
+    };
+  }
+
+  deleteProject(
+    projectId: string,
+    userId: string
+  ): {
+    ok: true;
+    deleted: true;
+    projectId: string;
+    preservedPublishedPostsCount: number;
+  } {
+    const row = this.db
+      .prepare(
+        `SELECT id, source_id FROM projects
+         WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
+      )
+      .get(projectId, userId) as { id: string; source_id: string } | undefined;
+
+    if (!row) {
+      throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    }
+
+    const nowIso = this.clock.now().toISOString();
+    let preservedPublishedPostsCount = 0;
+
+    runInTransaction(this.db, () => {
+      const publishedRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM publish_jobs pj
+           JOIN clips c ON c.id = pj.clip_id
+           WHERE c.project_id = ? AND pj.status = 'published'`
+        )
+        .get(projectId) as { cnt: number };
+      preservedPublishedPostsCount = publishedRow.cnt;
+
+      // Remove only unpublished draft/scheduled/failed publish_jobs; never delete or alter published posts.
+      this.db
+        .prepare(
+          `DELETE FROM publish_jobs
+           WHERE status != 'published'
+             AND clip_id IN (SELECT id FROM clips WHERE project_id = ?)`
+        )
+        .run(projectId);
+
+      this.db
+        .prepare(
+          `UPDATE clips
+           SET deleted_at = ?,
+               media_bytes = NULL,
+               media_url = NULL,
+               vtt_content = NULL,
+               caption_cues_json = '[]'
+           WHERE project_id = ? AND deleted_at IS NULL`
+        )
+        .run(nowIso, projectId);
+
+      this.db
+        .prepare(`DELETE FROM candidate_moments WHERE project_id = ?`)
+        .run(projectId);
+
+      this.db
+        .prepare(`DELETE FROM cached_transcripts WHERE source_id = ?`)
+        .run(row.source_id);
+
+      this.db
+        .prepare(
+          `UPDATE sources
+           SET status = 'deleted',
+               deleted_at = ?,
+               file_path = NULL
+           WHERE id = ? AND user_id = ?`
+        )
+        .run(nowIso, row.source_id, userId);
+
+      this.db
+        .prepare(
+          `UPDATE projects
+           SET status = 'deleted',
+               deleted_at = ?,
+               config_json = NULL
+           WHERE id = ? AND user_id = ?`
+        )
+        .run(nowIso, projectId, userId);
+    });
+
+    return {
+      ok: true,
+      deleted: true,
+      projectId,
+      preservedPublishedPostsCount
     };
   }
 }

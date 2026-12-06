@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { PLANS, getTopupPackByCode } from "../../shared/plans.js";
 import {
+  PAID_CLIP_RETENTION_DAYS,
+  PAID_SOURCE_RETENTION_DAYS,
+  addDaysIso
+} from "../../shared/retention.js";
+import {
   BILLING_INTERVALS,
   PLAN_TIERS,
   type BillingInterval,
@@ -9,7 +14,8 @@ import {
   type TopupPackDto,
   type UserDto
 } from "../../shared/types.js";
-import type { BillingPort } from "../adapters/ports.js";
+import type { BillingPort, Clock } from "../adapters/ports.js";
+import { SystemClock } from "../adapters/stubs.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
@@ -53,17 +59,20 @@ export class BillingService {
   private readonly billingPort: BillingPort;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
+  private readonly clock: Clock;
 
   constructor(
     db: AppDatabase,
     billingPort: BillingPort,
     ledger: LedgerService,
-    analytics: AnalyticsService
+    analytics: AnalyticsService,
+    clock: Clock = new SystemClock()
   ) {
     this.db = db;
     this.billingPort = billingPort;
     this.ledger = ledger;
     this.analytics = analytics;
+    this.clock = clock;
   }
 
   private getUser(userId: string): UserDto {
@@ -158,38 +167,58 @@ export class BillingService {
           .run(input.userId);
       }
 
-      // Restore expired trial projects/sources upon upgrading to a paid plan
+      // Restore non-deleted trial projects/sources/clips upon upgrading to a paid plan
+      // and apply paid 30-day source / 90-day clip retention from upgrade time.
       if (prevUser.plan === "free_trial") {
+        const now = this.clock.now();
+        const sourceRetentionIso = addDaysIso(now, PAID_SOURCE_RETENTION_DAYS);
+        const clipRetentionIso = addDaysIso(now, PAID_CLIP_RETENTION_DAYS);
+
         this.db
           .prepare(
             `UPDATE sources
-             SET status = 'ready', retention_expires_at = NULL
-             WHERE user_id = ? AND status = 'expired'`
+             SET status = CASE WHEN status = 'expired' THEN 'ready' ELSE status END,
+                 retention_expires_at = ?
+             WHERE user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
           )
-          .run(input.userId);
+          .run(sourceRetentionIso, input.userId);
 
         this.db
           .prepare(
             `UPDATE projects
              SET status = CASE
+                   WHEN status != 'expired' THEN status
                    WHEN EXISTS (
                      SELECT 1 FROM analysis_jobs aj
                      WHERE aj.project_id = projects.id AND aj.status = 'completed'
                    ) THEN 'needs_review'
                    ELSE 'configuring'
                  END,
-                 expires_at = NULL
-             WHERE user_id = ? AND status = 'expired'`
+                 expires_at = NULL,
+                 is_trial = 0,
+                 source_retention_expires_at = ?,
+                 clip_retention_expires_at = CASE
+                   WHEN EXISTS (
+                     SELECT 1 FROM clips c
+                     WHERE c.project_id = projects.id AND c.deleted_at IS NULL
+                   ) THEN ?
+                   ELSE NULL
+                 END
+             WHERE user_id = ? AND deleted_at IS NULL AND status != 'deleted'`
           )
-          .run(input.userId);
+          .run(sourceRetentionIso, clipRetentionIso, input.userId);
 
         this.db
           .prepare(
             `UPDATE clips
-             SET retention_expires_at = NULL
-             WHERE project_id IN (SELECT id FROM projects WHERE user_id = ?)`
+             SET retention_expires_at = ?
+             WHERE deleted_at IS NULL
+               AND project_id IN (
+                 SELECT id FROM projects
+                 WHERE user_id = ? AND deleted_at IS NULL AND status != 'deleted'
+               )`
           )
-          .run(input.userId);
+          .run(clipRetentionIso, input.userId);
       }
 
       this.analytics.track({
