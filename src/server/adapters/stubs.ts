@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AppError } from "../services/errors.js";
 import type {
   AuthAdminPort,
   AuthAdminUser,
@@ -824,13 +825,20 @@ export interface StubInviteRecord extends InviteAuthUserInput {
   sentAt: string;
 }
 
+export interface StubAuthAdminOptions {
+  onUserCreated?: (user: AuthAdminUser) => Promise<void> | void;
+  onUserDeleted?: (authUserId: string) => Promise<void> | void;
+}
+
 export class StubAuthAdminAdapter implements AuthAdminPort {
   private readonly usersById = new Map<string, AuthAdminUser>();
   private readonly _invites: StubInviteRecord[] = [];
   private readonly clock: Clock;
+  private readonly options: StubAuthAdminOptions;
 
-  constructor(clock: Clock = new SystemClock()) {
+  constructor(clock: Clock = new SystemClock(), options: StubAuthAdminOptions = {}) {
     this.clock = clock;
+    this.options = options;
   }
 
   get invites(): readonly StubInviteRecord[] {
@@ -872,17 +880,37 @@ export class StubAuthAdminAdapter implements AuthAdminPort {
 
   async inviteUserByEmail(input: InviteAuthUserInput): Promise<AuthAdminUser> {
     const normalized = input.email.trim().toLowerCase();
+    const nowIso = this.clock.now().toISOString();
     const existing = await this.findUserByEmail(normalized);
     if (existing) {
-      throw new Error(`A user with email ${normalized} already exists.`);
+      if (existing.emailConfirmedAt !== null) {
+        throw new AppError(
+          409,
+          "EMAIL_OR_SEAT_UNAVAILABLE",
+          "Unable to send an invite to this email address."
+        );
+      }
+      const updated: AuthAdminUser = {
+        ...existing,
+        invitedAt: nowIso
+      };
+      this.usersById.set(updated.id, updated);
+      this._invites.push({
+        ...input,
+        email: normalized,
+        userId: updated.id,
+        sentAt: nowIso
+      });
+      return updated;
     }
-    const nowIso = this.clock.now().toISOString();
+
     const user = this.seedUser({
       email: normalized,
       emailConfirmedAt: null,
       invitedAt: nowIso,
       createdAt: nowIso
     });
+    await this.options.onUserCreated?.(user);
     this._invites.push({
       ...input,
       email: normalized,
@@ -894,5 +922,6 @@ export class StubAuthAdminAdapter implements AuthAdminPort {
 
   async deleteUser(authUserId: string): Promise<void> {
     this.usersById.delete(authUserId);
+    await this.options.onUserDeleted?.(authUserId);
   }
 }

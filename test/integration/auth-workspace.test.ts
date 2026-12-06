@@ -1,133 +1,92 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, type AppInstance } from "../../src/server/app.js";
-import { MutableClock, StubEmailAdapter } from "../../src/server/adapters/stubs.js";
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  bootstrapPgOwner,
+  createPgAppHarness,
+  type PgAppHarness
+} from "../helpers/pg-app.js";
 
-describe("Auth, email verification, and default workspace", () => {
-  let instance: AppInstance;
-  let clock: MutableClock;
-  let email: StubEmailAdapter;
+describe("Auth bootstrap, verification, and default workspace", () => {
+  let harness: PgAppHarness;
 
-  beforeEach(() => {
-    clock = new MutableClock("2026-06-01T10:00:00.000Z");
-    email = new StubEmailAdapter(clock);
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
-      enableDevOutbox: true
+  beforeEach(async () => {
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-01T10:00:00.000Z"
     });
   });
 
-  afterEach(() => {
-    instance.close();
+  afterEach(async () => {
+    harness.instance.close();
+    await harness.ctx.cleanup();
   });
 
-  it("registers a new user, sends a verification email, and blocks authenticated routes before verification", async () => {
-    const signupRes = await instance.app.request("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "Clipper@Example.com",
-        password: "secure-password-123"
-      })
+  it("blocks unauthenticated and unverified requests before bootstrap", async () => {
+    const { ctx, jwtVerifier, authAdmin, instance } = harness;
+
+    expect((await instance.app.request("/api/auth/me")).status).toBe(401);
+    expect((await instance.app.request("/api/workspaces")).status).toBe(401);
+    expect(
+      (
+        await instance.app.request("/api/auth/me", {
+          headers: { cookie: "virality_session=legacy-cookie" }
+        })
+      ).status
+    ).toBe(401);
+
+    const unverifiedAuth = await ctx.insertAuthUser(undefined, "clipper@example.com");
+    authAdmin.seedUser({
+      id: unverifiedAuth.id,
+      email: unverifiedAuth.email,
+      emailConfirmedAt: null
+    });
+    jwtVerifier.registerToken("tok-unverified", {
+      authUserId: unverifiedAuth.id,
+      email: unverifiedAuth.email,
+      emailVerified: false
     });
 
-    expect(signupRes.status).toBe(201);
-    expect(signupRes.headers.get("set-cookie")).toBeNull();
+    const bootstrapRes = await instance.app.request("/api/auth/bootstrap", {
+      method: "POST",
+      headers: { authorization: "Bearer tok-unverified" }
+    });
+    expect(bootstrapRes.status).toBe(403);
+    expect(((await bootstrapRes.json()) as { error: { code: string } }).error.code).toBe(
+      "EMAIL_NOT_VERIFIED"
+    );
 
-    const body = (await signupRes.json()) as {
-      user: { id: string; email: string; emailVerified: boolean };
-      verificationRequired: boolean;
-      pendingSource: unknown;
-    };
-    expect(body.user.email).toBe("clipper@example.com");
-    expect(body.user.emailVerified).toBe(false);
-    expect(body.verificationRequired).toBe(true);
-    expect(body.pendingSource).toBeNull();
-
-    expect(email.outbox).toHaveLength(1);
-    const sent = email.outbox[0];
-    expect(sent?.kind).toBe("verification");
-    expect(sent?.to).toBe("clipper@example.com");
-    if (sent?.kind === "verification") {
-      expect(sent.verifyUrl).toContain(`/verify-email?token=${sent.token}`);
-    }
-
-    const meRes = await instance.app.request("/api/auth/me");
-    expect(meRes.status).toBe(401);
-
-    const wsRes = await instance.app.request("/api/workspaces");
-    expect(wsRes.status).toBe(401);
+    expect(
+      (
+        await instance.app.request("/api/workspaces", {
+          headers: { authorization: "Bearer tok-unverified" }
+        })
+      ).status
+    ).toBe(401);
   });
 
-  it("rejects duplicate email registration", async () => {
-    const first = await instance.app.request("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "dup@example.com",
-        password: "secure-password-123"
-      })
-    });
-    expect(first.status).toBe(201);
+  it("rejects duplicate email bootstrap when an Account or Seat already owns the email", async () => {
+    await bootstrapPgOwner(harness, "dup@example.com");
 
-    const second = await instance.app.request("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "DUP@example.com",
-        password: "secure-password-123"
-      })
+    const secondAuth = await harness.ctx.insertAuthUser(undefined, "DUP@example.com");
+    harness.authAdmin.seedUser({ id: secondAuth.id, email: secondAuth.email });
+    harness.jwtVerifier.registerToken("tok-dup-auth", {
+      authUserId: secondAuth.id,
+      email: secondAuth.email,
+      emailVerified: true
     });
-    expect(second.status).toBe(409);
-    const err = (await second.json()) as { error: { code: string } };
-    expect(err.error.code).toBe("EMAIL_EXISTS");
+
+    const dupRes = await harness.instance.app.request("/api/auth/bootstrap", {
+      method: "POST",
+      headers: { authorization: "Bearer tok-dup-auth" }
+    });
+    expect(dupRes.status).toBe(409);
+    expect(((await dupRes.json()) as { error: { code: string } }).error.code).toBe("EMAIL_EXISTS");
   });
 
-  it("verifies email, provisions default workspace with launch defaults, and sets session cookie", async () => {
-    await instance.app.request("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "creator@example.com",
-        password: "secure-password-123"
-      })
-    });
+  it("bootstraps default workspace with launch defaults and is idempotent across retries", async () => {
+    const owner = await bootstrapPgOwner(harness, "creator@example.com");
+    const verified = owner.bootstrapBody;
 
-    const sent = email.outbox[0];
-    expect(sent?.kind).toBe("verification");
-    if (sent?.kind !== "verification") {
-      throw new Error("Expected verification email");
-    }
-
-    const verifyRes = await instance.app.request("/api/auth/verify-email", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: sent.token })
-    });
-    expect(verifyRes.status).toBe(200);
-
-    const cookie = verifyRes.headers.get("set-cookie");
-    expect(cookie).toContain("virality_session=");
-
-    const verified = (await verifyRes.json()) as {
-      user: { emailVerified: boolean; plan: string };
-      activeWorkspace: {
-        name: string;
-        isDefault: boolean;
-        defaultClipType: string;
-        aspectRatio: string;
-        autoHook: boolean;
-        smartReframing: boolean;
-        aiMusic: boolean;
-        splitScreenEnabled: boolean;
-      };
-      workspaces: unknown[];
-      pendingSource: unknown;
-      redirectTo: string;
-    };
-
-    expect(verified.user.emailVerified).toBe(true);
+    expect(verified.user.email).toBe("creator@example.com");
     expect(verified.user.plan).toBe("free_trial");
     expect(verified.redirectTo).toBe("/app");
     expect(verified.pendingSource).toBeNull();
@@ -140,188 +99,85 @@ describe("Auth, email verification, and default workspace", () => {
     expect(verified.activeWorkspace.aiMusic).toBe(false);
     expect(verified.activeWorkspace.splitScreenEnabled).toBe(false);
 
-    const sessionCookie = cookie!.split(";")[0]!;
-    const meRes = await instance.app.request("/api/auth/me", {
-      headers: { cookie: sessionCookie }
+    const meRes = await harness.instance.app.request("/api/auth/me", {
+      headers: owner.headers
     });
     expect(meRes.status).toBe(200);
 
-    const replayRes = await instance.app.request("/api/auth/verify-email", {
+    // Repeating /api/auth/bootstrap succeeds idempotently without creating duplicate rows
+    const repeatRes = await harness.instance.app.request("/api/auth/bootstrap", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: sent.token })
+      headers: owner.headers
     });
-    expect(replayRes.status).toBe(409);
+    expect(repeatRes.status).toBe(200);
+    const repeatBody = (await repeatRes.json()) as typeof verified;
+    expect(repeatBody.user.id).toBe(owner.userId);
+    expect(repeatBody.workspaces).toHaveLength(1);
   });
 
-  it("rejects expired verification tokens using injected clock", async () => {
-    await instance.app.request("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "late@example.com",
-        password: "secure-password-123"
-      })
-    });
-
-    const sent = email.outbox[0];
-    if (sent?.kind !== "verification") {
-      throw new Error("Expected verification email");
-    }
-
-    clock.advanceHours(25);
-
-    const verifyRes = await instance.app.request("/api/auth/verify-email", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: sent.token })
-    });
-    expect(verifyRes.status).toBe(400);
-    const body = (await verifyRes.json()) as { error: { code: string } };
-    expect(body.error.code).toBe("TOKEN_EXPIRED");
-  });
-
-  it("preserves pending source URL and metadata across email verification and resumes to /app/configure", async () => {
+  it("preserves pending source URL/metadata across bootstrap, resumes to /app/configure, and attributes landing analytics", async () => {
     const sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-    const sourceMeta = {
-      videoId: "dQw4w9WgXcQ",
-      title: "Creator Podcast Ep. 42",
-      durationSec: 480,
-      requiredMinutes: 8
-    };
-
-    const signupRes = await instance.app.request("/api/auth/signup", {
+    const pasteRes = await harness.instance.app.request("/api/public/youtube-metadata", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "pending@example.com",
-        password: "secure-password-123",
-        pendingSourceUrl: sourceUrl,
-        pendingSourceMeta: sourceMeta
-      })
+      body: JSON.stringify({ url: sourceUrl })
     });
-    expect(signupRes.status).toBe(201);
-
-    const sent = email.outbox[0];
-    if (sent?.kind !== "verification") {
-      throw new Error("Expected verification email");
-    }
-    expect(sent.pendingSourceUrl).toBe(sourceUrl);
-
-    const verifyRes = await instance.app.request("/api/auth/verify-email", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: sent.token })
-    });
-    expect(verifyRes.status).toBe(200);
-
-    const verified = (await verifyRes.json()) as {
-      redirectTo: string;
-      pendingSource: { url: string; meta: typeof sourceMeta } | null;
+    expect(pasteRes.status).toBe(200);
+    const preview = (await pasteRes.json()) as {
+      url: string;
+      videoId: string;
+      title: string;
+      thumbnailUrl: string;
+      durationSec: number;
+      requiredMinutes: number;
     };
-    expect(verified.redirectTo).toBe("/app/configure");
-    expect(verified.pendingSource).toEqual({
-      url: sourceUrl,
-      meta: sourceMeta
+
+    const owner = await bootstrapPgOwner(harness, "pending@example.com", {
+      pendingSource: {
+        url: preview.url,
+        meta: {
+          videoId: preview.videoId,
+          title: preview.title,
+          thumbnailUrl: preview.thumbnailUrl,
+          durationSec: preview.durationSec,
+          requiredMinutes: preview.requiredMinutes
+        }
+      }
     });
 
-    const sessionCookie = verifyRes.headers.get("set-cookie")!.split(";")[0]!;
-    const meRes = await instance.app.request("/api/auth/me", {
-      headers: { cookie: sessionCookie }
-    });
-    expect(meRes.status).toBe(200);
-    const meBody = (await meRes.json()) as {
-      pendingSource: { url: string; meta: typeof sourceMeta } | null;
-    };
-    expect(meBody.pendingSource).toEqual({
-      url: sourceUrl,
-      meta: sourceMeta
-    });
+    expect(owner.bootstrapBody.redirectTo).toBe("/app/configure");
+    expect(owner.bootstrapBody.pendingSource?.url).toBe(sourceUrl);
+    expect(owner.bootstrapBody.pendingSource?.meta?.videoId).toBe("dQw4w9WgXcQ");
 
-    const clearRes = await instance.app.request("/api/auth/pending-source", {
-      method: "DELETE",
-      headers: { cookie: sessionCookie }
-    });
-    expect(clearRes.status).toBe(200);
-
-    const meAfterClear = await instance.app.request("/api/auth/me", {
-      headers: { cookie: sessionCookie }
-    });
-    const afterClearBody = (await meAfterClear.json()) as { pendingSource: unknown };
-    expect(afterClearBody.pendingSource).toBeNull();
+    const attributedEvents = await harness.ctx.sql<
+      Array<{ event_name: string; account_id: string | null; workspace_id: string | null }>
+    >`
+      SELECT event_name, account_id, workspace_id
+      FROM analytics_events
+      WHERE account_id = ${owner.userId}
+      ORDER BY created_at ASC, seq ASC
+    `;
+    expect(attributedEvents.map((row) => row.event_name)).toEqual([
+      "landing_video_pasted",
+      "email_verified"
+    ]);
+    expect(attributedEvents[0]?.workspace_id).toBe(owner.defaultWorkspaceId);
   });
 
-  it("blocks login until verified, then supports login, logout, and active workspace switching", async () => {
-    await instance.app.request("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "switcher@example.com",
-        password: "secure-password-123"
-      })
-    });
+  it("supports active workspace switching and enforces cross-user isolation", async () => {
+    const owner = await bootstrapPgOwner(harness, "switcher@example.com");
 
-    const unverifiedLogin = await instance.app.request("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "switcher@example.com",
-        password: "secure-password-123"
-      })
-    });
-    expect(unverifiedLogin.status).toBe(403);
+    const secondWsId = randomUUID();
+    await harness.ctx.sql`
+      INSERT INTO workspaces (id, account_id, name, creator_name, is_default)
+      VALUES (${secondWsId}, ${owner.userId}, 'Client Two', 'Alex', false)
+    `;
 
-    const sent = email.outbox[0];
-    if (sent?.kind !== "verification") {
-      throw new Error("Expected verification email");
-    }
-
-    const verifyRes = await instance.app.request("/api/auth/verify-email", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: sent.token })
-    });
-    const verifyBody = (await verifyRes.json()) as {
-      user: { id: string };
-      activeWorkspace: { id: string };
-    };
-    const firstCookie = verifyRes.headers.get("set-cookie")!.split(";")[0]!;
-
-    await instance.app.request("/api/auth/logout", {
-      method: "POST",
-      headers: { cookie: firstCookie }
-    });
-
-    const afterLogoutMe = await instance.app.request("/api/auth/me", {
-      headers: { cookie: firstCookie }
-    });
-    expect(afterLogoutMe.status).toBe(401);
-
-    const loginRes = await instance.app.request("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: "switcher@example.com",
-        password: "secure-password-123"
-      })
-    });
-    expect(loginRes.status).toBe(200);
-    const loginCookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
-
-    // Seed a second workspace for the user to verify active workspace switching
-    const secondWsId = "ws_client_two";
-    instance.services.db
-      .prepare(
-        `INSERT INTO workspaces (id, owner_user_id, name, creator_name, is_default, created_at)
-         VALUES (?, ?, 'Client Two', 'Alex', 0, ?)`
-      )
-      .run(secondWsId, verifyBody.user.id, clock.now().toISOString());
-
-    const switchRes = await instance.app.request("/api/auth/active-workspace", {
+    const switchRes = await harness.instance.app.request("/api/auth/active-workspace", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        cookie: loginCookie
+        ...owner.headers
       },
       body: JSON.stringify({ workspaceId: secondWsId })
     });
@@ -334,14 +190,32 @@ describe("Auth, email verification, and default workspace", () => {
     expect(switched.activeWorkspace.name).toBe("Client Two");
     expect(switched.workspaces).toHaveLength(2);
 
-    const invalidSwitch = await instance.app.request("/api/auth/active-workspace", {
+    const invalidSwitch = await harness.instance.app.request("/api/auth/active-workspace", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        cookie: loginCookie
+        ...owner.headers
       },
       body: JSON.stringify({ workspaceId: "nonexistent_ws" })
     });
     expect(invalidSwitch.status).toBe(404);
+
+    // Second owner cannot view or switch into the first owner's workspaces
+    const other = await bootstrapPgOwner(harness, "other.switcher@example.com");
+    const foreignSwitch = await harness.instance.app.request("/api/auth/active-workspace", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...other.headers
+      },
+      body: JSON.stringify({ workspaceId: secondWsId })
+    });
+    expect(foreignSwitch.status).toBe(404);
+
+    const foreignWs = await harness.instance.app.request(
+      `/api/workspaces/${encodeURIComponent(secondWsId)}`,
+      { headers: other.headers }
+    );
+    expect(foreignWs.status).toBe(404);
   });
 });

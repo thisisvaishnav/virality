@@ -77,3 +77,12 @@ export function getSupabasePublicConfig(
 export function getSupabaseSecretKey(env: NodeJS.ProcessEnv = process.env): string {
   return env.SUPABASE_SECRET_KEY?.trim() ?? "";
 }
+
+/**
+ * Returns the canonical public origin used for email redirect links such as
+ * `${APP_URL}/accept-invite` without a trailing slash.
+ */
+export function getAppUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.APP_URL?.trim() || "http://localhost:5173";
+  return raw.replace(/\/+$/, "");
+}

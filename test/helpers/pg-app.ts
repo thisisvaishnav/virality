@@ -49,7 +49,14 @@ export async function createPgAppHarness(
   const authAdmin =
     appOverrides.authAdmin instanceof StubAuthAdminAdapter
       ? appOverrides.authAdmin
-      : new StubAuthAdminAdapter(clock);
+      : new StubAuthAdminAdapter(clock, {
+          onUserCreated: async (user) => {
+            await ctx.insertAuthUser(user.id, user.email);
+          },
+          onUserDeleted: async (authUserId) => {
+            await ctx.deleteAuthUser(authUserId);
+          }
+        });
 
   const instance = createApp({
     pg: ctx.sql,

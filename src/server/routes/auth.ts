@@ -38,12 +38,47 @@ const preferencesBodySchema = z.object({
   hideWaitingGame: z.boolean()
 });
 
+const acceptInviteBodySchema = z
+  .object({
+    expectedEmail: z.string().trim().email().optional(),
+    seatId: z.string().trim().min(1).optional()
+  })
+  .optional();
+
 export function createAuthRoutes(
   authDeps: AuthMiddlewareDeps
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireJwt = createJwtAuthMiddleware(authDeps.jwtVerifier);
   const requireAuth = createAuthMiddleware(authDeps);
+
+  router.post("/accept-invite", requireJwt, async (c) => {
+    if (!authDeps.pgAuth) {
+      throw new AppError(500, "INTERNAL_ERROR", "Postgres auth service is not configured.");
+    }
+
+    const rawText = await c.req.text();
+    let expectedEmail: string | null = null;
+    let seatId: string | null = null;
+    if (rawText.trim().length > 0) {
+      let jsonBody: unknown;
+      try {
+        jsonBody = JSON.parse(rawText);
+      } catch {
+        throw new AppError(400, "INVALID_JSON", "Request body must be valid JSON.");
+      }
+      const parsed = acceptInviteBodySchema.parse(jsonBody);
+      expectedEmail = parsed?.expectedEmail ?? null;
+      seatId = parsed?.seatId ?? null;
+    }
+
+    const session = await authDeps.pgAuth.acceptSeatInvite({
+      claims: c.get("authClaims"),
+      expectedEmail,
+      seatId
+    });
+    return c.json(session, 200);
+  });
 
   router.post("/bootstrap", requireJwt, async (c) => {
     if (!authDeps.pgAuth) {

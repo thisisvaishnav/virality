@@ -27,7 +27,8 @@ import { AppShell } from "../components/AppShell.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { Link } from "../lib/router.js";
+import { clearStoredPendingSource } from "../lib/pending-source.js";
+import { Link, navigate } from "../lib/router.js";
 
 interface WorkspaceFormState {
   name: string;
@@ -136,7 +137,7 @@ const SEAT_STATUS_BADGE: Record<SeatStatus, { label: string; className: string }
  * presets, credential-safe duplication, plan workspace/seat enforcement, and trial prep.
  */
 export function WorkspacesPage() {
-  const { session, refreshSession, switchWorkspace } = useAuth();
+  const { session, refreshSession, switchWorkspace, logout } = useAuth();
 
   const [overviews, setOverviews] = useState<WorkspaceOverviewItemDto[]>([]);
   const [limits, setLimits] = useState<WorkspaceLimitsDto | null>(null);
@@ -154,6 +155,8 @@ export function WorkspacesPage() {
   const [presetName, setPresetName] = useState("");
   const [seatEmail, setSeatEmail] = useState("");
   const [seatName, setSeatName] = useState("");
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deleteAccountConfirm, setDeleteAccountConfirm] = useState("");
 
   const loadWorkspaces = useCallback(
     async (preferWorkspaceId?: string) => {
@@ -542,6 +545,23 @@ export function WorkspacesPage() {
     } catch (err: unknown) {
       setError(
         err instanceof ApiClientError ? err.message : "Could not purchase extra seat."
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setError(null);
+    setBusyKey("delete_account");
+    try {
+      await api.deleteAccount(deleteAccountConfirm.trim());
+      clearStoredPendingSource();
+      await logout();
+      navigate("/", { replace: true });
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Could not delete account."
       );
     } finally {
       setBusyKey(null);
@@ -1475,7 +1495,89 @@ export function WorkspacesPage() {
             </div>
           </div>
         )}
+
+        {isOwner ? (
+          <section className="card stack-sm" data-testid="account-deletion-section">
+            <div className="row-between">
+              <div className="stack-sm" style={{ gap: "4px" }}>
+                <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Delete account</h2>
+                <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                  Permanently delete this account, all workspaces, sources, clips, billing
+                  records, and all associated team member identities.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="delete-account-btn"
+                onClick={() => {
+                  setDeleteAccountConfirm("");
+                  setDeleteAccountOpen(true);
+                }}
+              >
+                Delete account
+              </button>
+            </div>
+          </section>
+        ) : null}
       </div>
+
+      {deleteAccountOpen ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-modal-title"
+          data-testid="delete-account-modal"
+        >
+          <div className="card paywall-dialog stack-md">
+            <div className="stack-sm">
+              <span className="badge badge-warn">Permanent action</span>
+              <h2 id="delete-account-modal-title" style={{ margin: 0, fontSize: "1.375rem" }}>
+                Delete your Virality account?
+              </h2>
+              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                This permanently purges your account, workspaces, footage, clips, and team
+                seats. Type <strong>DELETE</strong> to confirm.
+              </p>
+            </div>
+            <div className="field">
+              <label htmlFor="delete-account-confirm-input">Confirmation</label>
+              <input
+                id="delete-account-confirm-input"
+                type="text"
+                className="input"
+                placeholder="DELETE"
+                value={deleteAccountConfirm}
+                onChange={(event) => setDeleteAccountConfirm(event.target.value)}
+              />
+            </div>
+            <div className="row-between" style={{ gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="cancel-delete-account-btn"
+                disabled={busyKey === "delete_account"}
+                onClick={() => setDeleteAccountOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="confirm-delete-account-btn"
+                disabled={
+                  busyKey === "delete_account" ||
+                  deleteAccountConfirm.trim().toUpperCase() !== "DELETE"
+                }
+                onClick={() => void handleDeleteAccount()}
+              >
+                {busyKey === "delete_account" ? "Deleting..." : "Delete account permanently"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
 }

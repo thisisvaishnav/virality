@@ -8,7 +8,7 @@ import {
   type ReactNode
 } from "react";
 import type { AuthSessionDto, SessionActorDto } from "../../shared/types.js";
-import { ApiClientError, api } from "./api.js";
+import { ApiClientError, api, subscribeSeatSuspended } from "./api.js";
 import {
   readActiveWorkspacePreference,
   saveActiveWorkspacePreference
@@ -126,6 +126,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const unsubscribeSuspended = subscribeSeatSuspended((message) => {
+      generationRef.current += 1;
+      setSessionState(null);
+      setSuspendedError(message);
+      setLoading(false);
+    });
+
     let active = true;
     let subscription: { unsubscribe: () => void } | null = null;
 
@@ -164,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      unsubscribeSuspended();
       subscription?.unsubscribe();
     };
   }, [refreshSession]);
