@@ -3,9 +3,12 @@ import {
   CLIP_TYPE_LABELS,
   QUALITY_MODE_LABELS,
   type CandidateMomentDto,
+  type ClipDto,
+  type ProjectClipsResultDto,
   type ProjectMomentsResultDto
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import { ClipEditorPanel } from "../components/ClipEditorPanel.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { Link } from "../lib/router.js";
 
@@ -79,12 +82,20 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [previewSec, setPreviewSec] = useState<number>(0);
 
+  const [clipsData, setClipsData] = useState<ProjectClipsResultDto | null>(null);
+  const [startingRender, setStartingRender] = useState(false);
+  const [editingClipId, setEditingClipId] = useState<string | null>(null);
+
   const loadMoments = async () => {
     setLoading(true);
     setError(null);
     try {
-      const result = await api.getProjectMoments(projectId);
+      const [result, clipsResult] = await Promise.all([
+        api.getProjectMoments(projectId),
+        api.getProjectClips(projectId)
+      ]);
       setData(result);
+      setClipsData(clipsResult);
       const firstMoment = result.moments[0] ?? result.weakerMoments[0] ?? null;
       setActiveMomentId(firstMoment?.id ?? null);
       if (result.moments.length > 0) {
@@ -106,6 +117,25 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   useEffect(() => {
     void loadMoments();
   }, [projectId]);
+
+  const hasPendingRenders = Boolean(
+    clipsData && (clipsData.summary.queued > 0 || clipsData.summary.rendering > 0)
+  );
+
+  useEffect(() => {
+    if (!hasPendingRenders) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void api
+        .getProjectClips(projectId)
+        .then((res) => setClipsData(res))
+        .catch(() => {
+          // Ignore transient polling errors
+        });
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [hasPendingRenders, projectId]);
 
   const allDisplayMoments = [
     ...(data?.moments ?? []),
@@ -244,6 +274,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     const clampedN = Math.max(1, Math.min(data.moments.length, topNInput));
     setActionError(null);
     setActionNotice(null);
+    setStartingRender(true);
     try {
       const res = await api.bulkUpdateMoments(projectId, {
         action: "generate_top_n",
@@ -252,16 +283,73 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       setData((prev) =>
         prev ? { ...prev, moments: res.moments, weakerMoments: res.weakerMoments } : prev
       );
+      const renderRes = await api.renderProjectClips(projectId, { topN: clampedN });
+      setClipsData(renderRes);
       setActionNotice(
-        `Queued top ${res.selectedCount} ranked clip${
+        `Rendering top ${res.selectedCount} ranked clip${
           res.selectedCount === 1 ? "" : "s"
-        } for rendering.`
+        } progressively.`
       );
     } catch (err: unknown) {
       setActionError(
         err instanceof ApiClientError ? err.message : "Generate top N failed."
       );
+    } finally {
+      setStartingRender(false);
     }
+  };
+
+  const handleRenderSelected = async () => {
+    if (!data) return;
+    const chosenIds = [
+      ...data.moments.filter((m) => m.selected),
+      ...data.weakerMoments.filter((m) => m.selected)
+    ].map((m) => m.id);
+    if (chosenIds.length === 0) return;
+
+    setActionError(null);
+    setActionNotice(null);
+    setStartingRender(true);
+    try {
+      const renderRes = await api.renderProjectClips(projectId, {
+        momentIds: chosenIds
+      });
+      setClipsData(renderRes);
+      setActionNotice(
+        `Started progressive rendering for ${chosenIds.length} selected clip${
+          chosenIds.length === 1 ? "" : "s"
+        }.`
+      );
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : "Could not start rendering."
+      );
+    } finally {
+      setStartingRender(false);
+    }
+  };
+
+  const handleRetryClip = async (clipId: string) => {
+    setActionError(null);
+    try {
+      await api.retryClip(clipId);
+      const refreshed = await api.getProjectClips(projectId);
+      setClipsData(refreshed);
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : "Could not retry clip render."
+      );
+    }
+  };
+
+  const handleClipUpdated = (updated: ClipDto) => {
+    setClipsData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        clips: prev.clips.map((c) => (c.id === updated.id ? updated : c))
+      };
+    });
   };
 
   if (loading) {
@@ -537,6 +625,15 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
               >
                 Reject selected
               </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="render-selected-btn"
+                onClick={() => void handleRenderSelected()}
+                disabled={totalSelectedCount === 0 || startingRender}
+              >
+                Render selected ({totalSelectedCount})
+              </button>
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -561,11 +658,159 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 type="button"
                 className="btn btn-primary btn-sm"
                 data-testid="generate-top-n-btn"
+                disabled={startingRender}
                 onClick={() => void handleGenerateTopN()}
               >
                 Generate top {Math.min(topNInput, moments.length)}
               </button>
             </div>
+          </section>
+        ) : null}
+
+        {/* Progressive Render Grid & Lightweight Post-Render Editor */}
+        {clipsData && clipsData.clips.length > 0 ? (
+          <section className="card stack-md" data-testid="rendered-clips-section">
+            <div className="row-between">
+              <div className="stack-sm">
+                <h2 style={{ margin: 0, fontSize: "1.25rem" }}>Rendered clips</h2>
+                <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                  Completed clips appear immediately while remaining clips render.
+                </p>
+              </div>
+              <div
+                style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}
+                data-testid="render-progress-summary"
+              >
+                <span className="badge badge-lime">
+                  {clipsData.summary.ready} of {clipsData.summary.total} ready
+                </span>
+                {clipsData.summary.rendering + clipsData.summary.queued > 0 ? (
+                  <span className="badge">
+                    {clipsData.summary.rendering + clipsData.summary.queued} rendering
+                  </span>
+                ) : null}
+                {clipsData.summary.failed > 0 ? (
+                  <span className="badge badge-warn">
+                    {clipsData.summary.failed} failed
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rendered-clips-grid">
+              {clipsData.clips.map((clip) => {
+                const progressPct =
+                  clip.renderStatus === "ready"
+                    ? 100
+                    : clip.renderStatus === "rendering"
+                    ? 55
+                    : clip.renderStatus === "queued"
+                    ? 15
+                    : 100;
+                return (
+                  <article
+                    key={clip.id}
+                    className="card-subtle stack-sm rendered-clip-card"
+                    data-testid={`clip-card-${clip.id}`}
+                    data-clip-status={clip.renderStatus}
+                  >
+                    <div className="row-between">
+                      <span
+                        className={`badge ${
+                          clip.renderStatus === "ready"
+                            ? "badge-lime"
+                            : clip.renderStatus === "failed"
+                            ? "badge-warn"
+                            : ""
+                        }`}
+                        data-testid={`clip-status-${clip.id}`}
+                      >
+                        {clip.renderStatus === "ready"
+                          ? "Ready"
+                          : clip.renderStatus === "rendering"
+                          ? "Rendering..."
+                          : clip.renderStatus === "queued"
+                          ? "Queued"
+                          : "Failed"}
+                      </span>
+                      <span className="badge">
+                        {clip.resolution} · {clip.watermarked ? "Watermarked" : "Clean"}
+                      </span>
+                    </div>
+
+                    <strong style={{ fontSize: "1rem" }}>{clip.title}</strong>
+                    <span className="ranked-meta">
+                      {formatSeconds(clip.startSec)} – {formatSeconds(clip.endSec)} (
+                      {clip.durationSec}s) · Crop {clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}
+                    </span>
+
+                    <div className="clip-progress-track" aria-hidden="true">
+                      <div
+                        className={`clip-progress-fill ${
+                          clip.renderStatus === "failed" ? "is-failed" : ""
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+
+                    {clip.renderStatus === "ready" ? (
+                      <div className="moment-card-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`edit-clip-btn-${clip.id}`}
+                          onClick={() => setEditingClipId(clip.id)}
+                        >
+                          Edit clip
+                        </button>
+                        {clip.mediaUrl ? (
+                          <a
+                            href={clip.mediaUrl}
+                            download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
+                            className="btn btn-primary btn-sm"
+                            data-testid={`download-clip-btn-${clip.id}`}
+                          >
+                            Download clip
+                          </a>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {clip.renderStatus === "failed" ? (
+                      <div className="stack-sm">
+                        <p className="muted" style={{ margin: 0, fontSize: "0.8125rem", color: "#ffb3b3" }}>
+                          {clip.renderError ?? "Render failed."}
+                          {clip.autoRetryCount > 0 ? " (Automatic retry failed)" : ""}
+                        </p>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`retry-clip-btn-${clip.id}`}
+                          onClick={() => void handleRetryClip(clip.id)}
+                        >
+                          Retry render
+                        </button>
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+
+            {editingClipId ? (
+              (() => {
+                const activeClip = clipsData.clips.find((c) => c.id === editingClipId);
+                return activeClip && activeClip.renderStatus === "ready" ? (
+                  <ClipEditorPanel
+                    clip={activeClip}
+                    aspectRatio={config.aspectRatio}
+                    sourceDurationSec={totalDuration}
+                    onUpdated={handleClipUpdated}
+                    onClose={() => setEditingClipId(null)}
+                  />
+                ) : null;
+              })()
+            ) : null}
           </section>
         ) : null}
 

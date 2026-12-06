@@ -1,9 +1,12 @@
 import type {
   AuthSessionDto,
   CandidateMomentDto,
+  ClipAppearanceDto,
+  ClipDto,
   ClipType,
   ConfigureContextDto,
   PendingSourceMeta,
+  ProjectClipsResultDto,
   ProjectConfigDto,
   ProjectDto,
   ProjectMomentsResultDto,
@@ -12,6 +15,7 @@ import type {
   SignupResultDto,
   SourceDto,
   SourceIngestResultDto,
+  TranscriptCueDto,
   VerifyEmailResultDto,
   WorkspaceDto,
   YouTubeInspectResultDto,
@@ -292,6 +296,49 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload)
       }
+    );
+  },
+
+  renderProjectClips(
+    projectId: string,
+    payload?: { momentIds?: string[]; topN?: number }
+  ): Promise<ProjectClipsResultDto> {
+    return requestJson<ProjectClipsResultDto>(
+      `/api/projects/${encodeURIComponent(projectId)}/render`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {})
+      }
+    );
+  },
+
+  getProjectClips(projectId: string): Promise<ProjectClipsResultDto> {
+    return requestJson<ProjectClipsResultDto>(
+      `/api/projects/${encodeURIComponent(projectId)}/clips`
+    );
+  },
+
+  updateClip(
+    clipId: string,
+    patch: {
+      title?: string;
+      startSec?: number;
+      endSec?: number;
+      cropOffsetX?: number;
+      captionCues?: TranscriptCueDto[];
+      appearance?: Partial<ClipAppearanceDto>;
+    }
+  ): Promise<{ clip: ClipDto }> {
+    return requestJson<{ clip: ClipDto }>(`/api/clips/${encodeURIComponent(clipId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    });
+  },
+
+  retryClip(clipId: string): Promise<{ clip: ClipDto }> {
+    return requestJson<{ clip: ClipDto }>(
+      `/api/clips/${encodeURIComponent(clipId)}/retry`,
+      { method: "POST" }
     );
   }
 };

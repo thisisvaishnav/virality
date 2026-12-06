@@ -9,8 +9,16 @@ import {
 import type { AnalysisService } from "../services/analysis.js";
 import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
+import type { RenderService } from "../services/render.js";
 import type { SourceService } from "../services/source.js";
 import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+
+const renderProjectBodySchema = z
+  .object({
+    momentIds: z.array(z.string().min(1)).optional(),
+    topN: z.number().int().min(1).max(20).optional()
+  })
+  .optional();
 
 const analyzeBodySchema = z
   .object({
@@ -76,7 +84,8 @@ function parseOptionalInt(value: string | undefined): number | undefined {
 export function createProjectRoutes(
   authService: AuthService,
   sourceService: SourceService,
-  analysisService: AnalysisService
+  analysisService: AnalysisService,
+  renderService: RenderService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authService);
@@ -218,6 +227,36 @@ export function createProjectRoutes(
       userId: auth.user.id,
       ...parsed.data
     });
+    return c.json(result, 200);
+  });
+
+  router.post("/:id/render", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => undefined);
+    const parsed = renderProjectBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid render request payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const result = renderService.startRenderBatch({
+      projectId,
+      userId: auth.user.id,
+      momentIds: parsed.data?.momentIds,
+      topN: parsed.data?.topN
+    });
+    return c.json(result, 202);
+  });
+
+  router.get("/:id/clips", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const result = renderService.listProjectClips(projectId, auth.user.id);
     return c.json(result, 200);
   });
 

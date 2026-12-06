@@ -526,39 +526,107 @@ export class StubTranscriptionScoringAdapter implements TranscriptionScoringPort
 export class StubRenderAdapter implements RenderPort {
   private readonly failOnceSet = new Set<string>();
   private readonly failAlwaysSet = new Set<string>();
+  private readonly delayById = new Map<string, number>();
 
-  failNextForClip(clipId: string): void {
-    this.failOnceSet.add(clipId);
+  failNextForClip(clipOrMomentId: string): void {
+    this.failOnceSet.add(clipOrMomentId);
   }
 
-  failAlwaysForClip(clipId: string): void {
-    this.failAlwaysSet.add(clipId);
+  failAlwaysForClip(clipOrMomentId: string): void {
+    this.failAlwaysSet.add(clipOrMomentId);
+  }
+
+  clearFailuresForClip(clipOrMomentId: string): void {
+    this.failOnceSet.delete(clipOrMomentId);
+    this.failAlwaysSet.delete(clipOrMomentId);
+  }
+
+  setDelayForClip(clipOrMomentId: string, delayMs: number): void {
+    this.delayById.set(clipOrMomentId, delayMs);
   }
 
   async renderClip(input: RenderClipInput): Promise<RenderClipOutput> {
-    if (this.failAlwaysSet.has(input.clipId)) {
-      return { ok: false, reason: "Simulated persistent render failure." };
-    }
-    if (this.failOnceSet.has(input.clipId)) {
-      this.failOnceSet.delete(input.clipId);
-      return { ok: false, reason: "Simulated transient render failure." };
+    const keys = [input.clipId, input.momentId ?? ""].filter(Boolean);
+    for (const key of keys) {
+      const delay = this.delayById.get(key);
+      if (delay && delay > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
     }
 
-    const header = new TextEncoder().encode(
-      `FTYP_MP4_STUB:${input.clipId}:${input.resolution}:${input.watermarked ? "wm" : "clean"}`
-    );
+    for (const key of keys) {
+      if (this.failAlwaysSet.has(key)) {
+        return { ok: false, reason: "Simulated persistent render failure." };
+      }
+    }
+
+    for (const key of keys) {
+      if (this.failOnceSet.has(key)) {
+        this.failOnceSet.delete(key);
+        return { ok: false, reason: "Simulated transient render failure." };
+      }
+    }
+
+    const metadataPayload = JSON.stringify({
+      clipId: input.clipId,
+      momentId: input.momentId ?? null,
+      resolution: input.resolution,
+      watermarked: input.watermarked,
+      aspectRatio: input.aspectRatio,
+      startSec: input.startSec,
+      endSec: input.endSec,
+      cropOffsetX: input.cropOffsetX,
+      appearance: input.appearance ?? null,
+      captionCount: input.captionCues.length
+    });
+    const encoder = new TextEncoder();
+    const metaBytes = encoder.encode(`VIRALITY_MP4:${metadataPayload}`);
+
+    // Valid ISO BMFF ftyp box (24 bytes) + free box containing deterministic metadata
+    const ftypBox = new Uint8Array([
+      0x00, 0x00, 0x00, 0x18, // size = 24
+      0x66, 0x74, 0x79, 0x70, // 'ftyp'
+      0x69, 0x73, 0x6f, 0x6d, // 'isom'
+      0x00, 0x00, 0x02, 0x00, // minor version
+      0x69, 0x73, 0x6f, 0x6d, // 'isom'
+      0x6d, 0x70, 0x34, 0x31  // 'mp41'
+    ]);
+    const freeSize = 8 + metaBytes.byteLength;
+    const freeBox = new Uint8Array(freeSize);
+    const view = new DataView(freeBox.buffer);
+    view.setUint32(0, freeSize, false);
+    freeBox.set([0x66, 0x72, 0x65, 0x65], 4); // 'free'
+    freeBox.set(metaBytes, 8);
+
+    const mediaBytes = new Uint8Array(ftypBox.byteLength + freeBox.byteLength);
+    mediaBytes.set(ftypBox, 0);
+    mediaBytes.set(freeBox, ftypBox.byteLength);
+
+    const formatVttTime = (sec: number) => {
+      const clamped = Math.max(0, sec);
+      const hrs = Math.floor(clamped / 3600);
+      const mins = Math.floor((clamped % 3600) / 60);
+      const secs = Math.floor(clamped % 60);
+      const ms = Math.round((clamped - Math.floor(clamped)) * 1000);
+      return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(
+        secs
+      ).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+    };
+
     const vttLines = [
       "WEBVTT",
       "",
       ...input.captionCues.map(
         (cue, idx) =>
-          `${idx + 1}\n00:00:${String(Math.floor(cue.startSec % 60)).padStart(2, "0")}.000 --> 00:00:${String(Math.floor(cue.endSec % 60)).padStart(2, "0")}.000\n${cue.text}\n`
+          `${idx + 1}\n${formatVttTime(cue.startSec)} --> ${formatVttTime(
+            cue.endSec
+          )}\n${cue.text}\n`
       )
     ];
 
     return {
       ok: true,
-      mediaBytes: header,
+      mediaBytes,
       vttContent: vttLines.join("\n")
     };
   }

@@ -28,10 +28,12 @@ import { AnalysisService } from "./services/analysis.js";
 import { AuthService } from "./services/auth.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
+import { RenderService } from "./services/render.js";
 import { SourceService } from "./services/source.js";
 import { WorkspaceService } from "./services/workspace.js";
 import type { TrustClaimsDto } from "../shared/types.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createClipRoutes } from "./routes/clips.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createPublicRoutes } from "./routes/public.js";
 import { createSourceRoutes } from "./routes/sources.js";
@@ -52,6 +54,7 @@ export interface AppServices {
   ledger: LedgerService;
   source: SourceService;
   analysis: AnalysisService;
+  renderService: RenderService;
   auth: AuthService;
   trustClaims: TrustClaimsDto;
 }
@@ -123,6 +126,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics
   );
+  const renderService = new RenderService(db, clock, render, source, analytics);
   const auth = new AuthService(db, clock, email, workspaces, analytics);
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
@@ -147,6 +151,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     source,
     analysis,
+    renderService,
     auth,
     trustClaims
   };
@@ -185,7 +190,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));
-  app.route("/api/projects", createProjectRoutes(auth, source, analysis));
+  app.route("/api/projects", createProjectRoutes(auth, source, analysis, renderService));
+  app.route("/api/clips", createClipRoutes(auth, renderService));
 
   const devOutboxEnabled =
     overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";
@@ -243,6 +249,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     app,
     services,
     close: () => {
+      renderService.shutdown();
       if (ownsDb) {
         db.close();
       }
