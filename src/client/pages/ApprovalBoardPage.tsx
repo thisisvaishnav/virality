@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { formatRetentionRemaining } from "../../shared/retention.js";
 import {
   APPROVAL_STATUSES,
   type ApprovalStatus,
@@ -9,6 +10,10 @@ import {
 import { AppShell } from "../components/AppShell.js";
 import { AutoGenerateProposalBanner } from "../components/AutoGenerateProposalBanner.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
+import {
+  DeleteConfirmationModal,
+  type DeleteTarget
+} from "../components/DeleteConfirmationModal.js";
 import { PublishClipModal } from "../components/PublishClipModal.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
@@ -48,6 +53,7 @@ export function ApprovalBoardPage() {
   const [statusFilter, setStatusFilter] = useState<ApprovalStatus | "all">("all");
 
   const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [paywallState, setPaywallState] = useState<{
     feature: PaywallFeature;
     projectId?: string;
@@ -89,8 +95,15 @@ export function ApprovalBoardPage() {
       await loadBoard();
       setActionNotice(`Moved "${clip.title}" to ${STATUS_LABELS[nextStatus]}.`);
     } catch (err: unknown) {
-      if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
-        setPaywallState({ feature: "expired", projectId: clip.projectId });
+      if (
+        err instanceof ApiClientError &&
+        (err.code === "TRIAL_EXPIRED" || err.code === "CLIP_RETENTION_EXPIRED")
+      ) {
+        if (err.code === "TRIAL_EXPIRED") {
+          setPaywallState({ feature: "expired", projectId: clip.projectId });
+        } else {
+          setError(err.message);
+        }
       } else {
         setError(
           err instanceof ApiClientError
@@ -103,7 +116,13 @@ export function ApprovalBoardPage() {
 
   const handleOpenPublish = (clip: BoardClipDto) => {
     if (clip.isExpired) {
-      setPaywallState({ feature: "expired", projectId: clip.projectId });
+      if (isTrialUser) {
+        setPaywallState({ feature: "expired", projectId: clip.projectId });
+      } else {
+        setError(
+          "This clip exceeded its 90-day retention window and can no longer be published."
+        );
+      }
       return;
     }
     if (isTrialUser) {
@@ -278,10 +297,27 @@ export function ApprovalBoardPage() {
                                 >
                                   {STATUS_LABELS[clip.approvalStatus]}
                                 </span>
-                                <span className="badge">
-                                  {clip.durationSec}s · {clip.resolution}
-                                  {clip.watermarked ? " · Watermarked" : ""}
-                                </span>
+                                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                  {(clip.retentionExpiresAt || clip.isExpired) ? (
+                                    <span
+                                      className={`badge ${clip.isExpired ? "badge-warn" : ""}`}
+                                      data-testid={`board-clip-retention-${clip.id}`}
+                                    >
+                                      {clip.isExpired
+                                        ? "Expired"
+                                        : `Clips: ${formatRetentionRemaining({
+                                            isExpired: clip.isExpired,
+                                            remainingDays: clip.remainingDays,
+                                            remainingHours: clip.remainingHours,
+                                            isTrial: isTrialUser
+                                          })}`}
+                                    </span>
+                                  ) : null}
+                                  <span className="badge">
+                                    {clip.durationSec}s · {clip.resolution}
+                                    {clip.watermarked ? " · Watermarked" : ""}
+                                  </span>
+                                </div>
                               </div>
 
                               <div className="stack-sm" style={{ gap: "2px" }}>
@@ -350,10 +386,24 @@ export function ApprovalBoardPage() {
                                     type="button"
                                     className="btn btn-primary btn-sm"
                                     data-testid={`board-publish-btn-${clip.id}`}
-                                    disabled={clip.renderStatus !== "ready"}
+                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isTrialUser)}
                                     onClick={() => handleOpenPublish(clip)}
                                   >
-                                    Publish
+                                    {clip.isExpired && !isTrialUser ? "Expired" : "Publish"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    data-testid={`board-delete-clip-btn-${clip.id}`}
+                                    onClick={() =>
+                                      setDeleteTarget({
+                                        kind: "clip",
+                                        id: clip.id,
+                                        title: clip.title
+                                      })
+                                    }
+                                  >
+                                    Delete
                                   </button>
                                 </div>
                               </div>
@@ -389,6 +439,20 @@ export function ApprovalBoardPage() {
         feature={paywallState?.feature ?? null}
         projectId={paywallState?.projectId}
         onClose={() => setPaywallState(null)}
+      />
+
+      <DeleteConfirmationModal
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={({ target, preservedPublishedPostsCount }) => {
+          setDeleteTarget(null);
+          setActionNotice(
+            preservedPublishedPostsCount > 0
+              ? `Deleted clip "${target.title}" from Virality. ${preservedPublishedPostsCount} already-published social post(s) remain untouched.`
+              : `Deleted clip "${target.title}" from Virality.`
+          );
+          void loadBoard();
+        }}
       />
     </AppShell>
   );

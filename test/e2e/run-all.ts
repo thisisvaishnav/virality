@@ -8,6 +8,7 @@ import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runMomentReviewE2e } from "./moment-review.e2e.js";
 import { runPublishingBoardE2e } from "./publishing-board.e2e.js";
 import { runRenderEditorE2e } from "./render-editor.e2e.js";
+import { runRetentionDeletionE2e } from "./retention-deletion.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
 import { runWorkspacesE2e } from "./workspaces.e2e.js";
@@ -61,6 +62,10 @@ async function main(): Promise<void> {
       {
         name: "publishing-board",
         run: () => runPublishingBoardE2e(browser)
+      },
+      {
+        name: "retention-deletion",
+        run: () => runRetentionDeletionE2e(browser)
       }
     ];
 

@@ -123,7 +123,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const trial = new TrialService(db, clock);
   const workspaces = new WorkspaceService(db, clock, analytics, socialPublish);
   const ledger = new LedgerService(db, clock);
-  const billingService = new BillingService(db, billing, ledger, analytics);
+  const billingService = new BillingService(db, billing, ledger, analytics, clock);
   const source = new SourceService(
     db,
     clock,
@@ -189,7 +189,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
       overrides.trustClaims?.noModelTraining ??
-      process.env.VIRALITY_NO_TRAINING_VERIFIED !== "false",
+      (process.env.VIRALITY_NO_TRAINING_VERIFIED !== "false" &&
+        process.env.VIRALITY_NO_TRAINING_VERIFIED !== "0"),
     deleteAnytime: overrides.trustClaims?.deleteAnytime ?? true,
     noCardRequired: overrides.trustClaims?.noCardRequired ?? true
   };

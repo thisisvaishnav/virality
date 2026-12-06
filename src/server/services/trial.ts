@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { PLANS } from "../../shared/plans.js";
+import { computeRetentionMetrics } from "../../shared/retention.js";
 import {
   PLAN_TIERS,
   type ClipAppearanceDto,
@@ -330,20 +331,75 @@ export class TrialService {
           )
           .all(nowIso, nowIso) as Array<{ id: string; source_id: string }>);
 
-    if (expiredProjects.length === 0) {
-      return;
+    if (expiredProjects.length > 0) {
+      const markProjectExpired = this.db.prepare(
+        `UPDATE projects SET status = 'expired' WHERE id = ? AND status NOT IN ('deleted', 'expired')`
+      );
+      const markSourceExpired = this.db.prepare(
+        `UPDATE sources SET status = 'expired' WHERE id = ? AND status NOT IN ('deleted', 'expired')`
+      );
+
+      for (const row of expiredProjects) {
+        markProjectExpired.run(row.id);
+        markSourceExpired.run(row.source_id);
+      }
     }
 
-    const markProjectExpired = this.db.prepare(
-      `UPDATE projects SET status = 'expired' WHERE id = ? AND status NOT IN ('deleted', 'expired')`
-    );
-    const markSourceExpired = this.db.prepare(
-      `UPDATE sources SET status = 'expired' WHERE id = ? AND status NOT IN ('deleted', 'expired')`
-    );
+    // Paid retention enforcement:
+    // 1) After 30 days, paid sources become 'expired' (leaving unexpired clips accessible up to 90 days)
+    if (userId) {
+      this.db
+        .prepare(
+          `UPDATE sources
+           SET status = 'expired'
+           WHERE user_id = ?
+             AND status = 'ready'
+             AND deleted_at IS NULL
+             AND retention_expires_at IS NOT NULL
+             AND retention_expires_at <= ?
+             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
+        )
+        .run(userId, nowIso);
 
-    for (const row of expiredProjects) {
-      markProjectExpired.run(row.id);
-      markSourceExpired.run(row.source_id);
+      // 2) After 90 days (once clips expire), paid projects also transition to 'expired'
+      this.db
+        .prepare(
+          `UPDATE projects
+           SET status = 'expired'
+           WHERE user_id = ?
+             AND status NOT IN ('deleted', 'expired')
+             AND deleted_at IS NULL
+             AND clip_retention_expires_at IS NOT NULL
+             AND clip_retention_expires_at <= ?
+             AND (source_retention_expires_at IS NULL OR source_retention_expires_at <= ?)
+             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
+        )
+        .run(userId, nowIso, nowIso);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE sources
+           SET status = 'expired'
+           WHERE status = 'ready'
+             AND deleted_at IS NULL
+             AND retention_expires_at IS NOT NULL
+             AND retention_expires_at <= ?
+             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
+        )
+        .run(nowIso);
+
+      this.db
+        .prepare(
+          `UPDATE projects
+           SET status = 'expired'
+           WHERE status NOT IN ('deleted', 'expired')
+             AND deleted_at IS NULL
+             AND clip_retention_expires_at IS NOT NULL
+             AND clip_retention_expires_at <= ?
+             AND (source_retention_expires_at IS NULL OR source_retention_expires_at <= ?)
+             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
+        )
+        .run(nowIso, nowIso);
     }
   }
 
@@ -354,6 +410,7 @@ export class TrialService {
     }
 
     if (user.plan !== "free_trial") {
+      this.syncExpiry(userId);
       const planDef = PLANS[user.plan];
       return {
         isTrialUser: false,
@@ -567,6 +624,103 @@ export class TrialService {
         "TRIAL_EXPIRED",
         "This 24-hour free trial project has expired. Upgrade to Pro or Agency to restore editing, rendering, downloads, and publishing.",
         { feature: "expired", projectId }
+      );
+    }
+  }
+
+  assertSourceNotExpiredOrDeleted(sourceId: string, userId: string): void {
+    this.syncExpiry(userId);
+
+    const row = this.db
+      .prepare(
+        `SELECT s.status, s.retention_expires_at, s.deleted_at, u.plan
+         FROM sources s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.id = ? AND s.user_id = ?`
+      )
+      .get(sourceId, userId) as
+      | {
+          status: string;
+          retention_expires_at: string | null;
+          deleted_at: string | null;
+          plan: string;
+        }
+      | undefined;
+
+    if (!row) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+
+    if (row.status === "deleted" || row.deleted_at !== null) {
+      throw new AppError(
+        410,
+        "SOURCE_DELETED",
+        "This source video was deleted and can no longer be analyzed or rendered."
+      );
+    }
+
+    const metrics = computeRetentionMetrics(
+      row.retention_expires_at,
+      this.clock.now().getTime(),
+      row.status === "expired"
+    );
+
+    if (metrics.isExpired) {
+      if (row.plan === "free_trial") {
+        throw new AppError(
+          403,
+          "TRIAL_EXPIRED",
+          "This 24-hour free trial project has expired. Upgrade to Pro or Agency to restore editing, rendering, downloads, and publishing.",
+          { feature: "expired" }
+        );
+      }
+      throw new AppError(
+        403,
+        "SOURCE_RETENTION_EXPIRED",
+        "This source video exceeded its 30-day retention window and can no longer be analyzed or re-run. Unexpired clips remain available up to 90 days.",
+        { feature: "source_expired", sourceId }
+      );
+    }
+  }
+
+  assertClipNotExpired(clipId: string, projectId: string, userId: string): void {
+    this.syncExpiry(userId);
+    if (this.isTrialUser(userId)) {
+      this.assertProjectNotExpired(projectId, userId);
+      return;
+    }
+
+    const row = this.db
+      .prepare(
+        `SELECT c.retention_expires_at, c.deleted_at, p.status AS project_status
+         FROM clips c
+         JOIN projects p ON p.id = c.project_id
+         WHERE c.id = ? AND p.id = ? AND p.user_id = ?`
+      )
+      .get(clipId, projectId, userId) as
+      | {
+          retention_expires_at: string | null;
+          deleted_at: string | null;
+          project_status: string;
+        }
+      | undefined;
+
+    if (!row || row.deleted_at !== null || row.project_status === "deleted") {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
+
+    const metrics = computeRetentionMetrics(
+      row.retention_expires_at,
+      this.clock.now().getTime(),
+      row.project_status === "expired"
+    );
+
+    if (metrics.isExpired) {
+      throw new AppError(
+        403,
+        "CLIP_RETENTION_EXPIRED",
+        "This clip exceeded its 90-day retention window and is no longer available for editing, download, or publishing.",
+        { feature: "clip_expired", clipId, projectId }
       );
     }
   }

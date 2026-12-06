@@ -307,6 +307,7 @@ export class AnalysisService {
       this.trial.assertProjectNotExpired(input.projectId, input.userId);
     }
     let details = this.sourceService.getProjectDetails(input.projectId, input.userId);
+    this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
     if (details.source.status !== "ready") {
       throw new AppError(
         422,

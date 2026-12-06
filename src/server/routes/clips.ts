@@ -52,6 +52,13 @@ export function createClipRoutes(
     return c.json(result, 200);
   });
 
+  router.delete("/:id", (c) => {
+    const auth = c.get("auth");
+    const clipId = c.req.param("id");
+    const result = renderService.deleteClip(clipId, auth.user.id);
+    return c.json(result, 200);
+  });
+
   router.patch("/:id", async (c) => {
     const auth = c.get("auth");
     const clipId = c.req.param("id");

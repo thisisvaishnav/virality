@@ -142,5 +142,11 @@ export function createSourceRoutes(
     return c.json({ source }, 200);
   });
 
+  router.delete("/:id", (c) => {
+    const auth = c.get("auth");
+    const result = sourceService.deleteSource(c.req.param("id"), auth.user.id);
+    return c.json(result, 200);
+  });
+
   return router;
 }

@@ -876,17 +876,26 @@ export class WorkspaceService {
 
     const sources = (
       this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM sources WHERE workspace_id = ?`)
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM sources
+           WHERE workspace_id = ? AND deleted_at IS NULL AND status != 'deleted'`
+        )
         .get(workspaceId) as { cnt: number }
     ).cnt;
     const projects = (
       this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM projects WHERE workspace_id = ?`)
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM projects
+           WHERE workspace_id = ? AND deleted_at IS NULL AND status != 'deleted'`
+        )
         .get(workspaceId) as { cnt: number }
     ).cnt;
     const clips = (
       this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM clips WHERE workspace_id = ?`)
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM clips
+           WHERE workspace_id = ? AND deleted_at IS NULL`
+        )
         .get(workspaceId) as { cnt: number }
     ).cnt;
     const publishJobs = (

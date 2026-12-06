@@ -324,6 +324,11 @@ export interface SourceDto {
   status: SourceStatus;
   failureCode: string | null;
   failureReason: string | null;
+  retentionExpiresAt: string | null;
+  deletedAt: string | null;
+  isExpired: boolean;
+  remainingDays: number | null;
+  remainingHours: number | null;
   createdAt: string;
 }
 
@@ -360,7 +365,15 @@ export interface ProjectDto {
   isTrial: boolean;
   status: ProjectStatus;
   expiresAt: string | null;
+  sourceRetentionExpiresAt: string | null;
+  clipRetentionExpiresAt: string | null;
   isExpired: boolean;
+  isSourceExpired: boolean;
+  isClipExpired: boolean;
+  sourceRemainingDays: number | null;
+  clipRemainingDays: number | null;
+  sourceRemainingHours: number | null;
+  clipRemainingHours: number | null;
   createdAt: string;
 }
 
@@ -684,6 +697,10 @@ export interface ClipDto {
   approvalStatus: ApprovalStatus;
   mediaUrl: string | null;
   vttUrl: string | null;
+  retentionExpiresAt: string | null;
+  isExpired: boolean;
+  remainingDays: number | null;
+  remainingHours: number | null;
   createdAt: string;
 }
 

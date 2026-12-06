@@ -372,16 +372,20 @@ export class QueueService {
     const rows = workspaceId
       ? this.db
           .prepare(
-            `SELECT * FROM analysis_jobs
-             WHERE user_id = ? AND workspace_id = ?
-             ORDER BY created_at DESC, rowid DESC`
+            `SELECT aj.* FROM analysis_jobs aj
+             JOIN projects p ON p.id = aj.project_id
+             WHERE aj.user_id = ? AND aj.workspace_id = ?
+               AND p.deleted_at IS NULL AND p.status != 'deleted'
+             ORDER BY aj.created_at DESC, aj.rowid DESC`
           )
           .all(userId, workspaceId)
       : this.db
           .prepare(
-            `SELECT * FROM analysis_jobs
-             WHERE user_id = ?
-             ORDER BY created_at DESC, rowid DESC`
+            `SELECT aj.* FROM analysis_jobs aj
+             JOIN projects p ON p.id = aj.project_id
+             WHERE aj.user_id = ?
+               AND p.deleted_at IS NULL AND p.status != 'deleted'
+             ORDER BY aj.created_at DESC, aj.rowid DESC`
           )
           .all(userId);
 
@@ -394,12 +398,14 @@ export class QueueService {
     }
     const raw = this.db
       .prepare(
-        `SELECT * FROM analysis_jobs
-         WHERE status = 'queued'
+        `SELECT aj.* FROM analysis_jobs aj
+         JOIN projects p ON p.id = aj.project_id
+         WHERE aj.status = 'queued'
+           AND p.deleted_at IS NULL AND p.status != 'deleted'
          ORDER BY
-           CASE queue_tier WHEN 'agency' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END DESC,
-           created_at ASC,
-           rowid ASC
+           CASE aj.queue_tier WHEN 'agency' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END DESC,
+           aj.created_at ASC,
+           aj.rowid ASC
          LIMIT 1`
       )
       .get();

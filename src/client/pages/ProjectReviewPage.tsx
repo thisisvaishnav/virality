@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { formatRetentionRemaining } from "../../shared/retention.js";
 import {
   CLIP_TYPE_LABELS,
   QUALITY_MODE_LABELS,
@@ -11,10 +12,14 @@ import {
 import { AppShell } from "../components/AppShell.js";
 import { ClipEditorPanel } from "../components/ClipEditorPanel.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
+import {
+  DeleteConfirmationModal,
+  type DeleteTarget
+} from "../components/DeleteConfirmationModal.js";
 import { PublishClipModal } from "../components/PublishClipModal.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { Link } from "../lib/router.js";
+import { Link, navigate } from "../lib/router.js";
 
 function formatSeconds(totalSec: number): string {
   const clamped = Math.max(0, Math.floor(totalSec));
@@ -92,6 +97,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [startingRender, setStartingRender] = useState(false);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
   const loadMoments = async () => {
     setLoading(true);
@@ -591,7 +597,62 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
               <span className="badge badge-lime">{qualityFraming.headline}</span>
               <span className="badge">{CLIP_TYPE_LABELS[config.clipType]}</span>
               <span className="badge">{QUALITY_MODE_LABELS[config.qualityMode]}</span>
-              {isExpired ? (
+              {!project.isTrial ? (
+                <>
+                  <span
+                    className={`badge ${
+                      source.status === "deleted" ||
+                      source.status === "expired" ||
+                      project.isSourceExpired
+                        ? "badge-warn"
+                        : ""
+                    }`}
+                    data-testid="project-source-retention"
+                  >
+                    Source:{" "}
+                    {source.status === "deleted"
+                      ? "Deleted"
+                      : source.status === "expired" || project.isSourceExpired
+                      ? "Expired"
+                      : formatRetentionRemaining({
+                          isExpired: false,
+                          remainingDays: project.sourceRemainingDays,
+                          remainingHours: project.sourceRemainingHours
+                        }) ?? "30d left"}
+                  </span>
+                  {project.clipRetentionExpiresAt || (clipsData && clipsData.clips.length > 0) ? (
+                    <span
+                      className={`badge ${project.isClipExpired ? "badge-warn" : ""}`}
+                      data-testid="project-clip-retention"
+                    >
+                      Clips:{" "}
+                      {project.isClipExpired
+                        ? "Expired"
+                        : formatRetentionRemaining({
+                            isExpired: false,
+                            remainingDays: project.clipRemainingDays,
+                            remainingHours: project.clipRemainingHours
+                          }) ?? "90d left"}
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                <span
+                  className={`badge ${isExpired ? "badge-warn" : ""}`}
+                  data-testid="project-trial-retention"
+                >
+                  Trial:{" "}
+                  {isExpired
+                    ? "Expired (24h)"
+                    : formatRetentionRemaining({
+                        isExpired: false,
+                        remainingDays: project.sourceRemainingDays,
+                        remainingHours: project.sourceRemainingHours,
+                        isTrial: true
+                      }) ?? "24h left"}
+                </span>
+              )}
+              {isExpired && isTrialUser ? (
                 <span className="badge badge-warn" data-testid="project-expired-status">
                   Expired (24h trial ended)
                 </span>
@@ -608,17 +669,51 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     } (up to 3 clips, never padded · 720p watermarked · 24h retention).`
                   : `Showing ${moments.length} quality moment${
                       moments.length === 1 ? "" : "s"
-                    } (up to 20 quality clips, never padded).`
+                    } (up to 20 quality clips, never padded · 30d source / 90d clip retention).`
                 : "Zero moments met the active quality bar for this run."}
             </p>
           </div>
 
-          <Link to={`/app/configure?projectId=${project.id}`} className="btn">
-            Adjust settings in Configure
-          </Link>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            {source.status !== "expired" && source.status !== "deleted" ? (
+              <Link to={`/app/configure?projectId=${project.id}`} className="btn">
+                Adjust settings in Configure
+              </Link>
+            ) : null}
+            {source.status !== "deleted" ? (
+              <button
+                type="button"
+                className="btn"
+                data-testid="delete-source-btn"
+                onClick={() =>
+                  setDeleteTarget({
+                    kind: "source",
+                    id: source.id,
+                    title: source.title
+                  })
+                }
+              >
+                Delete source
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn"
+              data-testid="delete-project-btn"
+              onClick={() =>
+                setDeleteTarget({
+                  kind: "project",
+                  id: project.id,
+                  title: project.title
+                })
+              }
+            >
+              Delete project
+            </button>
+          </div>
         </div>
 
-        {isExpired ? (
+        {isExpired && isTrialUser ? (
           <div className="error-banner stack-sm" data-testid="expired-project-banner" role="status">
             <div className="row-between">
               <strong>Trial expired after 24 hours — project actions are locked</strong>
@@ -639,6 +734,27 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             <span>
               Your discovered moments and clip summaries remain visible. Editing, rendering,
               downloading, and publishing require an active Pro or Agency plan.
+            </span>
+          </div>
+        ) : null}
+
+        {!isTrialUser && (source.status === "expired" || project.isSourceExpired) ? (
+          <div className="error-banner stack-sm" data-testid="source-expired-banner" role="status">
+            <strong>Source retention (30 days) has ended</strong>
+            <span>
+              New analysis and reruns on this source are blocked, while unexpired clips remain
+              accessible for download and publishing up to 90 days.
+            </span>
+          </div>
+        ) : null}
+
+        {source.status === "deleted" ? (
+          <div className="error-banner stack-sm" data-testid="source-deleted-banner" role="status">
+            <strong>Source asset deleted</strong>
+            <span>
+              The source video and cached transcripts were removed from Virality. New analysis
+              and reruns are disabled; any existing clips remain accessible until their
+              retention ends.
             </span>
           </div>
         ) : null}
@@ -841,9 +957,26 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                           ? "Queued"
                           : "Failed"}
                       </span>
-                      <span className="badge">
-                        {clip.resolution} · {clip.watermarked ? "Watermarked" : "Clean"}
-                      </span>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        {(clip.retentionExpiresAt || clip.isExpired) ? (
+                          <span
+                            className={`badge ${clip.isExpired ? "badge-warn" : ""}`}
+                            data-testid={`clip-retention-${clip.id}`}
+                          >
+                            {clip.isExpired
+                              ? "Expired"
+                              : `Retention: ${formatRetentionRemaining({
+                                  isExpired: clip.isExpired,
+                                  remainingDays: clip.remainingDays,
+                                  remainingHours: clip.remainingHours,
+                                  isTrial: isTrialUser
+                                })}`}
+                          </span>
+                        ) : null}
+                        <span className="badge">
+                          {clip.resolution} · {clip.watermarked ? "Watermarked" : "Clean"}
+                        </span>
+                      </div>
                     </div>
 
                     <strong style={{ fontSize: "1rem" }}>{clip.title}</strong>
@@ -863,75 +996,97 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
 
                     {clip.renderStatus === "ready" ? (
                       <div className="moment-card-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          data-testid={`edit-clip-btn-${clip.id}`}
-                          onClick={() =>
-                            isExpired ? setPaywallFeature("expired") : setEditingClipId(clip.id)
-                          }
-                        >
-                          Edit clip
-                        </button>
-                        {clip.mediaUrl ? (
-                          isExpired ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              data-testid={`download-clip-locked-${clip.id}`}
-                              onClick={() => setPaywallFeature("expired")}
-                            >
-                              Download locked
-                            </button>
-                          ) : (
-                            <a
-                              href={clip.mediaUrl}
-                              download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
-                              className="btn btn-primary btn-sm"
-                              data-testid={`download-clip-btn-${clip.id}`}
-                            >
-                              Download clip
-                            </a>
-                          )
-                        ) : null}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          data-testid={`post-clip-btn-${clip.id}`}
-                          onClick={() =>
-                            isExpired
-                              ? setPaywallFeature("expired")
-                              : isTrialUser
-                              ? setPaywallFeature("post")
-                              : setPublishingClipId(clip.id)
-                          }
-                        >
-                          Publish
-                        </button>
-                        {isTrialUser ? (
+                        {clip.isExpired && !isTrialUser ? (
+                          <span className="badge badge-warn">
+                            Clip expired (90-day retention ended)
+                          </span>
+                        ) : (
                           <>
                             <button
                               type="button"
                               className="btn btn-sm"
-                              data-testid={`export-1080p-btn-${clip.id}`}
+                              data-testid={`edit-clip-btn-${clip.id}`}
                               onClick={() =>
-                                setPaywallFeature(isExpired ? "expired" : "resolution_1080p")
+                                isExpired ? setPaywallFeature("expired") : setEditingClipId(clip.id)
                               }
                             >
-                              1080p
+                              Edit clip
                             </button>
+                            {clip.mediaUrl ? (
+                              isExpired ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  data-testid={`download-clip-locked-${clip.id}`}
+                                  onClick={() => setPaywallFeature("expired")}
+                                >
+                                  Download locked
+                                </button>
+                              ) : (
+                                <a
+                                  href={clip.mediaUrl}
+                                  download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
+                                  className="btn btn-primary btn-sm"
+                                  data-testid={`download-clip-btn-${clip.id}`}
+                                >
+                                  Download clip
+                                </a>
+                              )
+                            ) : null}
                             <button
                               type="button"
                               className="btn btn-sm"
-                              data-testid={`clean-export-btn-${clip.id}`}
+                              data-testid={`post-clip-btn-${clip.id}`}
                               onClick={() =>
-                                setPaywallFeature(isExpired ? "expired" : "clean_export")
+                                isExpired
+                                  ? setPaywallFeature("expired")
+                                  : isTrialUser
+                                  ? setPaywallFeature("post")
+                                  : setPublishingClipId(clip.id)
                               }
                             >
-                              Clean export
+                              Publish
                             </button>
+                            {isTrialUser ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  data-testid={`export-1080p-btn-${clip.id}`}
+                                  onClick={() =>
+                                    setPaywallFeature(isExpired ? "expired" : "resolution_1080p")
+                                  }
+                                >
+                                  1080p
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  data-testid={`clean-export-btn-${clip.id}`}
+                                  onClick={() =>
+                                    setPaywallFeature(isExpired ? "expired" : "clean_export")
+                                  }
+                                >
+                                  Clean export
+                                </button>
+                              </>
+                            ) : null}
                           </>
-                        ) : null}
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid={`delete-clip-btn-${clip.id}`}
+                          onClick={() =>
+                            setDeleteTarget({
+                              kind: "clip",
+                              id: clip.id,
+                              title: clip.title
+                            })
+                          }
+                        >
+                          Delete clip
+                        </button>
                       </div>
                     ) : null}
 
@@ -1178,6 +1333,33 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         feature={paywallFeature}
         projectId={projectId}
         onClose={() => setPaywallFeature(null)}
+      />
+
+      <DeleteConfirmationModal
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={({ target, preservedPublishedPostsCount }) => {
+          setDeleteTarget(null);
+          if (target.kind === "project") {
+            navigate("/app");
+            return;
+          }
+          if (target.kind === "clip") {
+            setEditingClipId((prev) => (prev === target.id ? null : prev));
+            setActionNotice(
+              preservedPublishedPostsCount > 0
+                ? `Deleted clip "${target.title}". ${preservedPublishedPostsCount} already-published social post(s) remain untouched.`
+                : `Deleted clip "${target.title}".`
+            );
+          } else {
+            setActionNotice(
+              preservedPublishedPostsCount > 0
+                ? `Deleted source "${target.title}" and its cached transcripts. ${preservedPublishedPostsCount} already-published social post(s) remain untouched.`
+                : `Deleted source "${target.title}" and its cached transcripts.`
+            );
+          }
+          void loadMoments();
+        }}
       />
     </AppShell>
   );
