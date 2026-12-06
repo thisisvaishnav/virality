@@ -38,14 +38,14 @@ export function createJobRoutes(
       );
       hide = parsed?.hide ?? true;
     }
-    const user = authService.setHideWaitingGame(auth.user.id, hide, auth.actor.seatId);
+    const user = authService.setHideWaitingGame(auth.actor, hide);
     return c.json({ user, hideWaitingGame: user.hideWaitingGame }, 200);
   });
 
   router.get("/:id", (c) => {
     const auth = c.get("auth");
     const jobId = c.req.param("id");
-    const status = queueService.getJobStatus(jobId, auth.user.id, auth.actor.seatId);
+    const status = queueService.getJobStatus(jobId, auth.actor);
     return c.json(status, 200);
   });
 

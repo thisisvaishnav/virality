@@ -4,7 +4,7 @@ import { BILLING_INTERVALS, PLAN_TIERS } from "../../shared/types.js";
 import type { AuthService } from "../services/auth.js";
 import type { BillingService } from "../services/billing.js";
 import { AppError } from "../services/errors.js";
-import { createAuthMiddleware, requireOwner, type AppVariables } from "./middleware.js";
+import { createAuthMiddleware, getOwnerActor, requireOwner, type AppVariables } from "./middleware.js";
 
 const downgradePreviewQuerySchema = z.object({
   targetPlan: z.enum(PLAN_TIERS).default("pro")
@@ -40,13 +40,13 @@ export function createBillingRoutes(
   router.use("*", requireAuth, requireOwner());
 
   router.get("/summary", (c) => {
-    const auth = c.get("auth");
-    const summary = billingService.getBillingSummary(auth.user.id);
+    const owner = getOwnerActor(c);
+    const summary = billingService.getBillingSummary(owner.userId);
     return c.json(summary, 200);
   });
 
   router.get("/downgrade-preview", (c) => {
-    const auth = c.get("auth");
+    const owner = getOwnerActor(c);
     const parsed = downgradePreviewQuerySchema.safeParse({
       targetPlan: c.req.query("targetPlan")
     });
@@ -58,11 +58,12 @@ export function createBillingRoutes(
         parsed.error.flatten()
       );
     }
-    const preview = billingService.getDowngradePreview(auth.user.id, parsed.data.targetPlan);
+    const preview = billingService.getDowngradePreview(owner.userId, parsed.data.targetPlan);
     return c.json(preview, 200);
   });
 
   router.post("/upgrade-intent", async (c) => {
+    const owner = getOwnerActor(c);
     const auth = c.get("auth");
     const rawBody = await c.req.json().catch(() => undefined);
     const parsed = upgradeIntentBodySchema.safeParse(rawBody);
@@ -76,7 +77,7 @@ export function createBillingRoutes(
     }
 
     billingService.trackUpgradeIntent({
-      userId: auth.user.id,
+      userId: owner.userId,
       workspaceId: auth.activeWorkspace.id,
       targetPlan: parsed.data?.targetPlan,
       source: parsed.data?.source
@@ -86,6 +87,7 @@ export function createBillingRoutes(
   });
 
   router.post("/checkout", async (c) => {
+    const owner = getOwnerActor(c);
     const auth = c.get("auth");
     const rawBody = await c.req.json().catch(() => null);
     const parsed = checkoutBodySchema.safeParse(rawBody);
@@ -99,7 +101,7 @@ export function createBillingRoutes(
     }
 
     const result = await billingService.checkoutPlan({
-      userId: auth.user.id,
+      userId: owner.userId,
       workspaceId: auth.activeWorkspace.id,
       plan: parsed.data.plan,
       interval: parsed.data.interval
@@ -109,7 +111,7 @@ export function createBillingRoutes(
   });
 
   router.post("/topups", async (c) => {
-    const auth = c.get("auth");
+    const owner = getOwnerActor(c);
     const rawBody = await c.req.json().catch(() => null);
     const parsed = topupBodySchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -122,7 +124,7 @@ export function createBillingRoutes(
     }
 
     const result = await billingService.purchaseTopup({
-      userId: auth.user.id,
+      userId: owner.userId,
       packCode: parsed.data.packCode
     });
 
@@ -130,7 +132,7 @@ export function createBillingRoutes(
   });
 
   router.post("/seats", async (c) => {
-    const auth = c.get("auth");
+    const owner = getOwnerActor(c);
     const rawBody = await c.req.json().catch(() => null);
     const parsed = seatsBodySchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -143,7 +145,7 @@ export function createBillingRoutes(
     }
 
     const result = await billingService.addExtraSeats({
-      userId: auth.user.id,
+      userId: owner.userId,
       addSeats: parsed.data.addSeats
     });
 

@@ -131,11 +131,7 @@ export function createAuthRoutes(authService: AuthService): Hono<{ Variables: Ap
   router.patch("/preferences", requireAuth, async (c) => {
     const body = await parseJsonBody(c.req.raw, preferencesBodySchema);
     const auth = c.get("auth");
-    const user = authService.setHideWaitingGame(
-      auth.user.id,
-      body.hideWaitingGame,
-      auth.actor.seatId
-    );
+    const user = authService.setHideWaitingGame(auth.actor, body.hideWaitingGame);
     return c.json({ user }, 200);
   });
 

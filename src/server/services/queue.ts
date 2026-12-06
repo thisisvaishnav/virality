@@ -3,8 +3,10 @@ import type {
   AnalysisJobDto,
   EnqueueAnalysisResultDto,
   JobStatusResponseDto,
-  QueueTier
+  QueueTier,
+  SessionActorDto
 } from "../../shared/types.js";
+import { resolveActorPreferencesTarget } from "./auth.js";
 import type { Clock, TranscriptionScoringResult } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import {
@@ -330,25 +332,24 @@ export class QueueService {
 
     this.recalculateQueueMetrics();
 
-    const status = this.getJobStatus(jobId, input.userId);
+    const core = this.loadJobCore(jobId, input.userId);
 
     if (this.autoStart) {
       this.startBackgroundProcessing();
     }
 
     return {
-      job: status.job,
-      project: status.project,
-      source: status.source,
-      congestionNotice: status.congestionNotice
+      job: core.job,
+      project: core.project,
+      source: core.source,
+      congestionNotice: core.congestionNotice
     };
   }
 
-  getJobStatus(
+  private loadJobCore(
     jobId: string,
-    userId: string,
-    seatId: string | null = null
-  ): JobStatusResponseDto {
+    userId: string
+  ): Pick<JobStatusResponseDto, "job" | "project" | "source" | "congestionNotice"> {
     const rawJob = this.db
       .prepare(`SELECT * FROM analysis_jobs WHERE id = ? AND user_id = ?`)
       .get(jobId, userId);
@@ -359,21 +360,29 @@ export class QueueService {
 
     const job = toAnalysisJobDto(rawJob);
     const details = this.sourceService.getProjectDetails(job.projectId, userId);
-    const prefRow =
-      seatId !== null
-        ? (this.db
-            .prepare(`SELECT hide_waiting_game FROM team_seats WHERE id = ? AND account_user_id = ?`)
-            .get(seatId, userId) as { hide_waiting_game: number } | undefined)
-        : (this.db
-            .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
-            .get(userId) as { hide_waiting_game: number } | undefined);
-
     return {
       job,
       project: details.project,
       source: details.source,
-      hideWaitingGame: prefRow?.hide_waiting_game === 1,
       congestionNotice: buildCongestionNotice(job)
+    };
+  }
+
+  getJobStatus(jobId: string, actor: SessionActorDto): JobStatusResponseDto {
+    const target = resolveActorPreferencesTarget(actor);
+    const core = this.loadJobCore(jobId, target.userId);
+    const prefRow =
+      target.type === "member"
+        ? (this.db
+            .prepare(`SELECT hide_waiting_game FROM team_seats WHERE id = ? AND account_user_id = ?`)
+            .get(target.seatId, target.userId) as { hide_waiting_game: number } | undefined)
+        : (this.db
+            .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
+            .get(target.userId) as { hide_waiting_game: number } | undefined);
+
+    return {
+      ...core,
+      hideWaitingGame: prefRow?.hide_waiting_game === 1
     };
   }
 

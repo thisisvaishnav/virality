@@ -1,6 +1,10 @@
 import type { Context, Next } from "hono";
 import { getCookie } from "hono/cookie";
-import type { AuthSessionDto } from "../../shared/types.js";
+import {
+  isOwnerActor,
+  type AuthSessionDto,
+  type OwnerActor
+} from "../../shared/types.js";
 import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 
@@ -27,16 +31,28 @@ export function createAuthMiddleware(authService: AuthService) {
   };
 }
 
+/**
+ * Extracts and verifies the Account Owner actor from Hono context, rejecting
+ * unauthenticated callers with 401 and active Member seats with 403 OWNER_REQUIRED.
+ */
+export function getOwnerActor(c: Context<{ Variables: AppVariables }>): OwnerActor {
+  const auth = c.get("auth");
+  if (!auth) {
+    throw new AppError(401, "UNAUTHORIZED", "Sign in and verify your email to continue.");
+  }
+  if (!isOwnerActor(auth.actor)) {
+    throw new AppError(
+      403,
+      "OWNER_REQUIRED",
+      "Only the account owner can perform this action."
+    );
+  }
+  return auth.actor;
+}
+
 export function requireOwner() {
   return async (c: Context<{ Variables: AppVariables }>, next: Next) => {
-    const auth = c.get("auth");
-    if (!auth || !auth.actor.isOwner) {
-      throw new AppError(
-        403,
-        "OWNER_REQUIRED",
-        "Only the account owner can perform this action."
-      );
-    }
+    getOwnerActor(c);
     await next();
   };
 }
