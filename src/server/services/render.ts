@@ -17,8 +17,20 @@ import {
   type RenderBatchSummaryDto,
   type TranscriptCueDto
 } from "../../shared/types.js";
-import type { Clock, RenderPort } from "../adapters/ports.js";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
+import type {
+  ClipMediaStoragePort,
+  Clock,
+  RenderPort
+} from "../adapters/ports.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  toPgJsonValue,
+  type PgSql
+} from "../db/pg-client.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
@@ -47,19 +59,29 @@ const clipRowSchema = z.object({
   title: z.string(),
   start_sec: z.number(),
   end_sec: z.number(),
-  caption_cues_json: z.string(),
+  caption_cues: z.unknown(),
   crop_offset_x: z.number(),
-  appearance_json: z.string(),
+  appearance: z.unknown(),
   resolution: z.enum(CLIP_RESOLUTIONS),
-  watermarked: z.number(),
+  watermarked: z.boolean(),
   render_status: z.enum(RENDER_STATUSES),
   auto_retry_count: z.number(),
   render_error: z.string().nullable(),
   approval_status: z.enum(APPROVAL_STATUSES),
   media_url: z.string().nullable(),
   vtt_content: z.string().nullable().optional(),
-  retention_expires_at: z.string().nullable().optional(),
-  created_at: z.string()
+  retention_expires_at: pgNullableTimestampSchema.optional(),
+  created_at: pgTimestampSchema
+});
+
+const renderCountRowSchema = z.object({
+  pending_cnt: z.coerce.number().nullable(),
+  failed_cnt: z.coerce.number().nullable(),
+  total_cnt: z.coerce.number()
+});
+
+const countRowSchema = z.object({
+  cnt: z.coerce.number()
 });
 
 interface MomentCandidateRow {
@@ -69,24 +91,31 @@ interface MomentCandidateRow {
   start_sec: number;
   end_sec: number;
   summary: string;
-  selected: number;
-  is_weaker_candidate: number;
+  selected: boolean;
+  is_weaker_candidate: boolean;
   transcript_excerpt: string;
 }
 
-function parseJsonSafe<T>(raw: string, schema: z.ZodType<T>, fallback: T): T {
-  try {
-    const parsed = schema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : fallback;
-  } catch {
-    return fallback;
+function unwrapJson(raw: unknown): unknown {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
   }
+  return raw;
+}
+
+function parseJsonSafe<T>(raw: unknown, schema: z.ZodType<T>, fallback: T): T {
+  const parsed = schema.safeParse(unwrapJson(raw));
+  return parsed.success ? parsed.data : fallback;
 }
 
 export function toClipDto(raw: unknown, nowMs = Date.now()): ClipDto {
   const row = clipRowSchema.parse(raw);
-  const captionCues = parseJsonSafe(row.caption_cues_json, z.array(captionCueSchema), []);
-  const appearance = parseJsonSafe(row.appearance_json, appearanceSchema, {
+  const captionCues = parseJsonSafe(row.caption_cues, z.array(captionCueSchema), []);
+  const appearance = parseJsonSafe(row.appearance, appearanceSchema, {
     captionStyle: "bold_lime",
     fontFamily: "Geist",
     primaryColor: "#f8f8f0",
@@ -108,7 +137,7 @@ export function toClipDto(raw: unknown, nowMs = Date.now()): ClipDto {
     cropOffsetX: row.crop_offset_x,
     appearance,
     resolution: row.resolution,
-    watermarked: row.watermarked === 1,
+    watermarked: row.watermarked,
     renderStatus: row.render_status,
     autoRetryCount: row.auto_retry_count,
     renderError: row.render_error,
@@ -159,9 +188,10 @@ export interface UpdateClipInput {
  * 720p watermarked vs 1080p clean export rules, and post-render lightweight edits.
  */
 export class RenderService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
   private readonly renderPort: RenderPort;
+  private readonly mediaStorage: ClipMediaStoragePort;
   private readonly sourceService: SourceService;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
@@ -171,18 +201,20 @@ export class RenderService {
   private isClosed = false;
 
   constructor(
-    db: AppDatabase,
+    pg: PgSql | null,
     clock: Clock,
     renderPort: RenderPort,
+    mediaStorage: ClipMediaStoragePort,
     sourceService: SourceService,
     ledger: LedgerService,
     analytics: AnalyticsService,
     trial: TrialService,
     workspaces?: WorkspaceService
   ) {
-    this.db = db;
+    this.pg = pg;
     this.clock = clock;
     this.renderPort = renderPort;
+    this.mediaStorage = mediaStorage;
     this.sourceService = sourceService;
     this.ledger = ledger;
     this.analytics = analytics;
@@ -194,29 +226,41 @@ export class RenderService {
     this.isClosed = true;
   }
 
-  private resolveOutputTierForUser(userId: string): {
+  private async resolveOutputTierForUser(userId: string): Promise<{
     resolution: ClipResolution;
     watermarked: boolean;
-  } {
-    const row = this.db
-      .prepare(`SELECT plan FROM users WHERE id = ?`)
-      .get(userId) as { plan: string } | undefined;
-    if (row?.plan === "pro" || row?.plan === "agency") {
+  }> {
+    if (!isUuid(userId)) {
+      return { resolution: "720p", watermarked: true };
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ plan: string }>>`
+      SELECT plan FROM accounts WHERE id = ${userId} LIMIT 1
+    `;
+    const plan = rows[0]?.plan;
+    if (plan === "pro" || plan === "agency") {
       return { resolution: "1080p", watermarked: false };
     }
     return { resolution: "720p", watermarked: true };
   }
 
-  private getCachedCues(sourceId: string, language: string): TranscriptCueDto[] {
-    const row = this.db
-      .prepare(
-        `SELECT cues_json FROM cached_transcripts
-         WHERE source_id = ? AND language = ?
-         ORDER BY created_at DESC LIMIT 1`
-      )
-      .get(sourceId, language) as { cues_json: string } | undefined;
-    if (!row) return [];
-    return parseJsonSafe(row.cues_json, z.array(captionCueSchema), []);
+  private async getCachedCues(
+    sourceId: string,
+    language: string
+  ): Promise<TranscriptCueDto[]> {
+    if (!isUuid(sourceId)) {
+      return [];
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ cues: unknown }>>`
+      SELECT cues
+      FROM cached_transcripts
+      WHERE source_id = ${sourceId} AND language = ${language}
+      ORDER BY created_at DESC
+      LIMIT 1
+    `;
+    if (!rows[0]) return [];
+    return parseJsonSafe(rows[0].cues, z.array(captionCueSchema), []);
   }
 
   private buildInitialCues(
@@ -242,21 +286,31 @@ export class RenderService {
     ];
   }
 
-  private async getOwnedClipContext(clipId: string, userId: string): Promise<{
+  private async getOwnedClipContext(
+    clipId: string,
+    userId: string
+  ): Promise<{
     clip: ClipDto;
     sourceId: string;
     sourceDurationSec: number;
     aspectRatio: AspectRatio;
     projectUserId: string;
   }> {
-    const row = this.db
-      .prepare(
-        `SELECT c.*, p.user_id AS owner_user_id, p.source_id AS source_id
-         FROM clips c
-         JOIN projects p ON p.id = c.project_id
-         WHERE c.id = ? AND p.user_id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL`
-      )
-      .get(clipId, userId) as
+    if (!isUuid(clipId) || !isUuid(userId)) {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT c.*, p.account_id AS owner_user_id, p.source_id AS source_id
+      FROM clips c
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.id = ${clipId}
+        AND p.account_id = ${userId}
+        AND c.deleted_at IS NULL
+        AND p.deleted_at IS NULL
+      LIMIT 1
+    `;
+    const row = rows[0] as
       | (Record<string, unknown> & { owner_user_id: string; source_id: string })
       | undefined;
 
@@ -282,29 +336,30 @@ export class RenderService {
     aspectRatio: AspectRatio;
     allowAutoRetry: boolean;
   }): Promise<void> {
-    if (this.isClosed) return;
+    if (this.isClosed || !this.pg || !isUuid(input.clipId)) return;
+    const sql = this.pg;
 
-    const loadClipRow = () => {
+    const loadClipRow = async (): Promise<ClipDto | null> => {
       if (this.isClosed) return null;
       try {
-        const raw = this.db
-          .prepare(`SELECT * FROM clips WHERE id = ? AND deleted_at IS NULL`)
-          .get(input.clipId);
-        return raw ? toClipDto(raw, this.clock.now().getTime()) : null;
+        const rows = await sql`
+          SELECT * FROM clips WHERE id = ${input.clipId} AND deleted_at IS NULL LIMIT 1
+        `;
+        return rows[0] ? toClipDto(rows[0], this.clock.now().getTime()) : null;
       } catch {
         return null;
       }
     };
 
-    const current = loadClipRow();
-    if (!current) return;
+    const current = await loadClipRow();
+    if (!current || this.isClosed) return;
 
     try {
-      this.db
-        .prepare(
-          `UPDATE clips SET render_status = 'rendering', render_error = NULL WHERE id = ?`
-        )
-        .run(input.clipId);
+      await sql`
+        UPDATE clips
+        SET render_status = 'rendering', render_error = NULL
+        WHERE id = ${input.clipId}
+      `;
     } catch {
       return;
     }
@@ -328,7 +383,8 @@ export class RenderService {
       } catch (err) {
         return {
           ok: false as const,
-          reason: err instanceof Error ? err.message : "Render adapter failed unexpectedly."
+          reason:
+            err instanceof Error ? err.message : "Render adapter failed unexpectedly."
         };
       }
     };
@@ -339,9 +395,9 @@ export class RenderService {
     if (!result.ok && input.allowAutoRetry && !this.isClosed) {
       autoRetryCount += 1;
       try {
-        this.db
-          .prepare(`UPDATE clips SET auto_retry_count = ? WHERE id = ?`)
-          .run(autoRetryCount, input.clipId);
+        await sql`
+          UPDATE clips SET auto_retry_count = ${autoRetryCount} WHERE id = ${input.clipId}
+        `;
       } catch {
         return;
       }
@@ -353,38 +409,34 @@ export class RenderService {
     try {
       if (result.ok) {
         const mediaUrl = `/api/clips/${input.clipId}/download`;
-        const shouldTrackFirstClip = runInTransaction(this.db, () => {
-          this.db
-            .prepare(
-              `UPDATE clips
-               SET render_status = 'ready',
-                   auto_retry_count = ?,
-                   render_error = NULL,
-                   media_url = ?,
-                   media_bytes = ?,
-                   vtt_content = ?
-               WHERE id = ?`
-            )
-            .run(
-              autoRetryCount,
-              mediaUrl,
-              result.mediaBytes,
-              result.vttContent,
-              input.clipId
-            );
+        const renderOutput = result;
+        const shouldTrackFirstClip = await runPgTransaction(sql, async (tx) => {
+          await tx`
+            UPDATE clips
+            SET render_status = 'ready',
+                auto_retry_count = ${autoRetryCount},
+                render_error = NULL,
+                media_url = ${mediaUrl},
+                vtt_content = ${renderOutput.vttContent}
+            WHERE id = ${input.clipId}
+          `;
+          await this.mediaStorage.putRenderedMedia(
+            input.clipId,
+            renderOutput.mediaBytes,
+            tx
+          );
 
-          const alreadyTracked = this.db
-            .prepare(
-              `SELECT 1 FROM analytics_events
-               WHERE project_id = ? AND event_name = 'first_clip_rendered'
-               LIMIT 1`
-            )
-            .get(current.projectId);
+          const alreadyTracked = await tx`
+            SELECT 1 FROM analytics_events
+            WHERE project_id = ${current.projectId}
+              AND event_name = 'first_clip_rendered'
+            LIMIT 1
+          `;
 
-          return !alreadyTracked;
+          return !alreadyTracked[0];
         });
 
-        if (shouldTrackFirstClip) {
+        if (shouldTrackFirstClip && !this.isClosed) {
           await this.analytics.track({
             userId: input.userId,
             workspaceId: current.workspaceId,
@@ -398,42 +450,41 @@ export class RenderService {
           });
         }
       } else {
-        this.db
-          .prepare(
-            `UPDATE clips
-             SET render_status = 'failed',
-                 auto_retry_count = ?,
-                 render_error = ?
-             WHERE id = ?`
-          )
-          .run(autoRetryCount, result.reason, input.clipId);
+        await sql`
+          UPDATE clips
+          SET render_status = 'failed',
+              auto_retry_count = ${autoRetryCount},
+              render_error = ${result.reason}
+          WHERE id = ${input.clipId}
+        `;
 
-        await this.analytics.track({
-          userId: input.userId,
-          workspaceId: current.workspaceId,
-          projectId: current.projectId,
-          eventName: "processing_failed",
-          properties: {
-            stage: "render",
-            clipId: current.id,
-            reason: result.reason
-          }
-        });
+        if (!this.isClosed) {
+          await this.analytics.track({
+            userId: input.userId,
+            workspaceId: current.workspaceId,
+            projectId: current.projectId,
+            eventName: "processing_failed",
+            properties: {
+              stage: "render",
+              clipId: current.id,
+              reason: result.reason
+            }
+          });
+        }
       }
 
+      if (this.isClosed) return;
+
       // Check if batch reached terminal state and reconcile partial/full render failures fairly
-      const counts = this.db
-        .prepare(
-          `SELECT
-             SUM(CASE WHEN render_status IN ('queued', 'rendering') THEN 1 ELSE 0 END) AS pending_cnt,
-             SUM(CASE WHEN render_status = 'failed' THEN 1 ELSE 0 END) AS failed_cnt,
-             COUNT(*) AS total_cnt
-           FROM clips
-           WHERE project_id = ? AND deleted_at IS NULL`
-        )
-        .get(current.projectId) as
-        | { pending_cnt: number | null; failed_cnt: number | null; total_cnt: number }
-        | undefined;
+      const countRows = await sql`
+        SELECT
+          COALESCE(SUM(CASE WHEN render_status IN ('queued', 'rendering') THEN 1 ELSE 0 END), 0)::int AS pending_cnt,
+          COALESCE(SUM(CASE WHEN render_status = 'failed' THEN 1 ELSE 0 END), 0)::int AS failed_cnt,
+          COUNT(*)::int AS total_cnt
+        FROM clips
+        WHERE project_id = ${current.projectId} AND deleted_at IS NULL
+      `;
+      const counts = countRows[0] ? renderCountRowSchema.parse(countRows[0]) : undefined;
 
       if (
         counts &&
@@ -441,7 +492,7 @@ export class RenderService {
         (counts.failed_cnt ?? 0) > 0 &&
         counts.total_cnt > 0
       ) {
-        this.ledger.reconcileRenderBatchFailure({
+        await this.ledger.reconcileRenderBatchFailure({
           userId: input.userId,
           projectId: current.projectId,
           failedCount: counts.failed_cnt ?? 0,
@@ -479,13 +530,16 @@ export class RenderService {
     await this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
     await this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
-    const latestJob = this.db
-      .prepare(
-        `SELECT id FROM analysis_jobs
-         WHERE project_id = ? AND user_id = ?
-         ORDER BY created_at DESC, rowid DESC LIMIT 1`
-      )
-      .get(input.projectId, input.userId) as { id: string } | undefined;
+
+    const sql = requirePg(this.pg);
+    const latestJobRows = await sql<Array<{ id: string }>>`
+      SELECT id
+      FROM analysis_jobs
+      WHERE project_id = ${input.projectId} AND account_id = ${input.userId}
+      ORDER BY created_at DESC, seq DESC
+      LIMIT 1
+    `;
+    const latestJob = latestJobRows[0];
 
     if (!latestJob) {
       throw new AppError(
@@ -495,32 +549,34 @@ export class RenderService {
       );
     }
 
-    const allMoments = this.db
-      .prepare(
-        `SELECT id, project_id, rank_order, start_sec, end_sec, summary, selected, is_weaker_candidate, transcript_excerpt
-         FROM candidate_moments
-         WHERE project_id = ? AND job_id = ?
-         ORDER BY is_weaker_candidate ASC, rank_order ASC`
-      )
-      .all(input.projectId, latestJob.id) as unknown as MomentCandidateRow[];
+    const allMomentsRows = await sql`
+      SELECT id, project_id, rank_order, start_sec, end_sec, summary,
+             selected, is_weaker_candidate, transcript_excerpt
+      FROM candidate_moments
+      WHERE project_id = ${input.projectId} AND job_id = ${latestJob.id}
+      ORDER BY is_weaker_candidate ASC, rank_order ASC
+    `;
+    const allMoments = allMomentsRows as unknown as MomentCandidateRow[];
 
     let targetMoments: MomentCandidateRow[];
     if (input.topN !== undefined) {
       await this.trial.assertRenderCountAllowed(input.userId, input.topN);
-      const qualifying = allMoments.filter((m) => m.is_weaker_candidate === 0);
+      const qualifying = allMoments.filter((m) => !m.is_weaker_candidate);
       targetMoments = qualifying.slice(0, Math.max(1, Math.min(20, input.topN)));
-      const targetSet = new Set(targetMoments.map((m) => m.id));
-      runInTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE candidate_moments SET selected = 0 WHERE project_id = ? AND job_id = ?`
-          )
-          .run(input.projectId, latestJob.id);
-        const selectStmt = this.db.prepare(
-          `UPDATE candidate_moments SET selected = 1 WHERE id = ?`
-        );
-        for (const id of targetSet) {
-          selectStmt.run(id);
+      const targetIds = targetMoments.map((m) => m.id).filter((id) => isUuid(id));
+
+      await runPgTransaction(sql, async (tx) => {
+        await tx`
+          UPDATE candidate_moments
+          SET selected = false
+          WHERE project_id = ${input.projectId} AND job_id = ${latestJob.id}
+        `;
+        if (targetIds.length > 0) {
+          await tx`
+            UPDATE candidate_moments
+            SET selected = true
+            WHERE id = ANY(${targetIds}::uuid[])
+          `;
         }
       });
     } else if (input.momentIds && input.momentIds.length > 0) {
@@ -534,7 +590,7 @@ export class RenderService {
         );
       }
     } else {
-      targetMoments = allMoments.filter((m) => m.selected === 1);
+      targetMoments = allMoments.filter((m) => m.selected);
     }
 
     if (targetMoments.length === 0) {
@@ -547,8 +603,8 @@ export class RenderService {
 
     await this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
 
-    const { resolution, watermarked } = this.resolveOutputTierForUser(input.userId);
-    const cachedCues = this.getCachedCues(details.source.id, details.config.language);
+    const { resolution, watermarked } = await this.resolveOutputTierForUser(input.userId);
+    const cachedCues = await this.getCachedCues(details.source.id, details.config.language);
     const defaultAppearance: ClipAppearanceDto = {
       captionStyle: details.config.captionStyle,
       fontFamily: details.config.fontFamily,
@@ -564,84 +620,76 @@ export class RenderService {
 
     const queuedClipIds: string[] = [];
 
-    runInTransaction(this.db, () => {
+    await runPgTransaction(sql, async (tx) => {
       if (!isTrial && clipRetentionExpiresAt) {
-        this.db
-          .prepare(
-            `UPDATE projects
-             SET clip_retention_expires_at = ?
-             WHERE id = ? AND user_id = ?`
-          )
-          .run(clipRetentionExpiresAt, input.projectId, input.userId);
+        await tx`
+          UPDATE projects
+          SET clip_retention_expires_at = ${clipRetentionExpiresAt}
+          WHERE id = ${input.projectId} AND account_id = ${input.userId}
+        `;
       }
 
       for (const moment of targetMoments) {
-        const existing = this.db
-          .prepare(
-            `SELECT id FROM clips
-             WHERE project_id = ? AND moment_id = ? AND deleted_at IS NULL
-             LIMIT 1`
-          )
-          .get(input.projectId, moment.id) as { id: string } | undefined;
-
+        const existingRows = await tx<Array<{ id: string }>>`
+          SELECT id FROM clips
+          WHERE project_id = ${input.projectId}
+            AND moment_id = ${moment.id}
+            AND deleted_at IS NULL
+          LIMIT 1
+        `;
+        const existing = existingRows[0];
         const cues = this.buildInitialCues(cachedCues, moment);
 
         if (existing) {
-          this.db
-            .prepare(
-              `UPDATE clips
-               SET title = ?,
-                   start_sec = ?,
-                   end_sec = ?,
-                   caption_cues_json = ?,
-                   resolution = ?,
-                   watermarked = ?,
-                   render_status = 'queued',
-                   auto_retry_count = 0,
-                   render_error = NULL,
-                   media_url = NULL,
-                   media_bytes = NULL,
-                   vtt_content = NULL,
-                   retention_expires_at = COALESCE(retention_expires_at, ?)
-               WHERE id = ?`
-            )
-            .run(
-              moment.summary,
-              moment.start_sec,
-              moment.end_sec,
-              JSON.stringify(cues),
-              resolution,
-              watermarked ? 1 : 0,
-              clipRetentionExpiresAt,
-              existing.id
-            );
+          await tx`
+            UPDATE clips
+            SET title = ${moment.summary},
+                start_sec = ${moment.start_sec},
+                end_sec = ${moment.end_sec},
+                caption_cues = ${tx.json(toPgJsonValue(cues))},
+                resolution = ${resolution},
+                watermarked = ${watermarked},
+                render_status = 'queued',
+                auto_retry_count = 0,
+                render_error = NULL,
+                media_url = NULL,
+                vtt_content = NULL,
+                retention_expires_at = COALESCE(retention_expires_at, ${clipRetentionExpiresAt})
+            WHERE id = ${existing.id}
+          `;
+          await this.mediaStorage.deleteRenderedMedia(existing.id, tx);
           queuedClipIds.push(existing.id);
         } else {
           const clipId = randomUUID();
-          this.db
-            .prepare(
-              `INSERT INTO clips (
-                 id, project_id, workspace_id, moment_id, title,
-                 start_sec, end_sec, caption_cues_json, crop_offset_x, appearance_json,
-                 resolution, watermarked, render_status, auto_retry_count, render_error,
-                 approval_status, media_url, retention_expires_at, deleted_at, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'queued', 0, NULL, 'ready', NULL, ?, NULL, ?)`
+          await tx`
+            INSERT INTO clips (
+              id, project_id, workspace_id, moment_id, title,
+              start_sec, end_sec, caption_cues, crop_offset_x, appearance,
+              resolution, watermarked, render_status, auto_retry_count, render_error,
+              approval_status, media_url, retention_expires_at, deleted_at, created_at
+            ) VALUES (
+              ${clipId},
+              ${input.projectId},
+              ${details.project.workspaceId},
+              ${moment.id},
+              ${moment.summary},
+              ${moment.start_sec},
+              ${moment.end_sec},
+              ${tx.json(toPgJsonValue(cues))},
+              0,
+              ${tx.json(toPgJsonValue(defaultAppearance))},
+              ${resolution},
+              ${watermarked},
+              'queued',
+              0,
+              NULL,
+              'ready',
+              NULL,
+              ${clipRetentionExpiresAt},
+              NULL,
+              ${nowIso}
             )
-            .run(
-              clipId,
-              input.projectId,
-              details.project.workspaceId,
-              moment.id,
-              moment.summary,
-              moment.start_sec,
-              moment.end_sec,
-              JSON.stringify(cues),
-              JSON.stringify(defaultAppearance),
-              resolution,
-              watermarked ? 1 : 0,
-              clipRetentionExpiresAt,
-              nowIso
-            );
+          `;
           queuedClipIds.push(clipId);
         }
       }
@@ -673,16 +721,15 @@ export class RenderService {
     userId: string
   ): Promise<ProjectClipsResultDto> {
     await this.sourceService.getProjectDetails(projectId, userId);
+    const sql = requirePg(this.pg);
 
-    const rows = this.db
-      .prepare(
-        `SELECT c.*
-         FROM clips c
-         LEFT JOIN candidate_moments m ON m.id = c.moment_id
-         WHERE c.project_id = ? AND c.deleted_at IS NULL
-         ORDER BY COALESCE(m.rank_order, 9999) ASC, c.created_at ASC`
-      )
-      .all(projectId);
+    const rows = await sql`
+      SELECT c.*
+      FROM clips c
+      LEFT JOIN candidate_moments m ON m.id = c.moment_id
+      WHERE c.project_id = ${projectId} AND c.deleted_at IS NULL
+      ORDER BY COALESCE(m.rank_order, 9999) ASC, c.created_at ASC, c.seq ASC
+    `;
 
     const nowMs = this.clock.now().getTime();
     const clips = rows.map((row) => toClipDto(row, nowMs));
@@ -760,34 +807,23 @@ export class RenderService {
       accentColor: input.appearance?.accentColor ?? clip.appearance.accentColor
     };
 
-    const { resolution, watermarked } = this.resolveOutputTierForUser(projectUserId);
+    const { resolution, watermarked } = await this.resolveOutputTierForUser(projectUserId);
+    const sql = requirePg(this.pg);
 
-    this.db
-      .prepare(
-        `UPDATE clips
-         SET title = ?,
-             start_sec = ?,
-             end_sec = ?,
-             caption_cues_json = ?,
-             crop_offset_x = ?,
-             appearance_json = ?,
-             resolution = ?,
-             watermarked = ?,
-             auto_retry_count = 0,
-             render_error = NULL
-         WHERE id = ?`
-      )
-      .run(
-        nextTitle,
-        nextStart,
-        nextEnd,
-        JSON.stringify(nextCues),
-        nextCropOffsetX,
-        JSON.stringify(nextAppearance),
-        resolution,
-        watermarked ? 1 : 0,
-        clip.id
-      );
+    await sql`
+      UPDATE clips
+      SET title = ${nextTitle},
+          start_sec = ${nextStart},
+          end_sec = ${nextEnd},
+          caption_cues = ${sql.json(toPgJsonValue(nextCues))},
+          crop_offset_x = ${nextCropOffsetX},
+          appearance = ${sql.json(toPgJsonValue(nextAppearance))},
+          resolution = ${resolution},
+          watermarked = ${watermarked},
+          auto_retry_count = 0,
+          render_error = NULL
+      WHERE id = ${clip.id}
+    `;
 
     await this.executeClipRender({
       clipId: clip.id,
@@ -817,15 +853,14 @@ export class RenderService {
   async retryClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
     const { clip, sourceId, aspectRatio } = await this.getOwnedClipContext(clipId, userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
+    const sql = requirePg(this.pg);
 
-    this.db
-      .prepare(
-        `UPDATE clips
-         SET render_status = 'queued',
-             render_error = NULL
-         WHERE id = ?`
-      )
-      .run(clip.id);
+    await sql`
+      UPDATE clips
+      SET render_status = 'queued',
+          render_error = NULL
+      WHERE id = ${clip.id}
+    `;
 
     this.scheduleClipRender({
       clipId: clip.id,
@@ -866,11 +901,8 @@ export class RenderService {
       );
     }
 
-    const row = this.db
-      .prepare(`SELECT media_bytes FROM clips WHERE id = ?`)
-      .get(clip.id) as { media_bytes: Uint8Array | null } | undefined;
-
-    if (!row?.media_bytes || row.media_bytes.byteLength === 0) {
+    const mediaBytes = await this.mediaStorage.getRenderedMedia(clip.id);
+    if (!mediaBytes || mediaBytes.byteLength === 0) {
       throw new AppError(
         409,
         "CLIP_NOT_READY",
@@ -894,7 +926,7 @@ export class RenderService {
 
     return {
       clip,
-      mediaBytes: new Uint8Array(row.media_bytes)
+      mediaBytes
     };
   }
 
@@ -904,63 +936,68 @@ export class RenderService {
     if (clip.renderStatus !== "ready") {
       throw new AppError(409, "CLIP_NOT_READY", "Clip captions are not ready yet.");
     }
-    const row = this.db
-      .prepare(`SELECT vtt_content FROM clips WHERE id = ?`)
-      .get(clip.id) as { vtt_content: string | null } | undefined;
-    return row?.vtt_content ?? "WEBVTT\n";
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ vtt_content: string | null }>>`
+      SELECT vtt_content FROM clips WHERE id = ${clip.id} LIMIT 1
+    `;
+    return rows[0]?.vtt_content ?? "WEBVTT\n";
   }
 
-  deleteClip(
+  async deleteClip(
     clipId: string,
     userId: string
-  ): {
+  ): Promise<{
     ok: true;
     deleted: true;
     clipId: string;
     preservedPublishedPostsCount: number;
-  } {
-    const row = this.db
-      .prepare(
-        `SELECT c.id
-         FROM clips c
-         JOIN projects p ON p.id = c.project_id
-         WHERE c.id = ? AND p.user_id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND p.status != 'deleted'`
-      )
-      .get(clipId, userId) as { id: string } | undefined;
+  }> {
+    if (!isUuid(clipId) || !isUuid(userId)) {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
+    const sql = requirePg(this.pg);
 
-    if (!row) {
+    const rows = await sql<Array<{ id: string }>>`
+      SELECT c.id
+      FROM clips c
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.id = ${clipId}
+        AND p.account_id = ${userId}
+        AND c.deleted_at IS NULL
+        AND p.deleted_at IS NULL
+        AND p.status != 'deleted'
+      LIMIT 1
+    `;
+
+    if (!rows[0]) {
       throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
     }
 
     const nowIso = this.clock.now().toISOString();
-    let preservedPublishedPostsCount = 0;
+    const preservedPublishedPostsCount = await runPgTransaction(sql, async (tx) => {
+      const publishedRows = await tx`
+        SELECT COUNT(*)::int AS cnt
+        FROM publish_jobs
+        WHERE clip_id = ${clipId} AND status = 'published'
+      `;
+      const preserved = countRowSchema.parse(publishedRows[0]).cnt;
 
-    runInTransaction(this.db, () => {
-      const publishedRow = this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM publish_jobs WHERE clip_id = ? AND status = 'published'`
-        )
-        .get(clipId) as { cnt: number };
-      preservedPublishedPostsCount = publishedRow.cnt;
+      await tx`
+        DELETE FROM publish_jobs
+        WHERE clip_id = ${clipId} AND status != 'published'
+      `;
 
-      this.db
-        .prepare(
-          `DELETE FROM publish_jobs
-           WHERE clip_id = ? AND status != 'published'`
-        )
-        .run(clipId);
+      await this.mediaStorage.deleteRenderedMedia(clipId, tx);
+      await tx`
+        UPDATE clips
+        SET deleted_at = ${nowIso},
+            media_url = NULL,
+            vtt_content = NULL,
+            caption_cues = '[]'::jsonb
+        WHERE id = ${clipId}
+      `;
 
-      this.db
-        .prepare(
-          `UPDATE clips
-           SET deleted_at = ?,
-               media_bytes = NULL,
-               media_url = NULL,
-               vtt_content = NULL,
-               caption_cues_json = '[]'
-           WHERE id = ?`
-        )
-        .run(nowIso, clipId);
+      return preserved;
     });
 
     return {

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { userInfo } from "node:os";
 import { performance } from "node:perf_hooks";
 import type {
   RenderClipInput,
@@ -8,12 +10,17 @@ import type {
   TranscriptionScoringResult
 } from "../adapters/ports.js";
 import {
+  StubAuthAdminAdapter,
   StubEmailAdapter,
+  StubJwtVerifier,
   StubRenderAdapter,
   StubTranscriptionScoringAdapter,
   SystemClock
 } from "../adapters/stubs.js";
 import { createApp, type AppInstance } from "../app.js";
+import { getTestDatabaseUrl, loadDotEnv } from "../db/env.js";
+import { createPgClient, type PgSql } from "../db/pg-client.js";
+import { applyPgSchema } from "../db/pg-schema.js";
 import type {
   AnalyticsEventsResponseDto,
   BenchmarkComputeCondition,
@@ -109,6 +116,8 @@ export const DEFAULT_BENCHMARK_FIXTURES: readonly BenchmarkFixture[] = [
   }
 ];
 
+const BENCHMARK_DDL_LOCK_ID = 928374615;
+
 class DelayedTranscriptionAdapter implements TranscriptionScoringPort {
   private readonly inner = new StubTranscriptionScoringAdapter();
   private readonly delayMs: number;
@@ -145,46 +154,132 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function resolveBenchmarkDatabaseUrl(explicitUrl?: string): string {
+  if (explicitUrl?.trim()) {
+    return explicitUrl.trim();
+  }
+  loadDotEnv();
+  if (process.env.TEST_DATABASE_URL?.trim()) {
+    return getTestDatabaseUrl();
+  }
+  if (process.env.DATABASE_URL?.trim()) {
+    return process.env.DATABASE_URL.trim();
+  }
+  return `postgresql://${userInfo().username}@localhost:5432/virality_test`;
+}
+
+async function createBenchmarkPgContext(databaseUrl: string): Promise<{
+  schema: string;
+  sql: PgSql;
+  insertAuthUser: (email: string) => Promise<{ id: string; email: string }>;
+  cleanup: () => Promise<void>;
+}> {
+  const schema = `bench_${randomUUID().replace(/-/g, "")}`;
+  const adminSql = createPgClient(databaseUrl, { max: 2 });
+
+  try {
+    await adminSql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(${BENCHMARK_DDL_LOCK_ID})`;
+      await tx.unsafe(`CREATE SCHEMA IF NOT EXISTS auth;`);
+      await tx.unsafe(`
+        CREATE TABLE IF NOT EXISTS auth.users (
+          id UUID PRIMARY KEY,
+          email TEXT
+        );
+      `);
+      await tx.unsafe(`
+        ALTER TABLE auth.users DROP CONSTRAINT IF EXISTS users_email_key;
+      `);
+      await tx.unsafe(`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+            CREATE ROLE anon NOLOGIN;
+          END IF;
+          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+            CREATE ROLE authenticated NOLOGIN;
+          END IF;
+        END $$;
+      `);
+      await tx.unsafe(`CREATE SCHEMA "${schema}";`);
+    });
+  } finally {
+    await adminSql.end();
+  }
+
+  const sql = createPgClient(databaseUrl, { schema });
+  const createdAuthUserIds: string[] = [];
+
+  try {
+    await applyPgSchema(sql, { schema });
+  } catch (err) {
+    await sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE;`).catch(() => {});
+    await sql.end().catch(() => {});
+    throw err;
+  }
+
+  return {
+    schema,
+    sql,
+    async insertAuthUser(email: string) {
+      const id = randomUUID();
+      const normalized = email.trim().toLowerCase();
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${BENCHMARK_DDL_LOCK_ID})`;
+        await tx`
+          INSERT INTO auth.users (id, email)
+          VALUES (${id}, ${normalized})
+          ON CONFLICT (id) DO NOTHING
+        `;
+      });
+      createdAuthUserIds.push(id);
+      return { id, email: normalized };
+    },
+    async cleanup() {
+      try {
+        await sql.begin(async (tx) => {
+          await tx`SELECT pg_advisory_xact_lock(${BENCHMARK_DDL_LOCK_ID})`;
+          await tx.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE;`);
+          if (createdAuthUserIds.length > 0) {
+            await tx`DELETE FROM auth.users WHERE id = ANY(${createdAuthUserIds}::uuid[])`;
+          }
+        });
+      } finally {
+        await sql.end();
+      }
+    }
+  };
+}
+
 async function createVerifiedBenchmarkUser(
   instance: AppInstance,
-  emailAdapter: StubEmailAdapter,
+  jwtVerifier: StubJwtVerifier,
+  authAdmin: StubAuthAdminAdapter,
+  insertAuthUser: (email: string) => Promise<{ id: string; email: string }>,
   email: string,
   plan: PlanTier
-): Promise<{ cookie: string; userId: string; workspaceId: string }> {
-  const signupRes = await instance.app.request("/api/auth/signup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "benchmark-password-123"
-    })
+): Promise<{ headers: { authorization: string }; userId: string; workspaceId: string }> {
+  const authUser = await insertAuthUser(email);
+  authAdmin.seedUser({ id: authUser.id, email: authUser.email });
+  const token = `bench-tok-${randomUUID()}`;
+  jwtVerifier.registerToken(token, {
+    authUserId: authUser.id,
+    email: authUser.email,
+    emailVerified: true
   });
-  if (signupRes.status !== 201) {
-    throw new Error(`Benchmark signup failed for ${email}: ${signupRes.status}`);
-  }
+  const headers = { authorization: `Bearer ${token}` };
 
-  const sent = [...emailAdapter.outbox]
-    .reverse()
-    .find((item) => item.kind === "verification" && item.to === email.toLowerCase());
-  if (!sent || sent.kind !== "verification") {
-    throw new Error(`Missing verification email for ${email}`);
-  }
-
-  const verifyRes = await instance.app.request("/api/auth/verify-email", {
+  const bootstrapRes = await instance.app.request("/api/auth/bootstrap", {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: sent.token })
+    headers
   });
-  if (verifyRes.status !== 200) {
-    throw new Error(`Benchmark verify-email failed for ${email}: ${verifyRes.status}`);
+  if (bootstrapRes.status !== 200) {
+    throw new Error(
+      `Benchmark bootstrap failed for ${email}: ${bootstrapRes.status}`
+    );
   }
 
-  const setCookie = verifyRes.headers.get("set-cookie");
-  if (!setCookie) {
-    throw new Error(`Missing session cookie for ${email}`);
-  }
-  const cookie = setCookie.split(";")[0]!;
-  const verifyBody = (await verifyRes.json()) as {
+  const bootstrapBody = (await bootstrapRes.json()) as {
     user: { id: string };
     activeWorkspace: { id: string };
   };
@@ -192,7 +287,7 @@ async function createVerifiedBenchmarkUser(
   if (plan !== "free_trial") {
     const checkoutRes = await instance.app.request("/api/billing/checkout", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify({ plan, interval: "monthly" })
     });
     if (checkoutRes.status !== 200) {
@@ -201,22 +296,22 @@ async function createVerifiedBenchmarkUser(
   }
 
   return {
-    cookie,
-    userId: verifyBody.user.id,
-    workspaceId: verifyBody.activeWorkspace.id
+    headers,
+    userId: bootstrapBody.user.id,
+    workspaceId: bootstrapBody.activeWorkspace.id
   };
 }
 
 async function ingestFixtureSource(
   instance: AppInstance,
-  cookie: string,
+  authHeaders: { authorization: string },
   fixture: BenchmarkFixture
 ): Promise<{ projectId: string; durationSec: number }> {
   const res =
     fixture.sourceType === "youtube"
       ? await instance.app.request("/api/sources/youtube", {
           method: "POST",
-          headers: { "content-type": "application/json", cookie },
+          headers: { "content-type": "application/json", ...authHeaders },
           body: JSON.stringify({
             url:
               fixture.youtubeUrl ??
@@ -225,7 +320,7 @@ async function ingestFixtureSource(
         })
       : await instance.app.request("/api/sources/upload", {
           method: "POST",
-          headers: { "content-type": "application/json", cookie },
+          headers: { "content-type": "application/json", ...authHeaders },
           body: JSON.stringify({
             fileName: fixture.uploadFileName ?? "benchmark-upload.mp4",
             mimeType: "video/mp4",
@@ -250,18 +345,28 @@ async function ingestFixtureSource(
 }
 
 async function runSingleFixture(
-  fixture: BenchmarkFixture
+  fixture: BenchmarkFixture,
+  databaseUrl: string
 ): Promise<BenchmarkRecordDto> {
   const clock = new SystemClock();
   const email = new StubEmailAdapter(clock);
+  const jwtVerifier = new StubJwtVerifier();
   const computeDelayMs = fixture.computeConditions === "constrained" ? 12 : 0;
   const stageDelayMs = fixture.computeConditions === "constrained" ? 3 : 0;
   const isCongestedFixture = fixture.queueConditions === "congested";
+  const pgCtx = await createBenchmarkPgContext(databaseUrl);
+  const authAdmin = new StubAuthAdminAdapter(clock);
 
   const instance = createApp({
-    dbPath: ":memory:",
+    pg: pgCtx.sql,
     clock,
     email,
+    jwtVerifier,
+    authAdmin,
+    supabaseConfig: {
+      url: "https://benchmark.supabase.local",
+      publishableKey: "sb_publishable_benchmark"
+    },
     transcriptionScoring: new DelayedTranscriptionAdapter(computeDelayMs),
     render: new DelayedRenderAdapter(computeDelayMs),
     queueOptions: {
@@ -275,7 +380,9 @@ async function runSingleFixture(
   try {
     const user = await createVerifiedBenchmarkUser(
       instance,
-      email,
+      jwtVerifier,
+      authAdmin,
+      pgCtx.insertAuthUser,
       `${fixture.fixtureId}@benchmark.local`,
       fixture.plan
     );
@@ -285,11 +392,13 @@ async function runSingleFixture(
     if (isCongestedFixture) {
       const decoyUser = await createVerifiedBenchmarkUser(
         instance,
-        email,
+        jwtVerifier,
+        authAdmin,
+        pgCtx.insertAuthUser,
         `${fixture.fixtureId}.decoy@benchmark.local`,
         "free_trial"
       );
-      const decoySource = await ingestFixtureSource(instance, decoyUser.cookie, {
+      const decoySource = await ingestFixtureSource(instance, decoyUser.headers, {
         ...fixture,
         fixtureId: `${fixture.fixtureId}-decoy`,
         plan: "free_trial",
@@ -302,21 +411,21 @@ async function runSingleFixture(
           method: "POST",
           headers: {
             "content-type": "application/json",
-            cookie: decoyUser.cookie
+            ...decoyUser.headers
           },
           body: JSON.stringify({ async: true })
         }
       );
     }
 
-    const ingested = await ingestFixtureSource(instance, user.cookie, fixture);
+    const ingested = await ingestFixtureSource(instance, user.headers, fixture);
 
     const startedAt = performance.now();
     const enqueueRes = await instance.app.request(
       `/api/projects/${ingested.projectId}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: user.cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({
           async: true,
           clipType: fixture.clipType,
@@ -337,7 +446,7 @@ async function runSingleFixture(
     let jobStatus = "queued";
     for (let attempt = 0; attempt < 2000; attempt++) {
       const jobRes = await instance.app.request(`/api/jobs/${enqueueBody.job.id}`, {
-        headers: { cookie: user.cookie }
+        headers: user.headers
       });
       if (jobRes.status !== 200) {
         throw new Error(`Benchmark job poll failed: ${jobRes.status}`);
@@ -366,7 +475,7 @@ async function runSingleFixture(
 
     const momentsRes = await instance.app.request(
       `/api/projects/${ingested.projectId}/moments`,
-      { headers: { cookie: user.cookie } }
+      { headers: user.headers }
     );
     if (momentsRes.status !== 200) {
       throw new Error(`Benchmark moments fetch failed: ${momentsRes.status}`);
@@ -387,7 +496,7 @@ async function runSingleFixture(
       `/api/projects/${ingested.projectId}/render`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: user.cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({ topN })
       }
     );
@@ -402,7 +511,7 @@ async function runSingleFixture(
     for (let attempt = 0; attempt < 2000; attempt++) {
       const clipsRes = await instance.app.request(
         `/api/projects/${ingested.projectId}/clips`,
-        { headers: { cookie: user.cookie } }
+        { headers: user.headers }
       );
       if (clipsRes.status !== 200) {
         throw new Error(`Benchmark clips poll failed: ${clipsRes.status}`);
@@ -436,7 +545,7 @@ async function runSingleFixture(
 
     const analyticsRes = await instance.app.request(
       `/api/analytics/events?projectId=${encodeURIComponent(ingested.projectId)}`,
-      { headers: { cookie: user.cookie } }
+      { headers: user.headers }
     );
     if (analyticsRes.status !== 200) {
       throw new Error(`Benchmark analytics check failed: ${analyticsRes.status}`);
@@ -462,17 +571,21 @@ async function runSingleFixture(
     };
   } finally {
     instance.close();
+    await instance.services.queue.waitForIdle().catch(() => {});
+    await pgCtx.cleanup();
   }
 }
 
 export async function runBenchmarkSuite(options?: {
   fixtures?: readonly BenchmarkFixture[];
+  databaseUrl?: string;
 }): Promise<BenchmarkReportDto> {
   const fixtures = options?.fixtures ?? DEFAULT_BENCHMARK_FIXTURES;
+  const databaseUrl = resolveBenchmarkDatabaseUrl(options?.databaseUrl);
   const records: BenchmarkRecordDto[] = [];
 
   for (const fixture of fixtures) {
-    const record = await runSingleFixture(fixture);
+    const record = await runSingleFixture(fixture, databaseUrl);
     records.push(record);
   }
 

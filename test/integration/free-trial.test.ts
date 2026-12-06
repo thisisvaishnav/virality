@@ -439,8 +439,97 @@ describe("Free trial guardrails, 24-hour expiry, and locked capabilities", () =>
     expect(wsJson.workspace.creatorName).toBe("Jordan");
   });
 
-  // Re-enabled in #30 when AnalysisService, QueueService, RenderService migrate to Postgres
-  it.skip("runs full HTTP /analyze -> /render -> /clips lifecycle end-to-end on Postgres", async () => {
-    // Full pipeline HTTP assertions will be re-enabled in #30
+  it("runs full HTTP /analyze -> /render -> /clips lifecycle end-to-end on Postgres", async () => {
+    const owner = await bootstrapPgOwner(harness, "full.trial.e2e@example.com");
+
+    const ingestRes = await harness.instance.app.request("/api/sources/youtube", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
+    });
+    expect(ingestRes.status).toBe(201);
+    const ingested = (await ingestRes.json()) as {
+      project: { id: string; isTrial: boolean };
+    };
+    expect(ingested.project.isTrial).toBe(true);
+
+    // Analysis works once on free trial and caps moments at <= 3
+    const analyzeRes = await harness.instance.app.request(
+      `/api/projects/${ingested.project.id}/analyze`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
+      }
+    );
+    expect(analyzeRes.status).toBe(201);
+    const analyzed = (await analyzeRes.json()) as {
+      moments: Array<{ id: string }>;
+    };
+    expect(analyzed.moments.length).toBeGreaterThanOrEqual(1);
+    expect(analyzed.moments.length).toBeLessThanOrEqual(3);
+
+    // Rendering 4 clips is rejected with 403 TRIAL_CLIP_LIMIT_EXCEEDED
+    const tooManyRender = await harness.instance.app.request(
+      `/api/projects/${ingested.project.id}/render`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ topN: 4 })
+      }
+    );
+    expect(tooManyRender.status).toBe(403);
+    expect(((await tooManyRender.json()) as { error: { code: string } }).error.code).toBe(
+      "TRIAL_CLIP_LIMIT_EXCEEDED"
+    );
+
+    // Render topN=1 succeeds at 720p watermarked
+    const renderRes = await harness.instance.app.request(
+      `/api/projects/${ingested.project.id}/render`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ topN: 1 })
+      }
+    );
+    expect(renderRes.status).toBe(202);
+
+    let clipId = "";
+    for (let i = 0; i < 40; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+      const clipsRes = await harness.instance.app.request(
+        `/api/projects/${ingested.project.id}/clips`,
+        { headers: owner.headers }
+      );
+      const clipsJson = (await clipsRes.json()) as {
+        clips: Array<{
+          id: string;
+          renderStatus: string;
+          resolution: string;
+          watermarked: boolean;
+        }>;
+      };
+      if (clipsJson.clips[0]?.renderStatus === "ready") {
+        clipId = clipsJson.clips[0].id;
+        expect(clipsJson.clips[0].resolution).toBe("720p");
+        expect(clipsJson.clips[0].watermarked).toBe(true);
+        break;
+      }
+    }
+    expect(clipId).not.toBe("");
+
+    // Clean download rejected on trial, standard 720p watermarked download succeeds
+    const cleanDl = await harness.instance.app.request(
+      `/api/clips/${clipId}/download?clean=1`,
+      { headers: owner.headers }
+    );
+    expect(cleanDl.status).toBe(403);
+
+    const stdDl = await harness.instance.app.request(`/api/clips/${clipId}/download`, {
+      headers: owner.headers
+    });
+    expect(stdDl.status).toBe(200);
+    expect(stdDl.headers.get("x-virality-resolution")).toBe("720p");
+    expect(stdDl.headers.get("x-virality-watermarked")).toBe("true");
   });
 });

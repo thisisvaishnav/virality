@@ -24,10 +24,10 @@ export function createJobRoutes(
 
   router.use("*", requireAuth);
 
-  router.get("/", (c) => {
+  router.get("/", async (c) => {
     const auth = c.get("auth");
     const workspaceId = c.req.query("workspaceId") || undefined;
-    const jobs = queueService.listJobsForUser(auth.user.id, workspaceId);
+    const jobs = await queueService.listJobsForUser(auth.user.id, workspaceId);
     return c.json({ jobs }, 200);
   });
 

@@ -142,6 +142,12 @@ export interface RenderPort {
   renderClip(input: RenderClipInput): Promise<RenderClipOutput>;
 }
 
+export interface ClipMediaStoragePort {
+  putRenderedMedia(clipId: string, bytes: Uint8Array, queryable?: unknown): Promise<void>;
+  getRenderedMedia(clipId: string): Promise<Uint8Array | null>;
+  deleteRenderedMedia(clipId: string, queryable?: unknown): Promise<void>;
+}
+
 export interface VerificationEmailInput {
   to: string;
   token: string;

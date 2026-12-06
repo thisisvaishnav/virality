@@ -18,7 +18,14 @@ import {
   type SocialPlatform
 } from "../../shared/types.js";
 import type { Clock, SocialPublishPort } from "../adapters/ports.js";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  toPgJsonValue,
+  type PgSql
+} from "../db/pg-client.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { QueueService } from "./queue.js";
@@ -35,29 +42,40 @@ const publishJobRowSchema = z.object({
   destination_label: z.string(),
   title: z.string(),
   description: z.string(),
-  hashtags_json: z.string(),
-  scheduled_for: z.string().nullable(),
+  hashtags: z.unknown(),
+  scheduled_for: pgNullableTimestampSchema,
   recommended_time: z.string().nullable(),
   status: z.enum(PUBLISH_JOB_STATUSES),
   external_post_id: z.string().nullable(),
-  published_at: z.string().nullable(),
+  published_at: pgNullableTimestampSchema,
   error_message: z.string().nullable()
 });
 
 const boardClipExtraSchema = z.object({
   project_title: z.string(),
   project_status: z.enum(PROJECT_STATUSES),
-  project_expires_at: z.string().nullable(),
+  project_expires_at: pgNullableTimestampSchema,
   transcript_excerpt: z.string().nullable()
 });
 
-function parseHashtags(raw: string): string[] {
-  try {
-    const parsed = z.array(z.string()).safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [];
+const countRowSchema = z.object({
+  cnt: z.coerce.number()
+});
+
+function unwrapJson(raw: unknown): unknown {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
   }
+  return raw;
+}
+
+function parseHashtags(raw: unknown): string[] {
+  const parsed = z.array(z.string()).safeParse(unwrapJson(raw));
+  return parsed.success ? parsed.data : [];
 }
 
 function toPublishJobDto(raw: unknown): PublishJobDto {
@@ -70,7 +88,7 @@ function toPublishJobDto(raw: unknown): PublishJobDto {
     destinationLabel: row.destination_label,
     title: row.title,
     description: row.description,
-    hashtags: parseHashtags(row.hashtags_json),
+    hashtags: parseHashtags(row.hashtags),
     scheduledFor: row.scheduled_for,
     recommendedTime: row.recommended_time,
     status: row.status,
@@ -86,7 +104,7 @@ function toPublishJobDto(raw: unknown): PublishJobDto {
  * advisory posting-time suggestions, and auto-generate run tracking.
  */
 export class PublishingService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
   private readonly socialPublish: SocialPublishPort;
   private readonly workspaces: WorkspaceService;
@@ -96,7 +114,7 @@ export class PublishingService {
   private readonly analytics: AnalyticsService;
 
   constructor(input: {
-    db: AppDatabase;
+    pg: PgSql | null;
     clock: Clock;
     socialPublish: SocialPublishPort;
     workspaces: WorkspaceService;
@@ -105,7 +123,7 @@ export class PublishingService {
     trial: TrialService;
     analytics: AnalyticsService;
   }) {
-    this.db = input.db;
+    this.pg = input.pg;
     this.clock = input.clock;
     this.socialPublish = input.socialPublish;
     this.workspaces = input.workspaces;
@@ -115,14 +133,18 @@ export class PublishingService {
     this.analytics = input.analytics;
   }
 
-  private getPublishJobsByClipForWorkspace(workspaceId: string): Map<string, PublishJobDto[]> {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM publish_jobs
-         WHERE workspace_id = ?
-         ORDER BY rowid DESC`
-      )
-      .all(workspaceId);
+  private async getPublishJobsByClipForWorkspace(
+    workspaceId: string
+  ): Promise<Map<string, PublishJobDto[]>> {
+    if (!isUuid(workspaceId)) {
+      return new Map();
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT * FROM publish_jobs
+      WHERE workspace_id = ${workspaceId}
+      ORDER BY created_at DESC, seq DESC
+    `;
 
     const byClip = new Map<string, PublishJobDto[]>();
     for (const raw of rows) {
@@ -145,7 +167,8 @@ export class PublishingService {
     const clipMetrics = computeRetentionMetrics(base.retentionExpiresAt, nowMs);
     const isExpired =
       extra.project_status === "expired" ||
-      (extra.project_expires_at !== null && Date.parse(extra.project_expires_at) <= nowMs) ||
+      (extra.project_expires_at !== null &&
+        Date.parse(extra.project_expires_at) <= nowMs) ||
       clipMetrics.isExpired;
 
     return {
@@ -153,30 +176,41 @@ export class PublishingService {
       projectTitle: extra.project_title,
       projectStatus: extra.project_status,
       isExpired,
-      transcriptExcerpt: extra.transcript_excerpt ?? base.captionCues.map((c) => c.text).join(" "),
+      transcriptExcerpt:
+        extra.transcript_excerpt ?? base.captionCues.map((c) => c.text).join(" "),
       publishJobs: jobsByClip.get(base.id) ?? []
     };
   }
 
-  private getOwnedBoardClip(clipId: string, userId: string): BoardClipDto {
-    const row = this.db
-      .prepare(
-        `SELECT c.*, p.title AS project_title, p.status AS project_status,
-                p.expires_at AS project_expires_at, m.transcript_excerpt AS transcript_excerpt
-         FROM clips c
-         JOIN projects p ON p.id = c.project_id
-         LEFT JOIN candidate_moments m ON m.id = c.moment_id
-         WHERE c.id = ? AND p.user_id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL`
-      )
-      .get(clipId, userId) as Record<string, unknown> | undefined;
+  private async getOwnedBoardClip(
+    clipId: string,
+    userId: string
+  ): Promise<BoardClipDto> {
+    if (!isUuid(clipId) || !isUuid(userId)) {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT c.*, p.title AS project_title, p.status AS project_status,
+             p.expires_at AS project_expires_at, m.transcript_excerpt AS transcript_excerpt
+      FROM clips c
+      JOIN projects p ON p.id = c.project_id
+      LEFT JOIN candidate_moments m ON m.id = c.moment_id
+      WHERE c.id = ${clipId}
+        AND p.account_id = ${userId}
+        AND c.deleted_at IS NULL
+        AND p.deleted_at IS NULL
+      LIMIT 1
+    `;
+    const row = rows[0] as Record<string, unknown> | undefined;
 
     if (!row) {
       throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
     }
 
-    const jobRows = this.db
-      .prepare(`SELECT * FROM publish_jobs WHERE clip_id = ? ORDER BY rowid DESC`)
-      .all(clipId);
+    const jobRows = await sql`
+      SELECT * FROM publish_jobs WHERE clip_id = ${clipId} ORDER BY created_at DESC, seq DESC
+    `;
     const jobsByClip = new Map<string, PublishJobDto[]>([
       [clipId, jobRows.map(toPublishJobDto)]
     ]);
@@ -196,20 +230,25 @@ export class PublishingService {
 
     await this.trial.syncExpiry(userId);
 
-    const socialConnections = await this.workspaces.listSocialConnections(userId, workspaceId);
-    const jobsByClip = this.getPublishJobsByClipForWorkspace(workspaceId);
+    const socialConnections = await this.workspaces.listSocialConnections(
+      userId,
+      workspaceId
+    );
+    const jobsByClip = await this.getPublishJobsByClipForWorkspace(workspaceId);
+    const sql = requirePg(this.pg);
 
-    const clipRows = this.db
-      .prepare(
-        `SELECT c.*, p.title AS project_title, p.status AS project_status,
-                p.expires_at AS project_expires_at, m.transcript_excerpt AS transcript_excerpt
-         FROM clips c
-         JOIN projects p ON p.id = c.project_id
-         LEFT JOIN candidate_moments m ON m.id = c.moment_id
-         WHERE c.workspace_id = ? AND p.user_id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL
-         ORDER BY c.created_at DESC, c.rowid DESC`
-      )
-      .all(workspaceId, userId) as Array<Record<string, unknown>>;
+    const clipRows = (await sql`
+      SELECT c.*, p.title AS project_title, p.status AS project_status,
+             p.expires_at AS project_expires_at, m.transcript_excerpt AS transcript_excerpt
+      FROM clips c
+      JOIN projects p ON p.id = c.project_id
+      LEFT JOIN candidate_moments m ON m.id = c.moment_id
+      WHERE c.workspace_id = ${workspaceId}
+        AND p.account_id = ${userId}
+        AND c.deleted_at IS NULL
+        AND p.deleted_at IS NULL
+      ORDER BY c.created_at DESC, c.seq DESC
+    `) as Array<Record<string, unknown>>;
 
     const allClips = clipRows.map((row) => this.buildBoardClip(row, jobsByClip));
 
@@ -243,7 +282,7 @@ export class PublishingService {
       ? allClips.filter((clip) => clip.approvalStatus === statusFilter)
       : allClips;
 
-    const allJobs = this.queueService.listJobsForUser(userId, workspaceId);
+    const allJobs = await this.queueService.listJobsForUser(userId, workspaceId);
     const activeJobs = [...allJobs]
       .sort((a, b) => {
         const aActive = a.status !== "completed" && a.status !== "failed" ? 0 : 1;
@@ -253,7 +292,10 @@ export class PublishingService {
       })
       .slice(0, 8);
 
-    const workspaceProjects = await this.sourceService.listProjectsForUser(userId, workspaceId);
+    const workspaceProjects = await this.sourceService.listProjectsForUser(
+      userId,
+      workspaceId
+    );
     const projectsNeedingApproval = workspaceProjects.filter(
       (p) =>
         !p.isExpired &&
@@ -281,7 +323,7 @@ export class PublishingService {
       throw new AppError(400, "INVALID_APPROVAL_STATUS", "Invalid approval status.");
     }
 
-    const current = this.getOwnedBoardClip(input.clipId, input.userId);
+    const current = await this.getOwnedBoardClip(input.clipId, input.userId);
     await this.trial.assertClipNotExpired(current.id, current.projectId, input.userId);
 
     if (
@@ -297,29 +339,30 @@ export class PublishingService {
       );
     }
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(`UPDATE clips SET approval_status = ? WHERE id = ?`)
-        .run(input.approvalStatus, current.id);
+    const sql = requirePg(this.pg);
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        UPDATE clips SET approval_status = ${input.approvalStatus} WHERE id = ${current.id}
+      `;
 
       if (input.approvalStatus === "approved") {
-        const pendingCount = (
-          this.db
-            .prepare(
-              `SELECT COUNT(*) AS cnt FROM clips
-               WHERE project_id = ? AND deleted_at IS NULL
-                 AND approval_status IN ('ready', 'needs_review')`
-            )
-            .get(current.projectId) as { cnt: number }
-        ).cnt;
+        const pendingRows = await tx`
+          SELECT COUNT(*)::int AS cnt
+          FROM clips
+          WHERE project_id = ${current.projectId}
+            AND deleted_at IS NULL
+            AND approval_status IN ('ready', 'needs_review')
+        `;
+        const pendingCount = countRowSchema.parse(pendingRows[0]).cnt;
 
         if (pendingCount === 0) {
-          this.db
-            .prepare(
-              `UPDATE projects SET status = 'approved'
-               WHERE id = ? AND user_id = ? AND status = 'needs_review'`
-            )
-            .run(current.projectId, input.userId);
+          await tx`
+            UPDATE projects
+            SET status = 'approved'
+            WHERE id = ${current.projectId}
+              AND account_id = ${input.userId}
+              AND status = 'needs_review'
+          `;
         }
       }
     });
@@ -332,14 +375,14 @@ export class PublishingService {
       });
     }
 
-    return { clip: this.getOwnedBoardClip(current.id, input.userId) };
+    return { clip: await this.getOwnedBoardClip(current.id, input.userId) };
   }
 
   async preparePublish(input: {
     clipId: string;
     userId: string;
   }): Promise<PublishPrepareResponseDto> {
-    const clip = this.getOwnedBoardClip(input.clipId, input.userId);
+    const clip = await this.getOwnedBoardClip(input.clipId, input.userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     await this.trial.assertPublishAllowed(input.userId);
 
@@ -415,7 +458,7 @@ export class PublishingService {
     scheduledFor?: string | null;
     recommendedTime?: string | null;
   }): Promise<PublishClipResponseDto> {
-    const clip = this.getOwnedBoardClip(input.clipId, input.userId);
+    const clip = await this.getOwnedBoardClip(input.clipId, input.userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     await this.trial.assertPublishAllowed(input.userId);
 
@@ -507,7 +550,7 @@ export class PublishingService {
       destinationLabel: string;
       title: string;
       description: string;
-      hashtagsJson: string;
+      hashtags: string[];
       externalPostId: string;
       publishedAt: string | null;
     }> = [];
@@ -536,7 +579,7 @@ export class PublishingService {
         destinationLabel,
         title: target.title.trim(),
         description: target.description.trim(),
-        hashtagsJson: JSON.stringify(cleanHashtags),
+        hashtags: cleanHashtags,
         externalPostId: adapterResult.externalPostId,
         publishedAt: mode === "schedule" ? null : adapterResult.publishedAt
       });
@@ -547,54 +590,57 @@ export class PublishingService {
         ? "scheduled"
         : "published";
 
-    runInTransaction(this.db, () => {
-      const insertJob = this.db.prepare(
-        `INSERT INTO publish_jobs (
-          id, clip_id, workspace_id, platform, destination_label,
-          title, description, hashtags_json, scheduled_for, recommended_time,
-          status, external_post_id, published_at, error_message
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-      );
+    const sql = requirePg(this.pg);
+    const nowIso = this.clock.now().toISOString();
 
+    await runPgTransaction(sql, async (tx) => {
       for (const job of preparedJobs) {
-        insertJob.run(
-          job.jobId,
-          clip.id,
-          clip.workspaceId,
-          job.platform,
-          job.destinationLabel,
-          job.title,
-          job.description,
-          job.hashtagsJson,
-          scheduledFor,
-          input.recommendedTime ?? null,
-          mode === "schedule" ? "scheduled" : "published",
-          job.externalPostId,
-          job.publishedAt
-        );
+        await tx`
+          INSERT INTO publish_jobs (
+            id, clip_id, workspace_id, platform, destination_label,
+            title, description, hashtags, scheduled_for, recommended_time,
+            status, external_post_id, published_at, error_message, created_at
+          ) VALUES (
+            ${job.jobId},
+            ${clip.id},
+            ${clip.workspaceId},
+            ${job.platform},
+            ${job.destinationLabel},
+            ${job.title},
+            ${job.description},
+            ${tx.json(toPgJsonValue(job.hashtags))},
+            ${scheduledFor},
+            ${input.recommendedTime ?? null},
+            ${mode === "schedule" ? "scheduled" : "published"},
+            ${job.externalPostId},
+            ${job.publishedAt},
+            NULL,
+            ${nowIso}
+          )
+        `;
       }
 
-      this.db
-        .prepare(`UPDATE clips SET approval_status = ? WHERE id = ?`)
-        .run(nextApprovalStatus, clip.id);
+      await tx`
+        UPDATE clips SET approval_status = ${nextApprovalStatus} WHERE id = ${clip.id}
+      `;
 
-      const pendingCount = (
-        this.db
-          .prepare(
-            `SELECT COUNT(*) AS cnt FROM clips
-             WHERE project_id = ? AND deleted_at IS NULL
-               AND approval_status IN ('ready', 'needs_review')`
-          )
-          .get(clip.projectId) as { cnt: number }
-      ).cnt;
+      const pendingRows = await tx`
+        SELECT COUNT(*)::int AS cnt
+        FROM clips
+        WHERE project_id = ${clip.projectId}
+          AND deleted_at IS NULL
+          AND approval_status IN ('ready', 'needs_review')
+      `;
+      const pendingCount = countRowSchema.parse(pendingRows[0]).cnt;
 
       if (pendingCount === 0) {
-        this.db
-          .prepare(
-            `UPDATE projects SET status = 'approved'
-             WHERE id = ? AND user_id = ? AND status = 'needs_review'`
-          )
-          .run(clip.projectId, input.userId);
+        await tx`
+          UPDATE projects
+          SET status = 'approved'
+          WHERE id = ${clip.projectId}
+            AND account_id = ${input.userId}
+            AND status = 'needs_review'
+        `;
       }
     });
 
@@ -619,7 +665,7 @@ export class PublishingService {
       });
     }
 
-    const updatedClip = this.getOwnedBoardClip(clip.id, input.userId);
+    const updatedClip = await this.getOwnedBoardClip(clip.id, input.userId);
     const createdSet = new Set(jobIds);
     const publishJobs = updatedClip.publishJobs.filter((j) => createdSet.has(j.id));
 

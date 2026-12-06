@@ -1,79 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, type AppInstance } from "../../src/server/app.js";
+import { StubSocialPublishAdapter } from "../../src/server/adapters/stubs.js";
 import {
-  MutableClock,
-  StubEmailAdapter,
-  StubSocialPublishAdapter
-} from "../../src/server/adapters/stubs.js";
-
-async function signupAndVerify(
-  instance: AppInstance,
-  emailAdapter: StubEmailAdapter,
-  email: string
-): Promise<{
-  cookie: string;
-  userId: string;
-  workspaceId: string;
-}> {
-  const signupRes = await instance.app.request("/api/auth/signup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "secure-password-123"
-    })
-  });
-  expect(signupRes.status).toBe(201);
-
-  const sent = [...emailAdapter.outbox]
-    .reverse()
-    .find((item) => item.kind === "verification" && item.to === email.toLowerCase());
-  if (!sent || sent.kind !== "verification") {
-    throw new Error(`Expected verification email for ${email}`);
-  }
-
-  const verifyRes = await instance.app.request("/api/auth/verify-email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: sent.token })
-  });
-  expect(verifyRes.status).toBe(200);
-  const cookieHeader = verifyRes.headers.get("set-cookie");
-  if (!cookieHeader) {
-    throw new Error("Missing session cookie");
-  }
-  const cookie = cookieHeader.split(";")[0]!;
-  const body = (await verifyRes.json()) as {
-    user: { id: string };
-    activeWorkspace: { id: string };
-  };
-  return {
-    cookie,
-    userId: body.user.id,
-    workspaceId: body.activeWorkspace.id
-  };
-}
-
-async function loginUser(instance: AppInstance, email: string): Promise<string> {
-  const res = await instance.app.request("/api/auth/login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "secure-password-123"
-    })
-  });
-  expect(res.status).toBe(200);
-  const cookieHeader = res.headers.get("set-cookie");
-  if (!cookieHeader) {
-    throw new Error("Missing session cookie on login");
-  }
-  return cookieHeader.split(";")[0]!;
-}
+  bootstrapPgOwner,
+  createPgAppHarness,
+  type PgAppHarness
+} from "../helpers/pg-app.js";
 
 async function waitForReadyClips(
-  instance: AppInstance,
-  cookie: string,
+  harness: PgAppHarness,
+  headers: { authorization: string },
   projectId: string
 ): Promise<
   Array<{
@@ -86,8 +22,8 @@ async function waitForReadyClips(
 > {
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 15));
-    const res = await instance.app.request(`/api/projects/${projectId}/clips`, {
-      headers: { cookie }
+    const res = await harness.instance.app.request(`/api/projects/${projectId}/clips`, {
+      headers
     });
     const body = (await res.json()) as {
       clips: Array<{
@@ -106,46 +42,41 @@ async function waitForReadyClips(
 }
 
 describe("Paid retention countdowns, deletion controls, and privacy enforcement", () => {
-  let instance: AppInstance | null = null;
-  let clock: MutableClock;
-  let email: StubEmailAdapter;
-  let socialPublish: StubSocialPublishAdapter;
+  let harness: PgAppHarness | null = null;
 
   beforeEach(() => {
-    clock = new MutableClock("2026-08-01T12:00:00.000Z");
-    email = new StubEmailAdapter(clock);
-    socialPublish = new StubSocialPublishAdapter(clock);
+    // Per-test harness initialization allows optional adapter wiring
   });
 
-  afterEach(() => {
-    instance?.close();
-    instance = null;
+  afterEach(async () => {
+    if (harness) {
+      harness.instance.close();
+      await harness.ctx.cleanup();
+      harness = null;
+    }
   });
 
   it("enforces 30-day source retention and 90-day clip retention for paid users using clock.now()", async () => {
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
-      socialPublish,
+    harness = await createPgAppHarness({
+      initialIso: "2026-08-01T12:00:00.000Z",
       enableDevOutbox: true
     });
 
-    const user = await signupAndVerify(instance, email, "paid.retention@example.com");
+    const user = await bootstrapPgOwner(harness, "paid.retention@example.com");
 
-    const checkoutRes = await instance.app.request("/api/billing/checkout", {
+    const checkoutRes = await harness.instance.app.request("/api/billing/checkout", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ plan: "pro", interval: "monthly" })
     });
     expect(checkoutRes.status).toBe(200);
 
     // Connect YouTube destination so we can test publish up to day 89 and block after day 90
-    const connectRes = await instance.app.request(
+    const connectRes = await harness.instance.app.request(
       `/api/workspaces/${user.workspaceId}/connections`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: user.cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({
           platform: "youtube",
           accountLabel: "Creator Main",
@@ -156,9 +87,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(connectRes.status).toBe(201);
 
     // Ingest source on Day 0 (2026-08-01T12:00:00.000Z)
-    const ingestRes = await instance.app.request("/api/sources/youtube", {
+    const ingestRes = await harness.instance.app.request("/api/sources/youtube", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
     });
     expect(ingestRes.status).toBe(201);
@@ -189,39 +120,35 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(ingestBody.project.isSourceExpired).toBe(false);
 
     // Analyze & render clips on Day 0
-    const analyzeRes = await instance.app.request(
+    const analyzeRes = await harness.instance.app.request(
       `/api/projects/${ingestBody.project.id}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: user.cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
       }
     );
     expect(analyzeRes.status).toBe(201);
 
-    const renderRes = await instance.app.request(
+    const renderRes = await harness.instance.app.request(
       `/api/projects/${ingestBody.project.id}/render`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: user.cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({ topN: 2 })
       }
     );
     expect(renderRes.status).toBe(202);
 
-    const renderedClips = await waitForReadyClips(
-      instance,
-      user.cookie,
-      ingestBody.project.id
-    );
+    const renderedClips = await waitForReadyClips(harness, user.headers, ingestBody.project.id);
     const expectedClipExpiry = "2026-10-30T12:00:00.000Z";
     expect(renderedClips[0]?.retentionExpiresAt).toBe(expectedClipExpiry);
     expect(renderedClips[0]?.remainingDays).toBe(90);
     expect(renderedClips[0]?.isExpired).toBe(false);
 
-    const detailsDay0 = await instance.app.request(
+    const detailsDay0 = await harness.instance.app.request(
       `/api/projects/${ingestBody.project.id}`,
-      { headers: { cookie: user.cookie } }
+      { headers: user.headers }
     );
     expect(detailsDay0.status).toBe(200);
     const detailsDay0Json = (await detailsDay0.json()) as {
@@ -238,12 +165,11 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(detailsDay0Json.project.clipRemainingDays).toBe(90);
 
     // Advance 31 days -> source expired, clips still active (59 days left)
-    clock.advanceDays(31);
-    let cookie = await loginUser(instance, "paid.retention@example.com");
+    harness.clock.advanceDays(31);
 
-    const sourceAfter31 = await instance.app.request(
+    const sourceAfter31 = await harness.instance.app.request(
       `/api/sources/${ingestBody.source.id}`,
-      { headers: { cookie } }
+      { headers: user.headers }
     );
     expect(sourceAfter31.status).toBe(200);
     const sourceAfter31Json = (await sourceAfter31.json()) as {
@@ -254,11 +180,11 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(sourceAfter31Json.source.remainingDays).toBe(0);
 
     // Re-analysis on expired source is blocked
-    const rerunBlocked = await instance.app.request(
+    const rerunBlocked = await harness.instance.app.request(
       `/api/projects/${ingestBody.project.id}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({ clipType: "topic_clips" })
       }
     );
@@ -268,14 +194,14 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
 
     // Unexpired clips remain downloadable & publishable at Day 31
     const clipId = renderedClips[0]!.id;
-    const dlDay31 = await instance.app.request(`/api/clips/${clipId}/download`, {
-      headers: { cookie }
+    const dlDay31 = await harness.instance.app.request(`/api/clips/${clipId}/download`, {
+      headers: user.headers
     });
     expect(dlDay31.status).toBe(200);
 
-    const boardDay31 = await instance.app.request(
+    const boardDay31 = await harness.instance.app.request(
       `/api/board?workspaceId=${user.workspaceId}`,
-      { headers: { cookie } }
+      { headers: user.headers }
     );
     expect(boardDay31.status).toBe(200);
     const boardDay31Json = (await boardDay31.json()) as {
@@ -285,9 +211,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(boardClip?.isExpired).toBe(false);
     expect(boardClip?.remainingDays).toBe(59);
 
-    const publishDay31 = await instance.app.request(`/api/clips/${clipId}/publish`, {
+    const publishDay31 = await harness.instance.app.request(`/api/clips/${clipId}/publish`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         workspaceId: user.workspaceId,
         targets: [
@@ -303,20 +229,19 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(publishDay31.status).toBe(201);
 
     // Advance another 60 days (Day 91 total) -> clips expired and blocked from download & publish
-    clock.advanceDays(60);
-    cookie = await loginUser(instance, "paid.retention@example.com");
+    harness.clock.advanceDays(60);
 
-    const dlDay91 = await instance.app.request(`/api/clips/${clipId}/download`, {
-      headers: { cookie }
+    const dlDay91 = await harness.instance.app.request(`/api/clips/${clipId}/download`, {
+      headers: user.headers
     });
     expect(dlDay91.status).toBe(403);
     expect(((await dlDay91.json()) as { error: { code: string } }).error.code).toBe(
       "CLIP_RETENTION_EXPIRED"
     );
 
-    const pubDay91 = await instance.app.request(`/api/clips/${clipId}/publish`, {
+    const pubDay91 = await harness.instance.app.request(`/api/clips/${clipId}/publish`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         workspaceId: user.workspaceId,
         targets: [
@@ -336,52 +261,50 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
   });
 
   it("applies 30-day source and 90-day clip retention when a trial user upgrades to Pro", async () => {
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-08-01T12:00:00.000Z",
       enableDevOutbox: true
     });
 
-    const user = await signupAndVerify(instance, email, "trial.to.paid@example.com");
-    const ing = await instance.app.request("/api/sources/youtube", {
+    const user = await bootstrapPgOwner(harness, "trial.to.paid@example.com");
+    const ing = await harness.instance.app.request("/api/sources/youtube", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
     });
     const projectId = ((await ing.json()) as { project: { id: string } }).project.id;
 
-    await instance.app.request(`/api/projects/${projectId}/analyze`, {
+    await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
     });
-    await instance.app.request(`/api/projects/${projectId}/render`, {
+    await harness.instance.app.request(`/api/projects/${projectId}/render`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ topN: 1 })
     });
-    await waitForReadyClips(instance, user.cookie, projectId);
+    await waitForReadyClips(harness, user.headers, projectId);
 
     // Expire trial after 24h
-    clock.advanceHours(24);
-    const expiredCheck = await instance.app.request(`/api/projects/${projectId}`, {
-      headers: { cookie: user.cookie }
+    harness.clock.advanceHours(24);
+    const expiredCheck = await harness.instance.app.request(`/api/projects/${projectId}`, {
+      headers: user.headers
     });
     expect(((await expiredCheck.json()) as { project: { status: string } }).project.status).toBe(
       "expired"
     );
 
     // Upgrade at +24h (2026-08-02T12:00:00.000Z)
-    const upgradeRes = await instance.app.request("/api/billing/checkout", {
+    const upgradeRes = await harness.instance.app.request("/api/billing/checkout", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ plan: "pro", interval: "monthly" })
     });
     expect(upgradeRes.status).toBe(200);
 
-    const restored = await instance.app.request(`/api/projects/${projectId}`, {
-      headers: { cookie: user.cookie }
+    const restored = await harness.instance.app.request(`/api/projects/${projectId}`, {
+      headers: user.headers
     });
     expect(restored.status).toBe(200);
     const restoredJson = (await restored.json()) as {
@@ -410,8 +333,8 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(restoredJson.project.sourceRemainingDays).toBe(30);
     expect(restoredJson.project.clipRemainingDays).toBe(90);
 
-    const clipsRes = await instance.app.request(`/api/projects/${projectId}/clips`, {
-      headers: { cookie: user.cookie }
+    const clipsRes = await harness.instance.app.request(`/api/projects/${projectId}/clips`, {
+      headers: user.headers
     });
     const clipsJson = (await clipsRes.json()) as {
       clips: Array<{ retentionExpiresAt: string | null; remainingDays: number | null }>;
@@ -421,33 +344,38 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
   });
 
   it("supports deleting individual clips and sources while preserving published social posts and excluding deleted assets from listings", async () => {
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-08-01T12:00:00.000Z",
+      enableDevOutbox: true
+    });
+    const socialPublish = new StubSocialPublishAdapter(harness.clock);
+    harness.instance.close();
+    await harness.ctx.cleanup();
+    harness = await createPgAppHarness({
+      clock: harness.clock,
       socialPublish,
       enableDevOutbox: true
     });
 
-    const user = await signupAndVerify(instance, email, "delete.clip.source@example.com");
-    await instance.app.request("/api/billing/checkout", {
+    const user = await bootstrapPgOwner(harness, "delete.clip.source@example.com");
+    await harness.instance.app.request("/api/billing/checkout", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ plan: "pro", interval: "monthly" })
     });
 
-    await instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
+    await harness.instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         platform: "youtube",
         accountLabel: "Creator YT",
         handle: "@creatoryt"
       })
     });
-    await instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
+    await harness.instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         platform: "instagram",
         accountLabel: "Creator IG",
@@ -456,9 +384,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     });
 
     // Ingest manual upload so file_path is populated
-    const uploadRes = await instance.app.request("/api/sources/upload", {
+    const uploadRes = await harness.instance.app.request("/api/sources/upload", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         fileName: "client-interview.mp4",
         mimeType: "video/mp4",
@@ -474,23 +402,23 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(uploadJson.source.filePath).toBeTruthy();
     expect(uploadJson.source.remainingDays).toBe(30);
 
-    await instance.app.request(`/api/projects/${uploadJson.project.id}/analyze`, {
+    await harness.instance.app.request(`/api/projects/${uploadJson.project.id}/analyze`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
     });
-    await instance.app.request(`/api/projects/${uploadJson.project.id}/render`, {
+    await harness.instance.app.request(`/api/projects/${uploadJson.project.id}/render`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ topN: 2 })
     });
-    const clips = await waitForReadyClips(instance, user.cookie, uploadJson.project.id);
+    const clips = await waitForReadyClips(harness, user.headers, uploadJson.project.id);
     const [clipA, clipB] = [clips[0]!, clips[1]!];
 
     // Publish clipA to YouTube Shorts
-    const pubA = await instance.app.request(`/api/clips/${clipA.id}/publish`, {
+    const pubA = await harness.instance.app.request(`/api/clips/${clipA.id}/publish`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         workspaceId: user.workspaceId,
         targets: [
@@ -506,18 +434,20 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(pubA.status).toBe(201);
 
     // Also add an unpublished draft publish_job on clipA and a scheduled publish_job on clipB
-    instance.services.db
-      .prepare(
-        `INSERT INTO publish_jobs (
-          id, clip_id, workspace_id, platform, destination_label,
-          title, description, hashtags_json, status
-        ) VALUES ('draft-job-a', ?, ?, 'instagram', 'Creator IG (@creatorig)', 'Draft IG', 'Draft', '[]', 'draft')`
+    const draftJobId = randomUUID();
+    await harness.ctx.sql`
+      INSERT INTO publish_jobs (
+        id, clip_id, workspace_id, platform, destination_label,
+        title, description, hashtags, status
+      ) VALUES (
+        ${draftJobId}, ${clipA.id}, ${user.workspaceId}, 'instagram', 'Creator IG (@creatorig)',
+        'Draft IG', 'Draft', '[]'::jsonb, 'draft'
       )
-      .run(clipA.id, user.workspaceId);
+    `;
 
-    const schedB = await instance.app.request(`/api/clips/${clipB.id}/publish`, {
+    const schedB = await harness.instance.app.request(`/api/clips/${clipB.id}/publish`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         workspaceId: user.workspaceId,
         scheduledFor: "2026-08-10T15:00:00.000Z",
@@ -535,9 +465,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     const publishedCountBefore = socialPublish.publishedPosts.length;
 
     // Delete clipA -> wipes clip media/captions & draft job, preserves published post!
-    const delClipA = await instance.app.request(`/api/clips/${clipA.id}`, {
+    const delClipA = await harness.instance.app.request(`/api/clips/${clipA.id}`, {
       method: "DELETE",
-      headers: { cookie: user.cookie }
+      headers: user.headers
     });
     expect(delClipA.status).toBe(200);
     const delClipAJson = (await delClipA.json()) as {
@@ -553,118 +483,120 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
       preservedPublishedPostsCount: 1
     });
 
-    const clipARow = instance.services.db
-      .prepare(
-        `SELECT deleted_at, media_bytes, vtt_content, caption_cues_json FROM clips WHERE id = ?`
-      )
-      .get(clipA.id) as {
-      deleted_at: string | null;
-      media_bytes: Uint8Array | null;
-      vtt_content: string | null;
-      caption_cues_json: string;
-    };
-    expect(clipARow.deleted_at).not.toBeNull();
-    expect(clipARow.media_bytes).toBeNull();
-    expect(clipARow.vtt_content).toBeNull();
-    expect(clipARow.caption_cues_json).toBe("[]");
+    const [clipARow] = await harness.ctx.sql<
+      Array<{
+        deleted_at: string | null;
+        media_bytes: Uint8Array | null;
+        vtt_content: string | null;
+        caption_cues: unknown[];
+      }>
+    >`
+      SELECT deleted_at, media_bytes, vtt_content, caption_cues FROM clips WHERE id = ${clipA.id}
+    `;
+    expect(clipARow?.deleted_at).not.toBeNull();
+    expect(clipARow?.media_bytes).toBeNull();
+    expect(clipARow?.vtt_content).toBeNull();
+    expect(clipARow?.caption_cues).toEqual([]);
 
-    const draftJobA = instance.services.db
-      .prepare(`SELECT id FROM publish_jobs WHERE id = 'draft-job-a'`)
-      .get();
-    expect(draftJobA).toBeUndefined();
+    const draftJobRows = await harness.ctx.sql`
+      SELECT id FROM publish_jobs WHERE id = ${draftJobId}
+    `;
+    expect(draftJobRows).toHaveLength(0);
 
-    const publishedJobsA = instance.services.db
-      .prepare(`SELECT * FROM publish_jobs WHERE clip_id = ? AND status = 'published'`)
-      .all(clipA.id);
+    const publishedJobsA = await harness.ctx.sql`
+      SELECT * FROM publish_jobs WHERE clip_id = ${clipA.id} AND status = 'published'
+    `;
     expect(publishedJobsA).toHaveLength(1);
     expect(socialPublish.publishedPosts.length).toBe(publishedCountBefore);
 
     // Deleted clip is excluded from listings and operations reject cleanly
     expect(
-      (await instance.app.request(`/api/clips/${clipA.id}`, { headers: { cookie: user.cookie } }))
+      (await harness.instance.app.request(`/api/clips/${clipA.id}`, { headers: user.headers }))
         .status
     ).toBe(404);
     expect(
       (
-        await instance.app.request(`/api/clips/${clipA.id}/download`, {
-          headers: { cookie: user.cookie }
+        await harness.instance.app.request(`/api/clips/${clipA.id}/download`, {
+          headers: user.headers
         })
       ).status
     ).toBe(404);
     expect(
       (
-        await instance.app.request(`/api/clips/${clipA.id}`, {
+        await harness.instance.app.request(`/api/clips/${clipA.id}`, {
           method: "PATCH",
-          headers: { "content-type": "application/json", cookie: user.cookie },
+          headers: { "content-type": "application/json", ...user.headers },
           body: JSON.stringify({ title: "Nope" })
         })
       ).status
     ).toBe(404);
 
     const projectClipsAfterDel = (await (
-      await instance.app.request(`/api/projects/${uploadJson.project.id}/clips`, {
-        headers: { cookie: user.cookie }
+      await harness.instance.app.request(`/api/projects/${uploadJson.project.id}/clips`, {
+        headers: user.headers
       })
     ).json()) as { clips: Array<{ id: string }> };
     expect(projectClipsAfterDel.clips.map((c) => c.id)).toEqual([clipB.id]);
 
     const boardAfterDel = (await (
-      await instance.app.request(`/api/board?workspaceId=${user.workspaceId}`, {
-        headers: { cookie: user.cookie }
+      await harness.instance.app.request(`/api/board?workspaceId=${user.workspaceId}`, {
+        headers: user.headers
       })
     ).json()) as { clips: Array<{ id: string }> };
     expect(boardAfterDel.clips.map((c) => c.id)).toEqual([clipB.id]);
 
     // Delete clipB -> removes scheduled publish_job
-    const delClipB = await instance.app.request(`/api/clips/${clipB.id}`, {
+    const delClipB = await harness.instance.app.request(`/api/clips/${clipB.id}`, {
       method: "DELETE",
-      headers: { cookie: user.cookie }
+      headers: user.headers
     });
     expect(delClipB.status).toBe(200);
-    const schedJobsB = instance.services.db
-      .prepare(`SELECT id FROM publish_jobs WHERE clip_id = ? AND status = 'scheduled'`)
-      .all(clipB.id);
+    const schedJobsB = await harness.ctx.sql`
+      SELECT id FROM publish_jobs WHERE clip_id = ${clipB.id} AND status = 'scheduled'
+    `;
     expect(schedJobsB).toHaveLength(0);
 
     // Delete source -> marks deleted, clears file_path, wipes cached_transcripts, blocks rerun
-    const delSourceRes = await instance.app.request(
+    const delSourceRes = await harness.instance.app.request(
       `/api/sources/${uploadJson.source.id}`,
       {
         method: "DELETE",
-        headers: { cookie: user.cookie }
+        headers: user.headers
       }
     );
     expect(delSourceRes.status).toBe(200);
 
-    const sourceRow = instance.services.db
-      .prepare(`SELECT status, deleted_at, file_path FROM sources WHERE id = ?`)
-      .get(uploadJson.source.id) as {
-      status: string;
-      deleted_at: string | null;
-      file_path: string | null;
-    };
-    expect(sourceRow.status).toBe("deleted");
-    expect(sourceRow.deleted_at).not.toBeNull();
-    expect(sourceRow.file_path).toBeNull();
+    const [sourceRow] = await harness.ctx.sql<
+      Array<{
+        status: string;
+        deleted_at: string | null;
+        file_path: string | null;
+      }>
+    >`
+      SELECT status, deleted_at, file_path FROM sources WHERE id = ${uploadJson.source.id}
+    `;
+    expect(sourceRow?.status).toBe("deleted");
+    expect(sourceRow?.deleted_at).not.toBeNull();
+    expect(sourceRow?.file_path).toBeNull();
 
-    const cachedTranscripts = instance.services.db
-      .prepare(`SELECT COUNT(*) AS cnt FROM cached_transcripts WHERE source_id = ?`)
-      .get(uploadJson.source.id) as { cnt: number };
-    expect(cachedTranscripts.cnt).toBe(0);
+    const [cachedTranscripts] = await harness.ctx.sql<Array<{ cnt: number }>>`
+      SELECT COUNT(*)::int AS cnt FROM cached_transcripts WHERE source_id = ${uploadJson.source.id}
+    `;
+    expect(cachedTranscripts?.cnt).toBe(0);
 
     expect(
       (
-        await instance.app.request(`/api/sources/${uploadJson.source.id}`, {
-          headers: { cookie: user.cookie }
+        await harness.instance.app.request(`/api/sources/${uploadJson.source.id}`, {
+          headers: user.headers
         })
       ).status
     ).toBe(404);
 
-    const analyzeDeletedSource = await instance.app.request(
+    const analyzeDeletedSource = await harness.instance.app.request(
       `/api/projects/${uploadJson.project.id}/analyze`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: user.cookie },
+        headers: { "content-type": "application/json", ...user.headers },
         body: JSON.stringify({ clipType: "viral_clips" })
       }
     );
@@ -674,8 +606,8 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     );
 
     const wsOverview = (await (
-      await instance.app.request("/api/workspaces", {
-        headers: { cookie: user.cookie }
+      await harness.instance.app.request("/api/workspaces", {
+        headers: user.headers
       })
     ).json()) as {
       overviews: Array<{
@@ -694,32 +626,37 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
   });
 
   it("deletes an entire project atomically while leaving already-published YouTube Shorts and Instagram Reels intact", async () => {
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+    harness = await createPgAppHarness({
+      initialIso: "2026-08-01T12:00:00.000Z",
+      enableDevOutbox: true
+    });
+    const socialPublish = new StubSocialPublishAdapter(harness.clock);
+    harness.instance.close();
+    await harness.ctx.cleanup();
+    harness = await createPgAppHarness({
+      clock: harness.clock,
       socialPublish,
       enableDevOutbox: true
     });
 
-    const user = await signupAndVerify(instance, email, "delete.project@example.com");
-    await instance.app.request("/api/billing/checkout", {
+    const user = await bootstrapPgOwner(harness, "delete.project@example.com");
+    await harness.instance.app.request("/api/billing/checkout", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ plan: "agency", interval: "monthly" })
     });
-    await instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
+    await harness.instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         platform: "youtube",
         accountLabel: "Agency YT",
         handle: "@agencyyt"
       })
     });
-    await instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
+    await harness.instance.app.request(`/api/workspaces/${user.workspaceId}/connections`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         platform: "instagram",
         accountLabel: "Agency IG",
@@ -727,9 +664,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
       })
     });
 
-    const ingRes = await instance.app.request("/api/sources/upload", {
+    const ingRes = await harness.instance.app.request("/api/sources/upload", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         fileName: "agency-podcast.mov",
         mimeType: "video/quicktime",
@@ -742,22 +679,22 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
       project: { id: string };
     };
 
-    await instance.app.request(`/api/projects/${ingJson.project.id}/analyze`, {
+    await harness.instance.app.request(`/api/projects/${ingJson.project.id}/analyze`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
     });
-    await instance.app.request(`/api/projects/${ingJson.project.id}/render`, {
+    await harness.instance.app.request(`/api/projects/${ingJson.project.id}/render`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({ topN: 2 })
     });
-    const clips = await waitForReadyClips(instance, user.cookie, ingJson.project.id);
+    const clips = await waitForReadyClips(harness, user.headers, ingJson.project.id);
 
     // Publish clip 1 to BOTH YouTube Shorts and Instagram Reels
-    const pubRes = await instance.app.request(`/api/clips/${clips[0]!.id}/publish`, {
+    const pubRes = await harness.instance.app.request(`/api/clips/${clips[0]!.id}/publish`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         workspaceId: user.workspaceId,
         targets: [
@@ -779,9 +716,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(pubRes.status).toBe(201);
 
     // Schedule clip 2 (unpublished)
-    await instance.app.request(`/api/clips/${clips[1]!.id}/publish`, {
+    await harness.instance.app.request(`/api/clips/${clips[1]!.id}/publish`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie },
+      headers: { "content-type": "application/json", ...user.headers },
       body: JSON.stringify({
         workspaceId: user.workspaceId,
         scheduledFor: "2026-08-15T14:00:00.000Z",
@@ -801,9 +738,9 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(publishedSnapshot).toHaveLength(3);
 
     // Delete entire project
-    const delProjRes = await instance.app.request(`/api/projects/${ingJson.project.id}`, {
+    const delProjRes = await harness.instance.app.request(`/api/projects/${ingJson.project.id}`, {
       method: "DELETE",
-      headers: { cookie: user.cookie }
+      headers: user.headers
     });
     expect(delProjRes.status).toBe(200);
     const delProjJson = (await delProjRes.json()) as {
@@ -819,109 +756,109 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
       preservedPublishedPostsCount: 2
     });
 
-    // Verify full Virality cleanup in DB
-    const projRow = instance.services.db
-      .prepare(`SELECT status, deleted_at, config_json FROM projects WHERE id = ?`)
-      .get(ingJson.project.id) as {
-      status: string;
-      deleted_at: string | null;
-      config_json: string | null;
-    };
-    expect(projRow.status).toBe("deleted");
-    expect(projRow.deleted_at).not.toBeNull();
-    expect(projRow.config_json).toBeNull();
+    // Verify full Virality cleanup in Postgres
+    const [projRow] = await harness.ctx.sql<
+      Array<{
+        status: string;
+        deleted_at: string | null;
+        config: unknown;
+      }>
+    >`
+      SELECT status, deleted_at, config FROM projects WHERE id = ${ingJson.project.id}
+    `;
+    expect(projRow?.status).toBe("deleted");
+    expect(projRow?.deleted_at).not.toBeNull();
+    expect(projRow?.config).toBeNull();
 
-    const srcRow = instance.services.db
-      .prepare(`SELECT status, deleted_at, file_path FROM sources WHERE id = ?`)
-      .get(ingJson.source.id) as {
-      status: string;
-      deleted_at: string | null;
-      file_path: string | null;
-    };
-    expect(srcRow.status).toBe("deleted");
-    expect(srcRow.deleted_at).not.toBeNull();
-    expect(srcRow.file_path).toBeNull();
+    const [srcRow] = await harness.ctx.sql<
+      Array<{
+        status: string;
+        deleted_at: string | null;
+        file_path: string | null;
+      }>
+    >`
+      SELECT status, deleted_at, file_path FROM sources WHERE id = ${ingJson.source.id}
+    `;
+    expect(srcRow?.status).toBe("deleted");
+    expect(srcRow?.deleted_at).not.toBeNull();
+    expect(srcRow?.file_path).toBeNull();
 
-    expect(
-      (
-        instance.services.db
-          .prepare(`SELECT COUNT(*) AS cnt FROM cached_transcripts WHERE source_id = ?`)
-          .get(ingJson.source.id) as { cnt: number }
-      ).cnt
-    ).toBe(0);
+    const [cachedCnt] = await harness.ctx.sql<Array<{ cnt: number }>>`
+      SELECT COUNT(*)::int AS cnt FROM cached_transcripts WHERE source_id = ${ingJson.source.id}
+    `;
+    expect(cachedCnt?.cnt).toBe(0);
 
-    expect(
-      (
-        instance.services.db
-          .prepare(`SELECT COUNT(*) AS cnt FROM candidate_moments WHERE project_id = ?`)
-          .get(ingJson.project.id) as { cnt: number }
-      ).cnt
-    ).toBe(0);
+    const [momentsCnt] = await harness.ctx.sql<Array<{ cnt: number }>>`
+      SELECT COUNT(*)::int AS cnt FROM candidate_moments WHERE project_id = ${ingJson.project.id}
+    `;
+    expect(momentsCnt?.cnt).toBe(0);
 
-    const wipedClips = instance.services.db
-      .prepare(
-        `SELECT deleted_at, media_bytes, vtt_content, caption_cues_json FROM clips WHERE project_id = ?`
-      )
-      .all(ingJson.project.id) as Array<{
-      deleted_at: string | null;
-      media_bytes: Uint8Array | null;
-      vtt_content: string | null;
-      caption_cues_json: string;
-    }>;
+    const wipedClips = await harness.ctx.sql<
+      Array<{
+        deleted_at: string | null;
+        media_bytes: Uint8Array | null;
+        vtt_content: string | null;
+        caption_cues: unknown[];
+      }>
+    >`
+      SELECT deleted_at, media_bytes, vtt_content, caption_cues FROM clips WHERE project_id = ${ingJson.project.id}
+    `;
     expect(wipedClips).toHaveLength(2);
     for (const c of wipedClips) {
       expect(c.deleted_at).not.toBeNull();
       expect(c.media_bytes).toBeNull();
       expect(c.vtt_content).toBeNull();
-      expect(c.caption_cues_json).toBe("[]");
+      expect(c.caption_cues).toEqual([]);
     }
 
     // Unpublished scheduled job removed, already-published jobs & external posts completely intact!
-    const remainingPubJobs = instance.services.db
-      .prepare(`SELECT status, external_post_id FROM publish_jobs WHERE workspace_id = ?`)
-      .all(user.workspaceId) as Array<{ status: string; external_post_id: string | null }>;
+    const remainingPubJobs = await harness.ctx.sql<
+      Array<{ status: string; external_post_id: string | null }>
+    >`
+      SELECT status, external_post_id FROM publish_jobs WHERE workspace_id = ${user.workspaceId}
+    `;
     expect(remainingPubJobs).toHaveLength(2);
     expect(remainingPubJobs.every((j) => j.status === "published")).toBe(true);
     expect(socialPublish.publishedPosts).toEqual(publishedSnapshot);
 
     // All listing & detail endpoints exclude deleted assets and reject operations
     const listProj = (await (
-      await instance.app.request("/api/projects", { headers: { cookie: user.cookie } })
+      await harness.instance.app.request("/api/projects", { headers: user.headers })
     ).json()) as { projects: unknown[] };
     expect(listProj.projects).toHaveLength(0);
 
     expect(
       (
-        await instance.app.request(`/api/projects/${ingJson.project.id}`, {
-          headers: { cookie: user.cookie }
+        await harness.instance.app.request(`/api/projects/${ingJson.project.id}`, {
+          headers: user.headers
         })
       ).status
     ).toBe(404);
     expect(
       (
-        await instance.app.request(`/api/projects/${ingJson.project.id}/clips`, {
-          headers: { cookie: user.cookie }
+        await harness.instance.app.request(`/api/projects/${ingJson.project.id}/clips`, {
+          headers: user.headers
         })
       ).status
     ).toBe(404);
     expect(
       (
-        await instance.app.request(`/api/sources/${ingJson.source.id}`, {
-          headers: { cookie: user.cookie }
+        await harness.instance.app.request(`/api/sources/${ingJson.source.id}`, {
+          headers: user.headers
         })
       ).status
     ).toBe(404);
     expect(
       (
-        await instance.app.request(`/api/clips/${clips[0]!.id}`, {
-          headers: { cookie: user.cookie }
+        await harness.instance.app.request(`/api/clips/${clips[0]!.id}`, {
+          headers: user.headers
         })
       ).status
     ).toBe(404);
 
     const boardRes = (await (
-      await instance.app.request(`/api/board?workspaceId=${user.workspaceId}`, {
-        headers: { cookie: user.cookie }
+      await harness.instance.app.request(`/api/board?workspaceId=${user.workspaceId}`, {
+        headers: user.headers
       })
     ).json()) as {
       clips: unknown[];
@@ -935,7 +872,7 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     expect(boardRes.activeJobs).toHaveLength(0);
 
     const overviewRes = (await (
-      await instance.app.request("/api/workspaces", { headers: { cookie: user.cookie } })
+      await harness.instance.app.request("/api/workspaces", { headers: user.headers })
     ).json()) as {
       overviews: Array<{
         workspace: { id: string };
@@ -955,9 +892,11 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
     const prevEnv = process.env.VIRALITY_NO_TRAINING_VERIFIED;
     try {
       process.env.VIRALITY_NO_TRAINING_VERIFIED = "false";
-      const unverifiedApp = createApp({ dbPath: ":memory:", clock, email });
+      const unverifiedHarness = await createPgAppHarness({
+        initialIso: "2026-08-01T12:00:00.000Z"
+      });
       try {
-        const cfgRes = await unverifiedApp.app.request("/api/public/config");
+        const cfgRes = await unverifiedHarness.instance.app.request("/api/public/config");
         expect(cfgRes.status).toBe(200);
         const cfg = (await cfgRes.json()) as {
           trustClaims: {
@@ -972,13 +911,16 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
           noCardRequired: true
         });
       } finally {
-        unverifiedApp.close();
+        unverifiedHarness.instance.close();
+        await unverifiedHarness.ctx.cleanup();
       }
 
       process.env.VIRALITY_NO_TRAINING_VERIFIED = "true";
-      const verifiedApp = createApp({ dbPath: ":memory:", clock, email });
+      const verifiedHarness = await createPgAppHarness({
+        initialIso: "2026-08-01T12:00:00.000Z"
+      });
       try {
-        const cfgRes = await verifiedApp.app.request("/api/public/config");
+        const cfgRes = await verifiedHarness.instance.app.request("/api/public/config");
         expect(cfgRes.status).toBe(200);
         const cfg = (await cfgRes.json()) as {
           trustClaims: { noModelTraining: boolean };
@@ -986,10 +928,10 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
         expect(cfg.trustClaims.noModelTraining).toBe(true);
 
         // Verify trial 24h expiry remains intact alongside paid retention
-        const trialUser = await signupAndVerify(verifiedApp, email, "trial.intact@example.com");
-        const ing = await verifiedApp.app.request("/api/sources/youtube", {
+        const trialUser = await bootstrapPgOwner(verifiedHarness, "trial.intact@example.com");
+        const ing = await verifiedHarness.instance.app.request("/api/sources/youtube", {
           method: "POST",
-          headers: { "content-type": "application/json", cookie: trialUser.cookie },
+          headers: { "content-type": "application/json", ...trialUser.headers },
           body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
         });
         const ingJson = (await ing.json()) as {
@@ -998,10 +940,10 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
         expect(ingJson.project.isTrial).toBe(true);
         expect(ingJson.project.expiresAt).toBe("2026-08-02T12:00:00.000Z");
 
-        clock.advanceHours(24);
-        const after24h = await verifiedApp.app.request(
+        verifiedHarness.clock.advanceHours(24);
+        const after24h = await verifiedHarness.instance.app.request(
           `/api/projects/${ingJson.project.id}`,
-          { headers: { cookie: trialUser.cookie } }
+          { headers: trialUser.headers }
         );
         const after24hJson = (await after24h.json()) as {
           project: { status: string; isExpired: boolean };
@@ -1009,7 +951,8 @@ describe("Paid retention countdowns, deletion controls, and privacy enforcement"
         expect(after24hJson.project.status).toBe("expired");
         expect(after24hJson.project.isExpired).toBe(true);
       } finally {
-        verifiedApp.close();
+        verifiedHarness.instance.close();
+        await verifiedHarness.ctx.cleanup();
       }
     } finally {
       if (prevEnv === undefined) {

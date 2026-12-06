@@ -452,8 +452,8 @@ export class SourceService {
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
-    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
-    const costPreview = await this.ledger.estimateCostAsync({
+    const balance = await this.ledger.getBalanceSummary(input.userId);
+    const costPreview = await this.ledger.estimateCost({
       userId: input.userId,
       sourceId: source.id,
       language: defaultConfig.language,
@@ -545,8 +545,8 @@ export class SourceService {
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
-    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
-    const costPreview = await this.ledger.estimateCostAsync({
+    const balance = await this.ledger.getBalanceSummary(input.userId);
+    const costPreview = await this.ledger.estimateCost({
       userId: input.userId,
       sourceId: source.id,
       language: defaultConfig.language,
@@ -674,8 +674,8 @@ export class SourceService {
       ? resolveProjectConfig(storedConfigSchema.parse(unwrappedConfig), workspace)
       : buildDefaultConfigFromWorkspace(workspace, source.durationSec);
 
-    const balance = await this.ledger.getBalanceSummaryAsync(userId);
-    const costPreview = await this.ledger.estimateCostAsync({
+    const balance = await this.ledger.getBalanceSummary(userId);
+    const costPreview = await this.ledger.estimateCost({
       userId,
       sourceId: source.id,
       language: config.language,
@@ -717,8 +717,8 @@ export class SourceService {
     const endSec = input.timeframeEndSec ?? config.timeframeEndSec;
     const lang = input.language ?? config.language;
 
-    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
-    const costPreview = await this.ledger.estimateCostAsync({
+    const balance = await this.ledger.getBalanceSummary(input.userId);
+    const costPreview = await this.ledger.estimateCost({
       userId: input.userId,
       sourceId: source?.id ?? null,
       language: lang,
@@ -858,8 +858,8 @@ export class SourceService {
       });
     }
 
-    const balance = await this.ledger.getBalanceSummaryAsync(input.userId);
-    const costPreview = await this.ledger.estimateCostAsync({
+    const balance = await this.ledger.getBalanceSummary(input.userId);
+    const costPreview = await this.ledger.estimateCost({
       userId: input.userId,
       sourceId: source.id,
       language: nextConfig.language,

@@ -138,9 +138,13 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
     expect(patched.workspace.accentColor).toBe("#7dd3fc");
     expect(patched.workspace.qualityMode).toBe("more_volume");
 
-    // Promote to Pro -> max 3 workspaces total (currently 2: default + Creator Prep A)
-    // Uses ctx.sql until BillingService migrates in #30
-    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    // Promote to Pro via billing checkout -> max 3 workspaces total (currently 2: default + Creator Prep A)
+    const proCheckout = await harness.instance.app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ plan: "pro", interval: "monthly" })
+    });
+    expect(proCheckout.status).toBe(200);
 
     const thirdWsRes = await harness.instance.app.request("/api/workspaces", {
       method: "POST",
@@ -173,8 +177,13 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
     );
     expect(deleteThirdRes.status).toBe(200);
 
-    // Promote to Agency -> max 10 workspaces total (currently 2)
-    await harness.ctx.sql`UPDATE accounts SET plan = 'agency' WHERE id = ${owner.userId}`;
+    // Promote to Agency via billing checkout -> max 10 workspaces total (currently 2)
+    const agencyCheckout = await harness.instance.app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ plan: "agency", interval: "monthly" })
+    });
+    expect(agencyCheckout.status).toBe(200);
 
     for (let i = 3; i <= 10; i += 1) {
       const res = await harness.instance.app.request("/api/workspaces", {
@@ -373,8 +382,12 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
   it("duplicates a workspace safely: copies style/defaults/presets ONLY and strips all social connections, OAuth tokens, sources, projects, moments, clips, and publish jobs", async () => {
     const owner = await bootstrapPgOwner(harness, "isolation.owner@example.com");
 
-    // Promote to Pro so workspace has multi-workspace capacity
-    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    // Promote to Pro via billing checkout so workspace has multi-workspace capacity
+    await harness.instance.app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ plan: "pro", interval: "monthly" })
+    });
 
     // Create Client A workspace with custom brand kit, schedule, presets, social connections, and content
     const createARes = await harness.instance.app.request("/api/workspaces", {
@@ -672,7 +685,16 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
 
   it("enforces OWNER_REQUIRED (403) for Member actors on owner-only routes and notifies owner on Member social destination changes", async () => {
     const owner = await bootstrapPgOwner(harness, "agency.boss@example.com");
-    await harness.ctx.sql`UPDATE accounts SET plan = 'agency', extra_seats = 2 WHERE id = ${owner.userId}`;
+    await harness.instance.app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ plan: "agency", interval: "monthly" })
+    });
+    await harness.instance.app.request("/api/billing/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ addSeats: 2 })
+    });
 
     const wsRes = await harness.instance.app.request("/api/workspaces", {
       method: "POST",
@@ -772,8 +794,11 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
     const owner = await bootstrapPgOwner(harness, "agency.seats@example.com");
 
     // Promote to Pro -> 1 seat (Owner only), inviting a teammate returns 403 SEAT_LIMIT_REACHED
-    // Note: full /api/billing/checkout and /api/billing/seats HTTP flows are covered once BillingService migrates in #30
-    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    await harness.instance.app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ plan: "pro", interval: "monthly" })
+    });
     const proAddRes = await harness.instance.app.request("/api/workspaces/seats", {
       method: "POST",
       headers: { "content-type": "application/json", ...owner.headers },
@@ -785,7 +810,11 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
     );
 
     // Promote to Agency -> 3 included seats (1 Owner + 2 additional team members)
-    await harness.ctx.sql`UPDATE accounts SET plan = 'agency' WHERE id = ${owner.userId}`;
+    await harness.instance.app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ plan: "agency", interval: "monthly" })
+    });
 
     const s1 = await harness.instance.app.request("/api/workspaces/seats", {
       method: "POST",
@@ -810,7 +839,12 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
     expect(fourthSeat.status).toBe(403);
 
     // Adding an extra seat raises capacity to 4 and lets the 4th seat through
-    await harness.ctx.sql`UPDATE accounts SET extra_seats = 1 WHERE id = ${owner.userId}`;
+    const addSeatRes = await harness.instance.app.request("/api/billing/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ addSeats: 1 })
+    });
+    expect(addSeatRes.status).toBe(200);
     const s3 = await harness.instance.app.request("/api/workspaces/seats", {
       method: "POST",
       headers: { "content-type": "application/json", ...owner.headers },
