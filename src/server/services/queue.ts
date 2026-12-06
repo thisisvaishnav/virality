@@ -6,7 +6,7 @@ import type {
   QueueTier,
   SessionActorDto
 } from "../../shared/types.js";
-import { resolveActorPreferencesTarget } from "./auth.js";
+import type { AuthService } from "./auth.js";
 import type { Clock, TranscriptionScoringResult } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import {
@@ -109,6 +109,7 @@ export class QueueService {
   private readonly analysisService: AnalysisService;
   private readonly sourceService: SourceService;
   private readonly analytics: AnalyticsService;
+  private readonly authService: Pick<AuthService, "getHideWaitingGame">;
 
   private readonly autoStart: boolean;
   private readonly congestionThreshold: number;
@@ -134,6 +135,7 @@ export class QueueService {
     analysisService: AnalysisService,
     sourceService: SourceService,
     analytics: AnalyticsService,
+    authService: Pick<AuthService, "getHideWaitingGame">,
     options: QueueOptions = {}
   ) {
     this.db = db;
@@ -141,6 +143,7 @@ export class QueueService {
     this.analysisService = analysisService;
     this.sourceService = sourceService;
     this.analytics = analytics;
+    this.authService = authService;
     this.autoStart = options.autoStart ?? true;
     this.congestionThreshold = Math.max(2, options.congestionThreshold ?? 2);
     this.stageDelayMs = Math.max(0, options.stageDelayMs ?? 30);
@@ -369,20 +372,11 @@ export class QueueService {
   }
 
   getJobStatus(jobId: string, actor: SessionActorDto): JobStatusResponseDto {
-    const target = resolveActorPreferencesTarget(actor);
-    const core = this.loadJobCore(jobId, target.userId);
-    const prefRow =
-      target.type === "member"
-        ? (this.db
-            .prepare(`SELECT hide_waiting_game FROM team_seats WHERE id = ? AND account_user_id = ?`)
-            .get(target.seatId, target.userId) as { hide_waiting_game: number } | undefined)
-        : (this.db
-            .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
-            .get(target.userId) as { hide_waiting_game: number } | undefined);
-
+    const hideWaitingGame = this.authService.getHideWaitingGame(actor);
+    const core = this.loadJobCore(jobId, actor.userId);
     return {
       ...core,
-      hideWaitingGame: prefRow?.hide_waiting_game === 1
+      hideWaitingGame
     };
   }
 

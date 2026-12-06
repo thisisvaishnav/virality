@@ -172,18 +172,6 @@ export interface MemberActor {
 
 export type SessionActorDto = OwnerActor | MemberActor;
 
-export type ActorPreferencesTarget =
-  | {
-      type: "owner";
-      userId: string;
-      seatId: null;
-    }
-  | {
-      type: "member";
-      userId: string;
-      seatId: string;
-    };
-
 /** Narrows a resolved SessionActorDto to a verified Account Owner actor. */
 export function isOwnerActor(actor: SessionActorDto): actor is OwnerActor {
   return actor.type === "owner" && actor.isOwner === true && actor.seatId === null;

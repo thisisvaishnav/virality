@@ -108,8 +108,6 @@ const socialConnectionRowSchema = z.object({
   connected_at: z.string()
 });
 
-export type SocialActorContext = SessionActorDto;
-
 function parsePostingSchedule(raw: string | null | undefined): PostingSchedulePreferencesDto | null {
   if (!raw) {
     return null;
@@ -810,10 +808,10 @@ export class WorkspaceService {
     workspace: WorkspaceDto;
     platform: SocialPlatform;
     action: "connected" | "disconnected";
-    actor?: SessionActorDto;
+    actor: SessionActorDto;
   }): { ownerEmail: string; memberActor: MemberActor } | null {
     const actor = input.actor;
-    if (!actor || isOwnerActor(actor)) {
+    if (isOwnerActor(actor)) {
       return null;
     }
 
@@ -865,7 +863,7 @@ export class WorkspaceService {
     userId: string,
     workspaceId: string,
     input: { platform: SocialPlatform; accountLabel?: string; handle?: string },
-    actor?: SessionActorDto
+    actor: SessionActorDto
   ): Promise<SocialConnectionDto> {
     const workspace = this.requireWorkspace(workspaceId, userId);
     if (!this.socialPublish) {
@@ -931,7 +929,7 @@ export class WorkspaceService {
     userId: string,
     workspaceId: string,
     platform: SocialPlatform,
-    actor?: SessionActorDto
+    actor: SessionActorDto
   ): Promise<void> {
     const workspace = this.requireWorkspace(workspaceId, userId);
     const audit = runInTransaction(this.db, () => {
