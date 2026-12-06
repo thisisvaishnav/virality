@@ -1,5 +1,9 @@
 # 0001: Owner-Anchored Seats Instead of a Separate Account Table
 
+## Status
+
+Superseded by [0002: Supabase Auth BFF, Accounts/Seats Split, and Default-Deny Postgres RLS](0002-supabase-auth-bff-and-postgres-rls.md).
+
 ## Decision
 
 Keep the `users` table as the tenant **Account** owner across existing domain tables (`workspaces`, `sources`, `projects`, `clips`, `minute_ledger`, `topup_packs`) and represent teammates in a normalized `team_seats` table, resolving every authenticated `sessions` row through one shared actor helper (`seat_id IS NULL` for the Account Owner, non-null for an active Member). Enforce globally unique login emails across owners and seats using a single neutral `409` conflict error, hashed single-use expiring invite tokens, and flat workflow access without `Owner/Editor/Reviewer` RBAC (reserving billing, seat administration, and workspace deletion to the Account Owner, while social connect/disconnect is allowed for Members with `actorSeatId` logging and Owner email notification).
