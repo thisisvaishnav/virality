@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypt
 import { z } from "zod";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { Clock, EmailPort } from "../adapters/ports.js";
+import { extractYouTubeVideoId } from "../adapters/stubs.js";
 import {
   BILLING_INTERVALS,
   PLAN_TIERS,
@@ -274,6 +275,21 @@ export class AuthService {
         eventName: "email_verified",
         properties: { hasPendingSource: verification.pending_source_url !== null }
       });
+
+      if (verification.pending_source_url) {
+        const pendingParsed = parsePendingSource(
+          verification.pending_source_url,
+          verification.pending_source_meta_json
+        );
+        const videoId =
+          pendingParsed?.meta?.videoId ??
+          extractYouTubeVideoId(verification.pending_source_url);
+        this.analytics.attributeLandingPaste({
+          userId: verification.user_id,
+          workspaceId: defaultWs.id,
+          videoId
+        });
+      }
 
       const rawUser = this.db
         .prepare(`SELECT * FROM users WHERE id = ?`)

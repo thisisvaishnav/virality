@@ -9,7 +9,8 @@
     "build": "vite build && tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "tsx test/e2e/run-all.ts"
+    "test:e2e": "tsx test/e2e/run-all.ts",
+    "benchmark": "tsx src/server/benchmark/run.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

@@ -614,30 +614,56 @@ export class AnalysisService {
       .run(context.project.id, context.project.userId);
   }
 
+  private trackFirstStrongMomentSeenIfNeeded(input: {
+    userId: string;
+    workspaceId: string;
+    projectId: string;
+    jobId: string;
+    strongCount: number;
+  }): void {
+    if (input.strongCount <= 0) {
+      return;
+    }
+    const existing = this.db
+      .prepare(
+        `SELECT 1 FROM analytics_events
+         WHERE project_id = ? AND event_name = 'first_strong_moment_seen'
+         LIMIT 1`
+      )
+      .get(input.projectId);
+    if (existing) {
+      return;
+    }
+    this.analytics.track({
+      userId: input.userId,
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      eventName: "first_strong_moment_seen",
+      properties: {
+        jobId: input.jobId,
+        strongCount: input.strongCount
+      }
+    });
+  }
+
   async notifyJobCompleted(input: {
     jobId: string;
     context: PreparedAnalysisContext;
     qualifying: ScoredCandidate[];
   }): Promise<void> {
     const { jobId, context, qualifying } = input;
-    if (
-      qualifying.some(
-        (c) =>
-          deriveStrengthLabel(c.overallScore) === "strong" ||
-          c.strengthLabel === "strong"
-      )
-    ) {
-      this.analytics.track({
-        userId: context.project.userId,
-        workspaceId: context.project.workspaceId,
-        projectId: context.project.id,
-        eventName: "first_strong_moment_seen",
-        properties: {
-          jobId,
-          strongCount: qualifying.length
-        }
-      });
-    }
+    const strongCount = qualifying.filter(
+      (c) =>
+        deriveStrengthLabel(c.overallScore) === "strong" ||
+        c.strengthLabel === "strong"
+    ).length;
+    this.trackFirstStrongMomentSeenIfNeeded({
+      userId: context.project.userId,
+      workspaceId: context.project.workspaceId,
+      projectId: context.project.id,
+      jobId,
+      strongCount
+    });
 
     if (this.emailPort) {
       const userRow = this.db
@@ -858,6 +884,17 @@ export class AnalysisService {
         : [];
 
     const cues = this.getCachedCues(details.source.id, details.config.language);
+
+    if (job) {
+      const strongCount = moments.filter((m) => m.strengthLabel === "strong").length;
+      this.trackFirstStrongMomentSeenIfNeeded({
+        userId,
+        workspaceId: details.project.workspaceId,
+        projectId,
+        jobId: job.id,
+        strongCount
+      });
+    }
 
     return {
       project: details.project,

@@ -1,5 +1,7 @@
 import type {
   AnalysisJobDto,
+  AnalyticsEventName,
+  AnalyticsEventsResponseDto,
   ApprovalStatus,
   AspectRatio,
   AuthSessionDto,
@@ -352,7 +354,7 @@ export const api = {
   },
 
   trackEvent(input: {
-    eventName: "upgrade_clicked";
+    eventName: "upgrade_clicked" | "publish_clicked" | "first_strong_moment_seen";
     projectId?: string;
     properties?: Record<string, unknown>;
   }): Promise<{ ok: true }> {
@@ -361,6 +363,19 @@ export const api = {
       keepalive: true,
       body: JSON.stringify(input)
     });
+  },
+
+  getAnalyticsEvents(params?: {
+    projectId?: string;
+    eventName?: AnalyticsEventName;
+  }): Promise<AnalyticsEventsResponseDto> {
+    const query = new URLSearchParams();
+    if (params?.projectId) query.set("projectId", params.projectId);
+    if (params?.eventName) query.set("eventName", params.eventName);
+    const qs = query.toString();
+    return requestJson<AnalyticsEventsResponseDto>(
+      `/api/analytics/events${qs ? `?${qs}` : ""}`
+    );
   },
 
   inspectYouTube(url: string): Promise<YouTubeInspectResultDto> {

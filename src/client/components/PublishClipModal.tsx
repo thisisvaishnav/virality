@@ -205,6 +205,19 @@ export function PublishClipModal({
       .filter((platform) => !connectedSet.has(platform));
 
     if (missing.length > 0) {
+      void api
+        .trackEvent({
+          eventName: "publish_clicked",
+          projectId: prep.clip.projectId,
+          properties: {
+            clipId: prep.clip.id,
+            platforms: targets.map((t) => t.platform),
+            lazyOauthPrompted: true
+          }
+        })
+        .catch(() => {
+          // Non-fatal analytics failure
+        });
       setMissingPlatforms(missing);
       return;
     }

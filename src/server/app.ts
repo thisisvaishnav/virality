@@ -249,7 +249,10 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     return c.json({ ok: true, time: clock.now().toISOString() }, 200);
   });
 
-  app.route("/api/public", createPublicRoutes({ youtubeMetadata, analytics, trustClaims }));
+  app.route(
+    "/api/public",
+    createPublicRoutes({ youtubeMetadata, analytics, trustClaims, authService: auth })
+  );
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/billing", createBillingRoutes(auth, billingService));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));

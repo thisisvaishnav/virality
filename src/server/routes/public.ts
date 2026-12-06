@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import type {
   PublicConfigDto,
@@ -7,8 +8,10 @@ import type {
 } from "../../shared/types.js";
 import type { YouTubeMetadataPort } from "../adapters/ports.js";
 import type { AnalyticsService } from "../services/analytics.js";
+import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import { parseJsonBody } from "./http.js";
+import { SESSION_COOKIE_NAME } from "./middleware.js";
 
 const youtubeMetadataBodySchema = z.object({
   url: z.string().trim().min(1, "Enter a YouTube link to continue.").max(2048)
@@ -18,6 +21,7 @@ export interface PublicRouteDeps {
   youtubeMetadata: YouTubeMetadataPort;
   analytics: AnalyticsService;
   trustClaims: TrustClaimsDto;
+  authService?: AuthService;
 }
 
 export function createPublicRoutes(deps: PublicRouteDeps): Hono {
@@ -51,7 +55,14 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
     const requiredMinutes =
       result.durationSec > 0 ? Math.max(1, Math.ceil(result.durationSec / 60)) : 0;
 
+    const sessionId = getCookie(c, SESSION_COOKIE_NAME);
+    const session = sessionId && deps.authService
+      ? deps.authService.getSession(sessionId)
+      : null;
+
     deps.analytics.track({
+      userId: session?.user.id ?? null,
+      workspaceId: session?.activeWorkspace.id ?? null,
       eventName: "landing_video_pasted",
       properties: {
         videoId: result.videoId,
