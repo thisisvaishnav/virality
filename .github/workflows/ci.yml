@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+
+jobs:
+  verify:
+    name: CI Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium if Chrome is absent
+        run: |
+          if [ ! -x /usr/bin/google-chrome ]; then
+            pnpm exec playwright-core install chromium --with-deps
+          fi
+
+      - name: Run lint, typecheck, unit/integration tests, and build
+        run: pnpm check
+
+      - name: Run E2E test suite
+        run: pnpm test:e2e
+
+      - name: Run benchmark suite
+        run: pnpm benchmark

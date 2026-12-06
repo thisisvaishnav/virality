@@ -7,8 +7,10 @@
     "dev": "concurrently -k -n api,web \"PORT=3001 tsx watch src/server/index.ts\" \"vite\"",
     "start": "tsx src/server/index.ts",
     "build": "vite build && tsc --noEmit",
+    "lint": "tsx scripts/lint.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "test:e2e": "tsx test/e2e/run-all.ts",
     "benchmark": "tsx src/server/benchmark/run.ts"
   },
