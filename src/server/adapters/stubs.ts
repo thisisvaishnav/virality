@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type {
+  AuthAdminPort,
+  AuthAdminUser,
   BillingPort,
   Clock,
   EmailPort,
+  InviteAuthUserInput,
   JobCompleteEmailInput,
+  JwtVerifier,
   MediaUploadInput,
   MediaUploadPort,
   MediaUploadResult,
@@ -19,6 +23,7 @@ import type {
   TranscriptionScoringPort,
   TranscriptionScoringResult,
   VerificationEmailInput,
+  VerifiedJwtClaims,
   YouTubeMetadataPort,
   YouTubeMetadataResult
 } from "./ports.js";
@@ -780,5 +785,114 @@ export class StubBillingAdapter implements BillingPort {
 
   async addExtraSeats() {
     return { ok: true as const, paymentRef: `seat_${randomUUID().slice(0, 8)}` };
+  }
+}
+
+export class StubJwtVerifier implements JwtVerifier {
+  private readonly tokens = new Map<string, VerifiedJwtClaims>();
+
+  registerToken(
+    token: string,
+    claims: { authUserId: string; email?: string | null; emailVerified?: boolean }
+  ): void {
+    this.tokens.set(token, {
+      authUserId: claims.authUserId,
+      email: claims.email ? claims.email.trim().toLowerCase() : null,
+      emailVerified: claims.emailVerified ?? true
+    });
+  }
+
+  revokeToken(token: string): void {
+    this.tokens.delete(token);
+  }
+
+  clear(): void {
+    this.tokens.clear();
+  }
+
+  async verify(token: string): Promise<VerifiedJwtClaims> {
+    const claims = this.tokens.get(token);
+    if (!claims) {
+      throw new Error("Invalid or expired JWT.");
+    }
+    return claims;
+  }
+}
+
+export interface StubInviteRecord extends InviteAuthUserInput {
+  userId: string;
+  sentAt: string;
+}
+
+export class StubAuthAdminAdapter implements AuthAdminPort {
+  private readonly usersById = new Map<string, AuthAdminUser>();
+  private readonly _invites: StubInviteRecord[] = [];
+  private readonly clock: Clock;
+
+  constructor(clock: Clock = new SystemClock()) {
+    this.clock = clock;
+  }
+
+  get invites(): readonly StubInviteRecord[] {
+    return this._invites;
+  }
+
+  seedUser(input: {
+    id?: string;
+    email: string;
+    emailConfirmedAt?: string | null;
+    invitedAt?: string | null;
+    createdAt?: string;
+  }): AuthAdminUser {
+    const nowIso = this.clock.now().toISOString();
+    const user: AuthAdminUser = {
+      id: input.id ?? randomUUID(),
+      email: input.email.trim().toLowerCase(),
+      emailConfirmedAt: input.emailConfirmedAt === undefined ? nowIso : input.emailConfirmedAt,
+      invitedAt: input.invitedAt ?? null,
+      createdAt: input.createdAt ?? nowIso
+    };
+    this.usersById.set(user.id, user);
+    return user;
+  }
+
+  async getUserById(authUserId: string): Promise<AuthAdminUser | null> {
+    return this.usersById.get(authUserId) ?? null;
+  }
+
+  async findUserByEmail(email: string): Promise<AuthAdminUser | null> {
+    const normalized = email.trim().toLowerCase();
+    for (const user of this.usersById.values()) {
+      if (user.email === normalized) {
+        return user;
+      }
+    }
+    return null;
+  }
+
+  async inviteUserByEmail(input: InviteAuthUserInput): Promise<AuthAdminUser> {
+    const normalized = input.email.trim().toLowerCase();
+    const existing = await this.findUserByEmail(normalized);
+    if (existing) {
+      throw new Error(`A user with email ${normalized} already exists.`);
+    }
+    const nowIso = this.clock.now().toISOString();
+    const user = this.seedUser({
+      email: normalized,
+      emailConfirmedAt: null,
+      invitedAt: nowIso,
+      createdAt: nowIso
+    });
+    this._invites.push({
+      ...input,
+      email: normalized,
+      userId: user.id,
+      sentAt: nowIso
+    });
+    return user;
+  }
+
+  async deleteUser(authUserId: string): Promise<void> {
+    this.usersById.delete(authUserId);
   }
 }

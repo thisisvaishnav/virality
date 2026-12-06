@@ -1,9 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { AuthService } from "../services/auth.js";
+import { AppError } from "../services/errors.js";
 import type { QueueService } from "../services/queue.js";
 import { parseJsonBody } from "./http.js";
-import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+import {
+  createAuthMiddleware,
+  type AppVariables,
+  type AuthMiddlewareDeps
+} from "./middleware.js";
 
 const hideWaitingGameBodySchema = z
   .object({
@@ -12,11 +16,11 @@ const hideWaitingGameBodySchema = z
   .optional();
 
 export function createJobRoutes(
-  authService: AuthService,
+  authDeps: AuthMiddlewareDeps,
   queueService: QueueService
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
-  const requireAuth = createAuthMiddleware(authService);
+  const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
 
@@ -29,6 +33,9 @@ export function createJobRoutes(
 
   router.post("/waiting-game/hide", async (c) => {
     const auth = c.get("auth");
+    if (!authDeps.pgAuth) {
+      throw new AppError(500, "INTERNAL_ERROR", "Postgres auth service is not configured.");
+    }
     const rawBody = await c.req.text();
     let hide = true;
     if (rawBody.trim().length > 0) {
@@ -38,7 +45,11 @@ export function createJobRoutes(
       );
       hide = parsed?.hide ?? true;
     }
-    const user = authService.setHideWaitingGame(auth.user.id, hide, auth.actor.seatId);
+    const user = await authDeps.pgAuth.setHideWaitingGame(
+      auth.user.id,
+      hide,
+      auth.actor.seatId
+    );
     return c.json({ user, hideWaitingGame: user.hideWaitingGame }, 200);
   });
 

@@ -300,3 +300,34 @@ export interface BillingPort {
     seats: number;
   }): Promise<{ ok: true; paymentRef: string }>;
 }
+
+export interface VerifiedJwtClaims {
+  authUserId: string;
+  email: string | null;
+  emailVerified: boolean;
+}
+
+export interface JwtVerifier {
+  verify(token: string): Promise<VerifiedJwtClaims>;
+}
+
+export interface AuthAdminUser {
+  id: string;
+  email: string;
+  emailConfirmedAt: string | null;
+  invitedAt: string | null;
+  createdAt: string;
+}
+
+export interface InviteAuthUserInput {
+  email: string;
+  redirectTo?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface AuthAdminPort {
+  getUserById(authUserId: string): Promise<AuthAdminUser | null>;
+  findUserByEmail(email: string): Promise<AuthAdminUser | null>;
+  inviteUserByEmail(input: InviteAuthUserInput): Promise<AuthAdminUser>;
+  deleteUser(authUserId: string): Promise<void>;
+}

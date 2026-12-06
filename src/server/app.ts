@@ -4,10 +4,14 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError } from "zod";
 import { openDatabase, type AppDatabase } from "./db/database.js";
+import { getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
+import type { PgSql } from "./db/pg-client.js";
 import type {
+  AuthAdminPort,
   BillingPort,
   Clock,
   EmailPort,
+  JwtVerifier,
   MediaUploadPort,
   RenderPort,
   SocialPublishPort,
@@ -17,6 +21,7 @@ import type {
 import {
   StubBillingAdapter,
   StubEmailAdapter,
+  StubJwtVerifier,
   StubMediaUploadAdapter,
   StubRenderAdapter,
   StubSocialPublishAdapter,
@@ -24,12 +29,16 @@ import {
   StubYouTubeMetadataAdapter,
   SystemClock
 } from "./adapters/stubs.js";
+import {
+  createSupabaseJwtVerifier,
+  SupabaseAuthAdminAdapter
+} from "./adapters/supabase-auth.js";
 import { AnalyticsService } from "./services/analytics.js";
 import { AnalysisService } from "./services/analysis.js";
-import { AuthService } from "./services/auth.js";
 import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
+import { PgAuthService } from "./services/pg-auth.js";
 import { QueueService, type QueueOptions } from "./services/queue.js";
 import { PublishingService } from "./services/publishing.js";
 import { RenderService } from "./services/render.js";
@@ -50,6 +59,7 @@ import { createWorkspaceRoutes } from "./routes/workspaces.js";
 
 export interface AppServices {
   db: AppDatabase;
+  pg: PgSql | null;
   clock: Clock;
   youtubeMetadata: YouTubeMetadataPort;
   mediaUpload: MediaUploadPort;
@@ -58,6 +68,8 @@ export interface AppServices {
   email: EmailPort;
   socialPublish: SocialPublishPort;
   billing: BillingPort;
+  jwtVerifier: JwtVerifier;
+  authAdmin: AuthAdminPort | null;
   analytics: AnalyticsService;
   workspaces: WorkspaceService;
   ledger: LedgerService;
@@ -68,13 +80,15 @@ export interface AppServices {
   renderService: RenderService;
   publishingService: PublishingService;
   trial: TrialService;
-  auth: AuthService;
+  pgAuth: PgAuthService | null;
   trustClaims: TrustClaimsDto;
+  supabaseConfig: { url: string; publishableKey: string };
 }
 
 export interface AppOverrides {
   dbPath?: string;
   db?: AppDatabase;
+  pg?: PgSql;
   clock?: Clock;
   youtubeMetadata?: YouTubeMetadataPort;
   mediaUpload?: MediaUploadPort;
@@ -83,6 +97,9 @@ export interface AppOverrides {
   email?: EmailPort;
   socialPublish?: SocialPublishPort;
   billing?: BillingPort;
+  jwtVerifier?: JwtVerifier;
+  authAdmin?: AuthAdminPort;
+  supabaseConfig?: { url: string; publishableKey: string };
   trustClaims?: Partial<TrustClaimsDto>;
   queueOptions?: QueueOptions;
   clientDistDir?: string;
@@ -186,7 +203,26 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial,
     analytics
   });
-  const auth = new AuthService(db, clock, email, workspaces, analytics, trial);
+  const envPublicConfig = getSupabasePublicConfig();
+  const supabaseConfig = {
+    url: overrides.supabaseConfig?.url ?? envPublicConfig.url,
+    publishableKey:
+      overrides.supabaseConfig?.publishableKey ?? envPublicConfig.publishableKey
+  };
+  const jwtVerifier: JwtVerifier =
+    overrides.jwtVerifier ??
+    (supabaseConfig.url
+      ? createSupabaseJwtVerifier(supabaseConfig.url)
+      : new StubJwtVerifier());
+  const supabaseSecretKey = getSupabaseSecretKey();
+  const authAdmin: AuthAdminPort | null =
+    overrides.authAdmin ??
+    (supabaseConfig.url && supabaseSecretKey
+      ? new SupabaseAuthAdminAdapter(supabaseConfig.url, supabaseSecretKey)
+      : null);
+  const pg = overrides.pg ?? null;
+  const pgAuth = pg ? new PgAuthService(pg, clock, authAdmin) : null;
+
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
       overrides.trustClaims?.noModelTraining ??
@@ -198,6 +234,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   const services: AppServices = {
     db,
+    pg,
     clock,
     youtubeMetadata,
     mediaUpload,
@@ -206,6 +243,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     email,
     socialPublish,
     billing,
+    jwtVerifier,
+    authAdmin,
     analytics,
     workspaces,
     ledger,
@@ -216,8 +255,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     renderService,
     publishingService,
     trial,
-    auth,
-    trustClaims
+    pgAuth,
+    trustClaims,
+    supabaseConfig
   };
 
   const app = new Hono();
@@ -262,22 +302,31 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     return c.json({ ok: true, time: clock.now().toISOString() }, 200);
   });
 
+  const authDeps = { jwtVerifier, pgAuth };
+
   app.route(
     "/api/public",
-    createPublicRoutes({ youtubeMetadata, analytics, trustClaims, authService: auth })
+    createPublicRoutes({
+      youtubeMetadata,
+      analytics,
+      trustClaims,
+      supabaseConfig,
+      pg,
+      clock
+    })
   );
-  app.route("/api/auth", createAuthRoutes(auth));
-  app.route("/api/billing", createBillingRoutes(auth, billingService));
-  app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
-  app.route("/api/sources", createSourceRoutes(auth, source));
+  app.route("/api/auth", createAuthRoutes(authDeps));
+  app.route("/api/billing", createBillingRoutes(authDeps, billingService));
+  app.route("/api/workspaces", createWorkspaceRoutes(authDeps, workspaces));
+  app.route("/api/sources", createSourceRoutes(authDeps, source));
   app.route(
     "/api/projects",
-    createProjectRoutes(auth, source, analysis, renderService, queue, workspaces)
+    createProjectRoutes(authDeps, source, analysis, renderService, queue, workspaces)
   );
-  app.route("/api/clips", createClipRoutes(auth, renderService, publishingService));
-  app.route("/api/board", createBoardRoutes(auth, publishingService));
-  app.route("/api/analytics", createAnalyticsRoutes(auth, analytics));
-  app.route("/api/jobs", createJobRoutes(auth, queue));
+  app.route("/api/clips", createClipRoutes(authDeps, renderService, publishingService));
+  app.route("/api/board", createBoardRoutes(authDeps, publishingService));
+  app.route("/api/analytics", createAnalyticsRoutes(authDeps, analytics));
+  app.route("/api/jobs", createJobRoutes(authDeps, queue));
 
   const devOutboxEnabled =
     overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";

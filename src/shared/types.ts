@@ -70,6 +70,7 @@ export interface UserDto {
   billingCycleEnd: string | null;
   extraSeats: number;
   hideWaitingGame: boolean;
+  trialIneligible?: boolean;
   createdAt: string;
 }
 
@@ -155,6 +156,7 @@ export type SeatStatus = (typeof SEAT_STATUSES)[number];
 export interface SessionActorDto {
   type: "owner" | "member";
   userId: string;
+  authUserId?: string;
   seatId: string | null;
   email: string;
   name: string;
@@ -265,6 +267,7 @@ export interface TrialStatusDto {
   attemptUsedAt: string | null;
   trialExpiresAt: string | null;
   isExpired: boolean;
+  trialIneligible?: boolean;
   remainingHours: number | null;
   maxSourceMinutes: number;
   maxClipsPerRun: number;
@@ -566,6 +569,8 @@ export interface TrustClaimsDto {
 }
 
 export interface PublicConfigDto {
+  supabaseUrl: string;
+  supabasePublishableKey: string;
   trustClaims: TrustClaimsDto;
 }
 
