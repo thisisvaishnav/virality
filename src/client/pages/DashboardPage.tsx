@@ -1,15 +1,30 @@
-import { CLIP_TYPE_LABELS } from "../../shared/types.js";
+import { useEffect, useState } from "react";
+import { CLIP_TYPE_LABELS, type ProjectDto } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link } from "../lib/router.js";
 
 export function DashboardPage() {
   const { session } = useAuth();
-  if (!session) {
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const ws = session?.activeWorkspace;
+
+  useEffect(() => {
+    if (!ws) {
+      return;
+    }
+    void api
+      .listProjects(ws.id)
+      .then((res) => setProjects(res.projects))
+      .catch(() => {
+        // Non-fatal dashboard project list failure
+      });
+  }, [ws?.id]);
+
+  if (!session || !ws) {
     return null;
   }
-
-  const ws = session.activeWorkspace;
 
   return (
     <AppShell>
@@ -81,11 +96,36 @@ export function DashboardPage() {
             </p>
           </section>
 
-          <section className="card">
+          <section className="card stack-sm">
             <h2 style={{ margin: "0 0 8px", fontSize: "1.0625rem" }}>Needs Approval</h2>
-            <p className="muted" style={{ margin: 0 }}>
-              Rendered clips awaiting approval will appear here and on the Approval Board.
-            </p>
+            {projects.length > 0 ? (
+              <div className="stack-sm">
+                {projects.map((proj) => (
+                  <div key={proj.id} className="row-between card-subtle">
+                    <div className="stack-sm" style={{ gap: "2px" }}>
+                      <strong>{proj.title}</strong>
+                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                        Status: {proj.status}
+                      </span>
+                    </div>
+                    <Link
+                      to={
+                        proj.status === "configuring"
+                          ? `/app/configure?projectId=${proj.id}`
+                          : `/app/projects/${proj.id}`
+                      }
+                      className="btn btn-sm btn-primary"
+                    >
+                      {proj.status === "configuring" ? "Resume Configure" : "Review moments"}
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>
+                Rendered clips awaiting approval will appear here and on the Approval Board.
+              </p>
+            )}
           </section>
         </div>
       </div>

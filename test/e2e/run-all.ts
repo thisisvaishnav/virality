@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { launchBrowser } from "./harness.js";
 import { runAuthOnboardingE2e } from "./auth-onboarding.e2e.js";
 import { runLandingPageE2e } from "./landing-page.e2e.js";
+import { runMomentReviewE2e } from "./moment-review.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 
 async function main(): Promise<void> {
@@ -21,6 +22,10 @@ async function main(): Promise<void> {
       {
         name: "source-configure",
         run: () => runSourceConfigureE2e(browser)
+      },
+      {
+        name: "moment-review",
+        run: () => runMomentReviewE2e(browser)
       }
     ];
 

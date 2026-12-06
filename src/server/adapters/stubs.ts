@@ -20,7 +20,7 @@ import type {
   YouTubeMetadataPort,
   YouTubeMetadataResult
 } from "./ports.js";
-import type { SocialPlatform } from "../../shared/types.js";
+import type { ClipType, SocialPlatform } from "../../shared/types.js";
 
 export class SystemClock implements Clock {
   now(): Date {
@@ -180,112 +180,346 @@ export class StubMediaUploadAdapter implements MediaUploadPort {
   }
 }
 
+export interface ClipTypeWeightProfile {
+  hook: number;
+  retention: number;
+  emotion: number;
+  clarity: number;
+  trend: number;
+}
+
+export const CLIP_TYPE_WEIGHTS: Record<ClipType, ClipTypeWeightProfile> = {
+  viral_clips: { hook: 0.28, retention: 0.28, emotion: 0.16, clarity: 0.14, trend: 0.14 },
+  memorable_phrases: { hook: 0.25, retention: 0.13, emotion: 0.22, clarity: 0.28, trend: 0.12 },
+  topic_clips: { hook: 0.12, retention: 0.28, emotion: 0.08, clarity: 0.42, trend: 0.10 },
+  jokes_funny_moments: { hook: 0.22, retention: 0.24, emotion: 0.40, clarity: 0.06, trend: 0.08 }
+};
+
+function computeWeightedScore(
+  sub: { hook: number; retention: number; emotion: number; clarity: number; trend: number },
+  clipType: ClipType
+): number {
+  const w = CLIP_TYPE_WEIGHTS[clipType];
+  return Math.round(
+    sub.hook * w.hook +
+      sub.retention * w.retention +
+      sub.emotion * w.emotion +
+      sub.clarity * w.clarity +
+      sub.trend * w.trend
+  );
+}
+
+function strengthFromScore(score: number): "strong" | "medium" | "weak" {
+  if (score >= 80) return "strong";
+  if (score >= 65) return "medium";
+  return "weak";
+}
+
 export class StubTranscriptionScoringAdapter implements TranscriptionScoringPort {
   async analyze(input: TranscriptionScoringInput): Promise<TranscriptionScoringResult> {
+    const start = Math.max(0, input.timeframeStartSec);
+    const end = Math.max(start + 30, input.timeframeEndSec);
+    const span = Math.max(30, end - start);
+
     const cues =
       input.cachedCues && input.cachedCues.length > 0
         ? input.cachedCues
         : [
             {
-              startSec: input.timeframeStartSec,
-              endSec: Math.min(input.timeframeEndSec, input.timeframeStartSec + 32),
+              startSec: start,
+              endSec: Math.min(end, start + 38),
               text: "Most creators lose viewers in the first three seconds because they start with throat-clearing instead of the stake."
             },
             {
-              startSec: Math.min(input.timeframeEndSec - 1, input.timeframeStartSec + 45),
-              endSec: Math.min(input.timeframeEndSec, input.timeframeStartSec + 80),
-              text: "Here is the exact three-part turnaround that doubled retention across five client channels."
+              startSec: Math.min(end - 5, start + Math.floor(span * 0.18)),
+              endSec: Math.min(end, start + Math.floor(span * 0.18) + 34),
+              text: "Wait—did you actually charge the client for the microphone echo? Everyone in the studio lost it right there."
+            },
+            {
+              startSec: Math.min(end - 5, start + Math.floor(span * 0.36)),
+              endSec: Math.min(end, start + Math.floor(span * 0.36) + 42),
+              text: "Here is the exact three-step client onboarding workflow: audit retention, lock brand presets, then batch weekly review."
+            },
+            {
+              startSec: Math.min(end - 5, start + Math.floor(span * 0.56)),
+              endSec: Math.min(end, start + Math.floor(span * 0.56) + 28),
+              text: "Speed without judgment just scales noise. One sharp 30-second cut beats twenty filler uploads."
+            },
+            {
+              startSec: Math.min(end - 5, start + Math.floor(span * 0.74)),
+              endSec: Math.min(end, start + Math.floor(span * 0.74) + 32),
+              text: "When we tightened the intro pacing on Tuesdays, completion jumped noticeably across client feeds."
+            },
+            {
+              startSec: Math.min(end - 5, start + Math.floor(span * 0.88)),
+              endSec: Math.min(end, start + Math.floor(span * 0.88) + 25),
+              text: "Whoa, nobody expected that reaction—wait, what were we actually talking about before the cut?"
             }
           ];
 
-    const isZeroQuality = input.youtubeVideoId === "zero_quality";
-    if (isZeroQuality) {
+    const videoKey = `${input.youtubeVideoId ?? ""} ${input.title}`.toLowerCase();
+
+    if (videoKey.includes("zero_quality")) {
       return {
         cues,
         candidates: [
           {
-            startSec: input.timeframeStartSec,
-            endSec: Math.min(input.timeframeEndSec, input.timeframeStartSec + 28),
+            startSec: start + 4,
+            endSec: Math.min(end, start + 32),
             suggestedStartSec: null,
             suggestedEndSec: null,
             autoFixed: false,
             fixConfidence: "none",
             fixNote: null,
-            summary: "Intro banter with low narrative stakes",
-            oneLineReason: "Moderate opening energy, but lacks a clear standalone payoff.",
+            summary: "Opening mic check with loud reaction",
+            oneLineReason: "High initial hook energy, but lacks standalone context or payoff.",
             weakTraitWarning: "Strong hook, weak context",
-            overallScore: 42,
+            overallScore: 46,
             strengthLabel: "weak",
-            hookScore: 68,
-            retentionScore: 40,
-            emotionScore: 38,
-            clarityScore: 32,
-            trendScore: 35,
+            hookScore: 76,
+            retentionScore: 42,
+            emotionScore: 52,
+            clarityScore: 28,
+            trendScore: 36,
             isWeakerCandidate: true,
             transcriptExcerpt: cues[0]?.text ?? ""
+          },
+          {
+            startSec: Math.min(end - 22, start + Math.floor(span * 0.45)),
+            endSec: Math.min(end, start + Math.floor(span * 0.45) + 22),
+            suggestedStartSec: null,
+            suggestedEndSec: null,
+            autoFixed: false,
+            fixConfidence: "none",
+            fixNote: null,
+            summary: "Mid-episode housekeeping tangent",
+            oneLineReason: "Low retention pacing and missing self-contained framing.",
+            weakTraitWarning: "Moderate clarity, weak retention",
+            overallScore: 41,
+            strengthLabel: "weak",
+            hookScore: 34,
+            retentionScore: 36,
+            emotionScore: 35,
+            clarityScore: 56,
+            trendScore: 38,
+            isWeakerCandidate: true,
+            transcriptExcerpt: cues[1]?.text ?? cues[0]?.text ?? ""
           }
         ]
       };
     }
 
-    const baseOffset = input.timeframeStartSec;
-    const span = Math.max(30, input.timeframeEndSec - input.timeframeStartSec);
-    const clipLen = Math.min(35, Math.max(20, Math.floor(span / 4)));
-
-    const weightAdjust =
-      input.clipType === "topic_clips"
-        ? { hook: 84, clarity: 94, emotion: 78 }
-        : input.clipType === "jokes_funny_moments"
-          ? { hook: 86, clarity: 80, emotion: 95 }
-          : { hook: 92, clarity: 86, emotion: 85 };
-
-    return {
-      cues,
-      candidates: [
+    if (videoKey.includes("sparse_quality")) {
+      const sparseItems = [
         {
-          startSec: baseOffset + 5,
-          endSec: Math.min(input.timeframeEndSec, baseOffset + 5 + clipLen),
-          suggestedStartSec: baseOffset + 3,
-          suggestedEndSec: Math.min(input.timeframeEndSec, baseOffset + 5 + clipLen),
-          autoFixed: true,
-          fixConfidence: "high",
-          fixNote: "Auto-trimmed 2s of silence before the opening question.",
-          summary: "Why the first 3 seconds determine short-form retention",
-          oneLineReason: "Opens with a contrarian stake and resolves with a concrete takeaway.",
-          weakTraitWarning: null,
-          overallScore: 91,
-          strengthLabel: "strong",
-          hookScore: weightAdjust.hook,
-          retentionScore: 90,
-          emotionScore: weightAdjust.emotion,
-          clarityScore: weightAdjust.clarity,
-          trendScore: 88,
-          isWeakerCandidate: false,
-          transcriptExcerpt: cues[0]?.text ?? ""
+          offset: 8,
+          len: 32,
+          summary: "First-three-seconds retention breakdown",
+          oneLineReason: "Strong hook and crisp takeaway without filler.",
+          sub: { hook: 92, retention: 88, emotion: 80, clarity: 85, trend: 84 },
+          excerpt: cues[0]?.text ?? ""
         },
         {
-          startSec: baseOffset + Math.min(45, Math.floor(span * 0.4)),
-          endSec: Math.min(input.timeframeEndSec, baseOffset + Math.min(45, Math.floor(span * 0.4)) + clipLen),
+          offset: Math.min(span - 35, Math.floor(span * 0.4)),
+          len: 34,
+          summary: "Three-step client onboarding playbook",
+          oneLineReason: "Self-contained framework with clear step transitions.",
+          sub: { hook: 80, retention: 84, emotion: 72, clarity: 90, trend: 76 },
+          excerpt: cues[2]?.text ?? cues[0]?.text ?? ""
+        }
+      ];
+
+      return {
+        cues,
+        candidates: sparseItems.map((item) => {
+          const overallScore = computeWeightedScore(item.sub, input.clipType);
+          return {
+            startSec: start + item.offset,
+            endSec: Math.min(end, start + item.offset + item.len),
+            suggestedStartSec: null,
+            suggestedEndSec: null,
+            autoFixed: false,
+            fixConfidence: "none" as const,
+            fixNote: null,
+            summary: item.summary,
+            oneLineReason: item.oneLineReason,
+            weakTraitWarning: null,
+            overallScore,
+            strengthLabel: strengthFromScore(overallScore),
+            hookScore: item.sub.hook,
+            retentionScore: item.sub.retention,
+            emotionScore: item.sub.emotion,
+            clarityScore: item.sub.clarity,
+            trendScore: item.sub.trend,
+            isWeakerCandidate: false,
+            transcriptExcerpt: item.excerpt
+          };
+        })
+      };
+    }
+
+    if (videoKey.includes("many_candidates") || videoKey.includes("long_vid") || span >= 1200) {
+      const generated = Array.from({ length: 26 }, (_, index) => {
+        const segStart = Math.min(end - 25, start + index * Math.max(25, Math.floor(span / 27)));
+        const segEnd = Math.min(end, segStart + Math.min(36, Math.max(20, input.durationMaxSec - 10)));
+        const sub = {
+          hook: Math.max(70, 96 - index),
+          retention: Math.max(70, 94 - (index % 7) * 2),
+          emotion: Math.max(68, 90 - (index % 5) * 3),
+          clarity: Math.max(72, 92 - (index % 6) * 2),
+          trend: Math.max(68, 91 - (index % 4) * 3)
+        };
+        const overallScore = computeWeightedScore(sub, input.clipType);
+        return {
+          startSec: segStart,
+          endSec: segEnd,
           suggestedStartSec: null,
           suggestedEndSec: null,
-          autoFixed: false,
-          fixConfidence: "none",
-          fixNote: null,
-          summary: "Three-part client turnaround framework",
-          oneLineReason: "Clear numbered structure holds attention through the payoff.",
+          autoFixed: index === 0,
+          fixConfidence: index === 0 ? ("high" as const) : ("none" as const),
+          fixNote: index === 0 ? "Auto-trimmed 2s of dead air before the opening question." : null,
+          summary: `High-retention moment #${index + 1}`,
+          oneLineReason: `Strong ${input.clipType.replace(/_/g, " ")} signal with clear pacing through the payoff.`,
           weakTraitWarning: null,
-          overallScore: 85,
-          strengthLabel: "strong",
-          hookScore: 84,
-          retentionScore: 86,
-          emotionScore: weightAdjust.emotion - 4,
-          clarityScore: weightAdjust.clarity,
-          trendScore: 83,
+          overallScore,
+          strengthLabel: strengthFromScore(overallScore),
+          hookScore: sub.hook,
+          retentionScore: sub.retention,
+          emotionScore: sub.emotion,
+          clarityScore: sub.clarity,
+          trendScore: sub.trend,
           isWeakerCandidate: false,
-          transcriptExcerpt: cues[1]?.text ?? cues[0]?.text ?? ""
-        }
-      ]
-    };
+          transcriptExcerpt: cues[index % cues.length]?.text ?? cues[0]?.text ?? ""
+        };
+      });
+
+      return { cues, candidates: generated };
+    }
+
+    // Standard multi-signal fixture: each launch clipType prioritizes a distinct segment #1
+    const baseClipLen = Math.min(
+      Math.max(20, input.durationMinSec),
+      Math.min(42, Math.max(22, Math.floor(span / 5)))
+    );
+
+    const archetypes = [
+      {
+        startOffset: 6,
+        len: baseClipLen,
+        suggestedStartSec: null,
+        suggestedEndSec: null,
+        autoFixed: true,
+        fixConfidence: "high" as const,
+        fixNote: "Auto-trimmed 2s of silence before the opening hook.",
+        summary: "Why the first 3 seconds decide short-form retention",
+        oneLineReason: "Opens with a contrarian hook, tight retention arc, and high trend relevance.",
+        weakTraitWarning: null,
+        sub: { hook: 96, retention: 93, emotion: 76, clarity: 72, trend: 96 },
+        excerpt: cues[0]?.text ?? ""
+      },
+      {
+        startOffset: Math.min(span - baseClipLen - 2, Math.floor(span * 0.18)),
+        len: baseClipLen,
+        suggestedStartSec: null,
+        suggestedEndSec: null,
+        autoFixed: false,
+        fixConfidence: "none" as const,
+        fixNote: null,
+        summary: "Studio mic echo punchline & unexpected laugh",
+        oneLineReason: "Sharp comedic escalation with strong emotional spike at the punchline beat.",
+        weakTraitWarning: null,
+        sub: { hook: 88, retention: 86, emotion: 98, clarity: 56, trend: 72 },
+        excerpt: cues[1]?.text ?? cues[0]?.text ?? ""
+      },
+      {
+        startOffset: Math.min(span - baseClipLen - 4, Math.floor(span * 0.36)),
+        len: Math.min(baseClipLen + 6, Math.max(24, span - Math.floor(span * 0.36))),
+        suggestedStartSec: Math.min(span - baseClipLen - 4, Math.floor(span * 0.36)) + start,
+        suggestedEndSec: Math.min(
+          end,
+          start + Math.min(span - baseClipLen - 4, Math.floor(span * 0.36)) + baseClipLen + 10
+        ),
+        autoFixed: false,
+        fixConfidence: "low" as const,
+        fixNote: "Suggested extending out-point by 4s to capture the closing step summary.",
+        summary: "Three-step client onboarding workflow breakdown",
+        oneLineReason: "Self-contained topic explanation with structured step-by-step clarity.",
+        weakTraitWarning: null,
+        sub: { hook: 72, retention: 90, emotion: 60, clarity: 98, trend: 74 },
+        excerpt: cues[2]?.text ?? cues[0]?.text ?? ""
+      },
+      {
+        startOffset: Math.min(span - baseClipLen - 2, Math.floor(span * 0.56)),
+        len: baseClipLen,
+        suggestedStartSec: null,
+        suggestedEndSec: null,
+        autoFixed: false,
+        fixConfidence: "none" as const,
+        fixNote: null,
+        summary: "Speed without judgment just scales noise",
+        oneLineReason: "Crisp, quotable phrasing with high clarity and immediate shareability.",
+        weakTraitWarning: null,
+        sub: { hook: 92, retention: 70, emotion: 88, clarity: 92, trend: 78 },
+        excerpt: cues[3]?.text ?? cues[0]?.text ?? ""
+      },
+      {
+        startOffset: Math.min(span - baseClipLen - 2, Math.floor(span * 0.74)),
+        len: baseClipLen,
+        suggestedStartSec: null,
+        suggestedEndSec: null,
+        autoFixed: false,
+        fixConfidence: "none" as const,
+        fixNote: null,
+        summary: "Tuesday pacing tweak observation",
+        oneLineReason: "Steady mid-video retention with clear context for niche clippers.",
+        weakTraitWarning: null,
+        sub: { hook: 76, retention: 73, emotion: 68, clarity: 72, trend: 66 },
+        excerpt: cues[4]?.text ?? cues[0]?.text ?? ""
+      },
+      {
+        startOffset: Math.min(span - 22, Math.floor(span * 0.88)),
+        len: 20,
+        suggestedStartSec: null,
+        suggestedEndSec: null,
+        autoFixed: false,
+        fixConfidence: "none" as const,
+        fixNote: null,
+        summary: "Cold-open reaction without setup context",
+        oneLineReason: "Strong initial surprise hook, though viewers lack setup context.",
+        weakTraitWarning: "Strong hook, weak context",
+        sub: { hook: 88, retention: 54, emotion: 58, clarity: 42, trend: 55 },
+        excerpt: cues[5]?.text ?? cues[0]?.text ?? ""
+      }
+    ];
+
+    const candidates = archetypes.map((item) => {
+      const segStart = Math.max(start, start + item.startOffset);
+      const segEnd = Math.min(end, Math.max(segStart + 10, segStart + item.len));
+      const overallScore = computeWeightedScore(item.sub, input.clipType);
+      return {
+        startSec: segStart,
+        endSec: segEnd,
+        suggestedStartSec: item.suggestedStartSec,
+        suggestedEndSec: item.suggestedEndSec,
+        autoFixed: item.autoFixed,
+        fixConfidence: item.fixConfidence,
+        fixNote: item.fixNote,
+        summary: item.summary,
+        oneLineReason: item.oneLineReason,
+        weakTraitWarning: item.weakTraitWarning,
+        overallScore,
+        strengthLabel: strengthFromScore(overallScore),
+        hookScore: item.sub.hook,
+        retentionScore: item.sub.retention,
+        emotionScore: item.sub.emotion,
+        clarityScore: item.sub.clarity,
+        trendScore: item.sub.trend,
+        isWeakerCandidate: false,
+        transcriptExcerpt: item.excerpt
+      };
+    });
+
+    return { cues, candidates };
   }
 }
 

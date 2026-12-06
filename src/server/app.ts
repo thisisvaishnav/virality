@@ -24,6 +24,7 @@ import {
   SystemClock
 } from "./adapters/stubs.js";
 import { AnalyticsService } from "./services/analytics.js";
+import { AnalysisService } from "./services/analysis.js";
 import { AuthService } from "./services/auth.js";
 import { AppError } from "./services/errors.js";
 import { LedgerService } from "./services/ledger.js";
@@ -50,6 +51,7 @@ export interface AppServices {
   workspaces: WorkspaceService;
   ledger: LedgerService;
   source: SourceService;
+  analysis: AnalysisService;
   auth: AuthService;
   trustClaims: TrustClaimsDto;
 }
@@ -113,6 +115,14 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics
   );
+  const analysis = new AnalysisService(
+    db,
+    clock,
+    transcriptionScoring,
+    source,
+    ledger,
+    analytics
+  );
   const auth = new AuthService(db, clock, email, workspaces, analytics);
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
@@ -136,6 +146,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     workspaces,
     ledger,
     source,
+    analysis,
     auth,
     trustClaims
   };
@@ -174,7 +185,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
   app.route("/api/sources", createSourceRoutes(auth, source));
-  app.route("/api/projects", createProjectRoutes(auth, source));
+  app.route("/api/projects", createProjectRoutes(auth, source, analysis));
 
   const devOutboxEnabled =
     overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";

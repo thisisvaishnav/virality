@@ -8,7 +8,6 @@ export const CLIP_TYPES = [
   "viral_clips",
   "memorable_phrases",
   "topic_clips",
-  "speakers_insights",
   "jokes_funny_moments"
 ] as const;
 export type ClipType = (typeof CLIP_TYPES)[number];
@@ -17,8 +16,13 @@ export const CLIP_TYPE_LABELS: Record<ClipType, string> = {
   viral_clips: "Viral Clips",
   memorable_phrases: "Memorable Phrases",
   topic_clips: "Topic Clips",
-  speakers_insights: "Speaker's Insights",
   jokes_funny_moments: "Jokes / Funny Moments"
+};
+
+export const QUALITY_MODE_LABELS: Record<QualityMode, string> = {
+  stricter: "Stricter",
+  balanced: "Balanced",
+  more_volume: "More volume"
 };
 
 export const ASPECT_RATIOS = ["9:16", "16:9", "1:1"] as const;
@@ -297,4 +301,90 @@ export interface TrustClaimsDto {
 
 export interface PublicConfigDto {
   trustClaims: TrustClaimsDto;
+}
+
+export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;
+export type StrengthLabel = (typeof STRENGTH_LABELS)[number];
+
+export const FIX_CONFIDENCES = ["high", "low", "none"] as const;
+export type FixConfidence = (typeof FIX_CONFIDENCES)[number];
+
+export interface TranscriptCueDto {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface AnalysisJobDto {
+  id: string;
+  projectId: string;
+  workspaceId: string;
+  userId: string;
+  timeframeStartSec: number;
+  timeframeEndSec: number;
+  reusedMinutes: number;
+  billedMinutes: number;
+  status: string;
+  friendlyStage: string;
+  technicalDetail: string | null;
+  progressPct: number;
+  queueTier: "agency" | "pro" | "free";
+  queuePosition: number;
+  etaSeconds: number;
+  isCongested: boolean;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface CandidateSubScoresDto {
+  hook: number;
+  retention: number;
+  emotion: number;
+  clarity: number;
+  trendRelevance: number;
+}
+
+export interface CandidateMomentDto {
+  id: string;
+  projectId: string;
+  jobId: string;
+  rankOrder: number;
+  startSec: number;
+  endSec: number;
+  predictedLengthSec: number;
+  suggestedStartSec: number | null;
+  suggestedEndSec: number | null;
+  autoFixed: boolean;
+  fixConfidence: FixConfidence;
+  fixNote: string | null;
+  summary: string;
+  oneLineReason: string;
+  weakTraitWarning: string | null;
+  overallScore: number;
+  strengthLabel: StrengthLabel;
+  subScores: CandidateSubScoresDto;
+  isWeakerCandidate: boolean;
+  selected: boolean;
+  transcriptExcerpt: string;
+}
+
+export interface QualityFramingDto {
+  maxClipsCeiling: 20;
+  headline: "Up to 20 quality clips";
+  qualityMode: QualityMode;
+  clipType: ClipType;
+  zeroResultExplanation: string | null;
+  scoringNote: "Prioritized using hook, retention, emotion, clarity, and trend signals";
+}
+
+export interface ProjectMomentsResultDto {
+  project: ProjectDto;
+  source: SourceDto;
+  config: ProjectConfigDto;
+  job: AnalysisJobDto | null;
+  moments: CandidateMomentDto[];
+  weakerMoments: CandidateMomentDto[];
+  qualityFraming: QualityFramingDto;
+  transcriptCues: TranscriptCueDto[];
 }

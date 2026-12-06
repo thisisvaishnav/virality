@@ -4,6 +4,8 @@ import {
   CAPTION_STYLES,
   CLIP_TYPES,
   CLIP_TYPE_LABELS,
+  QUALITY_MODES,
+  QUALITY_MODE_LABELS,
   SPLIT_RATIOS,
   SPLIT_SCREEN_PRESETS,
   SUPPORTED_LANGUAGES,
@@ -22,12 +24,12 @@ import { LookPreview } from "../components/LookPreview.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { navigate, useLocation } from "../lib/router.js";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
   viral_clips: "Broadly strong short-form moments prioritized across hook, retention, and clarity.",
   memorable_phrases: "Sharp, quotable one-liners and high-impact statements.",
   topic_clips: "Self-contained discussion segments weighted for clarity and full context.",
-  speakers_insights: "Tactical advice, lessons, and clear framework takeaways.",
   jokes_funny_moments: "Comedic payoffs weighted for emotion and punchline timing."
 };
 
@@ -67,7 +69,9 @@ function formatPlanName(plan: BalanceSummaryDto["plan"]): string {
 
 export function ConfigurePage() {
   const { session, refreshSession } = useAuth();
+  const { search } = useLocation();
   const ws = session?.activeWorkspace;
+  const queryProjectId = new URLSearchParams(search).get("projectId") || undefined;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const trackedInitialViewRef = useRef(false);
@@ -94,8 +98,10 @@ export function ConfigurePage() {
   );
 
   const [loadingSource, setLoadingSource] = useState(false);
+  const [loadingProject, setLoadingProject] = useState(Boolean(queryProjectId));
   const [uploadingFile, setUploadingFile] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [generatingClips, setGeneratingClips] = useState(false);
 
   // Configuration state prefilled from active workspace
   const [clipType, setClipType] = useState<ClipType>(ws?.defaultClipType ?? "viral_clips");
@@ -153,6 +159,63 @@ export function ConfigurePage() {
     setSplitRatio(ws.splitRatio);
   }, [ws]);
 
+  const applyIngestResult = (result: SourceIngestResultDto) => {
+    setLoadedSource(result.source);
+    setLoadedProject(result.project);
+    if (result.source.youtubeUrl) {
+      setSourceUrl(result.source.youtubeUrl);
+    }
+    setBalance(result.balance);
+    setCostPreview(result.costPreview);
+    setClipType(result.config.clipType);
+    setDurationMode(result.config.durationMode);
+    setDurationMinSec(result.config.resolvedDurationMinSec);
+    setDurationMaxSec(result.config.resolvedDurationMaxSec);
+    setAspectRatio(result.config.aspectRatio);
+    setLanguage(result.config.language);
+    setQualityMode(result.config.qualityMode);
+    setTimeframeStartSec(result.config.timeframeStartSec);
+    setTimeframeEndSec(result.config.timeframeEndSec);
+    setAutoHook(result.config.autoHook);
+    setSmartReframing(result.config.smartReframing);
+    setAiMusic(result.config.aiMusic);
+    setCaptionStyle(result.config.captionStyle);
+    setSplitScreenEnabled(result.config.splitScreenEnabled);
+    setSplitScreenPreset(result.config.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
+    setSplitRatio(result.config.splitRatio);
+    setYoutubeFailure(null);
+    setUploadError(null);
+    setSavedNotice(null);
+  };
+
+  // Load existing project when navigated with ?projectId=...
+  useEffect(() => {
+    if (!session || !queryProjectId || loadedProject?.id === queryProjectId) {
+      setLoadingProject(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingProject(true);
+    void api
+      .getProject(queryProjectId)
+      .then((details) => {
+        if (!cancelled) {
+          applyIngestResult(details);
+        }
+      })
+      .catch(() => {
+        // Ignore invalid projectId query
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingProject(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session, queryProjectId, loadedProject?.id]);
+
   // Load initial configure context (balance, reset date, cost preview) and track configure_viewed once
   useEffect(() => {
     if (!session || !ws) {
@@ -204,31 +267,17 @@ export function ConfigurePage() {
     return null;
   }
 
-  const applyIngestResult = (result: SourceIngestResultDto) => {
-    setLoadedSource(result.source);
-    setLoadedProject(result.project);
-    setBalance(result.balance);
-    setCostPreview(result.costPreview);
-    setClipType(result.config.clipType);
-    setDurationMode(result.config.durationMode);
-    setDurationMinSec(result.config.resolvedDurationMinSec);
-    setDurationMaxSec(result.config.resolvedDurationMaxSec);
-    setAspectRatio(result.config.aspectRatio);
-    setLanguage(result.config.language);
-    setQualityMode(result.config.qualityMode);
-    setTimeframeStartSec(result.config.timeframeStartSec);
-    setTimeframeEndSec(result.config.timeframeEndSec);
-    setAutoHook(result.config.autoHook);
-    setSmartReframing(result.config.smartReframing);
-    setAiMusic(result.config.aiMusic);
-    setCaptionStyle(result.config.captionStyle);
-    setSplitScreenEnabled(result.config.splitScreenEnabled);
-    setSplitScreenPreset(result.config.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
-    setSplitRatio(result.config.splitRatio);
-    setYoutubeFailure(null);
-    setUploadError(null);
-    setSavedNotice(null);
-  };
+  if (loadingProject) {
+    return (
+      <AppShell>
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>
+            Loading project configuration...
+          </p>
+        </div>
+      </AppShell>
+    );
+  }
 
   const handleDismissPending = async () => {
     await api.clearPendingSource();
@@ -310,6 +359,64 @@ export function ConfigurePage() {
     }
   };
 
+  const saveCurrentConfig = async (): Promise<SourceIngestResultDto | null> => {
+    let targetProject = loadedProject;
+    let targetSource = loadedSource;
+
+    if (!targetProject) {
+      if (!sourceUrl.trim()) {
+        setSaveError("Load a YouTube link or upload a video file before continuing.");
+        return null;
+      }
+      const ingested = await api.ingestYouTube({
+        url: sourceUrl.trim(),
+        workspaceId: ws.id,
+        resumePending: Boolean(session.pendingSource)
+      });
+      targetProject = ingested.project;
+      targetSource = ingested.source;
+      setLoadedProject(ingested.project);
+      setLoadedSource(ingested.source);
+    }
+
+    const maxDuration = targetSource?.durationSec ?? 0;
+    const effectiveEnd =
+      timeframeEndSec > 0
+        ? timeframeEndSec
+        : maxDuration > 0
+          ? maxDuration
+          : 480;
+
+    const updated = await api.updateProjectConfig(targetProject.id, {
+      clipType,
+      durationMode,
+      durationMinSec: durationMode === "auto" ? ws.durationMinSec : durationMinSec,
+      durationMaxSec: durationMode === "auto" ? ws.durationMaxSec : durationMaxSec,
+      aspectRatio,
+      language,
+      qualityMode,
+      timeframeStartSec,
+      timeframeEndSec: effectiveEnd,
+      autoHook,
+      smartReframing,
+      aiMusic,
+      captionStyle,
+      fontFamily: ws.fontFamily,
+      primaryColor: ws.primaryColor,
+      accentColor: ws.accentColor,
+      splitScreenEnabled,
+      splitScreenPreset: splitScreenEnabled ? splitScreenPreset : null,
+      splitRatio,
+      resumePending: Boolean(session.pendingSource)
+    });
+
+    applyIngestResult(updated);
+    if (session.pendingSource) {
+      await refreshSession();
+    }
+    return updated;
+  };
+
   const handleSaveConfig = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSaveError(null);
@@ -317,64 +424,12 @@ export function ConfigurePage() {
     setSavingConfig(true);
 
     try {
-      let targetProject = loadedProject;
-      let targetSource = loadedSource;
-
-      if (!targetProject) {
-        if (!sourceUrl.trim()) {
-          setSaveError("Load a YouTube link or upload a video file before saving.");
-          setSavingConfig(false);
-          return;
-        }
-        const ingested = await api.ingestYouTube({
-          url: sourceUrl.trim(),
-          workspaceId: ws.id,
-          resumePending: Boolean(session.pendingSource)
-        });
-        targetProject = ingested.project;
-        targetSource = ingested.source;
-        setLoadedProject(ingested.project);
-        setLoadedSource(ingested.source);
+      const updated = await saveCurrentConfig();
+      if (updated) {
+        setSavedNotice(
+          `Configuration saved for "${updated.project.title}" — ready to generate clips.`
+        );
       }
-
-      const maxDuration = targetSource?.durationSec ?? 0;
-      const effectiveEnd =
-        timeframeEndSec > 0
-          ? timeframeEndSec
-          : maxDuration > 0
-            ? maxDuration
-            : 480;
-
-      const updated = await api.updateProjectConfig(targetProject.id, {
-        clipType,
-        durationMode,
-        durationMinSec: durationMode === "auto" ? ws.durationMinSec : durationMinSec,
-        durationMaxSec: durationMode === "auto" ? ws.durationMaxSec : durationMaxSec,
-        aspectRatio,
-        language,
-        qualityMode,
-        timeframeStartSec,
-        timeframeEndSec: effectiveEnd,
-        autoHook,
-        smartReframing,
-        aiMusic,
-        captionStyle,
-        fontFamily: ws.fontFamily,
-        primaryColor: ws.primaryColor,
-        accentColor: ws.accentColor,
-        splitScreenEnabled,
-        splitScreenPreset: splitScreenEnabled ? splitScreenPreset : null,
-        splitRatio,
-        resumePending: Boolean(session.pendingSource)
-      });
-
-      applyIngestResult(updated);
-      if (session.pendingSource) {
-        await refreshSession();
-      }
-      setSavedNotice(
-        `Configuration saved for "${updated.project.title}" — ready to generate clips.`
-      );
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
         if (
@@ -391,6 +446,34 @@ export function ConfigurePage() {
       }
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleGenerateClips = async () => {
+    setSaveError(null);
+    setSavedNotice(null);
+    setGeneratingClips(true);
+
+    try {
+      const updated = await saveCurrentConfig();
+      if (!updated) {
+        return;
+      }
+      await api.analyzeProject(updated.project.id, {
+        clipType,
+        qualityMode,
+        timeframeStartSec: updated.config.timeframeStartSec,
+        timeframeEndSec: updated.config.timeframeEndSec
+      });
+      navigate(`/app/projects/${updated.project.id}`);
+    } catch (err: unknown) {
+      if (err instanceof ApiClientError) {
+        setSaveError(err.message);
+      } else {
+        setSaveError("Moment analysis failed. Please try again.");
+      }
+    } finally {
+      setGeneratingClips(false);
     }
   };
 
@@ -629,6 +712,30 @@ export function ConfigurePage() {
               </select>
               <span className="muted" style={{ fontSize: "0.875rem" }}>
                 {CLIP_TYPE_DESCRIPTIONS[clipType]}
+              </span>
+            </div>
+
+            <div className="field">
+              <label htmlFor="configure-quality-mode">Quality control</label>
+              <select
+                id="configure-quality-mode"
+                className="input"
+                value={qualityMode}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  if ((QUALITY_MODES as readonly string[]).includes(val)) {
+                    setQualityMode(val as QualityMode);
+                  }
+                }}
+              >
+                {QUALITY_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {QUALITY_MODE_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+              <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                Returns up to 20 quality clips without padding weak segments.
               </span>
             </div>
           </section>
@@ -926,13 +1033,24 @@ export function ConfigurePage() {
             <span className="muted" style={{ fontSize: "0.875rem" }}>
               Cost is confirmed before clip analysis runs.
             </span>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={savingConfig}
-            >
-              {savingConfig ? "Saving..." : "Save configuration & continue"}
-            </button>
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                type="submit"
+                className="btn"
+                disabled={savingConfig || generatingClips}
+              >
+                {savingConfig ? "Saving..." : "Save configuration & continue"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="generate-clips-btn"
+                disabled={savingConfig || generatingClips}
+                onClick={() => void handleGenerateClips()}
+              >
+                {generatingClips ? "Finding moments..." : "Generate clips"}
+              </button>
+            </div>
           </div>
         </form>
       </div>

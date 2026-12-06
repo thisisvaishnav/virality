@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import type { Browser, Page } from "playwright-core";
+import type { SentEmail } from "../../src/server/adapters/ports.js";
+import { startE2eServer } from "./harness.js";
+
+async function signupAndVerify(
+  page: Page,
+  baseUrl: string,
+  emailAddress: string
+): Promise<void> {
+  await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
+  await page.getByLabel("Work email").fill(emailAddress);
+  await page.getByLabel("Password").fill("super-secure-password");
+  await page
+    .getByRole("button", { name: "Create account & send verification" })
+    .click();
+
+  await page.getByTestId("verification-pending").waitFor({ state: "visible" });
+
+  const outboxRes = await page.request.get(
+    `${baseUrl}/api/dev/outbox?to=${encodeURIComponent(emailAddress)}`
+  );
+  const outboxJson = (await outboxRes.json()) as { emails: SentEmail[] };
+  const email = outboxJson.emails[0];
+  assert.equal(email?.kind, "verification");
+  if (email?.kind !== "verification") {
+    throw new Error("Expected verification email");
+  }
+
+  await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
+  await page.waitForURL((url) => url.pathname === "/app");
+}
+
+export async function runMomentReviewE2e(browser: Browser): Promise<void> {
+  // Flow 1: Configure -> Generate clips -> Moment Review (clip type weight shift, score breakdown, smart fixes, boundary edit, Generate top N)
+  {
+    const server = await startE2eServer();
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    try {
+      await signupAndVerify(page, server.baseUrl, "review.e2e@example.com");
+      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.waitForURL("**/app/configure");
+
+      // Verify only the 4 launch clip types exist
+      const clipOptions = await page
+        .locator("#configure-clip-type option")
+        .allTextContents();
+      assert.deepEqual(clipOptions, [
+        "Viral Clips",
+        "Memorable Phrases",
+        "Topic Clips",
+        "Jokes / Funny Moments"
+      ]);
+
+      // Verify Quality control options hide numeric thresholds
+      const qualityOptions = await page
+        .locator("#configure-quality-mode option")
+        .allTextContents();
+      assert.deepEqual(qualityOptions, ["Stricter", "Balanced", "More volume"]);
+
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+      await page.getByRole("button", { name: "Load YouTube video" }).click();
+      await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
+
+      await page.getByLabel("1. Clip type").selectOption("jokes_funny_moments");
+      await page.getByLabel("Quality control").selectOption("balanced");
+      await page.getByTestId("generate-clips-btn").click();
+
+      await page.waitForURL("**/app/projects/**");
+      await page.getByTestId("moment-visual-timeline").waitFor({ state: "visible" });
+      await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
+
+      // Top ranked moment under Jokes / Funny Moments is the comedic punchline
+      const firstCardText =
+        (await page.getByTestId("moment-card-1").textContent()) ?? "";
+      assert.match(firstCardText, /Studio mic echo punchline/i);
+      assert.match(firstCardText, /Viral Potential/);
+      assert.match(firstCardText, /Strong/);
+
+      // On-demand 5-factor score breakdown ("Why this clip works") without "predicts virality"
+      await page
+        .getByTestId("moment-card-1")
+        .getByRole("button", { name: "Why this clip works" })
+        .click();
+      const breakdown = page
+        .getByTestId("moment-card-1")
+        .locator("[data-testid^='score-breakdown-']");
+      await breakdown.waitFor({ state: "visible" });
+      const breakdownText = (await breakdown.textContent()) ?? "";
+      assert.match(
+        breakdownText,
+        /Prioritized using hook, retention, emotion, clarity, and trend signals/i
+      );
+      for (const factor of [
+        "Hook",
+        "Retention",
+        "Emotion",
+        "Clarity",
+        "Trend Relevance"
+      ]) {
+        assert.match(breakdownText, new RegExp(factor));
+      }
+      assert.doesNotMatch(
+        (await page.locator("body").textContent()) ?? "",
+        /predicts virality|why this goes viral/i
+      );
+
+      // Verify auto-trimmed vs low-confidence suggested trim
+      await page
+        .locator("[data-testid^='auto-fixed-badge-']")
+        .first()
+        .waitFor({ state: "visible" });
+      const acceptSuggestionBtn = page
+        .locator("[data-testid^='accept-suggested-trim-']")
+        .first();
+      await acceptSuggestionBtn.waitFor({ state: "visible" });
+      await acceptSuggestionBtn.click();
+      await page.getByTestId("render-handoff-banner").waitFor({ state: "visible" });
+
+      // Edit boundaries on active moment
+      await page.getByLabel("In boundary (sec)").fill("12");
+      await page.getByLabel("Out boundary (sec)").fill("47");
+      await page.getByRole("button", { name: "Save boundaries" }).click();
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('[data-testid="moment-detail-panel"]');
+        return panel?.textContent?.includes("(35s)") ?? false;
+      });
+
+      // Bulk Generate top 2
+      await page.getByLabel("Top N:").fill("2");
+      await page.getByTestId("generate-top-n-btn").click();
+      await page.waitForFunction(() => {
+        const countEl = document.querySelector('[data-testid="selected-moments-count"]');
+        return countEl?.textContent?.startsWith("2 of ") ?? false;
+      });
+
+      // Switch to Topic Clips and verify #1 moment shifts visibly
+      await page.getByRole("link", { name: "Adjust settings in Configure" }).click();
+      await page.waitForURL("**/app/configure?projectId=**");
+      await page.getByLabel("1. Clip type").selectOption("topic_clips");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/projects/**");
+      await page.waitForFunction(() => {
+        const card1 = document.querySelector('[data-testid="moment-card-1"]');
+        return (
+          card1?.textContent?.includes("Three-step client onboarding workflow") ?? false
+        );
+      });
+    } finally {
+      await context.close();
+      await server.close();
+    }
+  }
+
+  // Flow 2: Zero-result explanation + unselected weaker candidates + 20-clip ceiling
+  {
+    const server = await startE2eServer();
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    try {
+      await signupAndVerify(page, server.baseUrl, "zero.and.cap.e2e@example.com");
+      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.waitForURL("**/app/configure");
+
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=zero_quality");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/projects/**");
+
+      const zeroPanel = page.getByTestId("zero-result-panel");
+      await zeroPanel.waitFor({ state: "visible" });
+      const zeroText = (await zeroPanel.textContent()) ?? "";
+      assert.match(zeroText, /Balanced quality bar/i);
+      assert.doesNotMatch(zeroText, /68|78|58/);
+
+      // Weaker candidates hidden by default, then revealed and unselected
+      assert.equal(await page.getByTestId("weaker-candidates-list").count(), 0);
+      await page.getByTestId("toggle-weaker-candidates").click();
+      await page.getByTestId("weaker-candidates-list").waitFor({ state: "visible" });
+
+      const firstWeakerCheckbox = page
+        .getByTestId("weaker-candidates-list")
+        .locator('input[type="checkbox"]')
+        .first();
+      assert.equal(await firstWeakerCheckbox.isChecked(), false);
+      assert.match(
+        (await page.getByTestId("weaker-candidates-list").textContent()) ?? "",
+        /Strong hook, weak context/
+      );
+
+      // 20-clip hard ceiling on long_vid_001
+      await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_001");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/projects/**");
+      await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
+
+      const cardCount = await page
+        .getByTestId("moment-ranked-list")
+        .locator("[data-testid^='moment-card-']")
+        .count();
+      assert.equal(cardCount, 20);
+    } finally {
+      await context.close();
+      await server.close();
+    }
+  }
+}
