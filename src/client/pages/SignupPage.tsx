@@ -1,46 +1,21 @@
 import { useMemo, useState, type FormEvent } from "react";
-import type { PendingSource, PendingSourceMeta } from "../../shared/types.js";
+import type { PendingSource } from "../../shared/types.js";
+import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { PublicHeader } from "../components/PublicHeader.js";
 import { api, ApiClientError } from "../lib/api.js";
+import {
+  clearStoredPendingSource,
+  readPendingSourceFromContext
+} from "../lib/pending-source.js";
 import { Link, useLocation } from "../lib/router.js";
-
-const PENDING_STORAGE_KEY = "virality.pendingSource";
-
-function readPendingSourceFromContext(search: string): PendingSource | null {
-  const params = new URLSearchParams(search);
-  const queryUrl = params.get("source")?.trim();
-  if (queryUrl) {
-    const title = params.get("title")?.trim();
-    const durationRaw = params.get("duration");
-    const durationSec = durationRaw ? Number(durationRaw) : undefined;
-    const meta: PendingSourceMeta | null =
-      title || Number.isFinite(durationSec)
-        ? {
-            ...(title ? { title } : {}),
-            ...(Number.isFinite(durationSec) ? { durationSec } : {})
-          }
-        : null;
-    return { url: queryUrl, meta };
-  }
-
-  try {
-    const raw = sessionStorage.getItem(PENDING_STORAGE_KEY);
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as { url?: unknown; meta?: PendingSourceMeta | null };
-    if (typeof parsed.url === "string" && parsed.url.trim()) {
-      return { url: parsed.url.trim(), meta: parsed.meta ?? null };
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return null;
-}
 
 export function SignupPage() {
   const { search } = useLocation();
   const initialPending = useMemo(() => readPendingSourceFromContext(search), [search]);
+  const isManualUploadIntent = useMemo(
+    () => new URLSearchParams(search).get("mode") === "upload",
+    [search]
+  );
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -65,11 +40,7 @@ export function SignupPage() {
             }
           : {})
       });
-      try {
-        sessionStorage.removeItem(PENDING_STORAGE_KEY);
-      } catch {
-        // Ignore storage errors
-      }
+      clearStoredPendingSource();
       setVerificationSentTo(result.user.email);
       setPendingSource(result.pendingSource);
     } catch (error) {
@@ -97,10 +68,11 @@ export function SignupPage() {
                 your email before any processing begins.
               </p>
               {pendingSource ? (
-                <div className="pending-source-banner" data-testid="pending-source-card">
-                  <strong>Saved video will resume right after verification</strong>
-                  <span className="pending-source-url">{pendingSource.url}</span>
-                </div>
+                <PendingSourceSummary
+                  pendingSource={pendingSource}
+                  heading="Saved video will resume right after verification"
+                  testId="pending-source-card"
+                />
               ) : null}
               <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
                 Once verified, your default workspace (Viral Clips · 9:16) will open
@@ -118,14 +90,17 @@ export function SignupPage() {
               </div>
 
               {pendingSource ? (
-                <div className="pending-source-banner" data-testid="pending-source-card">
-                  <strong>Pending video saved</strong>
-                  <span className="pending-source-url">{pendingSource.url}</span>
-                  {pendingSource.meta?.title ? (
-                    <span style={{ fontSize: "0.8125rem" }}>
-                      {pendingSource.meta.title}
-                    </span>
-                  ) : null}
+                <PendingSourceSummary
+                  pendingSource={pendingSource}
+                  heading="Pending video saved"
+                  testId="pending-source-card"
+                />
+              ) : isManualUploadIntent ? (
+                <div className="pending-source-banner" data-testid="manual-upload-intent">
+                  <strong>Manual video upload selected</strong>
+                  <span style={{ fontSize: "0.8125rem" }}>
+                    Verify your email to upload client footage directly in Configure.
+                  </span>
                 </div>
               ) : null}
 

@@ -7,6 +7,7 @@ import {
   type ClipType
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 
@@ -74,24 +75,12 @@ export function ConfigurePage() {
         </div>
 
         {session.pendingSource ? (
-          <div className="pending-source-banner" data-testid="configure-pending-source">
-            <div className="row-between">
-              <strong>Pending video preserved from signup</strong>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void handleDismissPending()}
-              >
-                Clear
-              </button>
-            </div>
-            <span className="pending-source-url">{session.pendingSource.url}</span>
-            {session.pendingSource.meta?.title ? (
-              <span style={{ fontSize: "0.875rem" }}>
-                {session.pendingSource.meta.title}
-              </span>
-            ) : null}
-          </div>
+          <PendingSourceSummary
+            pendingSource={session.pendingSource}
+            heading="Pending video preserved from signup"
+            testId="configure-pending-source"
+            onClear={() => void handleDismissPending()}
+          />
         ) : null}
 
         <section className="card stack-md">

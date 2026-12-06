@@ -14,8 +14,8 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       const targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
 
-      await page.getByPlaceholder("Paste a YouTube link").fill(targetUrl);
-      await page.getByRole("button", { name: "Find clips in my video" }).click();
+      await page.getByPlaceholder("Paste a YouTube link").first().fill(targetUrl);
+      await page.getByRole("button", { name: "Find clips in my video" }).first().click();
 
       await page.waitForURL("**/signup**");
       const pendingCard = page.getByTestId("pending-source-card");

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AuthService } from "../services/auth.js";
-import { AppError } from "../services/errors.js";
+import { parseJsonBody } from "./http.js";
 import {
   createAuthMiddleware,
   SESSION_COOKIE_NAME,
@@ -36,22 +36,6 @@ const loginBodySchema = z.object({
 const activeWorkspaceBodySchema = z.object({
   workspaceId: z.string().min(1)
 });
-
-async function parseJsonBody<T extends z.ZodType>(req: Request, schema: T): Promise<z.infer<T>> {
-  let raw: unknown;
-  try {
-    raw = await req.json();
-  } catch {
-    throw new AppError(400, "INVALID_JSON", "Request body must be valid JSON.");
-  }
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    throw new AppError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Invalid input.", {
-      issues: parsed.error.issues
-    });
-  }
-  return parsed.data;
-}
 
 export function createAuthRoutes(authService: AuthService): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();

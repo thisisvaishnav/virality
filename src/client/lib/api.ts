@@ -1,20 +1,24 @@
 import type {
   AuthSessionDto,
   PendingSourceMeta,
+  PublicConfigDto,
   SignupResultDto,
   VerifyEmailResultDto,
-  WorkspaceDto
+  WorkspaceDto,
+  YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
 
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: unknown) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -31,9 +35,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let code = "HTTP_ERROR";
     let message = `Request failed (${res.status})`;
+    let details: unknown;
     try {
       const payload = (await res.json()) as {
-        error?: { code?: string; message?: string };
+        error?: { code?: string; message?: string; details?: unknown };
       };
       if (payload.error?.code) {
         code = payload.error.code;
@@ -41,16 +46,28 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       if (payload.error?.message) {
         message = payload.error.message;
       }
+      details = payload.error?.details;
     } catch {
       // Ignore non-JSON error bodies
     }
-    throw new ApiClientError(res.status, code, message);
+    throw new ApiClientError(res.status, code, message, details);
   }
 
   return (await res.json()) as T;
 }
 
 export const api = {
+  getPublicConfig(): Promise<PublicConfigDto> {
+    return requestJson<PublicConfigDto>("/api/public/config");
+  },
+
+  inspectYoutubeMetadata(url: string): Promise<YouTubeMetadataPreviewDto> {
+    return requestJson<YouTubeMetadataPreviewDto>("/api/public/youtube-metadata", {
+      method: "POST",
+      body: JSON.stringify({ url })
+    });
+  },
+
   signup(input: {
     email: string;
     password: string;

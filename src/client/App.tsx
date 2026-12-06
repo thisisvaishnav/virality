@@ -3,9 +3,12 @@ import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
 import { ConfigurePage } from "./pages/ConfigurePage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
+import { FaqPage } from "./pages/FaqPage.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { AppStubPage, PublicStubPage } from "./pages/PlaceholderPages.js";
+import { PricingPage } from "./pages/PricingPage.js";
+import { PrivacyPage } from "./pages/PrivacyPage.js";
 import { SignupPage } from "./pages/SignupPage.js";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
 
@@ -46,26 +49,11 @@ function RouterView() {
     case "/verify-email":
       return <VerifyEmailPage />;
     case "/pricing":
-      return (
-        <PublicStubPage
-          title="Pricing"
-          description="Free Trial, Pro ($39/mo · 300 minutes · 3 workspaces), and Agency ($149/mo · 3,000 minutes · 10 workspaces · 3 seats)."
-        />
-      );
+      return <PricingPage />;
     case "/faq":
-      return (
-        <PublicStubPage
-          title="Frequently Asked Questions"
-          description="Answers covering Free Trial limits, processing minute accounting, client privacy, and YouTube Shorts / Instagram Reels publishing."
-        />
-      );
+      return <FaqPage />;
     case "/privacy":
-      return (
-        <PublicStubPage
-          title="Privacy & Content Retention"
-          description="Uploaded footage is isolated per client workspace, never used for model training, and deletable at any time."
-        />
-      );
+      return <PrivacyPage />;
     case "/app":
       return (
         <RequireAuth>
