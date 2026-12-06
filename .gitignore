@@ -1,0 +1,25 @@
+# Agent / AI tooling
+.agent/
+.agents/
+
+# Dependencies & build output
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Cache & temp
+.cache/
+tmp/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# OS
+.DS_Store
