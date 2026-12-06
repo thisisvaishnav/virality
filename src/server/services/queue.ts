@@ -267,27 +267,6 @@ export class QueueService {
     this.analysisService.assertWithinBalance(costPreview);
 
     const jobId = randomUUID();
-    const billingMeta = this.analysisService.reserveMinutesForJob(
-      input.userId,
-      jobId,
-      costPreview.billedMinutes
-    );
-    this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
-
-    this.analytics.track({
-      userId: input.userId,
-      workspaceId: project.workspaceId,
-      projectId: project.id,
-      eventName: "generation_started",
-      properties: {
-        clipType: config.clipType,
-        qualityMode: config.qualityMode,
-        billedMinutes: costPreview.billedMinutes,
-        reusedMinutes: costPreview.reusedMinutes,
-        async: true
-      }
-    });
-
     const nowIso = this.clock.now().toISOString();
     const initialEta = computeBaseEtaSeconds(
       config.timeframeStartSec,
@@ -295,6 +274,27 @@ export class QueueService {
     );
 
     runInTransaction(this.db, () => {
+      const billingMeta = this.analysisService.reserveMinutesForJob(
+        input.userId,
+        jobId,
+        costPreview.billedMinutes
+      );
+      this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
+
+      this.analytics.track({
+        userId: input.userId,
+        workspaceId: project.workspaceId,
+        projectId: project.id,
+        eventName: "generation_started",
+        properties: {
+          clipType: config.clipType,
+          qualityMode: config.qualityMode,
+          billedMinutes: costPreview.billedMinutes,
+          reusedMinutes: costPreview.reusedMinutes,
+          async: true
+        }
+      });
+
       this.db
         .prepare(
           `INSERT INTO analysis_jobs (
@@ -603,6 +603,12 @@ export class QueueService {
           billingMeta,
           "Automatic refund after Virality background processing failure"
         );
+
+        this.analysisService.restoreTrialAttemptOnFailure({
+          userId: job.userId,
+          projectId: job.projectId,
+          sourceId: context.source.id
+        });
 
         this.analytics.track({
           userId: job.userId,

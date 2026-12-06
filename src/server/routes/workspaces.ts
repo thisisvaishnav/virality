@@ -8,6 +8,7 @@ import {
   SOCIAL_PLATFORMS
 } from "../../shared/types.js";
 import type { AuthService } from "../services/auth.js";
+import { AppError } from "../services/errors.js";
 import {
   postingScheduleSchema,
   workspacePresetConfigSchema,
@@ -165,11 +166,19 @@ export function createWorkspaceRoutes(
   router.post("/:id/duplicate", async (c) => {
     const auth = c.get("auth");
     const rawBody = await c.req.json().catch(() => undefined);
-    const parsed = duplicateBodySchema.parse(rawBody);
+    const parsed = duplicateBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid workspace duplication payload.",
+        parsed.error.flatten()
+      );
+    }
     const overview = workspaceService.duplicateWorkspace(
       auth.user.id,
       c.req.param("id"),
-      parsed
+      parsed.data
     );
     return c.json(overview, 201);
   });
@@ -241,11 +250,19 @@ export function createWorkspaceRoutes(
 
   router.delete("/:id/connections/:platform", (c) => {
     const auth = c.get("auth");
-    const platform = z.enum(SOCIAL_PLATFORMS).parse(c.req.param("platform"));
+    const parsedPlatform = z.enum(SOCIAL_PLATFORMS).safeParse(c.req.param("platform"));
+    if (!parsedPlatform.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Unsupported social platform.",
+        parsedPlatform.error.flatten()
+      );
+    }
     workspaceService.disconnectSocialDestination(
       auth.user.id,
       c.req.param("id"),
-      platform
+      parsedPlatform.data
     );
     return c.json({ ok: true }, 200);
   });

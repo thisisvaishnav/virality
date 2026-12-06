@@ -137,6 +137,70 @@ describe("Product analytics events and GET /api/analytics/events", () => {
     expect(filteredBody.events).toHaveLength(1);
     expect(filteredBody.events[0]?.userId).toBe(userB.userId);
     expect(filteredBody.events[0]?.eventName).toBe("email_verified");
+
+    // Route validation returns 400 VALIDATION_ERROR (never 500) on invalid board status or platform
+    const badBoard = await instance.app.request("/api/board?status=invalid_status", {
+      headers: { cookie: userA.cookie }
+    });
+    expect(badBoard.status).toBe(400);
+
+    const badConnDel = await instance.app.request(
+      `/api/workspaces/${userA.workspaceId}/connections/tiktok`,
+      { method: "DELETE", headers: { cookie: userA.cookie } }
+    );
+    expect(badConnDel.status).toBe(400);
+  });
+
+  it("defers first_strong_moment_seen on async jobs until the user views project moments", async () => {
+    const user = await signupAndVerify(instance, email, "async.milestone@example.com");
+    const ingestRes = await instance.app.request("/api/sources/youtube", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: user.cookie },
+      body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
+    });
+    expect(ingestRes.status).toBe(201);
+    const projectId = ((await ingestRes.json()) as { project: { id: string } }).project.id;
+
+    const enqueueRes = await instance.app.request(`/api/projects/${projectId}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: user.cookie },
+      body: JSON.stringify({ async: true })
+    });
+    expect(enqueueRes.status).toBe(202);
+    const jobId = ((await enqueueRes.json()) as { job: { id: string } }).job.id;
+
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      const jobRes = await instance.app.request(`/api/jobs/${jobId}`, {
+        headers: { cookie: user.cookie }
+      });
+      const jobBody = (await jobRes.json()) as { job: { status: string } };
+      if (jobBody.job.status === "completed") {
+        break;
+      }
+    }
+
+    // Before viewing moments, first_strong_moment_seen must not have fired yet
+    const beforeViewRes = await instance.app.request(
+      `/api/analytics/events?projectId=${encodeURIComponent(projectId)}`,
+      { headers: { cookie: user.cookie } }
+    );
+    const beforeView = (await beforeViewRes.json()) as AnalyticsEventsResponseDto;
+    expect(beforeView.summary.firstStrongMomentSeen).toBe(false);
+
+    // Viewing project moments fires first_strong_moment_seen exactly once
+    const momentsRes = await instance.app.request(`/api/projects/${projectId}/moments`, {
+      headers: { cookie: user.cookie }
+    });
+    expect(momentsRes.status).toBe(200);
+
+    const afterViewRes = await instance.app.request(
+      `/api/analytics/events?projectId=${encodeURIComponent(projectId)}`,
+      { headers: { cookie: user.cookie } }
+    );
+    const afterView = (await afterViewRes.json()) as AnalyticsEventsResponseDto;
+    expect(afterView.summary.firstStrongMomentSeen).toBe(true);
+    expect(afterView.summary.countsByEvent.first_strong_moment_seen).toBe(1);
   });
 
   it("records all 13 lifecycle analytics events at exact user-observable milestones and deduplicates first_strong_moment_seen per project", async () => {

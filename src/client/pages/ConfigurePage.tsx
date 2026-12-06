@@ -499,6 +499,9 @@ export function ConfigurePage() {
             setPaywallFeature("trial_used");
           } else if (err.code === "TRIAL_EXPIRED") {
             setPaywallFeature("expired");
+          } else if (err.code === "TRIAL_UPGRADE_REQUIRED") {
+            const featureDetails = err.details as { feature?: PaywallFeature } | undefined;
+            setPaywallFeature(featureDetails?.feature ?? "edit");
           }
         }
       } else {
@@ -1152,9 +1155,15 @@ export function ConfigurePage() {
                 <input
                   type="checkbox"
                   checked={aiMusic}
+                  data-testid="configure-ai-music-toggle"
                   onChange={(event) => setAiMusic(event.target.checked)}
                 />
-                <span>AI Music ({aiMusic ? "On" : "Off"})</span>
+                <span>
+                  AI Music ({aiMusic ? "On" : "Off"})
+                  {session.trial.isTrialUser && !session.trial.capabilities.canUseAiMusic
+                    ? " · Pro / Agency"
+                    : ""}
+                </span>
               </label>
             </div>
           </section>

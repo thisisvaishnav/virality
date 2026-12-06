@@ -380,6 +380,13 @@ export class AnalysisService {
       details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     }
 
+    if (input.validateTrial !== false) {
+      this.trial.assertAiMusicAllowed({
+        userId: input.userId,
+        aiMusic: details.config.aiMusic
+      });
+    }
+
     const uncoveredSeconds = this.ledger.getUncoveredSeconds(
       details.source.id,
       details.config.language,
@@ -646,24 +653,20 @@ export class AnalysisService {
     });
   }
 
+  restoreTrialAttemptOnFailure(input: {
+    userId: string;
+    projectId: string;
+    sourceId: string;
+  }): void {
+    this.trial.restoreTrialAttemptOnFailure(input);
+  }
+
   async notifyJobCompleted(input: {
     jobId: string;
     context: PreparedAnalysisContext;
     qualifying: ScoredCandidate[];
   }): Promise<void> {
-    const { jobId, context, qualifying } = input;
-    const strongCount = qualifying.filter(
-      (c) =>
-        deriveStrengthLabel(c.overallScore) === "strong" ||
-        c.strengthLabel === "strong"
-    ).length;
-    this.trackFirstStrongMomentSeenIfNeeded({
-      userId: context.project.userId,
-      workspaceId: context.project.workspaceId,
-      projectId: context.project.id,
-      jobId,
-      strongCount
-    });
+    const { context, qualifying } = input;
 
     if (this.emailPort) {
       const userRow = this.db
@@ -699,24 +702,28 @@ export class AnalysisService {
     this.assertWithinBalance(costPreview);
 
     const jobId = randomUUID();
-    const billingMeta = this.reserveMinutesForJob(
-      input.userId,
-      jobId,
-      costPreview.billedMinutes
-    );
-    this.consumeTrialAttemptForContext(context, input.fingerprint);
+    const billingMeta = runInTransaction(this.db, () => {
+      const meta = this.reserveMinutesForJob(
+        input.userId,
+        jobId,
+        costPreview.billedMinutes
+      );
+      this.consumeTrialAttemptForContext(context, input.fingerprint);
 
-    this.analytics.track({
-      userId: input.userId,
-      workspaceId: project.workspaceId,
-      projectId: project.id,
-      eventName: "generation_started",
-      properties: {
-        clipType: config.clipType,
-        qualityMode: config.qualityMode,
-        billedMinutes: costPreview.billedMinutes,
-        reusedMinutes: costPreview.reusedMinutes
-      }
+      this.analytics.track({
+        userId: input.userId,
+        workspaceId: project.workspaceId,
+        projectId: project.id,
+        eventName: "generation_started",
+        properties: {
+          clipType: config.clipType,
+          qualityMode: config.qualityMode,
+          billedMinutes: costPreview.billedMinutes,
+          reusedMinutes: costPreview.reusedMinutes
+        }
+      });
+
+      return meta;
     });
 
     let analysisOutput: TranscriptionScoringResult;
@@ -765,6 +772,12 @@ export class AnalysisService {
           billingMeta,
           "Automatic refund after Virality processing failure"
         );
+
+        this.trial.restoreTrialAttemptOnFailure({
+          userId: input.userId,
+          projectId: project.id,
+          sourceId: context.source.id
+        });
 
         this.analytics.track({
           userId: input.userId,
@@ -885,7 +898,7 @@ export class AnalysisService {
 
     const cues = this.getCachedCues(details.source.id, details.config.language);
 
-    if (job) {
+    if (job && job.status === "completed") {
       const strongCount = moments.filter((m) => m.strengthLabel === "strong").length;
       this.trackFirstStrongMomentSeenIfNeeded({
         userId,

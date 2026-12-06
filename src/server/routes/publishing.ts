@@ -37,9 +37,19 @@ export function createBoardRoutes(
     const auth = c.get("auth");
     const workspaceId = c.req.query("workspaceId") || auth.activeWorkspace.id;
     const rawStatus = c.req.query("status");
-    const statusFilter = rawStatus
-      ? z.enum(APPROVAL_STATUSES).parse(rawStatus)
-      : undefined;
+    let statusFilter: (typeof APPROVAL_STATUSES)[number] | undefined;
+    if (rawStatus) {
+      const parsedStatus = z.enum(APPROVAL_STATUSES).safeParse(rawStatus);
+      if (!parsedStatus.success) {
+        throw new AppError(
+          400,
+          "VALIDATION_ERROR",
+          "Invalid approval status filter.",
+          parsedStatus.error.flatten()
+        );
+      }
+      statusFilter = parsedStatus.data;
+    }
 
     const board = publishingService.getBoard(auth.user.id, workspaceId, statusFilter);
     return c.json(board, 200);

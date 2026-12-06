@@ -28,7 +28,7 @@ import type {
   YouTubeFailureCode,
   YouTubeMetadataPort
 } from "../adapters/ports.js";
-import { extractYouTubeVideoId } from "../adapters/stubs.js";
+import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";

@@ -501,10 +501,21 @@ export class PublishingService {
 
     const mode: "publish" | "schedule" = scheduledFor ? "schedule" : "publish";
     const jobIds: string[] = [];
+    const preparedJobs: Array<{
+      jobId: string;
+      platform: SocialPlatform;
+      destinationLabel: string;
+      title: string;
+      description: string;
+      hashtagsJson: string;
+      externalPostId: string;
+      publishedAt: string | null;
+    }> = [];
 
     for (const target of input.targets) {
       const conn = connByPlatform.get(target.platform)!;
       const destinationLabel = `${conn.accountLabel} (${conn.handle})`;
+      const cleanHashtags = target.hashtags.map((tag) => tag.trim()).filter(Boolean);
 
       const adapterResult = await this.socialPublish.publishPost({
         workspaceId: clip.workspaceId,
@@ -513,36 +524,22 @@ export class PublishingService {
         destinationLabel,
         title: target.title.trim(),
         description: target.description.trim(),
-        hashtags: target.hashtags.map((tag) => tag.trim()).filter(Boolean),
+        hashtags: cleanHashtags,
         scheduledFor
       });
 
       const jobId = randomUUID();
       jobIds.push(jobId);
-
-      this.db
-        .prepare(
-          `INSERT INTO publish_jobs (
-            id, clip_id, workspace_id, platform, destination_label,
-            title, description, hashtags_json, scheduled_for, recommended_time,
-            status, external_post_id, published_at, error_message
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-        )
-        .run(
-          jobId,
-          clip.id,
-          clip.workspaceId,
-          target.platform,
-          destinationLabel,
-          target.title.trim(),
-          target.description.trim(),
-          JSON.stringify(target.hashtags.map((tag) => tag.trim()).filter(Boolean)),
-          scheduledFor,
-          input.recommendedTime ?? null,
-          mode === "schedule" ? "scheduled" : "published",
-          adapterResult.externalPostId,
-          mode === "schedule" ? null : adapterResult.publishedAt
-        );
+      preparedJobs.push({
+        jobId,
+        platform: target.platform,
+        destinationLabel,
+        title: target.title.trim(),
+        description: target.description.trim(),
+        hashtagsJson: JSON.stringify(cleanHashtags),
+        externalPostId: adapterResult.externalPostId,
+        publishedAt: mode === "schedule" ? null : adapterResult.publishedAt
+      });
     }
 
     const nextApprovalStatus: ApprovalStatus =
@@ -551,6 +548,32 @@ export class PublishingService {
         : "published";
 
     runInTransaction(this.db, () => {
+      const insertJob = this.db.prepare(
+        `INSERT INTO publish_jobs (
+          id, clip_id, workspace_id, platform, destination_label,
+          title, description, hashtags_json, scheduled_for, recommended_time,
+          status, external_post_id, published_at, error_message
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+      );
+
+      for (const job of preparedJobs) {
+        insertJob.run(
+          job.jobId,
+          clip.id,
+          clip.workspaceId,
+          job.platform,
+          job.destinationLabel,
+          job.title,
+          job.description,
+          job.hashtagsJson,
+          scheduledFor,
+          input.recommendedTime ?? null,
+          mode === "schedule" ? "scheduled" : "published",
+          job.externalPostId,
+          job.publishedAt
+        );
+      }
+
       this.db
         .prepare(`UPDATE clips SET approval_status = ? WHERE id = ?`)
         .run(nextApprovalStatus, clip.id);

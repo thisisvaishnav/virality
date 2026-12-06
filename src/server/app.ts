@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { ZodError } from "zod";
 import { openDatabase, type AppDatabase } from "./db/database.js";
 import type {
   BillingPort,
@@ -232,6 +233,18 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
           }
         },
         err.status as ContentfulStatusCode
+      );
+    }
+    if (err instanceof ZodError) {
+      return c.json(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid request parameters.",
+            details: err.flatten()
+          }
+        },
+        400
       );
     }
     return c.json(

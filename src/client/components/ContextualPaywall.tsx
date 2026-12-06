@@ -30,6 +30,15 @@ const PAYWALL_COPY_BY_FEATURE: Record<PaywallFeature, PaywallCopy> = {
     unlockedOnPro:
       "Horizontal crop reframing, custom brand kit fonts/colors, and saved client workspace presets"
   },
+  ai_music: {
+    badge: "AI Music locked on Free Trial",
+    title: "Unlock licensed AI background music",
+    description:
+      "AI Music adds licensed background-audio generation cost, so it is gated to paid plans while remaining opt-in for every workspace.",
+    includedOnTrial: "Auto Hook & Smart Reframing enhancements",
+    unlockedOnPro:
+      "Opt-in AI Music, 1080p clean exports, and 300+ monthly processing minutes"
+  },
   resolution_1080p: {
     badge: "1080p export locked on Free Trial",
     title: "Export client-ready 1080p HD clips",

@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { PLANS, getTopupPackByCode } from "../../shared/plans.js";
 import {
   PAID_CLIP_RETENTION_DAYS,
@@ -6,8 +5,6 @@ import {
   addDaysIso
 } from "../../shared/retention.js";
 import {
-  BILLING_INTERVALS,
-  PLAN_TIERS,
   type BillingInterval,
   type BillingSummaryDto,
   type PlanTier,
@@ -15,40 +12,15 @@ import {
   type UserDto
 } from "../../shared/types.js";
 import type { BillingPort, Clock } from "../adapters/ports.js";
-import { SystemClock } from "../adapters/stubs.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { LedgerService } from "./ledger.js";
+import { toUserDto } from "./user-dto.js";
 
-const userBillingRowSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  email_verified_at: z.string().nullable(),
-  plan: z.enum(PLAN_TIERS),
-  billing_interval: z.enum(BILLING_INTERVALS).nullable(),
-  billing_cycle_start: z.string().nullable(),
-  billing_cycle_end: z.string().nullable(),
-  extra_seats: z.number(),
-  hide_waiting_game: z.number(),
-  created_at: z.string()
-});
-
-function toUserDto(raw: unknown): UserDto {
-  const row = userBillingRowSchema.parse(raw);
-  return {
-    id: row.id,
-    email: row.email,
-    emailVerified: row.email_verified_at !== null,
-    plan: row.plan,
-    billingInterval: row.billing_interval,
-    billingCycleStart: row.billing_cycle_start,
-    billingCycleEnd: row.billing_cycle_end,
-    extraSeats: row.extra_seats,
-    hideWaitingGame: row.hide_waiting_game === 1,
-    createdAt: row.created_at
-  };
-}
+const DEFAULT_CLOCK: Clock = {
+  now: () => new Date()
+};
 
 /**
  * Owns Pro/Agency plan upgrades, 20%-off annual billing, top-up pack purchases,
@@ -66,7 +38,7 @@ export class BillingService {
     billingPort: BillingPort,
     ledger: LedgerService,
     analytics: AnalyticsService,
-    clock: Clock = new SystemClock()
+    clock: Clock = DEFAULT_CLOCK
   ) {
     this.db = db;
     this.billingPort = billingPort;

@@ -1,4 +1,3 @@
-import { AppShell } from "../components/AppShell.js";
 import { PublicHeader } from "../components/PublicHeader.js";
 
 export function PublicStubPage({
@@ -20,24 +19,5 @@ export function PublicStubPage({
         </section>
       </main>
     </div>
-  );
-}
-
-export function AppStubPage({
-  title,
-  description
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <AppShell>
-      <section className="card stack-sm">
-        <h1 style={{ margin: 0, fontSize: "1.5rem" }}>{title}</h1>
-        <p className="muted" style={{ margin: 0 }}>
-          {description}
-        </p>
-      </section>
-    </AppShell>
   );
 }

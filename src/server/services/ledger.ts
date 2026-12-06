@@ -821,23 +821,25 @@ export class LedgerService {
         ? `Full render failure refund (${input.failedCount}/${input.totalCount} clips failed)`
         : `Partial render failure refund (${input.failedCount}/${input.totalCount} clips failed; kept charge for rendered clips)`;
 
-    const updatedMeta = this.refundJob({
-      userId: input.userId,
-      jobId: rawJob.id,
-      minutes: additionalRefund,
-      billingMeta: meta,
-      reason
-    });
-    updatedMeta.renderRefundedMinutes += additionalRefund;
+    runInTransaction(this.db, () => {
+      const updatedMeta = this.refundJob({
+        userId: input.userId,
+        jobId: rawJob.id,
+        minutes: additionalRefund,
+        billingMeta: meta,
+        reason
+      });
+      updatedMeta.renderRefundedMinutes += additionalRefund;
 
-    this.db
-      .prepare(
-        `UPDATE analysis_jobs
-         SET settled_minutes = MAX(0, settled_minutes - ?),
-             billing_meta_json = ?
-         WHERE id = ?`
-      )
-      .run(additionalRefund, JSON.stringify(updatedMeta), rawJob.id);
+      this.db
+        .prepare(
+          `UPDATE analysis_jobs
+           SET settled_minutes = MAX(0, settled_minutes - ?),
+               billing_meta_json = ?
+           WHERE id = ?`
+        )
+        .run(additionalRefund, JSON.stringify(updatedMeta), rawJob.id);
+    });
 
     return additionalRefund;
   }

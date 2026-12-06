@@ -8,7 +8,7 @@ import {
   type TrialStatusDto
 } from "../../shared/types.js";
 import type { Clock, ScoredCandidate } from "../adapters/ports.js";
-import type { AppDatabase } from "../db/database.js";
+import { runInTransaction, type AppDatabase } from "../db/database.js";
 import { AppError } from "./errors.js";
 
 export const TRIAL_MAX_SOURCE_SECONDS = 600;
@@ -428,6 +428,7 @@ export class TrialService {
           canDownload: true,
           canEditBasic: true,
           canEditAdvanced: true,
+          canUseAiMusic: true,
           canExport1080p: true,
           canCleanExport: true,
           canDirectPublish: true,
@@ -467,6 +468,7 @@ export class TrialService {
         canDownload: !isExpired,
         canEditBasic: !isExpired,
         canEditAdvanced: false,
+        canUseAiMusic: false,
         canExport1080p: false,
         canCleanExport: false,
         canDirectPublish: false,
@@ -560,30 +562,84 @@ export class TrialService {
       now.getTime() + TRIAL_RETENTION_HOURS * 3_600_000
     ).toISOString();
 
-    this.db
-      .prepare(
-        `UPDATE trial_guards
-         SET attempt_used_at = ?,
-             trial_expires_at = ?,
-             device_id_hash = COALESCE(device_id_hash, ?),
-             ip_hash = COALESCE(ip_hash, ?)
-         WHERE id = ?`
-      )
-      .run(
-        nowIso,
-        expiresAt,
-        input.fingerprint?.deviceIdHash ?? null,
-        input.fingerprint?.ipHash ?? null,
-        guard.id
+    runInTransaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE trial_guards
+           SET attempt_used_at = ?,
+               trial_expires_at = ?,
+               device_id_hash = COALESCE(device_id_hash, ?),
+               ip_hash = COALESCE(ip_hash, ?)
+           WHERE id = ?`
+        )
+        .run(
+          nowIso,
+          expiresAt,
+          input.fingerprint?.deviceIdHash ?? null,
+          input.fingerprint?.ipHash ?? null,
+          guard.id
+        );
+
+      this.db
+        .prepare(`UPDATE projects SET expires_at = ? WHERE id = ? AND user_id = ?`)
+        .run(expiresAt, input.projectId, input.userId);
+
+      this.db
+        .prepare(`UPDATE sources SET retention_expires_at = ? WHERE id = ? AND user_id = ?`)
+        .run(expiresAt, input.sourceId, input.userId);
+    });
+  }
+
+  restoreTrialAttemptOnFailure(input: {
+    userId: string;
+    projectId: string;
+    sourceId: string;
+  }): void {
+    const user = this.getUserPlanRow(input.userId);
+    if (!user || user.plan !== "free_trial") {
+      return;
+    }
+
+    runInTransaction(this.db, () => {
+      const completed = this.db
+        .prepare(
+          `SELECT 1 FROM analysis_jobs
+           WHERE user_id = ? AND status = 'completed'
+           LIMIT 1`
+        )
+        .get(input.userId);
+      if (completed) {
+        return;
+      }
+
+      this.db
+        .prepare(
+          `UPDATE trial_guards
+           SET attempt_used_at = NULL,
+               trial_expires_at = NULL
+           WHERE user_id = ?`
+        )
+        .run(input.userId);
+
+      this.db
+        .prepare(`UPDATE projects SET expires_at = NULL WHERE id = ? AND user_id = ?`)
+        .run(input.projectId, input.userId);
+
+      this.db
+        .prepare(`UPDATE sources SET retention_expires_at = NULL WHERE id = ? AND user_id = ?`)
+        .run(input.sourceId, input.userId);
+    });
+  }
+
+  assertAiMusicAllowed(input: { userId: string; aiMusic: boolean }): void {
+    if (input.aiMusic && this.isTrialUser(input.userId)) {
+      throw new AppError(
+        403,
+        "TRIAL_UPGRADE_REQUIRED",
+        "AI Music requires Pro or Agency because background audio generation creates additional compute and licensing cost.",
+        { feature: "ai_music" }
       );
-
-    this.db
-      .prepare(`UPDATE projects SET expires_at = ? WHERE id = ? AND user_id = ?`)
-      .run(expiresAt, input.projectId, input.userId);
-
-    this.db
-      .prepare(`UPDATE sources SET retention_expires_at = ? WHERE id = ? AND user_id = ?`)
-      .run(expiresAt, input.sourceId, input.userId);
+    }
   }
 
   assertAndConsumeTrialAttempt(input: {

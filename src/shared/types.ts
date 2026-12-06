@@ -204,6 +204,7 @@ export interface PendingSource {
 export type PaywallFeature =
   | "post"
   | "edit"
+  | "ai_music"
   | "resolution_1080p"
   | "clean_export"
   | "expired"
@@ -216,6 +217,7 @@ export interface TrialCapabilitiesDto {
   canDownload: boolean;
   canEditBasic: boolean;
   canEditAdvanced: boolean;
+  canUseAiMusic: boolean;
   canExport1080p: boolean;
   canCleanExport: boolean;
   canDirectPublish: boolean;

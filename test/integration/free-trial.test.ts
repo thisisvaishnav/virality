@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createApp, type AppInstance } from "../../src/server/app.js";
-import { MutableClock, StubEmailAdapter } from "../../src/server/adapters/stubs.js";
+import {
+  MutableClock,
+  StubEmailAdapter,
+  StubTranscriptionScoringAdapter
+} from "../../src/server/adapters/stubs.js";
 import type { TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
 
 async function signupAndVerify(
@@ -685,5 +689,130 @@ describe("Free trial guardrails, 24-hour expiry, and locked capabilities", () =>
     };
     expect(wsJson.workspace.name).toBe("Prepared Client Channel");
     expect(wsJson.workspace.creatorName).toBe("Jordan");
+  });
+
+  it("restores the free trial attempt when Virality analysis fails and gates AI Music behind paid plans", async () => {
+    let shouldFailAnalysis = true;
+    const baseScoring = new StubTranscriptionScoringAdapter();
+    instance = createApp({
+      dbPath: ":memory:",
+      clock,
+      email,
+      transcriptionScoring: {
+        analyze: async (input) => {
+          if (shouldFailAnalysis) {
+            throw new Error("Simulated upstream transcription failure");
+          }
+          return baseScoring.analyze(input);
+        }
+      }
+    });
+
+    const user = await signupAndVerify(
+      instance,
+      email,
+      "trial.recover@example.com"
+    );
+
+    const ingestRes = await instance.app.request("/api/sources/youtube", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: user.cookie },
+      body: JSON.stringify({ url: "https://www.youtube.com/watch?v=short_vid_1" })
+    });
+    expect(ingestRes.status).toBe(201);
+    const projectId = ((await ingestRes.json()) as { project: { id: string } }).project.id;
+
+    // 1. AI Music is gated on Free Trial when starting a run
+    const aiMusicCfgRes = await instance.app.request(
+      `/api/projects/${projectId}/config`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json", cookie: user.cookie },
+        body: JSON.stringify({
+          clipType: "viral_clips",
+          durationMode: "auto",
+          aspectRatio: "9:16",
+          language: "en",
+          timeframeStartSec: 0,
+          timeframeEndSec: 480,
+          autoHook: true,
+          smartReframing: true,
+          aiMusic: true,
+          captionStyle: "bold_lime",
+          splitScreenEnabled: false,
+          splitScreenPreset: null,
+          splitRatio: "50:50"
+        })
+      }
+    );
+    expect(aiMusicCfgRes.status).toBe(200);
+
+    const aiMusicBlocked = await instance.app.request(
+      `/api/projects/${projectId}/analyze`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: user.cookie },
+        body: JSON.stringify({})
+      }
+    );
+    expect(aiMusicBlocked.status).toBe(403);
+    const aiMusicErr = (await aiMusicBlocked.json()) as {
+      error: { code: string; details?: { feature?: string } };
+    };
+    expect(aiMusicErr.error.code).toBe("TRIAL_UPGRADE_REQUIRED");
+    expect(aiMusicErr.error.details?.feature).toBe("ai_music");
+
+    // Turn AI Music back off for Free Trial run
+    await instance.app.request(`/api/projects/${projectId}/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie: user.cookie },
+      body: JSON.stringify({
+        clipType: "viral_clips",
+        durationMode: "auto",
+        aspectRatio: "9:16",
+        language: "en",
+        timeframeStartSec: 0,
+        timeframeEndSec: 480,
+        autoHook: true,
+        smartReframing: true,
+        aiMusic: false,
+        captionStyle: "bold_lime",
+        splitScreenEnabled: false,
+        splitScreenPreset: null,
+        splitRatio: "50:50"
+      })
+    });
+
+    // 2. Virality-caused analysis failure must refund minutes AND restore trial attempt
+    const failedAnalyze = await instance.app.request(
+      `/api/projects/${projectId}/analyze`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: user.cookie },
+        body: JSON.stringify({})
+      }
+    );
+    expect(failedAnalyze.status).toBe(500);
+
+    const meAfterFail = await instance.app.request("/api/auth/me", {
+      headers: { cookie: user.cookie }
+    });
+    const meJson = (await meAfterFail.json()) as {
+      trial: { hasUsedAttempt: boolean; capabilities: { canAnalyze: boolean } };
+    };
+    expect(meJson.trial.hasUsedAttempt).toBe(false);
+    expect(meJson.trial.capabilities.canAnalyze).toBe(true);
+
+    // 3. User can retry their one free attempt successfully
+    shouldFailAnalysis = false;
+    const retryAnalyze = await instance.app.request(
+      `/api/projects/${projectId}/analyze`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: user.cookie },
+        body: JSON.stringify({})
+      }
+    );
+    expect(retryAnalyze.status).toBe(201);
   });
 });

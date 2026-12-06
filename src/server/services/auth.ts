@@ -2,10 +2,8 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypt
 import { z } from "zod";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { Clock, EmailPort } from "../adapters/ports.js";
-import { extractYouTubeVideoId } from "../adapters/stubs.js";
+import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
-  BILLING_INTERVALS,
-  PLAN_TIERS,
   type AuthSessionDto,
   type PendingSource,
   type PendingSourceMeta,
@@ -17,22 +15,13 @@ import type { WorkspaceService } from "./workspace.js";
 import type { AnalyticsService } from "./analytics.js";
 import type { RequestFingerprint, TrialService } from "./trial.js";
 import { AppError } from "./errors.js";
+import { toUserDto, userRowSchema } from "./user-dto.js";
 
 const VERIFICATION_TTL_HOURS = 24;
 const SESSION_TTL_DAYS = 7;
 
-const userRowSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  password_hash: z.string(),
-  email_verified_at: z.string().nullable(),
-  plan: z.enum(PLAN_TIERS),
-  billing_interval: z.enum(BILLING_INTERVALS).nullable(),
-  billing_cycle_start: z.string().nullable(),
-  billing_cycle_end: z.string().nullable(),
-  extra_seats: z.number(),
-  hide_waiting_game: z.number(),
-  created_at: z.string()
+const authUserRowSchema = userRowSchema.extend({
+  password_hash: z.string()
 });
 
 const verificationRowSchema = z.object({
@@ -63,22 +52,6 @@ const pendingSourceMetaSchema = z.object({
   durationSec: z.number().optional(),
   requiredMinutes: z.number().optional()
 });
-
-function toUserDto(raw: unknown): UserDto {
-  const row = userRowSchema.parse(raw);
-  return {
-    id: row.id,
-    email: row.email,
-    emailVerified: row.email_verified_at !== null,
-    plan: row.plan,
-    billingInterval: row.billing_interval,
-    billingCycleStart: row.billing_cycle_start,
-    billingCycleEnd: row.billing_cycle_end,
-    extraSeats: row.extra_seats,
-    hideWaitingGame: row.hide_waiting_game === 1,
-    createdAt: row.created_at
-  };
-}
 
 function parsePendingSource(url: string | null, metaJson: string | null): PendingSource | null {
   if (!url) {
@@ -350,7 +323,7 @@ export class AuthService {
       throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
     }
 
-    const row = userRowSchema.parse(rawUser);
+    const row = authUserRowSchema.parse(rawUser);
     if (!verifyPassword(password, row.password_hash)) {
       throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
     }
