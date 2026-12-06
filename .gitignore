@@ -12,6 +12,7 @@ coverage/
 
 # Cache & temp
 .cache/
+.wrangler/
 tmp/
 *.sqlite*
 *.db*

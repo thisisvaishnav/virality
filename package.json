@@ -7,6 +7,7 @@
     "dev": "concurrently -k -n api,web \"PORT=3001 tsx watch src/server/index.ts\" \"vite\"",
     "start": "tsx src/server/index.ts",
     "build": "vite build && tsc --noEmit",
+    "deploy": "wrangler deploy",
     "lint": "tsx scripts/lint.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -29,6 +30,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
@@ -38,6 +40,7 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^8.4.1",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
   }
 }

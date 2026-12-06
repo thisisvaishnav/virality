@@ -87,6 +87,10 @@ export interface AppServices {
   supabaseConfig: { url: string; publishableKey: string };
 }
 
+export interface AssetsFetcher {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
 export interface AppOverrides {
   pg?: PgSql | null;
   appUrl?: string;
@@ -105,12 +109,15 @@ export interface AppOverrides {
   trustClaims?: Partial<TrustClaimsDto>;
   queueOptions?: QueueOptions;
   clientDistDir?: string;
+  assetsFetcher?: AssetsFetcher | null;
   enableDevOutbox?: boolean;
+  env?: Record<string, string | undefined>;
 }
 
 export interface AppInstance {
   app: Hono;
   services: AppServices;
+  waitForBackgroundTasks: () => Promise<void>;
   close: () => void;
 }
 
@@ -138,8 +145,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const pg = overrides.pg ?? null;
-  const appUrl = (overrides.appUrl ?? getAppUrl()).replace(/\/+$/, "");
-  const envPublicConfig = getSupabasePublicConfig();
+  const env = overrides.env ?? (typeof process !== "undefined" ? process.env : {});
+  const appUrl = (overrides.appUrl ?? getAppUrl(env)).replace(/\/+$/, "");
+  const envPublicConfig = getSupabasePublicConfig(env);
   const supabaseConfig = {
     url: overrides.supabaseConfig?.url ?? envPublicConfig.url,
     publishableKey:
@@ -150,7 +158,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     (supabaseConfig.url
       ? createSupabaseJwtVerifier(supabaseConfig.url)
       : new StubJwtVerifier());
-  const supabaseSecretKey = getSupabaseSecretKey();
+  const supabaseSecretKey = getSupabaseSecretKey(env);
   const authAdmin: AuthAdminPort | null =
     overrides.authAdmin ??
     (supabaseConfig.url && supabaseSecretKey
@@ -248,8 +256,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
       overrides.trustClaims?.noModelTraining ??
-      (process.env.VIRALITY_NO_TRAINING_VERIFIED !== "false" &&
-        process.env.VIRALITY_NO_TRAINING_VERIFIED !== "0"),
+      (env.VIRALITY_NO_TRAINING_VERIFIED !== "false" &&
+        env.VIRALITY_NO_TRAINING_VERIFIED !== "0"),
     deleteAnytime: overrides.trustClaims?.deleteAnytime ?? true,
     noCardRequired: overrides.trustClaims?.noCardRequired ?? true
   };
@@ -352,7 +360,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/jobs", createJobRoutes(authDeps, queue));
 
   const devOutboxEnabled =
-    overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";
+    overrides.enableDevOutbox ?? env.NODE_ENV !== "production";
   if (devOutboxEnabled) {
     app.get("/api/dev/outbox", (c) => {
       const to = c.req.query("to")?.trim().toLowerCase();
@@ -370,42 +378,53 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     );
   });
 
-  const clientDistDir = resolve(
-    overrides.clientDistDir ?? join(process.cwd(), "dist", "client")
-  );
-  if (existsSync(clientDistDir)) {
-    app.get("*", (c) => {
-      const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
-      const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
-      const candidatePath = resolve(clientDistDir, `.${safeRel}`);
-      const indexPath = join(clientDistDir, "index.html");
+  if (overrides.assetsFetcher) {
+    const assetsFetcher = overrides.assetsFetcher;
+    app.all("*", (c) => assetsFetcher.fetch(c.req.raw));
+  } else if (overrides.assetsFetcher === undefined) {
+    const clientDistDir = resolve(
+      overrides.clientDistDir ?? join(process.cwd(), "dist", "client")
+    );
+    if (existsSync(clientDistDir)) {
+      app.get("*", (c) => {
+        const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
+        const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
+        const candidatePath = resolve(clientDistDir, `.${safeRel}`);
+        const indexPath = join(clientDistDir, "index.html");
 
-      if (
-        candidatePath.startsWith(clientDistDir) &&
-        existsSync(candidatePath) &&
-        !candidatePath.endsWith("/")
-      ) {
-        try {
-          const content = readFileSync(candidatePath);
-          const mime = MIME_BY_EXT[extname(candidatePath)] ?? "application/octet-stream";
-          return c.body(content, 200, { "content-type": mime });
-        } catch {
-          // Fall back to SPA index.html
+        if (
+          candidatePath.startsWith(clientDistDir) &&
+          existsSync(candidatePath) &&
+          !candidatePath.endsWith("/")
+        ) {
+          try {
+            const content = readFileSync(candidatePath);
+            const mime = MIME_BY_EXT[extname(candidatePath)] ?? "application/octet-stream";
+            return c.body(content, 200, { "content-type": mime });
+          } catch {
+            // Fall back to SPA index.html
+          }
         }
-      }
 
-      if (existsSync(indexPath)) {
-        const html = readFileSync(indexPath, "utf-8");
-        return c.html(html, 200);
-      }
+        if (existsSync(indexPath)) {
+          const html = readFileSync(indexPath, "utf-8");
+          return c.html(html, 200);
+        }
 
-      return c.text("Not Found", 404);
-    });
+        return c.text("Not Found", 404);
+      });
+    }
   }
 
   return {
     app,
     services,
+    waitForBackgroundTasks: async () => {
+      for (let i = 0; i < 16; i += 1) {
+        await queue.waitForIdle();
+        await renderService.waitForIdle();
+      }
+    },
     close: () => {
       renderService.shutdown();
       queue.stop();

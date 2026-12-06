@@ -226,6 +226,12 @@ export class RenderService {
     this.isClosed = true;
   }
 
+  async waitForIdle(): Promise<void> {
+    while (this.activeTasks.size > 0) {
+      await Promise.allSettled(Array.from(this.activeTasks));
+    }
+  }
+
   private async resolveOutputTierForUser(userId: string): Promise<{
     resolution: ClipResolution;
     watermarked: boolean;

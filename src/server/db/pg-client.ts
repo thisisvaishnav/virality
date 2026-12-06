@@ -56,8 +56,12 @@ function resolveSslOption(databaseUrl: string): postgres.Options<{}>["ssl"] {
     return undefined;
   }
   const host = parsed.hostname.toLowerCase();
-  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
-  return isLocal ? false : "require";
+  const isLocalOrHyperdrive =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host.endsWith(".hyperdrive.local");
+  return isLocalOrHyperdrive ? false : "require";
 }
 
 /**
