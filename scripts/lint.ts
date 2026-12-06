@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -227,6 +228,118 @@ function isTrackableBacktickRepoPath(candidate: string): boolean {
   );
 }
 
+function buildCleanGitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  delete env.GIT_COMMON_DIR;
+  return env;
+}
+
+function isInsideGitWorkTree(absRoot: string): boolean {
+  try {
+    const output = execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
+      cwd: absRoot,
+      env: buildCleanGitEnv(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    return output === "true";
+  } catch {
+    return false;
+  }
+}
+
+function isAgentIgnoredInGitignoreFile(absRoot: string): boolean {
+  const gitignorePath = join(absRoot, ".gitignore");
+  if (!existsSync(gitignorePath)) {
+    return false;
+  }
+  const ignorePatterns = new Set([
+    ".agent",
+    ".agent/",
+    "/.agent",
+    "/.agent/",
+    ".agent/*",
+    ".agent/**",
+    "/.agent/*",
+    "/.agent/**"
+  ]);
+  const unignorePatterns = new Set(["!.agent", "!.agent/", "!/.agent", "!/.agent/"]);
+  let ignored = false;
+  for (const rawLine of readFileSync(gitignorePath, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+    if (ignorePatterns.has(line)) {
+      ignored = true;
+    } else if (unignorePatterns.has(line)) {
+      ignored = false;
+    }
+  }
+  return ignored;
+}
+
+function isGitignoredAndUntrackedAgentTarget(
+  absRoot: string,
+  normalizedTarget: string
+): boolean {
+  if (isInsideGitWorkTree(absRoot)) {
+    const env = buildCleanGitEnv();
+    try {
+      const tracked = execFileSync("git", ["ls-files", "--", normalizedTarget], {
+        cwd: absRoot,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim();
+      if (tracked.length > 0) {
+        return false;
+      }
+      execFileSync("git", ["check-ignore", "-q", ".agent/"], {
+        cwd: absRoot,
+        env,
+        stdio: "ignore"
+      });
+      if (normalizedTarget !== ".agent") {
+        execFileSync("git", ["check-ignore", "-q", normalizedTarget], {
+          cwd: absRoot,
+          env,
+          stdio: "ignore"
+        });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (existsSync(join(absRoot, ".gitignore"))) {
+    return isAgentIgnoredInGitignoreFile(absRoot);
+  }
+
+  return true;
+}
+
+function isAbsentGitignoredAgentPath(absRoot: string, targetPath: string): boolean {
+  const normalized = toPosixPath(targetPath).replace(/^\.\//, "").replace(/\/+$/, "");
+  if (normalized !== ".agent" && !normalized.startsWith(".agent/")) {
+    return false;
+  }
+
+  const agentSubpath =
+    normalized === ".agent"
+      ? ".agent"
+      : `.agent/${normalized.slice(".agent/".length).split("/")[0]}`;
+  if (existsSync(join(absRoot, agentSubpath))) {
+    return false;
+  }
+
+  return isGitignoredAndUntrackedAgentTarget(absRoot, normalized);
+}
+
 /**
  * Verifies relative markdown links and backticked repository paths in `AGENTS.md`
  * or `CODING_STANDARDS.md` resolve on disk.
@@ -270,6 +383,10 @@ export function checkDocLinks(
         continue;
       }
       const resolved = resolve(docDir, targetPath);
+      const repoRel = relative(absRoot, resolved);
+      if (isAbsentGitignoredAgentPath(absRoot, repoRel)) {
+        continue;
+      }
       if (!existsSync(resolved)) {
         violations.push({
           rule: "valid-doc-links",
@@ -293,6 +410,9 @@ export function checkDocLinks(
         continue;
       }
       const normalized = targetPath.replace(/^\.\//, "");
+      if (isAbsentGitignoredAgentPath(absRoot, normalized)) {
+        continue;
+      }
       const resolved = resolve(absRoot, normalized);
       if (!existsSync(resolved)) {
         violations.push({

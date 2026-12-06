@@ -145,12 +145,14 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial,
     email
   );
+  const auth = new AuthService(db, clock, email, workspaces, analytics, trial);
   const queue = new QueueService(
     db,
     clock,
     analysis,
     source,
     analytics,
+    auth,
     overrides.queueOptions
   );
   const renderService = new RenderService(
@@ -186,7 +188,6 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial,
     analytics
   });
-  const auth = new AuthService(db, clock, email, workspaces, analytics, trial);
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
       overrides.trustClaims?.noModelTraining ??

@@ -12,7 +12,9 @@
     "test": "vitest run",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "test:e2e": "tsx test/e2e/run-all.ts",
-    "benchmark": "tsx src/server/benchmark/run.ts"
+    "benchmark": "tsx src/server/benchmark/run.ts",
+    "worktree:create": "tsx scripts/worktrees.ts create",
+    "worktree:clean": "tsx scripts/worktrees.ts clean"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

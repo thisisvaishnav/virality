@@ -3,8 +3,10 @@ import type {
   AnalysisJobDto,
   EnqueueAnalysisResultDto,
   JobStatusResponseDto,
-  QueueTier
+  QueueTier,
+  SessionActorDto
 } from "../../shared/types.js";
+import type { AuthService } from "./auth.js";
 import type { Clock, TranscriptionScoringResult } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import {
@@ -107,6 +109,7 @@ export class QueueService {
   private readonly analysisService: AnalysisService;
   private readonly sourceService: SourceService;
   private readonly analytics: AnalyticsService;
+  private readonly authService: Pick<AuthService, "getHideWaitingGame">;
 
   private readonly autoStart: boolean;
   private readonly congestionThreshold: number;
@@ -132,6 +135,7 @@ export class QueueService {
     analysisService: AnalysisService,
     sourceService: SourceService,
     analytics: AnalyticsService,
+    authService: Pick<AuthService, "getHideWaitingGame">,
     options: QueueOptions = {}
   ) {
     this.db = db;
@@ -139,6 +143,7 @@ export class QueueService {
     this.analysisService = analysisService;
     this.sourceService = sourceService;
     this.analytics = analytics;
+    this.authService = authService;
     this.autoStart = options.autoStart ?? true;
     this.congestionThreshold = Math.max(2, options.congestionThreshold ?? 2);
     this.stageDelayMs = Math.max(0, options.stageDelayMs ?? 30);
@@ -330,25 +335,24 @@ export class QueueService {
 
     this.recalculateQueueMetrics();
 
-    const status = this.getJobStatus(jobId, input.userId);
+    const core = this.loadJobCore(jobId, input.userId);
 
     if (this.autoStart) {
       this.startBackgroundProcessing();
     }
 
     return {
-      job: status.job,
-      project: status.project,
-      source: status.source,
-      congestionNotice: status.congestionNotice
+      job: core.job,
+      project: core.project,
+      source: core.source,
+      congestionNotice: core.congestionNotice
     };
   }
 
-  getJobStatus(
+  private loadJobCore(
     jobId: string,
-    userId: string,
-    seatId: string | null = null
-  ): JobStatusResponseDto {
+    userId: string
+  ): Pick<JobStatusResponseDto, "job" | "project" | "source" | "congestionNotice"> {
     const rawJob = this.db
       .prepare(`SELECT * FROM analysis_jobs WHERE id = ? AND user_id = ?`)
       .get(jobId, userId);
@@ -359,21 +363,20 @@ export class QueueService {
 
     const job = toAnalysisJobDto(rawJob);
     const details = this.sourceService.getProjectDetails(job.projectId, userId);
-    const prefRow =
-      seatId !== null
-        ? (this.db
-            .prepare(`SELECT hide_waiting_game FROM team_seats WHERE id = ? AND account_user_id = ?`)
-            .get(seatId, userId) as { hide_waiting_game: number } | undefined)
-        : (this.db
-            .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
-            .get(userId) as { hide_waiting_game: number } | undefined);
-
     return {
       job,
       project: details.project,
       source: details.source,
-      hideWaitingGame: prefRow?.hide_waiting_game === 1,
       congestionNotice: buildCongestionNotice(job)
+    };
+  }
+
+  getJobStatus(jobId: string, actor: SessionActorDto): JobStatusResponseDto {
+    const hideWaitingGame = this.authService.getHideWaitingGame(actor);
+    const core = this.loadJobCore(jobId, actor.userId);
+    return {
+      ...core,
+      hideWaitingGame
     };
   }
 

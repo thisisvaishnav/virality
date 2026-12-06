@@ -4,6 +4,7 @@ import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { Clock, EmailPort } from "../adapters/ports.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
+  isOwnerActor,
   type AuthSessionDto,
   type InvitePreviewDto,
   type PendingSource,
@@ -54,6 +55,45 @@ const sessionRowSchema = z.object({
 });
 
 type SessionRow = z.infer<typeof sessionRowSchema>;
+
+export type ActorPreferencesTarget =
+  | {
+      type: "owner";
+      userId: string;
+      seatId: null;
+    }
+  | {
+      type: "member";
+      userId: string;
+      seatId: string;
+    };
+
+/**
+ * Resolves and validates the persistence target for per-actor preferences (`hide_waiting_game`)
+ * so Member mutations always target `team_seats` and never leak onto the Owner's `users` row.
+ */
+export function resolveActorPreferencesTarget(actor: SessionActorDto): ActorPreferencesTarget {
+  if (isOwnerActor(actor)) {
+    return {
+      type: "owner",
+      userId: actor.userId,
+      seatId: null
+    };
+  }
+  if (
+    actor.type === "member" &&
+    actor.isOwner === false &&
+    typeof actor.seatId === "string" &&
+    actor.seatId.trim().length > 0
+  ) {
+    return {
+      type: "member",
+      userId: actor.userId,
+      seatId: actor.seatId
+    };
+  }
+  throw new AppError(500, "INTERNAL_ERROR", "Invalid session actor preferences target.");
+}
 
 /**
  * Single shared actor resolver for all authenticated sessions.
@@ -610,30 +650,45 @@ export class AuthService {
       .run(sessionId);
   }
 
-  setHideWaitingGame(
-    userId: string,
-    hideWaitingGame: boolean,
-    seatId: string | null = null
-  ): UserDto {
+  private loadUserDtoOrThrow(userId: string): UserDto {
+    const rawUser = this.db
+      .prepare(`SELECT * FROM users WHERE id = ?`)
+      .get(userId);
+    if (!rawUser) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    return toUserDto(rawUser);
+  }
+
+  getHideWaitingGame(actor: SessionActorDto): boolean {
+    const target = resolveActorPreferencesTarget(actor);
+    const prefRow =
+      target.type === "member"
+        ? (this.db
+            .prepare(`SELECT hide_waiting_game FROM team_seats WHERE id = ? AND account_user_id = ?`)
+            .get(target.seatId, target.userId) as { hide_waiting_game: number } | undefined)
+        : (this.db
+            .prepare(`SELECT hide_waiting_game FROM users WHERE id = ?`)
+            .get(target.userId) as { hide_waiting_game: number } | undefined);
+
+    return prefRow?.hide_waiting_game === 1;
+  }
+
+  setHideWaitingGame(actor: SessionActorDto, hideWaitingGame: boolean): UserDto {
+    const target = resolveActorPreferencesTarget(actor);
     const flag = hideWaitingGame ? 1 : 0;
 
-    if (seatId !== null) {
+    if (target.type === "member") {
       const res = this.db
         .prepare(
           `UPDATE team_seats SET hide_waiting_game = ? WHERE id = ? AND account_user_id = ?`
         )
-        .run(flag, seatId, userId);
+        .run(flag, target.seatId, target.userId);
       if (res.changes === 0) {
         throw new AppError(404, "SEAT_NOT_FOUND", "Team seat not found.");
       }
 
-      const rawUser = this.db
-        .prepare(`SELECT * FROM users WHERE id = ?`)
-        .get(userId);
-      if (!rawUser) {
-        throw new AppError(404, "USER_NOT_FOUND", "User not found.");
-      }
-      const user = toUserDto(rawUser);
+      const user = this.loadUserDtoOrThrow(target.userId);
       return {
         ...user,
         hideWaitingGame
@@ -642,14 +697,8 @@ export class AuthService {
 
     this.db
       .prepare(`UPDATE users SET hide_waiting_game = ? WHERE id = ?`)
-      .run(flag, userId);
+      .run(flag, target.userId);
 
-    const rawUser = this.db
-      .prepare(`SELECT * FROM users WHERE id = ?`)
-      .get(userId);
-    if (!rawUser) {
-      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
-    }
-    return toUserDto(rawUser);
+    return this.loadUserDtoOrThrow(target.userId);
   }
 }
