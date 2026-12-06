@@ -1028,6 +1028,13 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                                   download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
                                   className="btn btn-primary btn-sm"
                                   data-testid={`download-clip-btn-${clip.id}`}
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    void api.downloadClipMedia(
+                                      clip.mediaUrl!,
+                                      `virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`
+                                    );
+                                  }}
                                 >
                                   Download clip
                                 </a>

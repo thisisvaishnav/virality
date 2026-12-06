@@ -439,58 +439,6 @@ export class WorkspaceService {
     }
   }
 
-  async provisionDefaultWorkspace(userId: string): Promise<WorkspaceDto> {
-    const existing = await this.listForUser(userId);
-    const defaultExisting = existing.find((ws) => ws.isDefault) ?? existing[0];
-    if (defaultExisting) {
-      return defaultExisting;
-    }
-
-    const sql = requirePg(this.pg);
-    const id = randomUUID();
-    const nowIso = this.clock.now().toISOString();
-    const cfg = DEFAULT_WORKSPACE_CONFIG;
-
-    const inserted = await runPgTransaction(sql, async (tx) => {
-      const rows = await tx`
-        INSERT INTO workspaces (
-          id, account_id, name, creator_name, is_default,
-          caption_style, font_family, primary_color, accent_color, logo_url, watermark_enabled,
-          default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
-          language, quality_mode, auto_hook, smart_reframing, ai_music,
-          split_screen_enabled, split_screen_preset, split_ratio, posting_schedule, created_at
-        ) VALUES (
-          ${id}, ${userId}, ${cfg.name}, ${cfg.creatorName}, true,
-          ${cfg.captionStyle}, ${cfg.fontFamily}, ${cfg.primaryColor}, ${cfg.accentColor}, ${cfg.logoUrl}, ${cfg.watermarkEnabled},
-          ${cfg.defaultClipType}, ${cfg.aspectRatio}, ${cfg.durationMode}, ${cfg.durationMinSec}, ${cfg.durationMaxSec},
-          ${cfg.language}, ${cfg.qualityMode}, ${cfg.autoHook}, ${cfg.smartReframing}, ${cfg.aiMusic},
-          ${cfg.splitScreenEnabled}, ${cfg.splitScreenPreset}, ${cfg.splitRatio}, NULL, ${nowIso}
-        )
-        RETURNING *
-      `;
-
-      await tx`
-        UPDATE accounts
-        SET active_workspace_id = COALESCE(active_workspace_id, ${id})
-        WHERE id = ${userId}
-      `;
-
-      await this.analytics.track(
-        {
-          userId,
-          workspaceId: id,
-          eventName: "workspace_created",
-          properties: { isDefault: true, duplicatedFromWorkspaceId: null }
-        },
-        tx
-      );
-
-      return toWorkspaceDto(rows[0]);
-    });
-
-    return inserted;
-  }
-
   async createWorkspace(
     userId: string,
     input: CreateWorkspaceInput

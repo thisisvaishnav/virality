@@ -795,5 +795,35 @@ export const api = {
     return requestJson(`/api/projects/${encodeURIComponent(projectId)}`, {
       method: "DELETE"
     });
+  },
+
+  async downloadClipMedia(mediaUrl: string, filename: string): Promise<void> {
+    const accessToken = await getCurrentAccessToken();
+    const deviceId = getClientDeviceId();
+    const headers = buildRequestHeaders(undefined, {
+      accessToken,
+      deviceId,
+      hasBody: false,
+      isFormData: false
+    });
+    const res = await fetch(mediaUrl, {
+      credentials: "same-origin",
+      headers
+    });
+    if (!res.ok) {
+      throw new ApiClientError(res.status, "DOWNLOAD_FAILED", `Clip download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 };

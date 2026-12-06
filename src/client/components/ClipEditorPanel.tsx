@@ -234,6 +234,13 @@ export function ClipEditorPanel({
                 download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
                 className="btn btn-primary"
                 data-testid="editor-download-clip-btn"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void api.downloadClipMedia(
+                    clip.mediaUrl!,
+                    `virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`
+                  );
+                }}
               >
                 Download {clip.resolution} {clip.watermarked ? "(Watermarked)" : "(Clean)"}
               </a>
