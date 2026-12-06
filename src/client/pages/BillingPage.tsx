@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { formatPriceFromCents } from "../../shared/marketing.js";
 import { PLANS, TOPUP_PACKS } from "../../shared/plans.js";
-import type { BillingInterval, BillingSummaryDto, PlanTier } from "../../shared/types.js";
+import type {
+  BillingInterval,
+  BillingSummaryDto,
+  DowngradePreviewDto,
+  PlanTier
+} from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { Link } from "../lib/router.js";
 
 function formatDateUtc(isoDate: string | null): string {
   if (!isoDate) return "—";
@@ -33,7 +39,8 @@ const ENTRY_TYPE_LABELS: Record<string, string> = {
 };
 
 export function BillingPage() {
-  const { refreshSession } = useAuth();
+  const { session, refreshSession } = useAuth();
+  const isOwner = session?.actor.isOwner ?? false;
   const [summary, setSummary] = useState<BillingSummaryDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +48,11 @@ export function BillingPage() {
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [seatsToAdd, setSeatsToAdd] = useState<number>(1);
+  const [pendingDowngrade, setPendingDowngrade] = useState<{
+    plan: "pro";
+    interval: BillingInterval;
+    preview: DowngradePreviewDto;
+  } | null>(null);
 
   const loadSummary = async () => {
     setError(null);
@@ -58,21 +70,26 @@ export function BillingPage() {
   };
 
   useEffect(() => {
+    if (!isOwner) {
+      setLoading(false);
+      return;
+    }
     void loadSummary();
-  }, []);
+  }, [isOwner]);
 
-  const handleCheckout = async (plan: "pro" | "agency") => {
+  const performCheckout = async (plan: "pro" | "agency", checkoutInterval: BillingInterval) => {
     setError(null);
     setNotice(null);
     setBusyKey(`plan_${plan}`);
     try {
       await api.trackUpgradeIntent({ targetPlan: plan, source: "billing_page" });
-      const res = await api.checkoutPlan({ plan, interval });
+      const res = await api.checkoutPlan({ plan, interval: checkoutInterval });
       setSummary(res.summary);
+      setPendingDowngrade(null);
       await refreshSession();
       setNotice(
         `Active plan updated to ${PLANS[plan].name} (${
-          interval === "annual" ? "Annual · 20% off" : "Monthly"
+          checkoutInterval === "annual" ? "Annual · 20% off" : "Monthly"
         }) with ${PLANS[plan].monthlyMinutes.toLocaleString()} monthly minutes.`
       );
     } catch (err: unknown) {
@@ -80,6 +97,38 @@ export function BillingPage() {
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const handleCheckout = async (plan: "pro" | "agency") => {
+    if (summary?.user.plan === "agency" && plan === "pro") {
+      setError(null);
+      setNotice(null);
+      setBusyKey("preview_pro");
+      try {
+        const preview = await api.getBillingDowngradePreview("pro");
+        if (preview.seatsToSuspendCount > 0 || preview.extraSeatsToReset > 0) {
+          setPendingDowngrade({ plan: "pro", interval, preview });
+          setBusyKey(null);
+          return;
+        }
+      } catch (err: unknown) {
+        setError(
+          err instanceof ApiClientError ? err.message : "Could not check downgrade impact."
+        );
+        setBusyKey(null);
+        return;
+      }
+      setBusyKey(null);
+    }
+
+    await performCheckout(plan, interval);
+  };
+
+  const handleConfirmDowngrade = async () => {
+    if (!pendingDowngrade) {
+      return;
+    }
+    await performCheckout(pendingDowngrade.plan, pendingDowngrade.interval);
   };
 
   const handleBuyTopup = async (packCode: string) => {
@@ -114,6 +163,31 @@ export function BillingPage() {
       setBusyKey(null);
     }
   };
+
+  if (session && !isOwner) {
+    return (
+      <AppShell>
+        <section className="card stack-md" data-testid="billing-owner-only-guard">
+          <div className="stack-sm">
+            <span className="badge">Owner-only</span>
+            <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Account owner controls billing</h1>
+            <p className="muted" style={{ margin: 0 }}>
+              You are signed in as a team member ({session.actor.email}). Only the account owner
+              can view billing history, change plans, purchase top-up packs, or manage team seats.
+            </p>
+          </div>
+          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+            <Link to="/app" className="btn btn-primary">
+              Back to Dashboard
+            </Link>
+            <Link to="/app/workspaces" className="btn">
+              Go to Workspaces
+            </Link>
+          </div>
+        </section>
+      </AppShell>
+    );
+  }
 
   if (loading) {
     return (
@@ -488,6 +562,56 @@ export function BillingPage() {
           </div>
         </section>
       </div>
+
+      {pendingDowngrade ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="downgrade-modal-title"
+          data-testid="downgrade-confirm-modal"
+        >
+          <div className="card paywall-dialog stack-md">
+            <div className="stack-sm">
+              <span className="badge badge-warn">Confirm plan downgrade</span>
+              <h2 id="downgrade-modal-title" style={{ margin: 0, fontSize: "1.375rem" }}>
+                Downgrade from Agency to Pro?
+              </h2>
+              <p style={{ margin: 0 }}>
+                <strong>{pendingDowngrade.preview.message}</strong>
+              </p>
+              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                Teammate seats are suspended rather than deleted—your workspaces, brand kits,
+                and clips stay intact, and suspended seats are restored automatically in order
+                if you return to Agency.
+                {pendingDowngrade.preview.extraSeatsToReset > 0
+                  ? ` ${pendingDowngrade.preview.extraSeatsToReset} extra add-on seat${pendingDowngrade.preview.extraSeatsToReset === 1 ? "" : "s"} will also be reset.`
+                  : ""}
+              </p>
+            </div>
+            <div className="row-between" style={{ gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="cancel-downgrade-btn"
+                disabled={busyKey !== null}
+                onClick={() => setPendingDowngrade(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="confirm-downgrade-btn"
+                disabled={busyKey !== null}
+                onClick={() => void handleConfirmDowngrade()}
+              >
+                {busyKey === "plan_pro" ? "Downgrading..." : "Confirm downgrade to Pro"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
 }

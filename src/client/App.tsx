@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
+import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
 import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
 import { ConfigurePage } from "./pages/ConfigurePage.js";
@@ -73,6 +74,8 @@ function RouterView() {
       return <LoginPage />;
     case "/verify-email":
       return <VerifyEmailPage />;
+    case "/accept-invite":
+      return <AcceptInvitePage />;
     case "/pricing":
       return <PricingPage />;
     case "/faq":

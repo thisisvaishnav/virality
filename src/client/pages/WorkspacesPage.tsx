@@ -16,6 +16,7 @@ import {
   type ClipType,
   type DurationMode,
   type QualityMode,
+  type SeatStatus,
   type SocialPlatform,
   type WorkspaceDto,
   type WorkspaceLimitsDto,
@@ -123,6 +124,12 @@ function parseCsvList(raw: string): string[] {
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
 }
+
+const SEAT_STATUS_BADGE: Record<SeatStatus, { label: string; className: string }> = {
+  active: { label: "Active", className: "badge badge-lime" },
+  invited: { label: "Invited (pending)", className: "badge badge-amber" },
+  suspended: { label: "Suspended", className: "badge badge-warn" }
+};
 
 /**
  * Multi-client Workspaces management surface: brand kits, defaults, named Configure
@@ -506,6 +513,23 @@ export function WorkspacesPage() {
     }
   };
 
+  const handleResendInvite = async (seatId: string) => {
+    setError(null);
+    setNotice(null);
+    setBusyKey(`resend_seat_${seatId}`);
+    try {
+      const res = await api.resendSeatInvite(seatId);
+      setSeats(res.summary);
+      setNotice(`Resent invite to ${res.seat.email}.`);
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Could not resend invite."
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleBuyExtraSeat = async () => {
     setError(null);
     setNotice(null);
@@ -527,6 +551,8 @@ export function WorkspacesPage() {
   if (!session) {
     return null;
   }
+
+  const isOwner = session.actor.isOwner;
 
   return (
     <AppShell>
@@ -580,7 +606,7 @@ export function WorkspacesPage() {
                   ? "Free Trial includes 1 active workspace and lets you prepare additional client setups before upgrading."
                   : `${PLANS[limits.plan].name} includes up to ${limits.maxWorkspaces} isolated client workspaces.`}
               </p>
-              {limits.enforcesCap && !limits.canCreateMore ? (
+              {limits.enforcesCap && !limits.canCreateMore && isOwner ? (
                 <div className="row-between">
                   <span className="muted" style={{ fontSize: "0.8125rem" }}>
                     Workspace limit reached ({limits.usedWorkspaces}/{limits.maxWorkspaces}).
@@ -602,84 +628,126 @@ export function WorkspacesPage() {
               </div>
 
               <div className="stack-sm">
-                {seats.seats.map((seat) => (
-                  <div key={seat.id} className="row-between card-subtle">
-                    <div>
-                      <strong>{seat.name}</strong>{" "}
-                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                        {seat.email}
-                      </span>
+                {seats.seats.map((seat) => {
+                  const statusMeta = SEAT_STATUS_BADGE[seat.status];
+                  return (
+                    <div
+                      key={seat.id}
+                      className="row-between card-subtle"
+                      data-testid={`seat-row-${seat.id}`}
+                    >
+                      <div>
+                        <strong>{seat.name}</strong>{" "}
+                        <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                          {seat.email}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        {seat.isOwner ? (
+                          <span className="badge badge-lime">Owner</span>
+                        ) : (
+                          <>
+                            <span
+                              className={statusMeta.className}
+                              data-testid={`seat-status-${seat.id}`}
+                            >
+                              {statusMeta.label}
+                            </span>
+                            {session.actor.isOwner && seat.status === "invited" ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                data-testid={`resend-seat-${seat.id}`}
+                                disabled={busyKey === `resend_seat_${seat.id}`}
+                                onClick={() => void handleResendInvite(seat.id)}
+                              >
+                                {busyKey === `resend_seat_${seat.id}` ? "Sending..." : "Resend invite"}
+                              </button>
+                            ) : null}
+                            {session.actor.isOwner ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={busyKey === `rem_seat_${seat.id}`}
+                                onClick={() => void handleRemoveSeat(seat.id)}
+                              >
+                                Remove
+                              </button>
+                            ) : null}
+                          </>
+                        )}
+                      </div>
                     </div>
-                    {seat.isOwner ? (
-                      <span className="badge badge-lime">Owner</span>
-                    ) : (
+                  );
+                })}
+              </div>
+
+              {isOwner ? (
+                <>
+                  <form className="source-url-form" onSubmit={handleAddSeat}>
+                    <input
+                      type="email"
+                      aria-label="Team member email"
+                      placeholder="teammate@agency.com"
+                      className="input"
+                      style={{ flex: "1 1 180px" }}
+                      value={seatEmail}
+                      onChange={(event) => setSeatEmail(event.target.value)}
+                      required
+                    />
+                    <input
+                      type="text"
+                      aria-label="Team member name"
+                      placeholder="Name (optional)"
+                      className="input"
+                      style={{ flex: "1 1 120px" }}
+                      value={seatName}
+                      onChange={(event) => setSeatName(event.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      data-testid="add-seat-btn"
+                      disabled={busyKey === "add_seat"}
+                    >
+                      Add seat
+                    </button>
+                  </form>
+
+                  {seats.plan === "agency" ? (
+                    <div className="row-between">
+                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                        Agency includes 3 seats. Extra seats are $29/mo each.
+                      </span>
                       <button
                         type="button"
                         className="btn btn-sm"
-                        disabled={busyKey === `rem_seat_${seat.id}`}
-                        onClick={() => void handleRemoveSeat(seat.id)}
+                        data-testid="buy-extra-seat-btn"
+                        disabled={busyKey === "buy_extra_seat"}
+                        onClick={() => void handleBuyExtraSeat()}
                       >
-                        Remove
+                        +1 extra seat ($29/mo)
                       </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <form className="source-url-form" onSubmit={handleAddSeat}>
-                <input
-                  type="email"
-                  aria-label="Team member email"
-                  placeholder="teammate@agency.com"
-                  className="input"
-                  style={{ flex: "1 1 180px" }}
-                  value={seatEmail}
-                  onChange={(event) => setSeatEmail(event.target.value)}
-                  required
-                />
-                <input
-                  type="text"
-                  aria-label="Team member name"
-                  placeholder="Name (optional)"
-                  className="input"
-                  style={{ flex: "1 1 120px" }}
-                  value={seatName}
-                  onChange={(event) => setSeatName(event.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-sm btn-primary"
-                  data-testid="add-seat-btn"
-                  disabled={busyKey === "add_seat"}
-                >
-                  Add seat
-                </button>
-              </form>
-
-              {seats.plan === "agency" ? (
-                <div className="row-between">
-                  <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                    Agency includes 3 seats. Extra seats are $29/mo each.
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="buy-extra-seat-btn"
-                    disabled={busyKey === "buy_extra_seat"}
-                    onClick={() => void handleBuyExtraSeat()}
-                  >
-                    +1 extra seat ($29/mo)
-                  </button>
-                </div>
+                    </div>
+                  ) : (
+                    <div className="row-between">
+                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                        {PLANS[seats.plan].name} includes 1 seat. Agency unlocks 3 included seats + add-on seat support.
+                      </span>
+                      <Link to="/app/billing" className="badge">
+                        Billing
+                      </Link>
+                    </div>
+                  )}
+                </>
               ) : (
-                <div className="row-between">
-                  <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                    {PLANS[seats.plan].name} includes 1 seat. Agency unlocks 3 included seats + add-on seats.
-                  </span>
-                  <Link to="/app/billing" className="badge">
-                    Billing
-                  </Link>
-                </div>
+                <p
+                  className="muted"
+                  style={{ margin: 0, fontSize: "0.8125rem" }}
+                  data-testid="member-owner-controls-note"
+                >
+                  Account owner controls billing, seats, and workspace deletion.
+                </p>
               )}
             </section>
           </div>
@@ -838,7 +906,7 @@ export function WorkspacesPage() {
                         >
                           {busyKey === `dup_${ws.id}` ? "Duplicating..." : "Duplicate"}
                         </button>
-                        {!ws.isDefault ? (
+                        {isOwner && !ws.isDefault ? (
                           <button
                             type="button"
                             className="btn btn-sm"

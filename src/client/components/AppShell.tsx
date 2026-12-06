@@ -6,11 +6,11 @@ import { PlanBanner } from "./PlanBanner.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 
 const APP_NAV_ITEMS = [
-  { to: "/app", label: "Dashboard" },
-  { to: "/app/configure", label: "Configure" },
-  { to: "/app/board", label: "Approval Board" },
-  { to: "/app/workspaces", label: "Workspaces" },
-  { to: "/app/billing", label: "Billing" }
+  { to: "/app", label: "Dashboard", ownerOnly: false },
+  { to: "/app/configure", label: "Configure", ownerOnly: false },
+  { to: "/app/board", label: "Approval Board", ownerOnly: false },
+  { to: "/app/workspaces", label: "Workspaces", ownerOnly: false },
+  { to: "/app/billing", label: "Billing", ownerOnly: true }
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -20,6 +20,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!session) {
     return null;
   }
+
+  const isOwner = session.actor.isOwner;
+  const visibleNavItems = APP_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
 
   const handleLogout = async () => {
     await logout();
@@ -36,7 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
 
           <nav className="app-nav" aria-label="Workspace navigation">
-            {APP_NAV_ITEMS.map((item) => (
+            {visibleNavItems.map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
@@ -48,6 +51,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
 
           <div className="app-controls">
+            <span
+              className={isOwner ? "badge badge-lime" : "badge"}
+              data-testid="actor-badge"
+              title={session.actor.email}
+            >
+              {isOwner
+                ? "Owner"
+                : `Member · ${session.actor.name || session.actor.email}`}
+            </span>
             <WorkspaceSwitcher />
             <button type="button" className="btn btn-sm" onClick={() => void handleLogout()}>
               Sign out

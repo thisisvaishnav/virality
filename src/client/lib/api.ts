@@ -15,9 +15,12 @@ import type {
   ClipDto,
   ClipType,
   ConfigureContextDto,
+  DowngradePreviewDto,
   EnqueueAnalysisResultDto,
+  InvitePreviewDto,
   JobStatusResponseDto,
   PendingSourceMeta,
+  PlanTier,
   PostingSchedulePreferencesDto,
   ProjectClipsResultDto,
   ProjectConfigDto,
@@ -151,6 +154,23 @@ export const api = {
     return requestJson<VerifyEmailResultDto>("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token })
+    });
+  },
+
+  inspectSeatInvite(token: string): Promise<InvitePreviewDto> {
+    return requestJson<InvitePreviewDto>(
+      `/api/auth/invites/inspect?token=${encodeURIComponent(token)}`
+    );
+  },
+
+  acceptSeatInvite(input: {
+    token: string;
+    email: string;
+    password: string;
+  }): Promise<AuthSessionDto> {
+    return requestJson<AuthSessionDto>("/api/auth/accept-invite", {
+      method: "POST",
+      body: JSON.stringify(input)
     });
   },
 
@@ -342,6 +362,14 @@ export const api = {
     return requestJson("/api/workspaces/seats", {
       method: "POST",
       body: JSON.stringify(input)
+    });
+  },
+
+  resendSeatInvite(
+    seatId: string
+  ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
+    return requestJson(`/api/workspaces/seats/${encodeURIComponent(seatId)}/resend`, {
+      method: "POST"
     });
   },
 
@@ -618,6 +646,12 @@ export const api = {
 
   getBillingSummary(): Promise<BillingSummaryDto> {
     return requestJson<BillingSummaryDto>("/api/billing/summary");
+  },
+
+  getBillingDowngradePreview(targetPlan: PlanTier): Promise<DowngradePreviewDto> {
+    return requestJson<DowngradePreviewDto>(
+      `/api/billing/downgrade-preview?targetPlan=${encodeURIComponent(targetPlan)}`
+    );
   },
 
   trackUpgradeIntent(input?: {
