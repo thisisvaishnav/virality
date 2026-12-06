@@ -14,6 +14,7 @@ import {
   type ClipType,
   type CostPreviewDto,
   type DurationMode,
+  type OutOfMinutesOptionsDto,
   type ProjectDto,
   type QualityMode,
   type SourceDto,
@@ -21,6 +22,7 @@ import {
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { LookPreview } from "../components/LookPreview.js";
+import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
@@ -82,6 +84,7 @@ export function ConfigurePage() {
   const [loadedProject, setLoadedProject] = useState<ProjectDto | null>(null);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
   const [costPreview, setCostPreview] = useState<CostPreviewDto | null>(null);
+  const [oomOptions, setOomOptions] = useState<OutOfMinutesOptionsDto | null>(null);
 
   const [youtubeFailure, setYoutubeFailure] = useState<{
     code: string;
@@ -459,6 +462,13 @@ export function ConfigurePage() {
       if (!updated) {
         return;
       }
+      if (
+        (updated.costPreview.exceedsBalance || updated.costPreview.exceedsTrialCap) &&
+        updated.costPreview.outOfMinutes
+      ) {
+        setOomOptions(updated.costPreview.outOfMinutes);
+        return;
+      }
       await api.analyzeProject(updated.project.id, {
         clipType,
         qualityMode,
@@ -468,7 +478,12 @@ export function ConfigurePage() {
       navigate(`/app/projects/${updated.project.id}`);
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
-        setSaveError(err.message);
+        const details = err.details as { options?: OutOfMinutesOptionsDto } | undefined;
+        if (err.status === 402 && details?.options) {
+          setOomOptions(details.options);
+        } else {
+          setSaveError(err.message);
+        }
       } else {
         setSaveError("Moment analysis failed. Please try again.");
       }
@@ -662,7 +677,11 @@ export function ConfigurePage() {
             <div className="kv-item">
               <span className="kv-label">Remaining balance</span>
               <span className="kv-value" data-testid="cost-remaining-balance">
-                {balance ? `${balance.remainingMinutes} min remaining` : "Loading..."}
+                {balance
+                  ? balance.topupRemainingMinutes > 0
+                    ? `${balance.remainingMinutes} min remaining (${balance.monthlyRemainingMinutes} monthly + ${balance.topupRemainingMinutes} top-up)`
+                    : `${balance.remainingMinutes} min remaining`
+                  : "Loading..."}
               </span>
             </div>
 
@@ -674,11 +693,43 @@ export function ConfigurePage() {
             </div>
           </div>
 
+          {costPreview && costPreview.reusedMinutes > 0 ? (
+            <div
+              className="pending-source-banner"
+              style={{ marginTop: "12px" }}
+              data-testid="cost-cache-reuse-note"
+            >
+              <strong>
+                Cached transcript reuse: {costPreview.reusedMinutes} min reused ·{" "}
+                {costPreview.billedMinutes} newly billed min
+              </strong>
+              <span style={{ fontSize: "0.875rem" }}>
+                {costPreview.billedMinutes === 0
+                  ? "Rerunning with updated clip type or quality settings reuses your cached transcript at 0 minute cost."
+                  : `Expanding beyond the cached timeframe charges only the ${costPreview.billedMinutes} newly uncovered source minutes.`}
+              </span>
+            </div>
+          ) : null}
+
           {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
-            <div className="error-banner" style={{ marginTop: "12px" }} role="status">
-              {costPreview.exceedsTrialCap
-                ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
-                : "Selected timeframe exceeds your remaining minute balance. Trim the processing timeframe below, buy a top-up pack, or upgrade your plan."}
+            <div className="error-banner stack-sm" style={{ marginTop: "12px" }} role="status">
+              <span>
+                {costPreview.exceedsTrialCap
+                  ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
+                  : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
+              </span>
+              {costPreview.outOfMinutes ? (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="open-oom-modal-btn"
+                    onClick={() => setOomOptions(costPreview.outOfMinutes)}
+                  >
+                    Review trim, top-up &amp; upgrade options
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -1053,6 +1104,34 @@ export function ConfigurePage() {
             </div>
           </div>
         </form>
+
+        {oomOptions ? (
+          <OutOfMinutesModal
+            options={oomOptions}
+            onClose={() => setOomOptions(null)}
+            onApplyTrim={(startSec, endSec) => {
+              setTimeframeStartSec(startSec);
+              setTimeframeEndSec(endSec);
+              setSavedNotice(
+                `Trimmed processing timeframe to ${formatSeconds(startSec)}–${formatSeconds(
+                  endSec
+                )}. Click "Generate clips" to run within your balance.`
+              );
+            }}
+            onBalanceUpdated={async (notice) => {
+              await refreshSession();
+              const ctx = await api.getConfigureContext({
+                projectId: loadedProject?.id,
+                timeframeStartSec,
+                timeframeEndSec,
+                language
+              });
+              setBalance(ctx.balance);
+              setCostPreview(ctx.costPreview);
+              setSavedNotice(notice);
+            }}
+          />
+        ) : null}
       </div>
     </AppShell>
   );

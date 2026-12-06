@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
+import { BillingPage } from "./pages/BillingPage.js";
 import { ConfigurePage } from "./pages/ConfigurePage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 import { FaqPage } from "./pages/FaqPage.js";
@@ -98,10 +99,7 @@ function RouterView() {
     case "/app/billing":
       return (
         <RequireAuth>
-          <AppStubPage
-            title="Billing & Processing Minutes"
-            description="Manage your plan tier, annual billing discount, top-up packs, and minute ledger."
-          />
+          <BillingPage />
         </RequireAuth>
       );
     default:

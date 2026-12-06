@@ -328,4 +328,11 @@ export function applySchema(db: DatabaseSync): void {
   if (!clipCols.some((col) => col.name === "vtt_content")) {
     db.exec(`ALTER TABLE clips ADD COLUMN vtt_content TEXT`);
   }
+
+  const jobCols = db
+    .prepare(`PRAGMA table_info(analysis_jobs)`)
+    .all() as Array<{ name: string }>;
+  if (!jobCols.some((col) => col.name === "billing_meta_json")) {
+    db.exec(`ALTER TABLE analysis_jobs ADD COLUMN billing_meta_json TEXT`);
+  }
 }

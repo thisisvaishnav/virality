@@ -248,20 +248,34 @@ export class AnalysisService {
       .prepare(
         `SELECT cues_json FROM cached_transcripts
          WHERE source_id = ? AND language = ?
-         ORDER BY created_at DESC LIMIT 1`
+         ORDER BY covered_start_sec ASC, created_at ASC`
       )
       .all(sourceId, language) as Array<{ cues_json: string }>;
 
     if (rows.length === 0) {
       return [];
     }
-    const parsed = z.array(transcriptCueSchema).safeParse(JSON.parse(rows[0]!.cues_json));
-    return parsed.success ? parsed.data : [];
+    const seen = new Set<string>();
+    const merged: TranscriptCueDto[] = [];
+    for (const row of rows) {
+      const parsed = z.array(transcriptCueSchema).safeParse(JSON.parse(row.cues_json));
+      if (!parsed.success) continue;
+      for (const cue of parsed.data) {
+        const key = `${cue.startSec}:${cue.endSec}:${cue.text}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(cue);
+        }
+      }
+    }
+    return merged.sort((a, b) => a.startSec - b.startSec);
   }
 
   /**
    * Runs moment analysis for a project and persists an analysis job plus
    * filtered, ranked candidate moments (strictly <= 20, never padded).
+   * Enforces out-of-minutes safety (no surprise overages), reserves minutes
+   * up front, settles on success, and refunds on Virality failures.
    */
   async analyzeProject(input: {
     projectId: string;
@@ -311,6 +325,29 @@ export class AnalysisService {
 
     const { project, source, config, costPreview } = details;
 
+    // Never trigger automatic overage charges when balance or trial cap is exceeded
+    if (costPreview.exceedsBalance || costPreview.exceedsTrialCap) {
+      const code =
+        costPreview.exceedsTrialCap && !costPreview.exceedsBalance
+          ? "TRIAL_CAP_EXCEEDED"
+          : "OUT_OF_MINUTES";
+      const message = costPreview.exceedsTrialCap
+        ? "Selected timeframe exceeds the 10-minute Free Trial source cap. Trim the timeframe or upgrade to Pro."
+        : "Selected timeframe exceeds your remaining minute balance. Trim the timeframe, buy a top-up pack, or upgrade.";
+      throw new AppError(402, code, message, {
+        costPreview,
+        options: costPreview.outOfMinutes
+      });
+    }
+
+    const jobId = randomUUID();
+    const queueTier = this.getQueueTierForUser(input.userId);
+    const billingMeta = this.ledger.reserveForJob({
+      userId: input.userId,
+      jobId,
+      minutes: costPreview.billedMinutes
+    });
+
     this.analytics.track({
       userId: input.userId,
       workspaceId: project.workspaceId,
@@ -319,25 +356,101 @@ export class AnalysisService {
       properties: {
         clipType: config.clipType,
         qualityMode: config.qualityMode,
-        billedMinutes: costPreview.billedMinutes
+        billedMinutes: costPreview.billedMinutes,
+        reusedMinutes: costPreview.reusedMinutes
       }
     });
 
-    const cachedCues = this.getCachedCues(source.id, config.language);
-    const analysisOutput = await this.transcriptionScoring.analyze({
-      sourceId: source.id,
-      youtubeVideoId: source.youtubeVideoId,
-      title: source.title,
-      timeframeStartSec: config.timeframeStartSec,
-      timeframeEndSec: config.timeframeEndSec,
-      clipType: config.clipType,
-      qualityMode: config.qualityMode,
-      language: config.language,
-      durationMode: config.durationMode,
-      durationMinSec: config.resolvedDurationMinSec,
-      durationMaxSec: config.resolvedDurationMaxSec,
-      cachedCues: cachedCues.length > 0 ? cachedCues : undefined
-    });
+    const uncoveredSeconds = this.ledger.getUncoveredSeconds(
+      source.id,
+      config.language,
+      config.timeframeStartSec,
+      config.timeframeEndSec
+    );
+    const cachedCues =
+      uncoveredSeconds === 0 ? this.getCachedCues(source.id, config.language) : [];
+
+    let analysisOutput;
+    try {
+      analysisOutput = await this.transcriptionScoring.analyze({
+        sourceId: source.id,
+        youtubeVideoId: source.youtubeVideoId,
+        title: source.title,
+        timeframeStartSec: config.timeframeStartSec,
+        timeframeEndSec: config.timeframeEndSec,
+        clipType: config.clipType,
+        qualityMode: config.qualityMode,
+        language: config.language,
+        durationMode: config.durationMode,
+        durationMinSec: config.resolvedDurationMinSec,
+        durationMaxSec: config.resolvedDurationMaxSec,
+        cachedCues: cachedCues.length > 0 ? cachedCues : undefined
+      });
+    } catch (err) {
+      const failIso = this.clock.now().toISOString();
+      const failureMessage =
+        err instanceof Error ? err.message : "Processing failed unexpectedly.";
+
+      runInTransaction(this.db, () => {
+        this.db
+          .prepare(
+            `INSERT INTO analysis_jobs (
+              id, project_id, workspace_id, user_id, config_json,
+              timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
+              reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
+              technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+              is_congested, failure_reason, started_at, completed_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'failed', 'Processing failed', ?, 0, ?, 0, 0, 0, ?, ?, ?, ?)`
+          )
+          .run(
+            jobId,
+            project.id,
+            project.workspaceId,
+            input.userId,
+            JSON.stringify(config),
+            config.timeframeStartSec,
+            config.timeframeEndSec,
+            costPreview.reusedMinutes,
+            costPreview.billedMinutes,
+            costPreview.billedMinutes,
+            JSON.stringify(billingMeta),
+            failureMessage,
+            queueTier,
+            failureMessage,
+            failIso,
+            failIso,
+            failIso
+          );
+
+        if (costPreview.billedMinutes > 0) {
+          this.ledger.refundJob({
+            userId: input.userId,
+            jobId,
+            minutes: costPreview.billedMinutes,
+            billingMeta,
+            reason: "Automatic refund after Virality processing failure"
+          });
+        }
+
+        this.analytics.track({
+          userId: input.userId,
+          workspaceId: project.workspaceId,
+          projectId: project.id,
+          eventName: "processing_failed",
+          properties: {
+            jobId,
+            stage: "analysis",
+            refundedMinutes: costPreview.billedMinutes,
+            reason: failureMessage
+          }
+        });
+      });
+
+      throw new AppError(500, "ANALYSIS_FAILED", failureMessage, {
+        jobId,
+        refundedMinutes: costPreview.billedMinutes
+      });
+    }
 
     const threshold = HIDDEN_QUALITY_THRESHOLDS[config.qualityMode];
     const sortedAll = [...analysisOutput.candidates].sort((a, b) => {
@@ -359,8 +472,6 @@ export class AnalysisService {
         : [];
 
     const nowIso = this.clock.now().toISOString();
-    const jobId = randomUUID();
-    const queueTier = this.getQueueTierForUser(input.userId);
 
     runInTransaction(this.db, () => {
       this.db
@@ -368,10 +479,10 @@ export class AnalysisService {
           `INSERT INTO analysis_jobs (
             id, project_id, workspace_id, user_id, config_json,
             timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
-            reserved_minutes, settled_minutes, status, friendly_stage, technical_detail,
-            progress_pct, queue_tier, queue_position, eta_seconds, is_congested,
-            started_at, completed_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'completed', 'Moments ready', ?, 100, ?, 0, 0, 0, ?, ?, ?)`
+            reserved_minutes, settled_minutes, billing_meta_json, status, friendly_stage,
+            technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+            is_congested, started_at, completed_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'Moments ready', ?, 100, ?, 0, 0, 0, ?, ?, ?)`
         )
         .run(
           jobId,
@@ -383,12 +494,25 @@ export class AnalysisService {
           config.timeframeEndSec,
           costPreview.reusedMinutes,
           costPreview.billedMinutes,
+          costPreview.billedMinutes,
+          costPreview.billedMinutes,
+          JSON.stringify(billingMeta),
           `ClipType=${config.clipType}; Quality=${config.qualityMode}; Candidates=${qualifying.length}`,
           queueTier,
           nowIso,
           nowIso,
           nowIso
         );
+
+      if (costPreview.billedMinutes > 0) {
+        this.ledger.settleJob({
+          userId: input.userId,
+          jobId,
+          reservedMinutes: costPreview.billedMinutes,
+          settledMinutes: costPreview.billedMinutes,
+          billingMeta
+        });
+      }
 
       const insertMoment = this.db.prepare(
         `INSERT INTO candidate_moments (
@@ -448,7 +572,7 @@ export class AnalysisService {
         persistCandidate(candidate, idx + 1, true);
       });
 
-      if (cachedCues.length === 0 && analysisOutput.cues.length > 0) {
+      if (uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
         this.db
           .prepare(
             `INSERT INTO cached_transcripts (
