@@ -5,6 +5,7 @@ import type { BillingService } from "../services/billing.js";
 import { AppError } from "../services/errors.js";
 import {
   createAuthMiddleware,
+  getOwnerActor,
   requireOwner,
   type AppVariables,
   type AuthMiddlewareDeps
@@ -70,6 +71,7 @@ export function createBillingRoutes(
   });
 
   router.post("/upgrade-intent", async (c) => {
+    const owner = getOwnerActor(c);
     const auth = c.get("auth");
     const rawBody = await c.req.json().catch(() => undefined);
     const parsed = upgradeIntentBodySchema.safeParse(rawBody);
@@ -93,6 +95,7 @@ export function createBillingRoutes(
   });
 
   router.post("/checkout", async (c) => {
+    const owner = getOwnerActor(c);
     const auth = c.get("auth");
     const rawBody = await c.req.json().catch(() => null);
     const parsed = checkoutBodySchema.safeParse(rawBody);
@@ -106,7 +109,7 @@ export function createBillingRoutes(
     }
 
     const result = await billingService.checkoutPlan({
-      userId: auth.user.id,
+      userId: owner.userId,
       workspaceId: auth.activeWorkspace.id,
       plan: parsed.data.plan,
       interval: parsed.data.interval
@@ -116,7 +119,7 @@ export function createBillingRoutes(
   });
 
   router.post("/topups", async (c) => {
-    const auth = c.get("auth");
+    const owner = getOwnerActor(c);
     const rawBody = await c.req.json().catch(() => null);
     const parsed = topupBodySchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -129,7 +132,7 @@ export function createBillingRoutes(
     }
 
     const result = await billingService.purchaseTopup({
-      userId: auth.user.id,
+      userId: owner.userId,
       packCode: parsed.data.packCode
     });
 
@@ -137,7 +140,7 @@ export function createBillingRoutes(
   });
 
   router.post("/seats", async (c) => {
-    const auth = c.get("auth");
+    const owner = getOwnerActor(c);
     const rawBody = await c.req.json().catch(() => null);
     const parsed = seatsBodySchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -150,7 +153,7 @@ export function createBillingRoutes(
     }
 
     const result = await billingService.addExtraSeats({
-      userId: auth.user.id,
+      userId: owner.userId,
       addSeats: parsed.data.addSeats
     });
 

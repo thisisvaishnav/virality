@@ -1,6 +1,7 @@
 # Agent / AI tooling
 .agent/
 .agents/
+.handoff/
 
 # Dependencies & build output
 node_modules/

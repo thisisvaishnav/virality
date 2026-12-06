@@ -35,7 +35,16 @@ export function createAccountRoutes(
       } catch {
         throw new AppError(400, "INVALID_JSON", "Request body must be valid JSON.");
       }
-      const parsed = deleteAccountBodySchema.parse(jsonBody);
+      const validation = deleteAccountBodySchema.safeParse(jsonBody);
+      if (!validation.success) {
+        throw new AppError(
+          400,
+          "VALIDATION_ERROR",
+          "Invalid account deletion payload.",
+          validation.error.flatten()
+        );
+      }
+      const parsed = validation.data;
       if (
         parsed?.confirmation !== undefined &&
         parsed.confirmation.toUpperCase() !== "DELETE"

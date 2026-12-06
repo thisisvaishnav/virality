@@ -7,12 +7,16 @@
     "dev": "concurrently -k -n api,web \"PORT=3001 tsx watch src/server/index.ts\" \"vite\"",
     "start": "tsx src/server/index.ts",
     "build": "vite build && tsc --noEmit",
+    "lint": "tsx scripts/lint.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "test:e2e": "tsx test/e2e/run-all.ts",
     "test:live": "tsx test/live/supabase-smoke.ts",
     "benchmark": "tsx src/server/benchmark/run.ts",
-    "db:setup": "tsx src/server/db/setup.ts"
+    "db:setup": "tsx src/server/db/setup.ts",
+    "worktree:create": "tsx scripts/worktrees.ts create",
+    "worktree:clean": "tsx scripts/worktrees.ts clean"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

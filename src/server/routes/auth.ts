@@ -67,7 +67,16 @@ export function createAuthRoutes(
       } catch {
         throw new AppError(400, "INVALID_JSON", "Request body must be valid JSON.");
       }
-      const parsed = acceptInviteBodySchema.parse(jsonBody);
+      const validation = acceptInviteBodySchema.safeParse(jsonBody);
+      if (!validation.success) {
+        throw new AppError(
+          400,
+          "VALIDATION_ERROR",
+          "Invalid invite acceptance payload.",
+          validation.error.flatten()
+        );
+      }
+      const parsed = validation.data;
       expectedEmail = parsed?.expectedEmail ?? null;
       seatId = parsed?.seatId ?? null;
     }
@@ -94,7 +103,16 @@ export function createAuthRoutes(
       } catch {
         throw new AppError(400, "INVALID_JSON", "Request body must be valid JSON.");
       }
-      const parsed = bootstrapBodySchema.parse(jsonBody);
+      const validation = bootstrapBodySchema.safeParse(jsonBody);
+      if (!validation.success) {
+        throw new AppError(
+          400,
+          "VALIDATION_ERROR",
+          "Invalid bootstrap payload.",
+          validation.error.flatten()
+        );
+      }
+      const parsed = validation.data;
       if (parsed?.pendingSource) {
         pendingSource = {
           url: parsed.pendingSource.url,

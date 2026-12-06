@@ -245,7 +245,6 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial,
     analytics
   });
-
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
       overrides.trustClaims?.noModelTraining ??
