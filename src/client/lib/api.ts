@@ -1,29 +1,38 @@
 import type {
   AuthSessionDto,
+  ConfigureContextDto,
   PendingSourceMeta,
+  ProjectConfigDto,
   SignupResultDto,
+  SourceDto,
+  SourceIngestResultDto,
   VerifyEmailResultDto,
-  WorkspaceDto
+  WorkspaceDto,
+  YouTubeInspectResultDto
 } from "../../shared/types.js";
 
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: unknown) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const isFormData =
+    typeof FormData !== "undefined" && init?.body instanceof FormData;
   const res = await fetch(url, {
     credentials: "same-origin",
     ...init,
     headers: {
-      ...(init?.body ? { "content-type": "application/json" } : {}),
+      ...(init?.body && !isFormData ? { "content-type": "application/json" } : {}),
       ...init?.headers
     }
   });
@@ -31,9 +40,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let code = "HTTP_ERROR";
     let message = `Request failed (${res.status})`;
+    let details: unknown;
     try {
       const payload = (await res.json()) as {
-        error?: { code?: string; message?: string };
+        error?: { code?: string; message?: string; details?: unknown };
       };
       if (payload.error?.code) {
         code = payload.error.code;
@@ -41,10 +51,13 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       if (payload.error?.message) {
         message = payload.error.message;
       }
+      if (payload.error?.details !== undefined) {
+        details = payload.error.details;
+      }
     } catch {
       // Ignore non-JSON error bodies
     }
-    throw new ApiClientError(res.status, code, message);
+    throw new ApiClientError(res.status, code, message, details);
   }
 
   return (await res.json()) as T;
@@ -103,6 +116,95 @@ export const api = {
   listWorkspaces(): Promise<{ workspaces: WorkspaceDto[]; activeWorkspaceId: string }> {
     return requestJson<{ workspaces: WorkspaceDto[]; activeWorkspaceId: string }>(
       "/api/workspaces"
+    );
+  },
+
+  inspectYouTube(url: string): Promise<YouTubeInspectResultDto> {
+    return requestJson<YouTubeInspectResultDto>("/api/sources/youtube/inspect", {
+      method: "POST",
+      body: JSON.stringify({ url })
+    });
+  },
+
+  ingestYouTube(input: {
+    url: string;
+    workspaceId?: string;
+    resumePending?: boolean;
+  }): Promise<SourceIngestResultDto> {
+    return requestJson<SourceIngestResultDto>("/api/sources/youtube", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+  },
+
+  uploadSource(input: {
+    file: File;
+    durationHintSec?: number;
+    workspaceId?: string;
+    resumePending?: boolean;
+  }): Promise<SourceIngestResultDto> {
+    const formData = new FormData();
+    formData.append("file", input.file);
+    if (input.durationHintSec !== undefined) {
+      formData.append("durationHintSec", String(input.durationHintSec));
+    }
+    if (input.workspaceId) {
+      formData.append("workspaceId", input.workspaceId);
+    }
+    if (input.resumePending) {
+      formData.append("resumePending", "true");
+    }
+    return requestJson<SourceIngestResultDto>("/api/sources/upload", {
+      method: "POST",
+      body: formData
+    });
+  },
+
+  getConfigureContext(params?: {
+    projectId?: string;
+    timeframeStartSec?: number;
+    timeframeEndSec?: number;
+    language?: string;
+    track?: boolean;
+  }): Promise<ConfigureContextDto> {
+    const query = new URLSearchParams();
+    if (params?.projectId) query.set("projectId", params.projectId);
+    if (params?.timeframeStartSec !== undefined) {
+      query.set("timeframeStartSec", String(params.timeframeStartSec));
+    }
+    if (params?.timeframeEndSec !== undefined) {
+      query.set("timeframeEndSec", String(params.timeframeEndSec));
+    }
+    if (params?.language) query.set("language", params.language);
+    if (params?.track) query.set("track", "1");
+    const qs = query.toString();
+    return requestJson<ConfigureContextDto>(
+      `/api/projects/configure-context${qs ? `?${qs}` : ""}`
+    );
+  },
+
+  getProject(projectId: string): Promise<{
+    project: SourceIngestResultDto["project"];
+    source: SourceDto;
+    config: ProjectConfigDto;
+    costPreview: SourceIngestResultDto["costPreview"];
+    balance: SourceIngestResultDto["balance"];
+  }> {
+    return requestJson(`/api/projects/${encodeURIComponent(projectId)}`);
+  },
+
+  updateProjectConfig(
+    projectId: string,
+    config: Omit<ProjectConfigDto, "resolvedDurationMinSec" | "resolvedDurationMaxSec"> & {
+      resumePending?: boolean;
+    }
+  ): Promise<SourceIngestResultDto> {
+    return requestJson<SourceIngestResultDto>(
+      `/api/projects/${encodeURIComponent(projectId)}/config`,
+      {
+        method: "PUT",
+        body: JSON.stringify(config)
+      }
     );
   }
 };

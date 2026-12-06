@@ -26,8 +26,12 @@ import {
 import { AnalyticsService } from "./services/analytics.js";
 import { AuthService } from "./services/auth.js";
 import { AppError } from "./services/errors.js";
+import { LedgerService } from "./services/ledger.js";
+import { SourceService } from "./services/source.js";
 import { WorkspaceService } from "./services/workspace.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createProjectRoutes } from "./routes/projects.js";
+import { createSourceRoutes } from "./routes/sources.js";
 import { createWorkspaceRoutes } from "./routes/workspaces.js";
 
 export interface AppServices {
@@ -42,6 +46,8 @@ export interface AppServices {
   billing: BillingPort;
   analytics: AnalyticsService;
   workspaces: WorkspaceService;
+  ledger: LedgerService;
+  source: SourceService;
   auth: AuthService;
 }
 
@@ -93,6 +99,16 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   const analytics = new AnalyticsService(db, clock);
   const workspaces = new WorkspaceService(db, clock, analytics);
+  const ledger = new LedgerService(db, clock);
+  const source = new SourceService(
+    db,
+    clock,
+    youtubeMetadata,
+    mediaUpload,
+    workspaces,
+    ledger,
+    analytics
+  );
   const auth = new AuthService(db, clock, email, workspaces, analytics);
 
   const services: AppServices = {
@@ -107,6 +123,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     billing,
     analytics,
     workspaces,
+    ledger,
+    source,
     auth
   };
 
@@ -142,6 +160,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   app.route("/api/auth", createAuthRoutes(auth));
   app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
+  app.route("/api/sources", createSourceRoutes(auth, source));
+  app.route("/api/projects", createProjectRoutes(auth, source));
 
   const devOutboxEnabled =
     overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";
