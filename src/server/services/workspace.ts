@@ -20,8 +20,12 @@ import {
   type WorkspacePresetDto,
   type WorkspaceSeatSummaryDto
 } from "../../shared/types.js";
-import type { Clock, EmailPort, SocialPublishPort } from "../adapters/ports.js";
-import type { AppDatabase } from "../db/database.js";
+import type {
+  AuthAdminPort,
+  Clock,
+  EmailPort,
+  SocialPublishPort
+} from "../adapters/ports.js";
 import {
   isUuid,
   pgNullableTimestampSchema,
@@ -35,10 +39,11 @@ import {
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import {
-  addTeamSeat,
-  removeTeamSeat,
-  resendSeatInvite
-} from "./seat-helpers.js";
+  addPgTeamSeat,
+  getPgSeatSummary,
+  removePgTeamSeat,
+  resendPgSeatInvite
+} from "./pg-seats.js";
 
 export const postingScheduleSchema = z.object({
   timezone: z.string().trim().min(1).max(64).default("UTC"),
@@ -311,7 +316,8 @@ export class WorkspaceService {
   private readonly analytics: AnalyticsService;
   private readonly socialPublish?: SocialPublishPort;
   private readonly emailPort?: EmailPort;
-  private readonly legacyDb?: AppDatabase;
+  private readonly authAdmin: AuthAdminPort | null;
+  private readonly appUrl: string;
 
   constructor(
     pg: PgSql | null,
@@ -319,14 +325,16 @@ export class WorkspaceService {
     analytics: AnalyticsService,
     socialPublish?: SocialPublishPort,
     emailPort?: EmailPort,
-    legacyDb?: AppDatabase
+    authAdmin: AuthAdminPort | null = null,
+    appUrl: string = "http://localhost:5173"
   ) {
     this.pg = pg;
     this.clock = clock;
     this.analytics = analytics;
     this.socialPublish = socialPublish;
     this.emailPort = emailPort;
-    this.legacyDb = legacyDb;
+    this.authAdmin = authAdmin;
+    this.appUrl = appUrl;
   }
 
   async listForUser(userId: string, queryable?: PgQueryable): Promise<WorkspaceDto[]> {
@@ -1123,91 +1131,52 @@ export class WorkspaceService {
   }
 
   async getSeatSummary(userId: string): Promise<WorkspaceSeatSummaryDto> {
-    if (!isUuid(userId)) {
-      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
-    }
     const sql = requirePg(this.pg);
-    const accountRows = await sql`
-      SELECT id, owner_email, plan, extra_seats, created_at
-      FROM accounts
-      WHERE id = ${userId}
-      LIMIT 1
-    `;
-    if (!accountRows[0]) {
-      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
-    }
-    const account = accountSeatSummaryRowSchema.parse(accountRows[0]);
-    const seatRows = await sql`
-      SELECT id, email, name, status, invited_at, accepted_at, suspended_at
-      FROM account_seats
-      WHERE account_id = ${userId}
-      ORDER BY invited_at ASC, seq ASC
-    `;
-    const memberRows = seatRows.map((row) => seatRowSchema.parse(row));
-    const planDef = PLANS[account.plan];
-    const totalSeats = planDef.includedSeats + account.extra_seats;
-    const ownerSeat: TeamSeatDto = {
-      id: `owner_${account.id}`,
-      email: account.owner_email,
-      name: "Account Owner",
-      isOwner: true,
-      addedAt: account.created_at,
-      status: "active",
-      acceptedAt: account.created_at,
-      suspendedAt: null
-    };
-    const memberSeats: TeamSeatDto[] = memberRows.map((row) => ({
-      id: row.id,
-      email: row.email,
-      name: row.name,
-      isOwner: false,
-      addedAt: row.invited_at,
-      status: row.status,
-      acceptedAt: row.accepted_at,
-      suspendedAt: row.suspended_at
-    }));
-    const seats = [ownerSeat, ...memberSeats];
-    const usedSeats =
-      1 + memberRows.filter((s) => s.status === "invited" || s.status === "active").length;
-
-    return {
-      plan: account.plan,
-      includedSeats: planDef.includedSeats,
-      extraSeats: account.extra_seats,
-      totalSeats,
-      usedSeats,
-      seats
-    };
+    return await getPgSeatSummary(sql, userId);
   }
 
   async addTeamSeat(
     userId: string,
     input: { email: string; name?: string }
   ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
-    if (!this.legacyDb) {
-      throw new AppError(500, "INTERNAL_ERROR", "Seat mutations require Postgres seat service migration (#29).");
-    }
-    return addTeamSeat(this.legacyDb, this.clock, this.emailPort, userId, input);
+    const sql = requirePg(this.pg);
+    return await addPgTeamSeat({
+      sql,
+      clock: this.clock,
+      authAdmin: this.authAdmin,
+      appUrl: this.appUrl,
+      accountId: userId,
+      email: input.email,
+      name: input.name
+    });
   }
 
   async resendSeatInvite(
     userId: string,
     seatId: string
   ): Promise<{ seat: TeamSeatDto; summary: WorkspaceSeatSummaryDto }> {
-    if (!this.legacyDb) {
-      throw new AppError(500, "INTERNAL_ERROR", "Seat mutations require Postgres seat service migration (#29).");
-    }
-    return resendSeatInvite(this.legacyDb, this.clock, this.emailPort, userId, seatId);
+    const sql = requirePg(this.pg);
+    return await resendPgSeatInvite({
+      sql,
+      clock: this.clock,
+      authAdmin: this.authAdmin,
+      appUrl: this.appUrl,
+      accountId: userId,
+      seatId
+    });
   }
 
   async removeTeamSeat(
     userId: string,
     seatId: string
   ): Promise<WorkspaceSeatSummaryDto> {
-    if (!this.legacyDb) {
-      throw new AppError(500, "INTERNAL_ERROR", "Seat mutations require Postgres seat service migration (#29).");
-    }
-    return removeTeamSeat(this.legacyDb, userId, seatId);
+    const sql = requirePg(this.pg);
+    return await removePgTeamSeat({
+      sql,
+      authAdmin: this.authAdmin,
+      accountId: userId,
+      seatId
+    });
   }
 
   async markProjectAltered(input: {

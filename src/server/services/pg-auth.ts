@@ -725,4 +725,237 @@ export class PgAuthService {
     }
     return toUserDto(accountRowSchema.parse(updatedAccounts[0]));
   }
+
+  /**
+   * Accepts a pending team seat invite for an authenticated Supabase Identity,
+   * rejecting mismatched emails (`403 INVITE_EMAIL_MISMATCH`), suspended seats
+   * (`403 SEAT_SUSPENDED`), or missing invites (`404 INVITE_NOT_FOUND`).
+   */
+  async acceptSeatInvite(input: {
+    claims: VerifiedJwtClaims;
+    expectedEmail?: string | null;
+    seatId?: string | null;
+  }): Promise<AuthSessionDto> {
+    const { claims } = input;
+    if (!claims.emailVerified) {
+      throw new AppError(
+        403,
+        "EMAIL_NOT_VERIFIED",
+        "Verify your email address before accepting a team invite."
+      );
+    }
+
+    let resolvedEmail = claims.email?.trim().toLowerCase() ?? "";
+    if (this.authAdmin) {
+      const authUser = await this.authAdmin.getUserById(claims.authUserId);
+      if (!authUser) {
+        throw new AppError(401, "UNAUTHORIZED", "Authenticated identity not found.");
+      }
+      if (!authUser.invitedAt && authUser.emailConfirmedAt === null) {
+        throw new AppError(
+          403,
+          "EMAIL_NOT_VERIFIED",
+          "Verify your email address before accepting a team invite."
+        );
+      }
+      resolvedEmail = authUser.email.trim().toLowerCase() || resolvedEmail;
+    }
+
+    if (!resolvedEmail) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Authenticated identity is missing an email address."
+      );
+    }
+
+    const expectedEmail = input.expectedEmail?.trim().toLowerCase() || null;
+    if (expectedEmail && expectedEmail !== resolvedEmail) {
+      throw new AppError(
+        403,
+        "INVITE_EMAIL_MISMATCH",
+        "The signed-in email does not match this team seat invitation."
+      );
+    }
+
+    const requestedSeatId = input.seatId?.trim() || null;
+    if (requestedSeatId && !UUID_REGEX.test(requestedSeatId)) {
+      throw new AppError(404, "INVITE_NOT_FOUND", "Team seat invitation not found.");
+    }
+
+    const nowIso = this.clock.now().toISOString();
+
+    const staleAuthUserId = await runPgTransaction(this.sql, async (tx) => {
+      const ownerConflict = await tx<Array<{ id: string }>>`
+        SELECT id FROM accounts WHERE owner_auth_user_id = ${claims.authUserId} LIMIT 1
+      `;
+      if (ownerConflict[0]) {
+        throw new AppError(
+          403,
+          "INVITE_EMAIL_MISMATCH",
+          "This identity already owns a separate account and cannot accept a member seat."
+        );
+      }
+
+      const seatRows = requestedSeatId
+        ? await tx`
+            SELECT id, account_id, auth_user_id, email, name, status, active_workspace_id, hide_waiting_game
+            FROM account_seats
+            WHERE id = ${requestedSeatId}
+            FOR UPDATE
+          `
+        : await tx`
+            SELECT id, account_id, auth_user_id, email, name, status, active_workspace_id, hide_waiting_game
+            FROM account_seats
+            WHERE auth_user_id = ${claims.authUserId}
+               OR LOWER(email) = ${resolvedEmail}
+            ORDER BY CASE WHEN auth_user_id = ${claims.authUserId} THEN 0 ELSE 1 END
+            LIMIT 1
+            FOR UPDATE
+          `;
+
+      const rawSeat = seatRows[0];
+      if (!rawSeat) {
+        throw new AppError(
+          404,
+          "INVITE_NOT_FOUND",
+          "No pending team seat invitation matches this email address."
+        );
+      }
+
+      const seat = accountSeatRowSchema.parse(rawSeat);
+      if (seat.email.trim().toLowerCase() !== resolvedEmail) {
+        throw new AppError(
+          403,
+          "INVITE_EMAIL_MISMATCH",
+          "The signed-in email does not match this team seat invitation."
+        );
+      }
+
+      if (seat.status === "suspended") {
+        throw new AppError(
+          403,
+          "SEAT_SUSPENDED",
+          "Your team seat is currently suspended. Ask the account owner to reactivate Agency seats."
+        );
+      }
+
+      if (seat.status === "active") {
+        if (seat.auth_user_id === claims.authUserId) {
+          return null;
+        }
+        throw new AppError(
+          409,
+          "EMAIL_OR_SEAT_UNAVAILABLE",
+          "This seat invitation has already been claimed."
+        );
+      }
+
+      const previousAuthUserId =
+        seat.auth_user_id && seat.auth_user_id !== claims.authUserId
+          ? seat.auth_user_id
+          : null;
+
+      await tx`
+        UPDATE account_seats
+        SET auth_user_id = ${claims.authUserId},
+            status = 'active',
+            accepted_at = COALESCE(accepted_at, ${nowIso}),
+            suspended_at = NULL
+        WHERE id = ${seat.id}
+      `;
+
+      if (!previousAuthUserId) {
+        return null;
+      }
+
+      const stillLinked = await tx<Array<{ linked: number }>>`
+        SELECT 1 AS linked FROM accounts WHERE owner_auth_user_id = ${previousAuthUserId}
+        UNION ALL
+        SELECT 1 AS linked FROM account_seats WHERE auth_user_id = ${previousAuthUserId}
+        LIMIT 1
+      `;
+      return stillLinked.length === 0 ? previousAuthUserId : null;
+    });
+
+    if (staleAuthUserId && this.authAdmin) {
+      await this.authAdmin.deleteUser(staleAuthUserId).catch(() => {});
+    }
+
+    const session = await this.resolveActorByAuthUserId(claims.authUserId);
+    if (!session) {
+      throw new AppError(500, "INTERNAL_ERROR", "Failed to load activated team seat session.");
+    }
+    return session;
+  }
+
+  /**
+   * Owner-only self-serve Account deletion: purges all Account Postgres records via
+   * cascading delete and deletes all associated Supabase `auth.users` Identities
+   * (Owner and all Member seats).
+   */
+  async deleteAccount(
+    accountId: string
+  ): Promise<{ deletedAccountId: string; deletedAuthUserIds: string[] }> {
+    if (!UUID_REGEX.test(accountId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "Account not found.");
+    }
+
+    const authUserIdsToDelete = await runPgTransaction(this.sql, async (tx) => {
+      const accountRows = await tx<Array<{ id: string; owner_auth_user_id: string }>>`
+        SELECT id, owner_auth_user_id
+        FROM accounts
+        WHERE id = ${accountId}
+        FOR UPDATE
+      `;
+      const account = accountRows[0];
+      if (!account) {
+        throw new AppError(404, "USER_NOT_FOUND", "Account not found.");
+      }
+
+      const seatRows = await tx<Array<{ auth_user_id: string | null }>>`
+        SELECT auth_user_id
+        FROM account_seats
+        WHERE account_id = ${accountId} AND auth_user_id IS NOT NULL
+      `;
+
+      const candidates = new Set<string>([account.owner_auth_user_id]);
+      for (const row of seatRows) {
+        if (row.auth_user_id) {
+          candidates.add(row.auth_user_id);
+        }
+      }
+
+      await tx`
+        DELETE FROM accounts
+        WHERE id = ${accountId}
+      `;
+
+      const toDelete: string[] = [];
+      for (const candidateId of candidates) {
+        const stillReferenced = await tx<Array<{ linked: number }>>`
+          SELECT 1 AS linked FROM accounts WHERE owner_auth_user_id = ${candidateId}
+          UNION ALL
+          SELECT 1 AS linked FROM account_seats WHERE auth_user_id = ${candidateId}
+          LIMIT 1
+        `;
+        if (stillReferenced.length === 0) {
+          toDelete.push(candidateId);
+        }
+      }
+
+      return toDelete;
+    });
+
+    if (this.authAdmin) {
+      for (const authUserId of authUserIdsToDelete) {
+        await this.authAdmin.deleteUser(authUserId);
+      }
+    }
+
+    return {
+      deletedAccountId: accountId,
+      deletedAuthUserIds: authUserIdsToDelete
+    };
+  }
 }

@@ -16,7 +16,6 @@ import type {
   ConfigureContextDto,
   DowngradePreviewDto,
   EnqueueAnalysisResultDto,
-  InvitePreviewDto,
   JobStatusResponseDto,
   PendingSource,
   PendingSourceMeta,
@@ -74,6 +73,17 @@ function getClientDeviceId(): string | null {
   }
 }
 
+const seatSuspendedListeners = new Set<(message: string) => void>();
+
+export function subscribeSeatSuspended(
+  listener: (message: string) => void
+): () => void {
+  seatSuspendedListeners.add(listener);
+  return () => {
+    seatSuspendedListeners.delete(listener);
+  };
+}
+
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
@@ -127,6 +137,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // Ignore non-JSON error bodies
     }
+    if (res.status === 403 && code === "SEAT_SUSPENDED") {
+      for (const listener of seatSuspendedListeners) {
+        listener(message);
+      }
+    }
     throw new ApiClientError(res.status, code, message, details);
   }
 
@@ -156,20 +171,25 @@ export const api = {
     });
   },
 
-  inspectSeatInvite(token: string): Promise<InvitePreviewDto> {
-    return requestJson<InvitePreviewDto>(
-      `/api/auth/invites/inspect?token=${encodeURIComponent(token)}`
-    );
-  },
-
-  acceptSeatInvite(input: {
-    token: string;
-    email: string;
-    password: string;
+  acceptSeatInvite(input?: {
+    expectedEmail?: string;
+    seatId?: string;
   }): Promise<AuthSessionDto> {
     return requestJson<AuthSessionDto>("/api/auth/accept-invite", {
       method: "POST",
-      body: JSON.stringify(input)
+      body: JSON.stringify(input ?? {})
+    });
+  },
+
+  deleteAccount(confirmation?: string): Promise<{
+    ok: true;
+    deleted: true;
+    accountId: string;
+    deletedAuthUsersCount: number;
+  }> {
+    return requestJson("/api/account", {
+      method: "DELETE",
+      body: JSON.stringify(confirmation !== undefined ? { confirmation } : {})
     });
   },
 

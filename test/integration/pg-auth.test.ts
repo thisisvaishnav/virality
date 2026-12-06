@@ -121,12 +121,17 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
     });
     expect(unmappedRes.status).toBe(401);
 
+    // Valid JWT can call POST /api/auth/accept-invite, whereas unauthenticated returns 401
+    const unauthAcceptRes = await instance.app.request("/api/auth/accept-invite", {
+      method: "POST"
+    });
+    expect(unauthAcceptRes.status).toBe(401);
+
     // Legacy auth endpoints must be dropped (404 NOT_FOUND)
     const legacyCalls: Array<[string, string]> = [
       ["POST", "/api/auth/signup"],
       ["POST", "/api/auth/verify-email"],
       ["GET", "/api/auth/invites/inspect?token=abc"],
-      ["POST", "/api/auth/accept-invite"],
       ["POST", "/api/auth/login"],
       ["POST", "/api/auth/logout"],
       ["DELETE", "/api/auth/pending-source"]

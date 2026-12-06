@@ -10,6 +10,7 @@ export interface PgTestContext {
   schema: string;
   sql: PgSql;
   insertAuthUser: (id?: string, email?: string) => Promise<{ id: string; email: string }>;
+  deleteAuthUser: (id: string) => Promise<void>;
   cleanup: () => Promise<void>;
 }
 
@@ -99,6 +100,12 @@ export async function createPgTestContext(
       });
       createdAuthUserIds.push(id);
       return { id, email: normalized };
+    },
+    async deleteAuthUser(id: string) {
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${TEST_AUTH_PROVISION_LOCK_ID})`;
+        await tx`DELETE FROM auth.users WHERE id = ${id}`;
+      });
     },
     async cleanup() {
       try {

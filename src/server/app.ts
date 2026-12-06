@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError } from "zod";
 import { openDatabase, type AppDatabase } from "./db/database.js";
-import { getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
+import { getAppUrl, getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
 import type { PgSql } from "./db/pg-client.js";
 import type {
   AuthAdminPort,
@@ -47,6 +47,7 @@ import { TrialService } from "./services/trial.js";
 import { WorkspaceService } from "./services/workspace.js";
 import type { TrustClaimsDto } from "../shared/types.js";
 import { createAnalyticsRoutes } from "./routes/analytics.js";
+import { createAccountRoutes } from "./routes/account.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { createClipRoutes } from "./routes/clips.js";
@@ -89,6 +90,7 @@ export interface AppOverrides {
   dbPath?: string;
   db?: AppDatabase;
   pg?: PgSql;
+  appUrl?: string;
   clock?: Clock;
   youtubeMetadata?: YouTubeMetadataPort;
   mediaUpload?: MediaUploadPort;
@@ -138,9 +140,37 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const pg = overrides.pg ?? null;
+  const appUrl = (overrides.appUrl ?? getAppUrl()).replace(/\/+$/, "");
+  const envPublicConfig = getSupabasePublicConfig();
+  const supabaseConfig = {
+    url: overrides.supabaseConfig?.url ?? envPublicConfig.url,
+    publishableKey:
+      overrides.supabaseConfig?.publishableKey ?? envPublicConfig.publishableKey
+  };
+  const jwtVerifier: JwtVerifier =
+    overrides.jwtVerifier ??
+    (supabaseConfig.url
+      ? createSupabaseJwtVerifier(supabaseConfig.url)
+      : new StubJwtVerifier());
+  const supabaseSecretKey = getSupabaseSecretKey();
+  const authAdmin: AuthAdminPort | null =
+    overrides.authAdmin ??
+    (supabaseConfig.url && supabaseSecretKey
+      ? new SupabaseAuthAdminAdapter(supabaseConfig.url, supabaseSecretKey)
+      : null);
+  const pgAuth = pg ? new PgAuthService(pg, clock, authAdmin) : null;
+
   const analytics = new AnalyticsService(pg, clock);
   const trial = new TrialService(pg, clock);
-  const workspaces = new WorkspaceService(pg, clock, analytics, socialPublish, email, db);
+  const workspaces = new WorkspaceService(
+    pg,
+    clock,
+    analytics,
+    socialPublish,
+    email,
+    authAdmin,
+    appUrl
+  );
   const ledger = new LedgerService(db, clock, pg);
   const billingService = new BillingService(db, billing, ledger, analytics, clock, email);
   const source = new SourceService(
@@ -204,24 +234,6 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial,
     analytics
   });
-  const envPublicConfig = getSupabasePublicConfig();
-  const supabaseConfig = {
-    url: overrides.supabaseConfig?.url ?? envPublicConfig.url,
-    publishableKey:
-      overrides.supabaseConfig?.publishableKey ?? envPublicConfig.publishableKey
-  };
-  const jwtVerifier: JwtVerifier =
-    overrides.jwtVerifier ??
-    (supabaseConfig.url
-      ? createSupabaseJwtVerifier(supabaseConfig.url)
-      : new StubJwtVerifier());
-  const supabaseSecretKey = getSupabaseSecretKey();
-  const authAdmin: AuthAdminPort | null =
-    overrides.authAdmin ??
-    (supabaseConfig.url && supabaseSecretKey
-      ? new SupabaseAuthAdminAdapter(supabaseConfig.url, supabaseSecretKey)
-      : null);
-  const pgAuth = pg ? new PgAuthService(pg, clock, authAdmin) : null;
 
   const trustClaims: TrustClaimsDto = {
     noModelTraining:
@@ -316,6 +328,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     })
   );
   app.route("/api/auth", createAuthRoutes(authDeps));
+  app.route("/api/account", createAccountRoutes(authDeps));
   app.route("/api/billing", createBillingRoutes(authDeps, billingService));
   app.route("/api/workspaces", createWorkspaceRoutes(authDeps, workspaces));
   app.route("/api/sources", createSourceRoutes(authDeps, source));

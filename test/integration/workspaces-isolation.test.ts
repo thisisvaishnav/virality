@@ -768,8 +768,72 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
     expect(socialEvents).toHaveLength(1);
   });
 
-  // Re-enabled in #29/#30 when Seat invite routes & BillingService checkout/seats migrate to Postgres
-  it.skip("enforces Pro (1 seat) and Agency (3 included seats + paid add-on seats) team seat limits", async () => {
-    // Full invite + addExtraSeats HTTP flow will be re-enabled in #29/#30
+  it("enforces Pro (1 seat) and Agency (3 included seats + add-on seats) team seat limits", async () => {
+    const owner = await bootstrapPgOwner(harness, "agency.seats@example.com");
+
+    // Promote to Pro -> 1 seat (Owner only), inviting a teammate returns 403 SEAT_LIMIT_REACHED
+    // Note: full /api/billing/checkout and /api/billing/seats HTTP flows are covered once BillingService migrates in #30
+    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    const proAddRes = await harness.instance.app.request("/api/workspaces/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ email: "member1@agency.test" })
+    });
+    expect(proAddRes.status).toBe(403);
+    expect(((await proAddRes.json()) as { error: { code: string } }).error.code).toBe(
+      "SEAT_LIMIT_REACHED"
+    );
+
+    // Promote to Agency -> 3 included seats (1 Owner + 2 additional team members)
+    await harness.ctx.sql`UPDATE accounts SET plan = 'agency' WHERE id = ${owner.userId}`;
+
+    const s1 = await harness.instance.app.request("/api/workspaces/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ email: "editor1@agency.test", name: "Editor One" })
+    });
+    expect(s1.status).toBe(201);
+
+    const s2 = await harness.instance.app.request("/api/workspaces/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ email: "editor2@agency.test", name: "Editor Two" })
+    });
+    expect(s2.status).toBe(201);
+
+    // 4th seat exceeds Agency included capacity (3)
+    const fourthSeat = await harness.instance.app.request("/api/workspaces/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ email: "editor3@agency.test" })
+    });
+    expect(fourthSeat.status).toBe(403);
+
+    // Adding an extra seat raises capacity to 4 and lets the 4th seat through
+    await harness.ctx.sql`UPDATE accounts SET extra_seats = 1 WHERE id = ${owner.userId}`;
+    const s3 = await harness.instance.app.request("/api/workspaces/seats", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ email: "editor3@agency.test", name: "Editor Three" })
+    });
+    expect(s3.status).toBe(201);
+    const s3Body = (await s3.json()) as {
+      summary: { totalSeats: number; usedSeats: number; extraSeats: number };
+    };
+    expect(s3Body.summary).toMatchObject({
+      totalSeats: 4,
+      usedSeats: 4,
+      extraSeats: 1
+    });
+
+    // Removing one team seat reduces usedSeats to 3 and clears Supabase Identity
+    const seat1Id = ((await s1.json()) as { seat: { id: string } }).seat.id;
+    const rmRes = await harness.instance.app.request(
+      `/api/workspaces/seats/${encodeURIComponent(seat1Id)}`,
+      { method: "DELETE", headers: owner.headers }
+    );
+    expect(rmRes.status).toBe(200);
+    const rmBody = (await rmRes.json()) as { summary: { usedSeats: number } };
+    expect(rmBody.summary.usedSeats).toBe(3);
   });
 });
