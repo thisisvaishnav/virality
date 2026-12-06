@@ -17,13 +17,15 @@ import {
 } from "../../shared/types.js";
 import type {
   Clock,
+  EmailPort,
   ScoredCandidate,
-  TranscriptionScoringPort
+  TranscriptionScoringPort,
+  TranscriptionScoringResult
 } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
-import type { LedgerService } from "./ledger.js";
+import type { JobBillingMeta, LedgerService } from "./ledger.js";
 import type { SourceService, UpdateProjectConfigInput } from "./source.js";
 
 const MAX_CANDIDATES_PER_RUN = 20;
@@ -53,6 +55,7 @@ const analysisJobRowSchema = z.object({
   queue_position: z.number(),
   eta_seconds: z.number(),
   is_congested: z.number(),
+  failure_reason: z.string().nullable().optional(),
   started_at: z.string().nullable(),
   completed_at: z.string().nullable(),
   created_at: z.string()
@@ -110,6 +113,7 @@ function toAnalysisJobDto(raw: unknown): AnalysisJobDto {
     queuePosition: row.queue_position,
     etaSeconds: row.eta_seconds,
     isCongested: row.is_congested === 1,
+    failureReason: row.failure_reason ?? null,
     startedAt: row.started_at,
     completedAt: row.completed_at,
     createdAt: row.created_at
@@ -206,10 +210,18 @@ export interface AnalyzeProjectOverrides {
   timeframeEndSec?: number;
 }
 
-/**
- * Coordinates moment discovery, clip-type weighted scoring, quality filtering,
- * the 20-clip ceiling, smart boundary fixes, and Moment Review edits.
- */
+export { toAnalysisJobDto };
+
+export interface PreparedAnalysisContext {
+  project: ProjectMomentsResultDto["project"];
+  source: ProjectMomentsResultDto["source"];
+  config: ProjectConfigDto;
+  costPreview: ReturnType<SourceService["getProjectDetails"]>["costPreview"];
+  queueTier: "agency" | "pro" | "free";
+  uncoveredSeconds: number;
+  cachedCues: TranscriptCueDto[];
+}
+
 export class AnalysisService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
@@ -217,6 +229,7 @@ export class AnalysisService {
   private readonly sourceService: SourceService;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
+  private readonly emailPort?: EmailPort;
 
   constructor(
     db: AppDatabase,
@@ -224,7 +237,8 @@ export class AnalysisService {
     transcriptionScoring: TranscriptionScoringPort,
     sourceService: SourceService,
     ledger: LedgerService,
-    analytics: AnalyticsService
+    analytics: AnalyticsService,
+    emailPort?: EmailPort
   ) {
     this.db = db;
     this.clock = clock;
@@ -232,9 +246,10 @@ export class AnalysisService {
     this.sourceService = sourceService;
     this.ledger = ledger;
     this.analytics = analytics;
+    this.emailPort = emailPort;
   }
 
-  private getQueueTierForUser(userId: string): "agency" | "pro" | "free" {
+  getQueueTierForUser(userId: string): "agency" | "pro" | "free" {
     const row = this.db
       .prepare(`SELECT plan FROM users WHERE id = ?`)
       .get(userId) as { plan: string } | undefined;
@@ -243,7 +258,7 @@ export class AnalysisService {
     return "free";
   }
 
-  private getCachedCues(sourceId: string, language: string): TranscriptCueDto[] {
+  getCachedCues(sourceId: string, language: string): TranscriptCueDto[] {
     const rows = this.db
       .prepare(
         `SELECT cues_json FROM cached_transcripts
@@ -271,17 +286,11 @@ export class AnalysisService {
     return merged.sort((a, b) => a.startSec - b.startSec);
   }
 
-  /**
-   * Runs moment analysis for a project and persists an analysis job plus
-   * filtered, ranked candidate moments (strictly <= 20, never padded).
-   * Enforces out-of-minutes safety (no surprise overages), reserves minutes
-   * up front, settles on success, and refunds on Virality failures.
-   */
-  async analyzeProject(input: {
+  prepareAnalysisContext(input: {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
-  }): Promise<ProjectMomentsResultDto> {
+  }): PreparedAnalysisContext {
     let details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     if (details.source.status !== "ready") {
       throw new AppError(
@@ -323,9 +332,30 @@ export class AnalysisService {
       details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     }
 
-    const { project, source, config, costPreview } = details;
+    const uncoveredSeconds = this.ledger.getUncoveredSeconds(
+      details.source.id,
+      details.config.language,
+      details.config.timeframeStartSec,
+      details.config.timeframeEndSec
+    );
 
-    // Never trigger automatic overage charges when balance or trial cap is exceeded
+    return {
+      project: details.project,
+      source: details.source,
+      config: details.config,
+      costPreview: details.costPreview,
+      queueTier: this.getQueueTierForUser(input.userId),
+      uncoveredSeconds,
+      cachedCues:
+        uncoveredSeconds === 0
+          ? this.getCachedCues(details.source.id, details.config.language)
+          : []
+    };
+  }
+
+  assertWithinBalance(
+    costPreview: PreparedAnalysisContext["costPreview"]
+  ): void {
     if (costPreview.exceedsBalance || costPreview.exceedsTrialCap) {
       const code =
         costPreview.exceedsTrialCap && !costPreview.exceedsBalance
@@ -339,14 +369,249 @@ export class AnalysisService {
         options: costPreview.outOfMinutes
       });
     }
+  }
+
+  reserveMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number
+  ): JobBillingMeta {
+    return this.ledger.reserveForJob({ userId, jobId, minutes: billedMinutes });
+  }
+
+  settleMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number,
+    billingMeta: JobBillingMeta
+  ): void {
+    if (billedMinutes > 0) {
+      this.ledger.settleJob({
+        userId,
+        jobId,
+        reservedMinutes: billedMinutes,
+        settledMinutes: billedMinutes,
+        billingMeta
+      });
+    }
+  }
+
+  refundMinutesForJob(
+    userId: string,
+    jobId: string,
+    billedMinutes: number,
+    billingMeta: JobBillingMeta,
+    reason: string
+  ): void {
+    if (billedMinutes > 0) {
+      this.ledger.refundJob({
+        userId,
+        jobId,
+        minutes: billedMinutes,
+        billingMeta,
+        reason
+      });
+    }
+  }
+
+  async executeTranscriptionScoring(
+    context: PreparedAnalysisContext
+  ): Promise<TranscriptionScoringResult> {
+    return this.transcriptionScoring.analyze({
+      sourceId: context.source.id,
+      youtubeVideoId: context.source.youtubeVideoId,
+      title: context.source.title,
+      timeframeStartSec: context.config.timeframeStartSec,
+      timeframeEndSec: context.config.timeframeEndSec,
+      clipType: context.config.clipType,
+      qualityMode: context.config.qualityMode,
+      language: context.config.language,
+      durationMode: context.config.durationMode,
+      durationMinSec: context.config.resolvedDurationMinSec,
+      durationMaxSec: context.config.resolvedDurationMaxSec,
+      cachedCues: context.cachedCues.length > 0 ? context.cachedCues : undefined
+    });
+  }
+
+  filterAndRankCandidates(
+    analysisOutput: TranscriptionScoringResult,
+    qualityMode: QualityMode
+  ): { qualifying: ScoredCandidate[]; weaker: ScoredCandidate[] } {
+    const threshold = HIDDEN_QUALITY_THRESHOLDS[qualityMode];
+    const sortedAll = [...analysisOutput.candidates].sort((a, b) => {
+      if (b.overallScore !== a.overallScore) {
+        return b.overallScore - a.overallScore;
+      }
+      return a.startSec - b.startSec;
+    });
+
+    const qualifying = sortedAll
+      .filter((c) => !c.isWeakerCandidate && c.overallScore >= threshold)
+      .slice(0, MAX_CANDIDATES_PER_RUN);
+
+    const weaker =
+      qualifying.length === 0
+        ? sortedAll
+            .filter((c) => c.isWeakerCandidate || c.overallScore < threshold)
+            .slice(0, MAX_WEAKER_CANDIDATES)
+        : [];
+
+    return { qualifying, weaker };
+  }
+
+  persistCandidatesAndCache(input: {
+    jobId: string;
+    context: PreparedAnalysisContext;
+    analysisOutput: TranscriptionScoringResult;
+    qualifying: ScoredCandidate[];
+    weaker: ScoredCandidate[];
+    nowIso: string;
+  }): void {
+    const { jobId, context, analysisOutput, qualifying, weaker, nowIso } = input;
+    const insertMoment = this.db.prepare(
+      `INSERT INTO candidate_moments (
+        id, project_id, job_id, rank_order, start_sec, end_sec,
+        suggested_start_sec, suggested_end_sec, auto_fixed, fix_confidence, fix_note,
+        summary, one_line_reason, weak_trait_warning, overall_score, strength_label,
+        hook_score, retention_score, emotion_score, clarity_score, trend_score,
+        is_weaker_candidate, selected, transcript_excerpt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const persistCandidate = (
+      candidate: ScoredCandidate,
+      rankOrder: number,
+      isWeaker: boolean
+    ) => {
+      const clampedScore = Math.max(0, Math.min(100, Math.round(candidate.overallScore)));
+      const fixConfidence = candidate.fixConfidence;
+      const autoFixed = fixConfidence === "high" ? true : candidate.autoFixed;
+      const suggestedStart =
+        fixConfidence === "low" ? candidate.suggestedStartSec : null;
+      const suggestedEnd =
+        fixConfidence === "low" ? candidate.suggestedEndSec : null;
+
+      insertMoment.run(
+        randomUUID(),
+        context.project.id,
+        jobId,
+        rankOrder,
+        candidate.startSec,
+        candidate.endSec,
+        suggestedStart,
+        suggestedEnd,
+        autoFixed ? 1 : 0,
+        fixConfidence,
+        candidate.fixNote,
+        candidate.summary,
+        candidate.oneLineReason,
+        deriveWeakTraitWarning(candidate),
+        clampedScore,
+        candidate.strengthLabel || deriveStrengthLabel(clampedScore),
+        Math.round(candidate.hookScore),
+        Math.round(candidate.retentionScore),
+        Math.round(candidate.emotionScore),
+        Math.round(candidate.clarityScore),
+        Math.round(candidate.trendScore),
+        isWeaker ? 1 : 0,
+        isWeaker ? 0 : 1,
+        candidate.transcriptExcerpt
+      );
+    };
+
+    qualifying.forEach((candidate, idx) => {
+      persistCandidate(candidate, idx + 1, false);
+    });
+    weaker.forEach((candidate, idx) => {
+      persistCandidate(candidate, idx + 1, true);
+    });
+
+    if (context.uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
+      this.db
+        .prepare(
+          `INSERT INTO cached_transcripts (
+            id, source_id, language, covered_start_sec, covered_end_sec, cues_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          randomUUID(),
+          context.source.id,
+          context.config.language,
+          context.config.timeframeStartSec,
+          context.config.timeframeEndSec,
+          JSON.stringify(analysisOutput.cues),
+          nowIso
+        );
+    }
+
+    this.db
+      .prepare(`UPDATE projects SET status = 'needs_review' WHERE id = ? AND user_id = ?`)
+      .run(context.project.id, context.project.userId);
+  }
+
+  async notifyJobCompleted(input: {
+    jobId: string;
+    context: PreparedAnalysisContext;
+    qualifying: ScoredCandidate[];
+  }): Promise<void> {
+    const { jobId, context, qualifying } = input;
+    if (
+      qualifying.some(
+        (c) =>
+          deriveStrengthLabel(c.overallScore) === "strong" ||
+          c.strengthLabel === "strong"
+      )
+    ) {
+      this.analytics.track({
+        userId: context.project.userId,
+        workspaceId: context.project.workspaceId,
+        projectId: context.project.id,
+        eventName: "first_strong_moment_seen",
+        properties: {
+          jobId,
+          strongCount: qualifying.length
+        }
+      });
+    }
+
+    if (this.emailPort) {
+      const userRow = this.db
+        .prepare(`SELECT email FROM users WHERE id = ?`)
+        .get(context.project.userId) as { email: string } | undefined;
+      if (userRow?.email) {
+        await this.emailPort.sendJobCompleteEmail({
+          to: userRow.email,
+          projectId: context.project.id,
+          projectTitle: context.project.title,
+          projectUrl: `/app/projects/${context.project.id}`,
+          clipCount: qualifying.length
+        });
+      }
+    }
+  }
+
+  /**
+   * Runs moment analysis synchronously for a project and persists an analysis job plus
+   * filtered, ranked candidate moments (strictly <= 20, never padded).
+   * Enforces out-of-minutes safety, reserves minutes up front, settles on success,
+   * and refunds automatically on Virality-caused failures.
+   */
+  async analyzeProject(input: {
+    projectId: string;
+    userId: string;
+    overrides?: AnalyzeProjectOverrides;
+  }): Promise<ProjectMomentsResultDto> {
+    const context = this.prepareAnalysisContext(input);
+    const { project, config, costPreview, queueTier } = context;
+
+    this.assertWithinBalance(costPreview);
 
     const jobId = randomUUID();
-    const queueTier = this.getQueueTierForUser(input.userId);
-    const billingMeta = this.ledger.reserveForJob({
-      userId: input.userId,
+    const billingMeta = this.reserveMinutesForJob(
+      input.userId,
       jobId,
-      minutes: costPreview.billedMinutes
-    });
+      costPreview.billedMinutes
+    );
 
     this.analytics.track({
       userId: input.userId,
@@ -361,31 +626,9 @@ export class AnalysisService {
       }
     });
 
-    const uncoveredSeconds = this.ledger.getUncoveredSeconds(
-      source.id,
-      config.language,
-      config.timeframeStartSec,
-      config.timeframeEndSec
-    );
-    const cachedCues =
-      uncoveredSeconds === 0 ? this.getCachedCues(source.id, config.language) : [];
-
-    let analysisOutput;
+    let analysisOutput: TranscriptionScoringResult;
     try {
-      analysisOutput = await this.transcriptionScoring.analyze({
-        sourceId: source.id,
-        youtubeVideoId: source.youtubeVideoId,
-        title: source.title,
-        timeframeStartSec: config.timeframeStartSec,
-        timeframeEndSec: config.timeframeEndSec,
-        clipType: config.clipType,
-        qualityMode: config.qualityMode,
-        language: config.language,
-        durationMode: config.durationMode,
-        durationMinSec: config.resolvedDurationMinSec,
-        durationMaxSec: config.resolvedDurationMaxSec,
-        cachedCues: cachedCues.length > 0 ? cachedCues : undefined
-      });
+      analysisOutput = await this.executeTranscriptionScoring(context);
     } catch (err) {
       const failIso = this.clock.now().toISOString();
       const failureMessage =
@@ -422,15 +665,13 @@ export class AnalysisService {
             failIso
           );
 
-        if (costPreview.billedMinutes > 0) {
-          this.ledger.refundJob({
-            userId: input.userId,
-            jobId,
-            minutes: costPreview.billedMinutes,
-            billingMeta,
-            reason: "Automatic refund after Virality processing failure"
-          });
-        }
+        this.refundMinutesForJob(
+          input.userId,
+          jobId,
+          costPreview.billedMinutes,
+          billingMeta,
+          "Automatic refund after Virality processing failure"
+        );
 
         this.analytics.track({
           userId: input.userId,
@@ -452,24 +693,10 @@ export class AnalysisService {
       });
     }
 
-    const threshold = HIDDEN_QUALITY_THRESHOLDS[config.qualityMode];
-    const sortedAll = [...analysisOutput.candidates].sort((a, b) => {
-      if (b.overallScore !== a.overallScore) {
-        return b.overallScore - a.overallScore;
-      }
-      return a.startSec - b.startSec;
-    });
-
-    const qualifying = sortedAll
-      .filter((c) => !c.isWeakerCandidate && c.overallScore >= threshold)
-      .slice(0, MAX_CANDIDATES_PER_RUN);
-
-    const weaker =
-      qualifying.length === 0
-        ? sortedAll
-            .filter((c) => c.isWeakerCandidate || c.overallScore < threshold)
-            .slice(0, MAX_WEAKER_CANDIDATES)
-        : [];
+    const { qualifying, weaker } = this.filterAndRankCandidates(
+      analysisOutput,
+      config.qualityMode
+    );
 
     const nowIso = this.clock.now().toISOString();
 
@@ -504,109 +731,24 @@ export class AnalysisService {
           nowIso
         );
 
-      if (costPreview.billedMinutes > 0) {
-        this.ledger.settleJob({
-          userId: input.userId,
-          jobId,
-          reservedMinutes: costPreview.billedMinutes,
-          settledMinutes: costPreview.billedMinutes,
-          billingMeta
-        });
-      }
-
-      const insertMoment = this.db.prepare(
-        `INSERT INTO candidate_moments (
-          id, project_id, job_id, rank_order, start_sec, end_sec,
-          suggested_start_sec, suggested_end_sec, auto_fixed, fix_confidence, fix_note,
-          summary, one_line_reason, weak_trait_warning, overall_score, strength_label,
-          hook_score, retention_score, emotion_score, clarity_score, trend_score,
-          is_weaker_candidate, selected, transcript_excerpt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      this.settleMinutesForJob(
+        input.userId,
+        jobId,
+        costPreview.billedMinutes,
+        billingMeta
       );
 
-      const persistCandidate = (
-        candidate: ScoredCandidate,
-        rankOrder: number,
-        isWeaker: boolean
-      ) => {
-        const clampedScore = Math.max(0, Math.min(100, Math.round(candidate.overallScore)));
-        const fixConfidence = candidate.fixConfidence;
-        const autoFixed = fixConfidence === "high" ? true : candidate.autoFixed;
-        const suggestedStart =
-          fixConfidence === "low" ? candidate.suggestedStartSec : null;
-        const suggestedEnd =
-          fixConfidence === "low" ? candidate.suggestedEndSec : null;
-
-        insertMoment.run(
-          randomUUID(),
-          project.id,
-          jobId,
-          rankOrder,
-          candidate.startSec,
-          candidate.endSec,
-          suggestedStart,
-          suggestedEnd,
-          autoFixed ? 1 : 0,
-          fixConfidence,
-          candidate.fixNote,
-          candidate.summary,
-          candidate.oneLineReason,
-          deriveWeakTraitWarning(candidate),
-          clampedScore,
-          candidate.strengthLabel || deriveStrengthLabel(clampedScore),
-          Math.round(candidate.hookScore),
-          Math.round(candidate.retentionScore),
-          Math.round(candidate.emotionScore),
-          Math.round(candidate.clarityScore),
-          Math.round(candidate.trendScore),
-          isWeaker ? 1 : 0,
-          isWeaker ? 0 : 1,
-          candidate.transcriptExcerpt
-        );
-      };
-
-      qualifying.forEach((candidate, idx) => {
-        persistCandidate(candidate, idx + 1, false);
+      this.persistCandidatesAndCache({
+        jobId,
+        context,
+        analysisOutput,
+        qualifying,
+        weaker,
+        nowIso
       });
-      weaker.forEach((candidate, idx) => {
-        persistCandidate(candidate, idx + 1, true);
-      });
-
-      if (uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
-        this.db
-          .prepare(
-            `INSERT INTO cached_transcripts (
-              id, source_id, language, covered_start_sec, covered_end_sec, cues_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            randomUUID(),
-            source.id,
-            config.language,
-            config.timeframeStartSec,
-            config.timeframeEndSec,
-            JSON.stringify(analysisOutput.cues),
-            nowIso
-          );
-      }
-
-      this.db
-        .prepare(`UPDATE projects SET status = 'needs_review' WHERE id = ? AND user_id = ?`)
-        .run(project.id, input.userId);
     });
 
-    if (qualifying.some((c) => deriveStrengthLabel(c.overallScore) === "strong" || c.strengthLabel === "strong")) {
-      this.analytics.track({
-        userId: input.userId,
-        workspaceId: project.workspaceId,
-        projectId: project.id,
-        eventName: "first_strong_moment_seen",
-        properties: {
-          jobId,
-          strongCount: qualifying.length
-        }
-      });
-    }
+    await this.notifyJobCompleted({ jobId, context, qualifying });
 
     return this.getProjectMoments(input.projectId, input.userId);
   }

@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import { CLIP_TYPE_LABELS, type ProjectDto } from "../../shared/types.js";
+import {
+  CLIP_TYPE_LABELS,
+  type AnalysisJobDto,
+  type ProjectDto
+} from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
@@ -8,6 +12,7 @@ import { Link } from "../lib/router.js";
 export function DashboardPage() {
   const { session } = useAuth();
   const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [jobs, setJobs] = useState<AnalysisJobDto[]>([]);
   const ws = session?.activeWorkspace;
 
   useEffect(() => {
@@ -19,6 +24,12 @@ export function DashboardPage() {
       .then((res) => setProjects(res.projects))
       .catch(() => {
         // Non-fatal dashboard project list failure
+      });
+    void api
+      .listJobs(ws.id)
+      .then((res) => setJobs(res.jobs))
+      .catch(() => {
+        // Non-fatal dashboard job list failure
       });
   }, [ws?.id]);
 
@@ -88,12 +99,38 @@ export function DashboardPage() {
         </section>
 
         <div className="grid-2">
-          <section className="card">
+          <section className="card stack-sm" data-testid="dashboard-processing-queue">
             <h2 style={{ margin: "0 0 8px", fontSize: "1.0625rem" }}>Processing Queue</h2>
-            <p className="muted" style={{ margin: 0 }}>
-              No active jobs in {ws.name}. Add a YouTube link or upload a source video to
-              start discovering strong moments.
-            </p>
+            {jobs.length > 0 ? (
+              <div className="stack-sm">
+                {jobs.slice(0, 5).map((job) => (
+                  <div key={job.id} className="row-between card-subtle">
+                    <div className="stack-sm" style={{ gap: "2px" }}>
+                      <strong>{job.friendlyStage}</strong>
+                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                        {job.progressPct}% · {job.queueTier.toUpperCase()}
+                        {job.status === "queued" ? ` · #${job.queuePosition} in queue` : ""}
+                      </span>
+                    </div>
+                    <Link
+                      to={
+                        job.status === "completed"
+                          ? `/app/projects/${job.projectId}`
+                          : `/app/jobs/${job.id}`
+                      }
+                      className="btn btn-sm btn-primary"
+                    >
+                      {job.status === "completed" ? "View clips" : "View progress"}
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>
+                No active jobs in {ws.name}. Add a YouTube link or upload a source video to
+                start discovering strong moments.
+              </p>
+            )}
           </section>
 
           <section className="card stack-sm">

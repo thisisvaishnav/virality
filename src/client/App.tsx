@@ -5,6 +5,7 @@ import { BillingPage } from "./pages/BillingPage.js";
 import { ConfigurePage } from "./pages/ConfigurePage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 import { FaqPage } from "./pages/FaqPage.js";
+import { JobWaitPage } from "./pages/JobWaitPage.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { AppStubPage, PublicStubPage } from "./pages/PlaceholderPages.js";
@@ -40,6 +41,16 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 function RouterView() {
   const { pathname } = useLocation();
+
+  const jobMatch = pathname.match(/^\/app\/jobs\/([^/]+)$/);
+  if (jobMatch) {
+    const jobId = decodeURIComponent(jobMatch[1]!);
+    return (
+      <RequireAuth>
+        <JobWaitPage jobId={jobId} />
+      </RequireAuth>
+    );
+  }
 
   const projectMatch = pathname.match(/^\/app\/projects\/([^/]+)$/);
   if (projectMatch) {

@@ -51,6 +51,10 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.waitForURL((url) => url.pathname === "/app");
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/app/configure");
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-testid="cost-remaining-balance"]');
+        return Boolean(el?.textContent && !el.textContent.includes("Loading"));
+      });
 
       // Verify prefilled defaults, remaining balance, and reset date
       assert.equal(await page.getByLabel("1. Clip type").inputValue(), "viral_clips");
