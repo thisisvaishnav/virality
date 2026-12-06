@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_BASE_REF = "main";
+const PROTECTED_BRANCHES = new Set(["main", "master"]);
 const WORKTREE_NAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
 
 export interface CreateWorktreeOptions {
@@ -34,6 +35,8 @@ export interface RemovedWorktreeEntry {
   branch: string | null;
   forced: boolean;
   dryRun: boolean;
+  branchDeleted?: boolean;
+  branchDeleteError?: string;
 }
 
 export interface SkippedWorktreeEntry {
@@ -96,6 +99,28 @@ function validateWorktreeName(name: string): void {
   }
 }
 
+function rollbackCreatedWorktree(primaryRoot: string, worktreePath: string, branch: string): void {
+  const targetPath = tryRealpath(worktreePath);
+  try {
+    execGit(primaryRoot, ["worktree", "remove", "--force", targetPath]);
+  } catch {
+    rmSync(targetPath, { recursive: true, force: true });
+    try {
+      execGit(primaryRoot, ["worktree", "prune"]);
+    } catch {
+      // Best-effort cleanup; original setup error will be rethrown.
+    }
+  }
+  if (existsSync(targetPath)) {
+    rmSync(targetPath, { recursive: true, force: true });
+  }
+  try {
+    execGit(primaryRoot, ["branch", "-D", branch]);
+  } catch {
+    // Best-effort cleanup; original setup error will be rethrown.
+  }
+}
+
 /**
  * Creates `.agent/worktrees/<name>` on branch `feat/<name>` based on `baseRef` (default `main`),
  * and runs `pnpm install --offline` when dependencies are needed.
@@ -118,28 +143,33 @@ export function createWorktree(options: CreateWorktreeOptions): CreateWorktreeRe
   mkdirSync(worktreesDir, { recursive: true });
   execGit(primaryRoot, ["worktree", "add", "-b", branch, worktreePath, baseRef]);
 
-  const resolvedWorktreePath = realpathSync(worktreePath);
-  const needsInstall =
-    existsSync(join(resolvedWorktreePath, "pnpm-lock.yaml")) &&
-    !existsSync(join(resolvedWorktreePath, "node_modules"));
+  try {
+    const resolvedWorktreePath = realpathSync(worktreePath);
+    const needsInstall =
+      existsSync(join(resolvedWorktreePath, "pnpm-lock.yaml")) &&
+      !existsSync(join(resolvedWorktreePath, "node_modules"));
 
-  let installedDeps = false;
-  if (needsInstall && options.installDeps !== false) {
-    if (typeof options.installDeps === "function") {
-      options.installDeps(resolvedWorktreePath);
-    } else {
-      runPnpmInstallOffline(resolvedWorktreePath);
+    let installedDeps = false;
+    if (needsInstall && options.installDeps !== false) {
+      if (typeof options.installDeps === "function") {
+        options.installDeps(resolvedWorktreePath);
+      } else {
+        runPnpmInstallOffline(resolvedWorktreePath);
+      }
+      installedDeps = true;
     }
-    installedDeps = true;
-  }
 
-  return {
-    primaryRoot,
-    worktreePath: resolvedWorktreePath,
-    branch,
-    baseRef,
-    installedDeps
-  };
+    return {
+      primaryRoot,
+      worktreePath: resolvedWorktreePath,
+      branch,
+      baseRef,
+      installedDeps
+    };
+  } catch (error) {
+    rollbackCreatedWorktree(primaryRoot, worktreePath, branch);
+    throw error;
+  }
 }
 
 function tryRealpath(targetPath: string): string {
@@ -194,9 +224,153 @@ function isBranchMerged(primaryRoot: string, branch: string, target: string): bo
   return check.status === 0;
 }
 
+function isProtectedBranch(branch: string, target: string): boolean {
+  return PROTECTED_BRANCHES.has(branch) || branch === target || target === `refs/heads/${branch}`;
+}
+
 function isWorkingTreeDirty(worktreePath: string): boolean {
   const status = execGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]);
   return status.trim().length > 0;
+}
+
+function pruneStaleWorktrees(
+  primaryRoot: string,
+  parsedEntries: ParsedWorktree[],
+  dryRun: boolean
+): number {
+  const prunableCount = parsedEntries.filter((entry) => entry.prunable).length;
+  if (prunableCount > 0 && !dryRun) {
+    execGit(primaryRoot, ["worktree", "prune"]);
+  }
+  return prunableCount;
+}
+
+function indexRegisteredWorktrees(parsedEntries: ParsedWorktree[]): Map<string, ParsedWorktree> {
+  const registeredByPath = new Map<string, ParsedWorktree>();
+  for (const entry of parsedEntries) {
+    if (!entry.prunable) {
+      registeredByPath.set(entry.worktreePath, entry);
+    }
+  }
+  return registeredByPath;
+}
+
+function collectSkipReasons(
+  primaryRoot: string,
+  entry: ParsedWorktree,
+  target: string
+): string[] {
+  const reasons: string[] = [];
+  const dirty = existsSync(entry.worktreePath) && isWorkingTreeDirty(entry.worktreePath);
+  if (dirty) {
+    reasons.push("dirty working tree");
+  }
+
+  if (entry.detached || !entry.branch) {
+    reasons.push("detached HEAD");
+  } else if (!isBranchMerged(primaryRoot, entry.branch, target)) {
+    reasons.push(`unmerged commits relative to ${target}`);
+  }
+  return reasons;
+}
+
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    if (typeof stderr === "string" && stderr.trim()) {
+      return stderr.trim();
+    }
+    return error.message;
+  }
+  return String(error);
+}
+
+function deleteWorktreeBranch(
+  primaryRoot: string,
+  branch: string,
+  target: string,
+  forced: boolean
+): { branchDeleted: boolean; branchDeleteError?: string } {
+  if (isProtectedBranch(branch, target)) {
+    return { branchDeleted: false };
+  }
+
+  const branchArgs = forced ? ["branch", "-D", branch] : ["branch", "-d", branch];
+  try {
+    execGit(primaryRoot, branchArgs);
+    return { branchDeleted: true };
+  } catch (error) {
+    return {
+      branchDeleted: false,
+      branchDeleteError: formatErrorMessage(error)
+    };
+  }
+}
+
+function removeManagedWorktree(
+  primaryRoot: string,
+  entry: ParsedWorktree,
+  target: string,
+  forced: boolean,
+  dryRun: boolean
+): RemovedWorktreeEntry {
+  let branchOutcome: { branchDeleted: boolean; branchDeleteError?: string } | undefined;
+
+  if (!dryRun) {
+    const removeArgs = forced
+      ? ["worktree", "remove", "--force", entry.worktreePath]
+      : ["worktree", "remove", entry.worktreePath];
+    execGit(primaryRoot, removeArgs);
+
+    if (entry.branch) {
+      branchOutcome = deleteWorktreeBranch(primaryRoot, entry.branch, target, forced);
+    }
+  }
+
+  return {
+    worktreePath: entry.worktreePath,
+    branch: entry.branch,
+    forced,
+    dryRun,
+    ...(branchOutcome !== undefined
+      ? {
+          branchDeleted: branchOutcome.branchDeleted,
+          ...(branchOutcome.branchDeleteError
+            ? { branchDeleteError: branchOutcome.branchDeleteError }
+            : {})
+        }
+      : {})
+  };
+}
+
+function collectOrphanWorktreeDirs(
+  managedRoot: string,
+  registeredByPath: Map<string, ParsedWorktree>
+): SkippedWorktreeEntry[] {
+  if (!existsSync(managedRoot)) {
+    return [];
+  }
+
+  const orphans: SkippedWorktreeEntry[] = [];
+  const dirEntries = readdirSync(managedRoot, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  for (const dirEntry of dirEntries) {
+    if (!dirEntry.isDirectory()) {
+      continue;
+    }
+    const candidatePath = tryRealpath(join(managedRoot, dirEntry.name));
+    if (registeredByPath.has(candidatePath)) {
+      continue;
+    }
+    orphans.push({
+      worktreePath: candidatePath,
+      branch: null,
+      reasons: ["unregistered directory under .agent/worktrees"],
+      refused: true
+    });
+  }
+  return orphans;
 }
 
 /**
@@ -218,31 +392,18 @@ export function cleanWorktrees(options: CleanWorktreesOptions = {}): CleanWorktr
   const parsedEntries = parseWorktreeList(
     execGit(primaryRoot, ["worktree", "list", "--porcelain"])
   );
-
-  let prunedCount = 0;
-  const prunableEntries = parsedEntries.filter((entry) => entry.prunable);
-  if (prunableEntries.length > 0 && !dryRun) {
-    execGit(primaryRoot, ["worktree", "prune"]);
-    prunedCount = prunableEntries.length;
-  } else {
-    prunedCount = prunableEntries.length;
-  }
-
-  const registeredByPath = new Map<string, ParsedWorktree>();
-  for (const entry of parsedEntries) {
-    if (!entry.prunable) {
-      registeredByPath.set(entry.worktreePath, entry);
-    }
-  }
+  const prunedCount = pruneStaleWorktrees(primaryRoot, parsedEntries, dryRun);
+  const registeredByPath = indexRegisteredWorktrees(parsedEntries);
 
   const removed: RemovedWorktreeEntry[] = [];
   const skipped: SkippedWorktreeEntry[] = [];
 
   for (const entry of registeredByPath.values()) {
-    if (entry.worktreePath === primaryRoot) {
-      continue;
-    }
-    if (!isPathWithin(entry.worktreePath, managedRoot) || entry.worktreePath === managedRoot) {
+    if (
+      entry.worktreePath === primaryRoot ||
+      !isPathWithin(entry.worktreePath, managedRoot) ||
+      entry.worktreePath === managedRoot
+    ) {
       continue;
     }
 
@@ -256,18 +417,7 @@ export function cleanWorktrees(options: CleanWorktreesOptions = {}): CleanWorktr
       continue;
     }
 
-    const reasons: string[] = [];
-    const dirty = existsSync(entry.worktreePath) && isWorkingTreeDirty(entry.worktreePath);
-    if (dirty) {
-      reasons.push("dirty working tree");
-    }
-
-    if (entry.detached || !entry.branch) {
-      reasons.push("detached HEAD");
-    } else if (!isBranchMerged(primaryRoot, entry.branch, target)) {
-      reasons.push(`unmerged commits relative to ${target}`);
-    }
-
+    const reasons = collectSkipReasons(primaryRoot, entry, target);
     if (reasons.length > 0 && !force) {
       skipped.push({
         worktreePath: entry.worktreePath,
@@ -279,47 +429,10 @@ export function cleanWorktrees(options: CleanWorktreesOptions = {}): CleanWorktr
     }
 
     const forced = reasons.length > 0 && force;
-    if (!dryRun) {
-      const removeArgs = forced
-        ? ["worktree", "remove", "--force", entry.worktreePath]
-        : ["worktree", "remove", entry.worktreePath];
-      execGit(primaryRoot, removeArgs);
-
-      if (entry.branch) {
-        const branchArgs = forced ? ["branch", "-D", entry.branch] : ["branch", "-d", entry.branch];
-        execGit(primaryRoot, branchArgs);
-      }
-    }
-
-    removed.push({
-      worktreePath: entry.worktreePath,
-      branch: entry.branch,
-      forced,
-      dryRun
-    });
+    removed.push(removeManagedWorktree(primaryRoot, entry, target, forced, dryRun));
   }
 
-  // Detect any orphaned directories under .agent/worktrees/* not registered in git worktree list.
-  if (existsSync(managedRoot)) {
-    const dirEntries = readdirSync(managedRoot, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name)
-    );
-    for (const dirEntry of dirEntries) {
-      if (!dirEntry.isDirectory()) {
-        continue;
-      }
-      const candidatePath = tryRealpath(join(managedRoot, dirEntry.name));
-      if (registeredByPath.has(candidatePath)) {
-        continue;
-      }
-      skipped.push({
-        worktreePath: candidatePath,
-        branch: null,
-        reasons: ["unregistered directory under .agent/worktrees"],
-        refused: true
-      });
-    }
-  }
+  skipped.push(...collectOrphanWorktreeDirs(managedRoot, registeredByPath));
 
   const hasRefused = skipped.some((entry) => entry.refused);
   const exitCode = !dryRun && hasRefused ? 1 : 0;
@@ -347,7 +460,13 @@ export function formatCleanReport(result: CleanWorktreesResult): string {
     const verb = entry.dryRun ? "WOULD REMOVE" : "REMOVED";
     const forceNote = entry.forced ? " [forced]" : "";
     const branchLabel = entry.branch ? ` (${entry.branch})` : "";
-    lines.push(`${verb}${forceNote}: ${entry.worktreePath}${branchLabel}`);
+    let branchNote = "";
+    if (entry.branchDeleteError) {
+      branchNote = ` [branch not deleted: ${entry.branchDeleteError}]`;
+    } else if (!entry.dryRun && entry.branch && entry.branchDeleted === false) {
+      branchNote = " [protected branch kept]";
+    }
+    lines.push(`${verb}${forceNote}: ${entry.worktreePath}${branchLabel}${branchNote}`);
   }
 
   for (const entry of result.skipped) {

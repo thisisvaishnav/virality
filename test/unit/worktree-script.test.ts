@@ -79,6 +79,30 @@ describe("scripts/worktrees", () => {
     expect(installedPaths).toEqual([expectedPath]);
   });
 
+  it("rolls back created worktree and branch when installDeps fails", () => {
+    const repoDir = createTempGitRepo();
+    writeFileSync(join(repoDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n", "utf8");
+    runGit(repoDir, ["add", "pnpm-lock.yaml"]);
+    runGit(repoDir, ["commit", "-m", "chore: add lockfile"]);
+
+    const expectedPath = join(repoDir, ".agent", "worktrees", "broken-setup");
+    expect(() =>
+      createWorktree({
+        rootDir: repoDir,
+        name: "broken-setup",
+        installDeps: (worktreePath) => {
+          mkdirSync(join(worktreePath, "node_modules"), { recursive: true });
+          writeFileSync(join(worktreePath, "node_modules", ".partial"), "tmp\n", "utf8");
+          throw new Error("offline install failed");
+        }
+      })
+    ).toThrow(/offline install failed/);
+
+    expect(existsSync(expectedPath)).toBe(false);
+    expect(runGit(repoDir, ["worktree", "list", "--porcelain"])).not.toContain("broken-setup");
+    expect(runGit(repoDir, ["branch", "--list", "feat/broken-setup"])).toBe("");
+  });
+
   it("resolves primary repository root when invoked from an existing worktree and honors custom baseRef", () => {
     const repoDir = createTempGitRepo();
     runGit(repoDir, ["checkout", "-b", "feat/integration"]);
@@ -272,6 +296,83 @@ describe("scripts/worktrees", () => {
     expect(existsSync(otherDirtyWt.worktreePath)).toBe(false);
     expect(result.removed.map((entry) => entry.branch)).toEqual(["feat/other-dirty"]);
     expect(runGit(repoDir, ["branch", "--list", "feat/other-dirty"])).toBe("");
+  });
+
+  it("never deletes protected branches (main, master) or the target branch during clean even with --force", () => {
+    const repoDir = createTempGitRepo();
+    runGit(repoDir, ["branch", "master"]);
+    runGit(repoDir, ["checkout", "-b", "feat/release"]);
+    writeFileSync(join(repoDir, "release.txt"), "v1\n", "utf8");
+    runGit(repoDir, ["add", "release.txt"]);
+    runGit(repoDir, ["commit", "-m", "chore: release prep"]);
+    runGit(repoDir, ["checkout", "-b", "feat/host"]);
+
+    const worktreesDir = join(repoDir, ".agent", "worktrees");
+    mkdirSync(worktreesDir, { recursive: true });
+    const mainWt = join(worktreesDir, "wt-main");
+    const masterWt = join(worktreesDir, "wt-master");
+    const targetWt = join(worktreesDir, "wt-release");
+
+    runGit(repoDir, ["worktree", "add", mainWt, "main"]);
+    runGit(repoDir, ["worktree", "add", masterWt, "master"]);
+    runGit(repoDir, ["worktree", "add", targetWt, "feat/release"]);
+
+    const result = cleanWorktrees({
+      rootDir: repoDir,
+      cwd: repoDir,
+      target: "feat/release",
+      force: true
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(runGit(repoDir, ["branch", "--list", "main"])).toContain("main");
+    expect(runGit(repoDir, ["branch", "--list", "master"])).toContain("master");
+    expect(runGit(repoDir, ["branch", "--list", "feat/release"])).toContain("feat/release");
+  });
+
+  it("catches and records per-worktree git branch -d errors without aborting remaining cleanups", () => {
+    const repoDir = createTempGitRepo();
+    runGit(repoDir, ["checkout", "-b", "feat/target-branch"]);
+    writeFileSync(join(repoDir, "target.txt"), "target\n", "utf8");
+    runGit(repoDir, ["add", "target.txt"]);
+    runGit(repoDir, ["commit", "-m", "feat: target branch commit"]);
+    runGit(repoDir, ["checkout", "main"]);
+
+    const targetOnlyWt = createWorktree({
+      rootDir: repoDir,
+      name: "target-only",
+      baseRef: "feat/target-branch",
+      installDeps: false
+    });
+    const mainMergedWt = createWorktree({
+      rootDir: repoDir,
+      name: "main-merged",
+      baseRef: "main",
+      installDeps: false
+    });
+
+    const result = cleanWorktrees({
+      rootDir: repoDir,
+      cwd: repoDir,
+      target: "feat/target-branch"
+    });
+    const report = formatCleanReport(result);
+
+    expect(existsSync(targetOnlyWt.worktreePath)).toBe(false);
+    expect(existsSync(mainMergedWt.worktreePath)).toBe(false);
+    expect(result.removed).toHaveLength(2);
+
+    const targetOnlyEntry = result.removed.find(
+      (entry) => entry.branch === "feat/target-only"
+    );
+    const mainMergedEntry = result.removed.find(
+      (entry) => entry.branch === "feat/main-merged"
+    );
+    expect(targetOnlyEntry?.branchDeleted).toBe(false);
+    expect(targetOnlyEntry?.branchDeleteError).toBeTruthy();
+    expect(mainMergedEntry?.branchDeleted).toBe(true);
+    expect(runGit(repoDir, ["branch", "--list", "feat/main-merged"])).toBe("");
+    expect(report).toContain("branch not deleted");
   });
 
   it("parses create and clean CLI subcommands and flags", () => {
