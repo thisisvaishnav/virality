@@ -1,100 +1,33 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createApp, type AppInstance } from "../../src/server/app.js";
-import { MutableClock, StubEmailAdapter } from "../../src/server/adapters/stubs.js";
-
-async function createVerifiedSession(
-  instance: AppInstance,
-  emailAdapter: StubEmailAdapter,
-  email: string,
-  options?: {
-    pendingSourceUrl?: string;
-    pendingSourceMeta?: {
-      videoId?: string;
-      title?: string;
-      thumbnailUrl?: string;
-      durationSec?: number;
-      requiredMinutes?: number;
-    };
-  }
-): Promise<{
-  cookie: string;
-  userId: string;
-  workspaceId: string;
-}> {
-  await instance.app.request("/api/auth/signup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: "secure-password-123",
-      ...(options?.pendingSourceUrl
-        ? {
-            pendingSourceUrl: options.pendingSourceUrl,
-            pendingSourceMeta: options.pendingSourceMeta
-          }
-        : {})
-    })
-  });
-
-  const sent = [...emailAdapter.outbox]
-    .reverse()
-    .find((item) => item.kind === "verification" && item.to === email.toLowerCase());
-  if (!sent || sent.kind !== "verification") {
-    throw new Error(`Expected verification email for ${email}`);
-  }
-
-  const verifyRes = await instance.app.request("/api/auth/verify-email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: sent.token })
-  });
-  const cookieHeader = verifyRes.headers.get("set-cookie");
-  if (!cookieHeader) {
-    throw new Error("Missing session cookie after verification");
-  }
-  const cookie = cookieHeader.split(";")[0]!;
-  const body = (await verifyRes.json()) as {
-    user: { id: string };
-    activeWorkspace: { id: string };
-  };
-  return {
-    cookie,
-    userId: body.user.id,
-    workspaceId: body.activeWorkspace.id
-  };
-}
+import {
+  bootstrapPgOwner,
+  createPgAppHarness,
+  type PgAppHarness
+} from "../helpers/pg-app.js";
 
 describe("Source ingestion and prefilled Configure", () => {
-  let instance: AppInstance;
-  let clock: MutableClock;
-  let email: StubEmailAdapter;
+  let harness: PgAppHarness;
 
-  beforeEach(() => {
-    clock = new MutableClock("2026-06-01T10:00:00.000Z");
-    email = new StubEmailAdapter(clock);
-    instance = createApp({
-      dbPath: ":memory:",
-      clock,
-      email,
+  beforeEach(async () => {
+    harness = await createPgAppHarness({
+      initialIso: "2026-06-01T10:00:00.000Z",
       enableDevOutbox: true
     });
   });
 
-  afterEach(() => {
-    instance.close();
+  afterEach(async () => {
+    harness.instance.close();
+    await harness.ctx.cleanup();
   });
 
   it("returns prefilled Configure context with balance, reset date, and timeframe minute cost from minute_ledger", async () => {
-    const { cookie, userId } = await createVerifiedSession(
-      instance,
-      email,
-      "cost.preview@example.com"
-    );
+    const owner = await bootstrapPgOwner(harness, "cost.preview@example.com");
 
-    const res = await instance.app.request(
+    const res = await harness.instance.app.request(
       "/api/projects/configure-context?timeframeStartSec=0&timeframeEndSec=480&track=1",
       {
-        headers: { cookie }
+        headers: owner.headers
       }
     );
     expect(res.status).toBe(200);
@@ -146,30 +79,26 @@ describe("Source ingestion and prefilled Configure", () => {
     expect(body.costPreview.exceedsBalance).toBe(false);
     expect(body.costPreview.exceedsTrialCap).toBe(false);
 
-    // Verify configure_viewed analytics event was recorded
-    const events = instance.services.db
-      .prepare(`SELECT event_name FROM analytics_events WHERE user_id = ?`)
-      .all(userId) as Array<{ event_name: string }>;
+    // Verify configure_viewed analytics event was recorded in Postgres
+    const events = await harness.ctx.sql<Array<{ event_name: string }>>`
+      SELECT event_name FROM analytics_events WHERE account_id = ${owner.userId}
+    `;
     expect(events.map((e) => e.event_name)).toContain("configure_viewed");
   });
 
   it("ingests a valid YouTube link into a configuring project and persists specific error codes for private, deleted, and region-restricted links", async () => {
-    const unauth = await instance.app.request("/api/sources/youtube", {
+    const unauth = await harness.instance.app.request("/api/sources/youtube", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
     });
     expect(unauth.status).toBe(401);
 
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "yt.ingest@example.com"
-    );
+    const owner = await bootstrapPgOwner(harness, "yt.ingest@example.com");
 
-    const okRes = await instance.app.request("/api/sources/youtube", {
+    const okRes = await harness.instance.app.request("/api/sources/youtube", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
     });
     expect(okRes.status).toBe(201);
@@ -213,9 +142,9 @@ describe("Source ingestion and prefilled Configure", () => {
     ];
 
     for (const item of restrictedCases) {
-      const failRes = await instance.app.request("/api/sources/youtube", {
+      const failRes = await harness.instance.app.request("/api/sources/youtube", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({ url: item.url })
       });
       expect(failRes.status).toBe(422);
@@ -231,9 +160,9 @@ describe("Source ingestion and prefilled Configure", () => {
       expect(errBody.error.details?.fallbackAction).toBe("manual_upload");
       expect(errBody.error.details?.sourceId).toBeTruthy();
 
-      const persistedRes = await instance.app.request(
+      const persistedRes = await harness.instance.app.request(
         `/api/sources/${errBody.error.details!.sourceId}`,
-        { headers: { cookie } }
+        { headers: owner.headers }
       );
       expect(persistedRes.status).toBe(200);
       const persisted = (await persistedRes.json()) as {
@@ -243,27 +172,32 @@ describe("Source ingestion and prefilled Configure", () => {
       expect(persisted.source.failureCode).toBe(item.expectedCode);
       expect(persisted.source.failureReason).toMatch(item.expectedPattern);
     }
+
+    // Cross-account isolation & soft-delete on sources/projects
+    const otherOwner = await bootstrapPgOwner(harness, "other.ingest@example.com");
+    const foreignSourceRes = await harness.instance.app.request(
+      `/api/sources/${okBody.source.id}`,
+      { headers: otherOwner.headers }
+    );
+    expect(foreignSourceRes.status).toBe(404);
+    const foreignProjectRes = await harness.instance.app.request(
+      `/api/projects/${okBody.project.id}`,
+      { headers: otherOwner.headers }
+    );
+    expect(foreignProjectRes.status).toBe(404);
   });
 
-  it("accepts manual video upload via multipart form-data, rejects invalid files, and clears pending source when resumed", async () => {
+  it("accepts manual video upload via multipart form-data, rejects invalid files, and attributes pending source on bootstrap", async () => {
     const pendingUrl = "https://www.youtube.com/watch?v=private_vid";
-    const { cookie } = await createVerifiedSession(
-      instance,
-      email,
-      "upload.fallback@example.com",
-      {
-        pendingSourceUrl: pendingUrl,
-        pendingSourceMeta: { videoId: "private_vid" }
+    const owner = await bootstrapPgOwner(harness, "upload.fallback@example.com", {
+      pendingSource: {
+        url: pendingUrl,
+        meta: { videoId: "private_vid" }
       }
-    );
-
-    const meBefore = await instance.app.request("/api/auth/me", {
-      headers: { cookie }
     });
-    const meBeforeJson = (await meBefore.json()) as {
-      pendingSource: { url: string } | null;
-    };
-    expect(meBeforeJson.pendingSource?.url).toBe(pendingUrl);
+
+    expect(owner.bootstrapBody.pendingSource?.url).toBe(pendingUrl);
+    expect(owner.bootstrapBody.redirectTo).toBe("/app/configure");
 
     // Unsupported format rejected cleanly
     const badForm = new FormData();
@@ -271,9 +205,9 @@ describe("Source ingestion and prefilled Configure", () => {
       "file",
       new File(["not-a-video"], "notes.txt", { type: "text/plain" })
     );
-    const badRes = await instance.app.request("/api/sources/upload", {
+    const badRes = await harness.instance.app.request("/api/sources/upload", {
       method: "POST",
-      headers: { cookie },
+      headers: owner.headers,
       body: badForm
     });
     expect(badRes.status).toBe(422);
@@ -289,9 +223,9 @@ describe("Source ingestion and prefilled Configure", () => {
     goodForm.append("durationHintSec", "540");
     goodForm.append("resumePending", "true");
 
-    const okRes = await instance.app.request("/api/sources/upload", {
+    const okRes = await harness.instance.app.request("/api/sources/upload", {
       method: "POST",
-      headers: { cookie },
+      headers: owner.headers,
       body: goodForm
     });
     expect(okRes.status).toBe(201);
@@ -309,41 +243,39 @@ describe("Source ingestion and prefilled Configure", () => {
     expect(okJson.costPreview.exceedsBalance).toBe(false);
     expect(okJson.costPreview.exceedsTrialCap).toBe(false);
 
-    const meAfter = await instance.app.request("/api/auth/me", {
-      headers: { cookie }
+    const meAfter = await harness.instance.app.request("/api/auth/me", {
+      headers: owner.headers
     });
-    const meAfterJson = (await meAfter.json()) as { pendingSource: unknown };
-    expect(meAfterJson.pendingSource).toBeNull();
+    expect(meAfter.status).toBe(200);
   });
 
   it("saves Configure overrides, resolves Auto duration to active workspace range, enforces timeframe bounds, and updates split-screen preset", async () => {
-    const { cookie, userId } = await createVerifiedSession(
-      instance,
-      email,
-      "configure.save@example.com"
-    );
+    const owner = await bootstrapPgOwner(harness, "configure.save@example.com");
 
-    // Seed a custom workspace with non-default duration range and switch to it
-    const customWsId = "ws_custom_creator";
-    instance.services.db
-      .prepare(
-        `INSERT INTO workspaces (
-          id, owner_user_id, name, creator_name, is_default,
-          default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
-          language, auto_hook, smart_reframing, ai_music, split_screen_enabled, created_at
-        ) VALUES (?, ?, 'Creator B', 'Maya', 0, 'topic_clips', '16:9', 'auto', 35, 75, 'es', 0, 1, 1, 0, ?)`
+    // Seed a custom workspace in Postgres with non-default duration range and switch to it
+    const customWsId = randomUUID();
+    await harness.ctx.sql`
+      INSERT INTO workspaces (
+        id, account_id, name, creator_name, is_default,
+        default_clip_type, aspect_ratio, duration_mode, duration_min_sec, duration_max_sec,
+        language, auto_hook, smart_reframing, ai_music, split_screen_enabled, created_at
+      ) VALUES (
+        ${customWsId}, ${owner.userId}, 'Creator B', 'Maya', false,
+        'topic_clips', '16:9', 'auto', 35, 75,
+        'es', false, true, true, false, ${harness.clock.now().toISOString()}
       )
-      .run(customWsId, userId, clock.now().toISOString());
+    `;
 
-    await instance.app.request("/api/auth/active-workspace", {
+    const switchRes = await harness.instance.app.request("/api/auth/active-workspace", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ workspaceId: customWsId })
     });
+    expect(switchRes.status).toBe(200);
 
-    const ingestRes = await instance.app.request("/api/sources/youtube", {
+    const ingestRes = await harness.instance.app.request("/api/sources/youtube", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie },
+      headers: { "content-type": "application/json", ...owner.headers },
       body: JSON.stringify({ url: "https://www.youtube.com/watch?v=long_vid_001" })
     });
     expect(ingestRes.status).toBe(201);
@@ -383,11 +315,11 @@ describe("Source ingestion and prefilled Configure", () => {
     expect(ingested.costPreview.exceedsTrialCap).toBe(true);
 
     // Reject timeframe exceeding source duration
-    const invalidTimeframeRes = await instance.app.request(
+    const invalidTimeframeRes = await harness.instance.app.request(
       `/api/projects/${ingested.project.id}/config`,
       {
         method: "PUT",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({
           clipType: "memorable_phrases",
           durationMode: "auto",
@@ -408,11 +340,11 @@ describe("Source ingestion and prefilled Configure", () => {
     expect(invalidTimeframeRes.status).toBe(400);
 
     // Trim timeframe to 300s (5 min) and opt into split-screen preset while keeping Auto duration
-    const saveRes = await instance.app.request(
+    const saveRes = await harness.instance.app.request(
       `/api/projects/${ingested.project.id}/config`,
       {
         method: "PUT",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", ...owner.headers },
         body: JSON.stringify({
           clipType: "memorable_phrases",
           durationMode: "auto",

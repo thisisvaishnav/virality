@@ -137,13 +137,14 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const socialPublish = overrides.socialPublish ?? new StubSocialPublishAdapter(clock);
   const billing = overrides.billing ?? new StubBillingAdapter();
 
-  const analytics = new AnalyticsService(db, clock);
-  const trial = new TrialService(db, clock);
-  const workspaces = new WorkspaceService(db, clock, analytics, socialPublish, email);
-  const ledger = new LedgerService(db, clock);
+  const pg = overrides.pg ?? null;
+  const analytics = new AnalyticsService(pg, clock);
+  const trial = new TrialService(pg, clock);
+  const workspaces = new WorkspaceService(pg, clock, analytics, socialPublish, email, db);
+  const ledger = new LedgerService(db, clock, pg);
   const billingService = new BillingService(db, billing, ledger, analytics, clock, email);
   const source = new SourceService(
-    db,
+    pg,
     clock,
     youtubeMetadata,
     mediaUpload,
@@ -180,13 +181,13 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     trial,
     workspaces
   );
-  queue.setOnAnalysisCompleted(({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
+  queue.setOnAnalysisCompleted(async ({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
     if (isTrial || qualifyingCount === 0) {
       return;
     }
-    const ws = workspaces.findByIdForUser(workspaceId, userId);
+    const ws = await workspaces.findByIdForUser(workspaceId, userId);
     if (ws?.autoGenerateEnabled) {
-      renderService.startRenderBatch({
+      await renderService.startRenderBatch({
         projectId,
         userId,
         topN: Math.min(3, qualifyingCount)
@@ -220,7 +221,6 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     (supabaseConfig.url && supabaseSecretKey
       ? new SupabaseAuthAdminAdapter(supabaseConfig.url, supabaseSecretKey)
       : null);
-  const pg = overrides.pg ?? null;
   const pgAuth = pg ? new PgAuthService(pg, clock, authAdmin) : null;
 
   const trustClaims: TrustClaimsDto = {

@@ -48,17 +48,17 @@ export function createClipRoutes(
     registerClipPublishingRoutes(router, publishingService);
   }
 
-  router.get("/:id", (c) => {
+  router.get("/:id", async (c) => {
     const auth = c.get("auth");
     const clipId = c.req.param("id");
-    const result = renderService.getClip(clipId, auth.user.id);
+    const result = await renderService.getClip(clipId, auth.user.id);
     return c.json(result, 200);
   });
 
-  router.delete("/:id", (c) => {
+  router.delete("/:id", async (c) => {
     const auth = c.get("auth");
     const clipId = c.req.param("id");
-    const result = renderService.deleteClip(clipId, auth.user.id);
+    const result = await renderService.deleteClip(clipId, auth.user.id);
     return c.json(result, 200);
   });
 
@@ -84,21 +84,21 @@ export function createClipRoutes(
     return c.json(updated, 200);
   });
 
-  router.post("/:id/retry", (c) => {
+  router.post("/:id/retry", async (c) => {
     const auth = c.get("auth");
     const clipId = c.req.param("id");
-    const result = renderService.retryClip(clipId, auth.user.id);
+    const result = await renderService.retryClip(clipId, auth.user.id);
     return c.json(result, 202);
   });
 
-  router.get("/:id/download", (c) => {
+  router.get("/:id/download", async (c) => {
     const auth = c.get("auth");
     const clipId = c.req.param("id");
     const inline = c.req.query("inline") === "1";
     const requestedResolution = c.req.query("resolution");
     const requestedClean =
       c.req.query("clean") === "1" || c.req.query("clean") === "true";
-    const { clip, mediaBytes } = renderService.getClipDownload(clipId, auth.user.id, {
+    const { clip, mediaBytes } = await renderService.getClipDownload(clipId, auth.user.id, {
       inline,
       requestedResolution,
       requestedClean
@@ -119,10 +119,10 @@ export function createClipRoutes(
     });
   });
 
-  router.get("/:id/captions.vtt", (c) => {
+  router.get("/:id/captions.vtt", async (c) => {
     const auth = c.get("auth");
     const clipId = c.req.param("id");
-    const vtt = renderService.getClipCaptions(clipId, auth.user.id);
+    const vtt = await renderService.getClipCaptions(clipId, auth.user.id);
     return new Response(vtt, {
       status: 200,
       headers: {

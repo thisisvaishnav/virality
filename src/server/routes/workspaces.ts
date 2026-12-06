@@ -90,14 +90,14 @@ export function createWorkspaceRoutes(
 
   router.use("*", requireAuth);
 
-  router.get("/", (c) => {
+  router.get("/", async (c) => {
     const auth = c.get("auth");
-    const workspaces = workspaceService.listForUser(auth.user.id);
-    const overviews = workspaceService.listOverviewsForUser(auth.user.id);
-    const limits = workspaceService.getLimitsForUser(auth.user.id);
-    const seats = auth.actor.isOwner
-      ? workspaceService.getSeatSummary(auth.user.id)
-      : null;
+    const [workspaces, overviews, limits, seats] = await Promise.all([
+      workspaceService.listForUser(auth.user.id),
+      workspaceService.listOverviewsForUser(auth.user.id),
+      workspaceService.getLimitsForUser(auth.user.id),
+      auth.actor.isOwner ? workspaceService.getSeatSummary(auth.user.id) : Promise.resolve(null)
+    ]);
     return c.json(
       {
         workspaces,
@@ -114,15 +114,15 @@ export function createWorkspaceRoutes(
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, workspacePayloadSchema);
     const { activate: _activate, ...input } = body;
-    const workspace = workspaceService.createWorkspace(auth.user.id, input);
-    const overview = workspaceService.getOverview(auth.user.id, workspace.id);
+    const workspace = await workspaceService.createWorkspace(auth.user.id, input);
+    const overview = await workspaceService.getOverview(auth.user.id, workspace.id);
     return c.json({ workspace, overview }, 201);
   });
 
   // Seat management endpoints (registered before /:id to avoid path collision; Owner-only)
-  router.get("/seats", requireOwner(), (c) => {
+  router.get("/seats", requireOwner(), async (c) => {
     const auth = c.get("auth");
-    const summary = workspaceService.getSeatSummary(auth.user.id);
+    const summary = await workspaceService.getSeatSummary(auth.user.id);
     return c.json(summary, 200);
   });
 
@@ -142,25 +142,25 @@ export function createWorkspaceRoutes(
     return c.json(result, 200);
   });
 
-  router.delete("/seats/:seatId", requireOwner(), (c) => {
+  router.delete("/seats/:seatId", requireOwner(), async (c) => {
     const auth = c.get("auth");
-    const summary = workspaceService.removeTeamSeat(
+    const summary = await workspaceService.removeTeamSeat(
       auth.user.id,
       c.req.param("seatId") ?? ""
     );
     return c.json({ ok: true, summary }, 200);
   });
 
-  router.get("/:id", (c) => {
+  router.get("/:id", async (c) => {
     const auth = c.get("auth");
-    const overview = workspaceService.getOverview(auth.user.id, c.req.param("id"));
+    const overview = await workspaceService.getOverview(auth.user.id, c.req.param("id"));
     return c.json(overview, 200);
   });
 
   router.patch("/:id", async (c) => {
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, workspacePatchSchema);
-    const workspace = workspaceService.updateWorkspace(
+    const workspace = await workspaceService.updateWorkspace(
       auth.user.id,
       c.req.param("id"),
       body
@@ -168,9 +168,9 @@ export function createWorkspaceRoutes(
     return c.json({ workspace }, 200);
   });
 
-  router.delete("/:id", requireOwner(), (c) => {
+  router.delete("/:id", requireOwner(), async (c) => {
     const auth = c.get("auth");
-    const { fallbackWorkspaceId } = workspaceService.deleteWorkspace(
+    const { fallbackWorkspaceId } = await workspaceService.deleteWorkspace(
       auth.user.id,
       c.req.param("id") ?? ""
     );
@@ -189,7 +189,7 @@ export function createWorkspaceRoutes(
         parsed.error.flatten()
       );
     }
-    const overview = workspaceService.duplicateWorkspace(
+    const overview = await workspaceService.duplicateWorkspace(
       auth.user.id,
       c.req.param("id"),
       parsed.data
@@ -197,23 +197,23 @@ export function createWorkspaceRoutes(
     return c.json(overview, 201);
   });
 
-  router.get("/:id/presets", (c) => {
+  router.get("/:id/presets", async (c) => {
     const auth = c.get("auth");
-    const presets = workspaceService.listPresets(auth.user.id, c.req.param("id"));
+    const presets = await workspaceService.listPresets(auth.user.id, c.req.param("id"));
     return c.json({ presets }, 200);
   });
 
   router.post("/:id/presets", async (c) => {
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, createPresetSchema);
-    const preset = workspaceService.createPreset(auth.user.id, c.req.param("id"), body);
+    const preset = await workspaceService.createPreset(auth.user.id, c.req.param("id"), body);
     return c.json({ preset }, 201);
   });
 
   router.patch("/:id/presets/:presetId", async (c) => {
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, updatePresetSchema);
-    const preset = workspaceService.updatePreset(
+    const preset = await workspaceService.updatePreset(
       auth.user.id,
       c.req.param("id"),
       c.req.param("presetId"),
@@ -222,9 +222,9 @@ export function createWorkspaceRoutes(
     return c.json({ preset }, 200);
   });
 
-  router.post("/:id/presets/:presetId/apply", (c) => {
+  router.post("/:id/presets/:presetId/apply", async (c) => {
     const auth = c.get("auth");
-    const result = workspaceService.applyPreset(
+    const result = await workspaceService.applyPreset(
       auth.user.id,
       c.req.param("id"),
       c.req.param("presetId")
@@ -232,9 +232,9 @@ export function createWorkspaceRoutes(
     return c.json(result, 200);
   });
 
-  router.delete("/:id/presets/:presetId", (c) => {
+  router.delete("/:id/presets/:presetId", async (c) => {
     const auth = c.get("auth");
-    workspaceService.deletePreset(
+    await workspaceService.deletePreset(
       auth.user.id,
       c.req.param("id"),
       c.req.param("presetId")
@@ -242,9 +242,9 @@ export function createWorkspaceRoutes(
     return c.json({ ok: true }, 200);
   });
 
-  router.get("/:id/connections", (c) => {
+  router.get("/:id/connections", async (c) => {
     const auth = c.get("auth");
-    const socialConnections = workspaceService.listSocialConnections(
+    const socialConnections = await workspaceService.listSocialConnections(
       auth.user.id,
       c.req.param("id")
     );
@@ -294,7 +294,7 @@ export function createWorkspaceRoutes(
   router.post("/:id/auto-generate", async (c) => {
     const auth = c.get("auth");
     const body = await parseJsonBody(c.req.raw, autoGenerateDecisionSchema);
-    const workspace = workspaceService.decideAutoGenerate(
+    const workspace = await workspaceService.decideAutoGenerate(
       auth.user.id,
       c.req.param("id"),
       body.decision

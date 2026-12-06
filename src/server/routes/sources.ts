@@ -129,15 +129,15 @@ export function createSourceRoutes(
     return c.json(result, 201);
   });
 
-  router.get("/:id", (c) => {
+  router.get("/:id", async (c) => {
     const auth = c.get("auth");
-    const source = sourceService.getSourceById(c.req.param("id"), auth.user.id);
+    const source = await sourceService.getSourceById(c.req.param("id"), auth.user.id);
     return c.json({ source }, 200);
   });
 
-  router.delete("/:id", (c) => {
+  router.delete("/:id", async (c) => {
     const auth = c.get("auth");
-    const result = sourceService.deleteSource(c.req.param("id"), auth.user.id);
+    const result = await sourceService.deleteSource(c.req.param("id"), auth.user.id);
     return c.json(result, 200);
   });
 

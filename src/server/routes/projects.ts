@@ -102,14 +102,14 @@ export function createProjectRoutes(
 
   router.use("*", requireAuth);
 
-  router.get("/", (c) => {
+  router.get("/", async (c) => {
     const auth = c.get("auth");
     const workspaceId = c.req.query("workspaceId");
-    const projects = sourceService.listProjectsForUser(auth.user.id, workspaceId);
+    const projects = await sourceService.listProjectsForUser(auth.user.id, workspaceId);
     return c.json({ projects }, 200);
   });
 
-  router.get("/configure-context", (c) => {
+  router.get("/configure-context", async (c) => {
     const auth = c.get("auth");
     const projectId = c.req.query("projectId") || undefined;
     const timeframeStartSec = parseOptionalInt(c.req.query("timeframeStartSec"));
@@ -117,7 +117,7 @@ export function createProjectRoutes(
     const language = c.req.query("language") || undefined;
     const trackView = c.req.query("track") === "1";
 
-    const context = sourceService.getConfigureContext({
+    const context = await sourceService.getConfigureContext({
       userId: auth.user.id,
       activeWorkspaceId: auth.activeWorkspace.id,
       projectId,
@@ -130,17 +130,17 @@ export function createProjectRoutes(
     return c.json(context, 200);
   });
 
-  router.get("/:id", (c) => {
+  router.get("/:id", async (c) => {
     const auth = c.get("auth");
     const projectId = c.req.param("id");
-    const details = sourceService.getProjectDetails(projectId, auth.user.id);
+    const details = await sourceService.getProjectDetails(projectId, auth.user.id);
     return c.json(details, 200);
   });
 
-  router.delete("/:id", (c) => {
+  router.delete("/:id", async (c) => {
     const auth = c.get("auth");
     const projectId = c.req.param("id");
-    const result = sourceService.deleteProject(projectId, auth.user.id);
+    const result = await sourceService.deleteProject(projectId, auth.user.id);
     return c.json(result, 200);
   });
 
@@ -158,7 +158,7 @@ export function createProjectRoutes(
       );
     }
 
-    const updated = sourceService.updateProjectConfig({
+    const updated = await sourceService.updateProjectConfig({
       projectId,
       userId: auth.user.id,
       patch: parsed.data
@@ -193,7 +193,7 @@ export function createProjectRoutes(
       : undefined;
 
     if (isAsync && queueService) {
-      const queued = queueService.enqueueJob({
+      const queued = await queueService.enqueueJob({
         projectId,
         userId: auth.user.id,
         overrides,
@@ -209,16 +209,15 @@ export function createProjectRoutes(
       fingerprint
     });
 
-    const ws = workspaceService?.findByIdForUser(
-      result.project.workspaceId,
-      auth.user.id
-    );
+    const ws = workspaceService
+      ? await workspaceService.findByIdForUser(result.project.workspaceId, auth.user.id)
+      : null;
     if (
       ws?.autoGenerateEnabled &&
       !result.project.isTrial &&
       result.moments.length > 0
     ) {
-      renderService.startRenderBatch({
+      await renderService.startRenderBatch({
         projectId,
         userId: auth.user.id,
         topN: Math.min(3, result.moments.length)
@@ -228,10 +227,10 @@ export function createProjectRoutes(
     return c.json(result, 201);
   });
 
-  router.get("/:id/moments", (c) => {
+  router.get("/:id/moments", async (c) => {
     const auth = c.get("auth");
     const projectId = c.req.param("id");
-    const result = analysisService.getProjectMoments(projectId, auth.user.id);
+    const result = await analysisService.getProjectMoments(projectId, auth.user.id);
     return c.json(result, 200);
   });
 
@@ -250,7 +249,7 @@ export function createProjectRoutes(
       );
     }
 
-    const updated = analysisService.updateMoment({
+    const updated = await analysisService.updateMoment({
       projectId,
       momentId,
       userId: auth.user.id,
@@ -273,7 +272,7 @@ export function createProjectRoutes(
       );
     }
 
-    const result = analysisService.bulkUpdateMoments({
+    const result = await analysisService.bulkUpdateMoments({
       projectId,
       userId: auth.user.id,
       ...parsed.data
@@ -295,7 +294,7 @@ export function createProjectRoutes(
       );
     }
 
-    const result = renderService.startRenderBatch({
+    const result = await renderService.startRenderBatch({
       projectId,
       userId: auth.user.id,
       momentIds: parsed.data?.momentIds,
@@ -304,10 +303,10 @@ export function createProjectRoutes(
     return c.json(result, 202);
   });
 
-  router.get("/:id/clips", (c) => {
+  router.get("/:id/clips", async (c) => {
     const auth = c.get("auth");
     const projectId = c.req.param("id");
-    const result = renderService.listProjectClips(projectId, auth.user.id);
+    const result = await renderService.listProjectClips(projectId, auth.user.id);
     return c.json(result, 200);
   });
 

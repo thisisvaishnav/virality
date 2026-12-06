@@ -390,6 +390,8 @@ export interface ApplyPgSchemaOptions {
  * enabling Row Level Security and revoking `PUBLIC`, `anon`, and `authenticated`
  * table grants on every table.
  */
+const SCHEMA_DDL_LOCK_ID = 928374615;
+
 export async function applyPgSchema(
   sql: PgSql,
   options: ApplyPgSchemaOptions = {}
@@ -397,6 +399,7 @@ export async function applyPgSchema(
   const schema = assertValidSchemaName(options.schema ?? "public");
 
   await runPgTransaction(sql, async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(${SCHEMA_DDL_LOCK_ID})`;
     await tx.unsafe(`SET LOCAL search_path TO "${schema}", auth`);
 
     for (const statement of PG_SCHEMA_STATEMENTS) {
@@ -423,6 +426,7 @@ export async function resetPgSchema(
   const schema = assertValidSchemaName(options.schema ?? "public");
 
   await runPgTransaction(sql, async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(${SCHEMA_DDL_LOCK_ID})`;
     for (const table of [...PG_TABLE_NAMES].reverse()) {
       await tx.unsafe(`DROP TABLE IF EXISTS "${schema}"."${table}" CASCADE;`);
     }

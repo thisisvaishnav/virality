@@ -29,7 +29,7 @@ export function createAnalyticsRoutes(
 
   router.use("*", requireAuth);
 
-  router.get("/events", (c) => {
+  router.get("/events", async (c) => {
     const auth = c.get("auth");
     const rawProjectId = c.req.query("projectId")?.trim() || undefined;
     const rawEventName = c.req.query("eventName")?.trim() || undefined;
@@ -46,7 +46,7 @@ export function createAnalyticsRoutes(
       );
     }
 
-    const result = analyticsService.listEventsForUser({
+    const result = await analyticsService.listEventsForUser({
       userId: auth.user.id,
       projectId: parsed.data.projectId,
       eventName: parsed.data.eventName
@@ -68,7 +68,7 @@ export function createAnalyticsRoutes(
       );
     }
 
-    analyticsService.track({
+    await analyticsService.track({
       userId: auth.user.id,
       workspaceId: auth.activeWorkspace.id,
       projectId: parsed.data.projectId ?? null,

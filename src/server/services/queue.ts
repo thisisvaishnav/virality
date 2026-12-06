@@ -124,7 +124,7 @@ export class QueueService {
     workspaceId: string;
     isTrial: boolean;
     qualifyingCount: number;
-  }) => void;
+  }) => void | Promise<void>;
 
   constructor(
     db: AppDatabase,
@@ -159,7 +159,7 @@ export class QueueService {
       workspaceId: string;
       isTrial: boolean;
       qualifyingCount: number;
-    }) => void
+    }) => void | Promise<void>
   ): void {
     this.onAnalysisCompleted = handler;
   }
@@ -255,13 +255,13 @@ export class QueueService {
     });
   }
 
-  enqueueJob(input: {
+  async enqueueJob(input: {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
-  }): EnqueueAnalysisResultDto {
-    const context = this.analysisService.prepareAnalysisContext(input);
+  }): Promise<EnqueueAnalysisResultDto> {
+    const context = await this.analysisService.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
 
     this.analysisService.assertWithinBalance(costPreview);
@@ -279,21 +279,6 @@ export class QueueService {
         jobId,
         costPreview.billedMinutes
       );
-      this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
-
-      this.analytics.track({
-        userId: input.userId,
-        workspaceId: project.workspaceId,
-        projectId: project.id,
-        eventName: "generation_started",
-        properties: {
-          clipType: config.clipType,
-          qualityMode: config.qualityMode,
-          billedMinutes: costPreview.billedMinutes,
-          reusedMinutes: costPreview.reusedMinutes,
-          async: true
-        }
-      });
 
       this.db
         .prepare(
@@ -328,9 +313,24 @@ export class QueueService {
         .run(project.id, input.userId);
     });
 
+    await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
+    await this.analytics.track({
+      userId: input.userId,
+      workspaceId: project.workspaceId,
+      projectId: project.id,
+      eventName: "generation_started",
+      properties: {
+        clipType: config.clipType,
+        qualityMode: config.qualityMode,
+        billedMinutes: costPreview.billedMinutes,
+        reusedMinutes: costPreview.reusedMinutes,
+        async: true
+      }
+    });
+
     this.recalculateQueueMetrics();
 
-    const status = this.getJobStatus(jobId, input.userId);
+    const status = await this.getJobStatus(jobId, input.userId);
 
     if (this.autoStart) {
       this.startBackgroundProcessing();
@@ -344,11 +344,11 @@ export class QueueService {
     };
   }
 
-  getJobStatus(
+  async getJobStatus(
     jobId: string,
     userId: string,
     seatId: string | null = null
-  ): JobStatusResponseDto {
+  ): Promise<JobStatusResponseDto> {
     const rawJob = this.db
       .prepare(`SELECT * FROM analysis_jobs WHERE id = ? AND user_id = ?`)
       .get(jobId, userId);
@@ -358,7 +358,7 @@ export class QueueService {
     }
 
     const job = toAnalysisJobDto(rawJob);
-    const details = this.sourceService.getProjectDetails(job.projectId, userId);
+    const details = await this.sourceService.getProjectDetails(job.projectId, userId);
     const prefRow =
       seatId !== null
         ? (this.db
@@ -467,7 +467,7 @@ export class QueueService {
       ? (JSON.parse(raw.billing_meta_json) as JobBillingMeta)
       : { monthlyReserved: reservedMinutes, topupAllocations: [], renderRefundedMinutes: 0 };
 
-    const context = this.analysisService.prepareAnalysisContext({
+    const context = await this.analysisService.prepareAnalysisContext({
       projectId: job.projectId,
       userId: job.userId,
       validateTrial: false
@@ -486,8 +486,9 @@ export class QueueService {
     const delayMs = this.getStageDelayMsForTier(job.queueTier, job.isCongested);
 
     let analysisOutput: TranscriptionScoringResult | null = null;
-    let qualifying: ReturnType<AnalysisService["filterAndRankCandidates"]>["qualifying"] = [];
-    let weaker: ReturnType<AnalysisService["filterAndRankCandidates"]>["weaker"] = [];
+    type FilteredCandidates = Awaited<ReturnType<AnalysisService["filterAndRankCandidates"]>>;
+    let qualifying: FilteredCandidates["qualifying"] = [];
+    let weaker: FilteredCandidates["weaker"] = [];
 
     try {
       for (const stage of PIPELINE_STAGES) {
@@ -520,7 +521,7 @@ export class QueueService {
         if (stage.status === "transcribing") {
           analysisOutput = await this.analysisService.executeTranscriptionScoring(context);
         } else if (stage.status === "scoring" && analysisOutput) {
-          const filtered = this.analysisService.filterAndRankCandidates(
+          const filtered = await this.analysisService.filterAndRankCandidates(
             analysisOutput,
             context.config.qualityMode,
             context.project.userId
@@ -580,7 +581,7 @@ export class QueueService {
         qualifying
       });
 
-      this.onAnalysisCompleted?.({
+      await this.onAnalysisCompleted?.({
         projectId: context.project.id,
         userId: context.project.userId,
         workspaceId: context.project.workspaceId,
@@ -612,24 +613,24 @@ export class QueueService {
           billingMeta,
           "Automatic refund after Virality background processing failure"
         );
+      });
 
-        this.analysisService.restoreTrialAttemptOnFailure({
-          userId: job.userId,
-          projectId: job.projectId,
-          sourceId: context.source.id
-        });
+      await this.analysisService.restoreTrialAttemptOnFailure({
+        userId: job.userId,
+        projectId: job.projectId,
+        sourceId: context.source.id
+      });
 
-        this.analytics.track({
-          userId: job.userId,
-          workspaceId: job.workspaceId,
-          projectId: job.projectId,
-          eventName: "processing_failed",
-          properties: {
-            jobId: job.id,
-            refundedMinutes: reservedMinutes,
-            reason
-          }
-        });
+      await this.analytics.track({
+        userId: job.userId,
+        workspaceId: job.workspaceId,
+        projectId: job.projectId,
+        eventName: "processing_failed",
+        properties: {
+          jobId: job.id,
+          refundedMinutes: reservedMinutes,
+          reason
+        }
       });
       this.recalculateQueueMetrics();
     }

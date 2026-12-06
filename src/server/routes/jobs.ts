@@ -53,10 +53,10 @@ export function createJobRoutes(
     return c.json({ user, hideWaitingGame: user.hideWaitingGame }, 200);
   });
 
-  router.get("/:id", (c) => {
+  router.get("/:id", async (c) => {
     const auth = c.get("auth");
     const jobId = c.req.param("id");
-    const status = queueService.getJobStatus(jobId, auth.user.id, auth.actor.seatId);
+    const status = await queueService.getJobStatus(jobId, auth.user.id, auth.actor.seatId);
     return c.json(status, 200);
   });
 

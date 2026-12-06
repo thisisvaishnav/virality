@@ -32,7 +32,25 @@ import {
   type RequestFingerprint,
   type TrialService
 } from "./trial.js";
-import { markWorkspaceProjectAltered } from "./workspace.js";
+
+function markProjectAlteredSqlite(
+  db: AppDatabase,
+  input: { projectId: string; userId: string; workspaceId: string }
+): void {
+  db.prepare(`UPDATE projects SET user_altered_run = 1 WHERE id = ? AND user_id = ?`).run(
+    input.projectId,
+    input.userId
+  );
+  db.prepare(
+    `UPDATE workspaces
+     SET unchanged_runs_count = 0,
+         auto_generate_suggested_at = CASE
+           WHEN auto_generate_enabled = 0 THEN NULL
+           ELSE auto_generate_suggested_at
+         END
+     WHERE id = ? AND owner_user_id = ?`
+  ).run(input.workspaceId, input.userId);
+}
 
 const MAX_CANDIDATES_PER_RUN = 20;
 const MAX_WEAKER_CANDIDATES = 10;
@@ -223,7 +241,7 @@ export interface PreparedAnalysisContext {
   project: ProjectMomentsResultDto["project"];
   source: ProjectMomentsResultDto["source"];
   config: ProjectConfigDto;
-  costPreview: ReturnType<SourceService["getProjectDetails"]>["costPreview"];
+  costPreview: Awaited<ReturnType<SourceService["getProjectDetails"]>>["costPreview"];
   queueTier: "agency" | "pro" | "free";
   uncoveredSeconds: number;
   cachedCues: TranscriptCueDto[];
@@ -296,18 +314,18 @@ export class AnalysisService {
     return merged.sort((a, b) => a.startSec - b.startSec);
   }
 
-  prepareAnalysisContext(input: {
+  async prepareAnalysisContext(input: {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
     validateTrial?: boolean;
-  }): PreparedAnalysisContext {
+  }): Promise<PreparedAnalysisContext> {
     if (input.validateTrial !== false) {
-      this.trial.assertProjectNotExpired(input.projectId, input.userId);
+      await this.trial.assertProjectNotExpired(input.projectId, input.userId);
     }
-    let details = this.sourceService.getProjectDetails(input.projectId, input.userId);
-    this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
+    let details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
     if (details.source.status !== "ready") {
       throw new AppError(
         422,
@@ -324,14 +342,14 @@ export class AnalysisService {
 
     if (input.validateTrial !== false) {
       try {
-        this.trial.assertTrialAnalysisEligible({
+        await this.trial.assertTrialAnalysisEligible({
           userId: input.userId,
           selectedDurationSec: effectiveDurationSec,
           fingerprint: input.fingerprint
         });
       } catch (err) {
         if (err instanceof AppError && err.code === "TRIAL_SOURCE_CAP_EXCEEDED") {
-          const capCostPreview = this.ledger.estimateCost({
+          const capCostPreview = await this.ledger.estimateCostAsync({
             userId: input.userId,
             sourceId: details.source.id,
             language: details.config.language,
@@ -372,16 +390,16 @@ export class AnalysisService {
         splitScreenPreset: details.config.splitScreenPreset,
         splitRatio: details.config.splitRatio
       };
-      this.sourceService.updateProjectConfig({
+      await this.sourceService.updateProjectConfig({
         projectId: input.projectId,
         userId: input.userId,
         patch: mergedPatch
       });
-      details = this.sourceService.getProjectDetails(input.projectId, input.userId);
+      details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
     }
 
     if (input.validateTrial !== false) {
-      this.trial.assertAiMusicAllowed({
+      await this.trial.assertAiMusicAllowed({
         userId: input.userId,
         aiMusic: details.config.aiMusic
       });
@@ -488,11 +506,11 @@ export class AnalysisService {
     });
   }
 
-  consumeTrialAttemptForContext(
+  async consumeTrialAttemptForContext(
     context: PreparedAnalysisContext,
     fingerprint?: RequestFingerprint
-  ): void {
-    this.trial.consumeTrialAttempt({
+  ): Promise<void> {
+    await this.trial.consumeTrialAttempt({
       userId: context.project.userId,
       projectId: context.project.id,
       sourceId: context.source.id,
@@ -500,11 +518,11 @@ export class AnalysisService {
     });
   }
 
-  filterAndRankCandidates(
+  async filterAndRankCandidates(
     analysisOutput: TranscriptionScoringResult,
     qualityMode: QualityMode,
     userId?: string
-  ): { qualifying: ScoredCandidate[]; weaker: ScoredCandidate[] } {
+  ): Promise<{ qualifying: ScoredCandidate[]; weaker: ScoredCandidate[] }> {
     const threshold = HIDDEN_QUALITY_THRESHOLDS[qualityMode];
     const sortedAll = [...analysisOutput.candidates].sort((a, b) => {
       if (b.overallScore !== a.overallScore) {
@@ -513,7 +531,7 @@ export class AnalysisService {
       return a.startSec - b.startSec;
     });
 
-    const isTrial = userId ? this.trial.isTrialUser(userId) : false;
+    const isTrial = userId ? await this.trial.isTrialUser(userId) : false;
     const filteredQualifying = sortedAll.filter(
       (c) => !c.isWeakerCandidate && c.overallScore >= threshold
     );
@@ -621,13 +639,13 @@ export class AnalysisService {
       .run(context.project.id, context.project.userId);
   }
 
-  private trackFirstStrongMomentSeenIfNeeded(input: {
+  private async trackFirstStrongMomentSeenIfNeeded(input: {
     userId: string;
     workspaceId: string;
     projectId: string;
     jobId: string;
     strongCount: number;
-  }): void {
+  }): Promise<void> {
     if (input.strongCount <= 0) {
       return;
     }
@@ -641,7 +659,7 @@ export class AnalysisService {
     if (existing) {
       return;
     }
-    this.analytics.track({
+    await this.analytics.track({
       userId: input.userId,
       workspaceId: input.workspaceId,
       projectId: input.projectId,
@@ -653,12 +671,12 @@ export class AnalysisService {
     });
   }
 
-  restoreTrialAttemptOnFailure(input: {
+  async restoreTrialAttemptOnFailure(input: {
     userId: string;
     projectId: string;
     sourceId: string;
-  }): void {
-    this.trial.restoreTrialAttemptOnFailure(input);
+  }): Promise<void> {
+    await this.trial.restoreTrialAttemptOnFailure(input);
   }
 
   async notifyJobCompleted(input: {
@@ -696,34 +714,31 @@ export class AnalysisService {
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
   }): Promise<ProjectMomentsResultDto> {
-    const context = this.prepareAnalysisContext(input);
+    const context = await this.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
 
     this.assertWithinBalance(costPreview);
 
     const jobId = randomUUID();
     const billingMeta = runInTransaction(this.db, () => {
-      const meta = this.reserveMinutesForJob(
+      return this.reserveMinutesForJob(
         input.userId,
         jobId,
         costPreview.billedMinutes
       );
-      this.consumeTrialAttemptForContext(context, input.fingerprint);
-
-      this.analytics.track({
-        userId: input.userId,
-        workspaceId: project.workspaceId,
-        projectId: project.id,
-        eventName: "generation_started",
-        properties: {
-          clipType: config.clipType,
-          qualityMode: config.qualityMode,
-          billedMinutes: costPreview.billedMinutes,
-          reusedMinutes: costPreview.reusedMinutes
-        }
-      });
-
-      return meta;
+    });
+    await this.consumeTrialAttemptForContext(context, input.fingerprint);
+    await this.analytics.track({
+      userId: input.userId,
+      workspaceId: project.workspaceId,
+      projectId: project.id,
+      eventName: "generation_started",
+      properties: {
+        clipType: config.clipType,
+        qualityMode: config.qualityMode,
+        billedMinutes: costPreview.billedMinutes,
+        reusedMinutes: costPreview.reusedMinutes
+      }
     });
 
     let analysisOutput: TranscriptionScoringResult;
@@ -772,25 +787,25 @@ export class AnalysisService {
           billingMeta,
           "Automatic refund after Virality processing failure"
         );
+      });
 
-        this.trial.restoreTrialAttemptOnFailure({
-          userId: input.userId,
-          projectId: project.id,
-          sourceId: context.source.id
-        });
+      await this.trial.restoreTrialAttemptOnFailure({
+        userId: input.userId,
+        projectId: project.id,
+        sourceId: context.source.id
+      });
 
-        this.analytics.track({
-          userId: input.userId,
-          workspaceId: project.workspaceId,
-          projectId: project.id,
-          eventName: "processing_failed",
-          properties: {
-            jobId,
-            stage: "analysis",
-            refundedMinutes: costPreview.billedMinutes,
-            reason: failureMessage
-          }
-        });
+      await this.analytics.track({
+        userId: input.userId,
+        workspaceId: project.workspaceId,
+        projectId: project.id,
+        eventName: "processing_failed",
+        properties: {
+          jobId,
+          stage: "analysis",
+          refundedMinutes: costPreview.billedMinutes,
+          reason: failureMessage
+        }
       });
 
       throw new AppError(500, "ANALYSIS_FAILED", failureMessage, {
@@ -799,7 +814,7 @@ export class AnalysisService {
       });
     }
 
-    const { qualifying, weaker } = this.filterAndRankCandidates(
+    const { qualifying, weaker } = await this.filterAndRankCandidates(
       analysisOutput,
       config.qualityMode,
       input.userId
@@ -857,14 +872,14 @@ export class AnalysisService {
 
     await this.notifyJobCompleted({ jobId, context, qualifying });
 
-    return this.getProjectMoments(input.projectId, input.userId);
+    return await this.getProjectMoments(input.projectId, input.userId);
   }
 
-  getProjectMoments(
+  async getProjectMoments(
     projectId: string,
     userId: string
-  ): ProjectMomentsResultDto {
-    const details = this.sourceService.getProjectDetails(projectId, userId);
+  ): Promise<ProjectMomentsResultDto> {
+    const details = await this.sourceService.getProjectDetails(projectId, userId);
 
     const rawJob = this.db
       .prepare(
@@ -886,7 +901,7 @@ export class AnalysisService {
           .map(toCandidateMomentDto)
       : [];
 
-    const isTrial = this.trial.isTrialUser(userId);
+    const isTrial = await this.trial.isTrialUser(userId);
     const clipLimit = isTrial ? TRIAL_MAX_CLIPS_PER_RUN : MAX_CANDIDATES_PER_RUN;
     const moments = allMoments
       .filter((m) => !m.isWeakerCandidate)
@@ -900,7 +915,7 @@ export class AnalysisService {
 
     if (job && job.status === "completed") {
       const strongCount = moments.filter((m) => m.strengthLabel === "strong").length;
-      this.trackFirstStrongMomentSeenIfNeeded({
+      await this.trackFirstStrongMomentSeenIfNeeded({
         userId,
         workspaceId: details.project.workspaceId,
         projectId,
@@ -931,7 +946,7 @@ export class AnalysisService {
     };
   }
 
-  updateMoment(input: {
+  async updateMoment(input: {
     projectId: string;
     momentId: string;
     userId: string;
@@ -939,9 +954,9 @@ export class AnalysisService {
     endSec?: number;
     applySuggestedFix?: boolean;
     selected?: boolean;
-  }): { moment: CandidateMomentDto } {
-    this.trial.assertProjectNotExpired(input.projectId, input.userId);
-    const details = this.sourceService.getProjectDetails(input.projectId, input.userId);
+  }): Promise<{ moment: CandidateMomentDto }> {
+    await this.trial.assertProjectNotExpired(input.projectId, input.userId);
+    const details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
     const raw = this.db
       .prepare(
         `SELECT * FROM candidate_moments WHERE id = ? AND project_id = ?`
@@ -1033,7 +1048,7 @@ export class AnalysisService {
       input.applySuggestedFix ||
       input.selected !== undefined
     ) {
-      markWorkspaceProjectAltered(this.db, {
+      markProjectAlteredSqlite(this.db, {
         projectId: input.projectId,
         userId: input.userId,
         workspaceId: details.project.workspaceId
@@ -1047,21 +1062,21 @@ export class AnalysisService {
     return { moment: toCandidateMomentDto(updated) };
   }
 
-  bulkUpdateMoments(input: {
+  async bulkUpdateMoments(input: {
     projectId: string;
     userId: string;
     action: "select" | "reject" | "select_top_n" | "generate_top_n";
     momentIds?: string[];
     topN?: number;
-  }): {
+  }): Promise<{
     action: string;
     updatedCount: number;
     selectedCount: number;
     moments: CandidateMomentDto[];
     weakerMoments: CandidateMomentDto[];
-  } {
-    this.trial.assertProjectNotExpired(input.projectId, input.userId);
-    const current = this.getProjectMoments(input.projectId, input.userId);
+  }> {
+    await this.trial.assertProjectNotExpired(input.projectId, input.userId);
+    const current = await this.getProjectMoments(input.projectId, input.userId);
     if (!current.job) {
       throw new AppError(
         404,
@@ -1091,7 +1106,7 @@ export class AnalysisService {
           const res = stmt.run(selectedValue, id, input.projectId, jobId);
           updatedCount += Number(res.changes ?? 0);
         }
-        markWorkspaceProjectAltered(this.db, {
+        markProjectAlteredSqlite(this.db, {
           projectId: input.projectId,
           userId: input.userId,
           workspaceId: current.project.workspaceId
@@ -1124,7 +1139,7 @@ export class AnalysisService {
       }
     });
 
-    const refreshed = this.getProjectMoments(input.projectId, input.userId);
+    const refreshed = await this.getProjectMoments(input.projectId, input.userId);
     const selectedCount =
       refreshed.moments.filter((m) => m.selected).length +
       refreshed.weakerMoments.filter((m) => m.selected).length;

@@ -126,13 +126,13 @@ export class BillingService {
     };
   }
 
-  trackUpgradeIntent(input: {
+  async trackUpgradeIntent(input: {
     userId: string;
     workspaceId?: string | null;
     targetPlan?: Exclude<PlanTier, "free_trial">;
     source?: string;
-  }): void {
-    this.analytics.track({
+  }): Promise<void> {
+    await this.analytics.track({
       userId: input.userId,
       workspaceId: input.workspaceId ?? null,
       eventName: "upgrade_clicked",
@@ -266,18 +266,18 @@ export class BillingService {
           )
           .run(clipRetentionIso, input.userId);
       }
+    });
 
-      this.analytics.track({
-        userId: input.userId,
-        workspaceId: input.workspaceId ?? null,
-        eventName: "upgrade_completed",
-        properties: {
-          fromPlan: prevUser.plan,
-          toPlan: input.plan,
-          interval: input.interval,
-          monthlyEquivalentCents
-        }
-      });
+    await this.analytics.track({
+      userId: input.userId,
+      workspaceId: input.workspaceId ?? null,
+      eventName: "upgrade_completed",
+      properties: {
+        fromPlan: prevUser.plan,
+        toPlan: input.plan,
+        interval: input.interval,
+        monthlyEquivalentCents
+      }
     });
 
     await this.dispatchInviteEmails(pendingInviteEmails);

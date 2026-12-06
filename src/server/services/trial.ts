@@ -8,7 +8,15 @@ import {
   type TrialStatusDto
 } from "../../shared/types.js";
 import type { Clock, ScoredCandidate } from "../adapters/ports.js";
-import { runInTransaction, type AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  type PgQueryable,
+  type PgSql
+} from "../db/pg-client.js";
 import { AppError } from "./errors.js";
 
 export const TRIAL_MAX_SOURCE_SECONDS = 600;
@@ -22,19 +30,20 @@ export interface RequestFingerprint {
 
 const trialGuardRowSchema = z.object({
   id: z.string(),
-  user_id: z.string(),
+  account_id: z.string(),
   email_normalized: z.string(),
   device_id_hash: z.string().nullable(),
   ip_hash: z.string().nullable(),
-  attempt_used_at: z.string().nullable(),
-  trial_expires_at: z.string().nullable(),
-  created_at: z.string()
+  attempt_used_at: pgNullableTimestampSchema,
+  trial_expires_at: pgNullableTimestampSchema,
+  created_at: pgTimestampSchema
 });
 
-const userPlanRowSchema = z.object({
+const accountPlanRowSchema = z.object({
   id: z.string(),
-  email: z.string(),
-  plan: z.enum(PLAN_TIERS)
+  owner_email: z.string(),
+  plan: z.enum(PLAN_TIERS),
+  trial_ineligible: z.boolean()
 });
 
 function hashToken(raw: string | null | undefined): string | null {
@@ -120,67 +129,71 @@ function isNearDuplicateCandidate(a: ScoredCandidate, b: ScoredCandidate): boole
  * 3-clip diversity selection, locked capability checks, and 24-hour expiry transitions.
  */
 export class TrialService {
-  private readonly db: AppDatabase;
+  private readonly pg: PgSql | null;
   private readonly clock: Clock;
 
-  constructor(db: AppDatabase, clock: Clock) {
-    this.db = db;
+  constructor(pg: PgSql | null, clock: Clock) {
+    this.pg = pg;
     this.clock = clock;
   }
 
-  private getUserPlanRow(userId: string): z.infer<typeof userPlanRowSchema> | null {
-    const raw = this.db
-      .prepare(`SELECT id, email, plan FROM users WHERE id = ?`)
-      .get(userId);
-    return raw ? userPlanRowSchema.parse(raw) : null;
+  private async getAccountPlanRow(
+    accountId: string,
+    queryable?: PgQueryable
+  ): Promise<z.infer<typeof accountPlanRowSchema> | null> {
+    if (!isUuid(accountId)) {
+      return null;
+    }
+    const q = queryable ?? requirePg(this.pg);
+    const rows = await q`
+      SELECT id, owner_email, plan, trial_ineligible
+      FROM accounts
+      WHERE id = ${accountId}
+      LIMIT 1
+    `;
+    return rows[0] ? accountPlanRowSchema.parse(rows[0]) : null;
   }
 
-  isTrialUser(userId: string): boolean {
-    const user = this.getUserPlanRow(userId);
-    return user?.plan === "free_trial";
+  async isTrialUser(userId: string, queryable?: PgQueryable): Promise<boolean> {
+    const account = await this.getAccountPlanRow(userId, queryable);
+    return account?.plan === "free_trial";
   }
 
-  private findConflictingConsumedGuard(input: {
-    emailNormalized: string;
-    deviceIdHash: string | null;
-    ipHash: string | null;
-    excludeUserId?: string;
-  }): z.infer<typeof trialGuardRowSchema> | null {
-    const conditions: string[] = ["email_normalized = ?"];
-    const params: string[] = [input.emailNormalized];
+  private async findConflictingConsumedGuard(
+    input: {
+      emailNormalized: string;
+      deviceIdHash: string | null;
+      ipHash: string | null;
+      excludeUserId?: string;
+    },
+    queryable?: PgQueryable
+  ): Promise<z.infer<typeof trialGuardRowSchema> | null> {
+    const q = queryable ?? requirePg(this.pg);
+    const excludeId =
+      input.excludeUserId && isUuid(input.excludeUserId) ? input.excludeUserId : null;
 
-    if (input.deviceIdHash) {
-      conditions.push("device_id_hash = ?");
-      params.push(input.deviceIdHash);
-    }
-    if (input.ipHash) {
-      conditions.push("ip_hash = ?");
-      params.push(input.ipHash);
-    }
+    const rows = await q`
+      SELECT id, account_id, email_normalized, device_id_hash, ip_hash,
+             attempt_used_at, trial_expires_at, created_at
+      FROM trial_guards
+      WHERE attempt_used_at IS NOT NULL
+        AND (
+          email_normalized = ${input.emailNormalized}
+          OR (${input.deviceIdHash}::text IS NOT NULL AND device_id_hash = ${input.deviceIdHash})
+          OR (${input.ipHash}::text IS NOT NULL AND ip_hash = ${input.ipHash})
+        )
+        ${excludeId ? q`AND account_id != ${excludeId}` : q``}
+      LIMIT 1
+    `;
 
-    const excludeSql = input.excludeUserId ? "AND user_id != ?" : "";
-    if (input.excludeUserId) {
-      params.push(input.excludeUserId);
-    }
-
-    const raw = this.db
-      .prepare(
-        `SELECT * FROM trial_guards
-         WHERE attempt_used_at IS NOT NULL
-           AND (${conditions.join(" OR ")})
-           ${excludeSql}
-         LIMIT 1`
-      )
-      .get(...params);
-
-    return raw ? trialGuardRowSchema.parse(raw) : null;
+    return rows[0] ? trialGuardRowSchema.parse(rows[0]) : null;
   }
 
-  assertSignupEligible(input: {
+  async assertSignupEligible(input: {
     email: string;
     fingerprint?: RequestFingerprint;
-  }): void {
-    const conflict = this.findConflictingConsumedGuard({
+  }): Promise<void> {
+    const conflict = await this.findConflictingConsumedGuard({
       emailNormalized: normalizeTrialEmail(input.email),
       deviceIdHash: input.fingerprint?.deviceIdHash ?? null,
       ipHash: input.fingerprint?.ipHash ?? null
@@ -196,22 +209,29 @@ export class TrialService {
     }
   }
 
-  recordVerifiedTrialAccount(input: {
+  async recordVerifiedTrialAccount(input: {
     userId: string;
     email: string;
     fingerprint?: RequestFingerprint;
-  }): void {
+  }): Promise<void> {
+    if (!isUuid(input.userId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "Account not found.");
+    }
+    const sql = requirePg(this.pg);
     const emailNormalized = normalizeTrialEmail(input.email);
     const deviceIdHash = input.fingerprint?.deviceIdHash ?? null;
     const ipHash = input.fingerprint?.ipHash ?? null;
 
-    const conflict = this.findConflictingConsumedGuard({
+    const conflict = await this.findConflictingConsumedGuard({
       emailNormalized,
       deviceIdHash,
       ipHash,
       excludeUserId: input.userId
     });
     if (conflict) {
+      await sql`
+        UPDATE accounts SET trial_ineligible = true WHERE id = ${input.userId}
+      `;
       throw new AppError(
         403,
         "TRIAL_ABUSE_GUARD",
@@ -220,49 +240,55 @@ export class TrialService {
       );
     }
 
-    const existing = this.db
-      .prepare(`SELECT id FROM trial_guards WHERE user_id = ? LIMIT 1`)
-      .get(input.userId) as { id: string } | undefined;
+    const existing = await sql<Array<{ id: string }>>`
+      SELECT id FROM trial_guards WHERE account_id = ${input.userId} LIMIT 1
+    `;
 
     const nowIso = this.clock.now().toISOString();
-    if (existing) {
-      this.db
-        .prepare(
-          `UPDATE trial_guards
-           SET device_id_hash = COALESCE(device_id_hash, ?),
-               ip_hash = COALESCE(ip_hash, ?)
-           WHERE id = ?`
-        )
-        .run(deviceIdHash, ipHash, existing.id);
+    if (existing[0]) {
+      await sql`
+        UPDATE trial_guards
+        SET device_id_hash = COALESCE(device_id_hash, ${deviceIdHash}),
+            ip_hash = COALESCE(ip_hash, ${ipHash})
+        WHERE id = ${existing[0].id}
+      `;
       return;
     }
 
-    this.db
-      .prepare(
-        `INSERT INTO trial_guards (
-          id, user_id, email_normalized, device_id_hash, ip_hash,
-          attempt_used_at, trial_expires_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)`
+    await sql`
+      INSERT INTO trial_guards (
+        id, account_id, email_normalized, device_id_hash, ip_hash,
+        attempt_used_at, trial_expires_at, created_at
+      ) VALUES (
+        ${randomUUID()}, ${input.userId}, ${emailNormalized}, ${deviceIdHash}, ${ipHash},
+        NULL, NULL, ${nowIso}
       )
-      .run(randomUUID(), input.userId, emailNormalized, deviceIdHash, ipHash, nowIso);
+    `;
   }
 
-  private ensureGuardRow(
+  private async ensureGuardRow(
+    queryable: PgQueryable,
     userId: string,
     email: string,
     fingerprint?: RequestFingerprint
-  ): z.infer<typeof trialGuardRowSchema> {
-    const existingRaw = this.db
-      .prepare(`SELECT * FROM trial_guards WHERE user_id = ? LIMIT 1`)
-      .get(userId);
-    if (existingRaw) {
-      const existing = trialGuardRowSchema.parse(existingRaw);
+  ): Promise<z.infer<typeof trialGuardRowSchema>> {
+    const existingRows = await queryable`
+      SELECT id, account_id, email_normalized, device_id_hash, ip_hash,
+             attempt_used_at, trial_expires_at, created_at
+      FROM trial_guards
+      WHERE account_id = ${userId}
+      LIMIT 1
+    `;
+    if (existingRows[0]) {
+      const existing = trialGuardRowSchema.parse(existingRows[0]);
       const nextDevice = existing.device_id_hash ?? fingerprint?.deviceIdHash ?? null;
       const nextIp = existing.ip_hash ?? fingerprint?.ipHash ?? null;
       if (nextDevice !== existing.device_id_hash || nextIp !== existing.ip_hash) {
-        this.db
-          .prepare(`UPDATE trial_guards SET device_id_hash = ?, ip_hash = ? WHERE id = ?`)
-          .run(nextDevice, nextIp, existing.id);
+        await queryable`
+          UPDATE trial_guards
+          SET device_id_hash = ${nextDevice}, ip_hash = ${nextIp}
+          WHERE id = ${existing.id}
+        `;
         return { ...existing, device_id_hash: nextDevice, ip_hash: nextIp };
       }
       return existing;
@@ -274,18 +300,19 @@ export class TrialService {
     const deviceIdHash = fingerprint?.deviceIdHash ?? null;
     const ipHash = fingerprint?.ipHash ?? null;
 
-    this.db
-      .prepare(
-        `INSERT INTO trial_guards (
-          id, user_id, email_normalized, device_id_hash, ip_hash,
-          attempt_used_at, trial_expires_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)`
+    await queryable`
+      INSERT INTO trial_guards (
+        id, account_id, email_normalized, device_id_hash, ip_hash,
+        attempt_used_at, trial_expires_at, created_at
+      ) VALUES (
+        ${id}, ${userId}, ${emailNormalized}, ${deviceIdHash}, ${ipHash},
+        NULL, NULL, ${nowIso}
       )
-      .run(id, userId, emailNormalized, deviceIdHash, ipHash, nowIso);
+    `;
 
     return {
       id,
-      user_id: userId,
+      account_id: userId,
       email_normalized: emailNormalized,
       device_id_hash: deviceIdHash,
       ip_hash: ipHash,
@@ -295,129 +322,126 @@ export class TrialService {
     };
   }
 
-  syncExpiry(userId?: string): void {
+  async syncExpiry(userId?: string, queryable?: PgQueryable): Promise<void> {
+    if (userId !== undefined && !isUuid(userId)) {
+      return;
+    }
+    const q = queryable ?? requirePg(this.pg);
     const nowIso = this.clock.now().toISOString();
 
     const expiredProjects = userId
-      ? (this.db
-          .prepare(
-            `SELECT p.id, p.source_id
-             FROM projects p
-             JOIN users u ON u.id = p.user_id
-             LEFT JOIN trial_guards tg ON tg.user_id = p.user_id
-             WHERE p.user_id = ?
-               AND u.plan = 'free_trial'
-               AND p.is_trial = 1
-               AND p.status NOT IN ('deleted', 'expired')
-               AND (
-                 (p.expires_at IS NOT NULL AND p.expires_at <= ?)
-                 OR (tg.trial_expires_at IS NOT NULL AND tg.trial_expires_at <= ?)
-               )`
-          )
-          .all(userId, nowIso, nowIso) as Array<{ id: string; source_id: string }>)
-      : (this.db
-          .prepare(
-            `SELECT p.id, p.source_id
-             FROM projects p
-             JOIN users u ON u.id = p.user_id
-             LEFT JOIN trial_guards tg ON tg.user_id = p.user_id
-             WHERE u.plan = 'free_trial'
-               AND p.is_trial = 1
-               AND p.status NOT IN ('deleted', 'expired')
-               AND (
-                 (p.expires_at IS NOT NULL AND p.expires_at <= ?)
-                 OR (tg.trial_expires_at IS NOT NULL AND tg.trial_expires_at <= ?)
-               )`
-          )
-          .all(nowIso, nowIso) as Array<{ id: string; source_id: string }>);
+      ? await q<Array<{ id: string; source_id: string }>>`
+          SELECT p.id, p.source_id
+          FROM projects p
+          JOIN accounts a ON a.id = p.account_id
+          LEFT JOIN trial_guards tg ON tg.account_id = p.account_id
+          WHERE p.account_id = ${userId}
+            AND a.plan = 'free_trial'
+            AND p.is_trial = true
+            AND p.status NOT IN ('deleted', 'expired')
+            AND (
+              (p.expires_at IS NOT NULL AND p.expires_at <= ${nowIso}::timestamptz)
+              OR (tg.trial_expires_at IS NOT NULL AND tg.trial_expires_at <= ${nowIso}::timestamptz)
+            )
+        `
+      : await q<Array<{ id: string; source_id: string }>>`
+          SELECT p.id, p.source_id
+          FROM projects p
+          JOIN accounts a ON a.id = p.account_id
+          LEFT JOIN trial_guards tg ON tg.account_id = p.account_id
+          WHERE a.plan = 'free_trial'
+            AND p.is_trial = true
+            AND p.status NOT IN ('deleted', 'expired')
+            AND (
+              (p.expires_at IS NOT NULL AND p.expires_at <= ${nowIso}::timestamptz)
+              OR (tg.trial_expires_at IS NOT NULL AND tg.trial_expires_at <= ${nowIso}::timestamptz)
+            )
+        `;
 
     if (expiredProjects.length > 0) {
-      const markProjectExpired = this.db.prepare(
-        `UPDATE projects SET status = 'expired' WHERE id = ? AND status NOT IN ('deleted', 'expired')`
-      );
-      const markSourceExpired = this.db.prepare(
-        `UPDATE sources SET status = 'expired' WHERE id = ? AND status NOT IN ('deleted', 'expired')`
-      );
-
-      for (const row of expiredProjects) {
-        markProjectExpired.run(row.id);
-        markSourceExpired.run(row.source_id);
-      }
+      const projectIds = expiredProjects.map((r) => r.id);
+      const sourceIds = expiredProjects.map((r) => r.source_id);
+      await q`
+        UPDATE projects
+        SET status = 'expired'
+        WHERE id = ANY(${projectIds}::uuid[])
+          AND status NOT IN ('deleted', 'expired')
+      `;
+      await q`
+        UPDATE sources
+        SET status = 'expired'
+        WHERE id = ANY(${sourceIds}::uuid[])
+          AND status NOT IN ('deleted', 'expired')
+      `;
     }
 
     // Paid retention enforcement:
     // 1) After 30 days, paid sources become 'expired' (leaving unexpired clips accessible up to 90 days)
     if (userId) {
-      this.db
-        .prepare(
-          `UPDATE sources
-           SET status = 'expired'
-           WHERE user_id = ?
-             AND status = 'ready'
-             AND deleted_at IS NULL
-             AND retention_expires_at IS NOT NULL
-             AND retention_expires_at <= ?
-             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
-        )
-        .run(userId, nowIso);
+      await q`
+        UPDATE sources
+        SET status = 'expired'
+        WHERE account_id = ${userId}
+          AND status = 'ready'
+          AND deleted_at IS NULL
+          AND retention_expires_at IS NOT NULL
+          AND retention_expires_at <= ${nowIso}::timestamptz
+          AND account_id IN (SELECT id FROM accounts WHERE plan IN ('pro', 'agency'))
+      `;
 
       // 2) After 90 days (once clips expire), paid projects also transition to 'expired'
-      this.db
-        .prepare(
-          `UPDATE projects
-           SET status = 'expired'
-           WHERE user_id = ?
-             AND status NOT IN ('deleted', 'expired')
-             AND deleted_at IS NULL
-             AND clip_retention_expires_at IS NOT NULL
-             AND clip_retention_expires_at <= ?
-             AND (source_retention_expires_at IS NULL OR source_retention_expires_at <= ?)
-             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
-        )
-        .run(userId, nowIso, nowIso);
+      await q`
+        UPDATE projects
+        SET status = 'expired'
+        WHERE account_id = ${userId}
+          AND status NOT IN ('deleted', 'expired')
+          AND deleted_at IS NULL
+          AND clip_retention_expires_at IS NOT NULL
+          AND clip_retention_expires_at <= ${nowIso}::timestamptz
+          AND (source_retention_expires_at IS NULL OR source_retention_expires_at <= ${nowIso}::timestamptz)
+          AND account_id IN (SELECT id FROM accounts WHERE plan IN ('pro', 'agency'))
+      `;
     } else {
-      this.db
-        .prepare(
-          `UPDATE sources
-           SET status = 'expired'
-           WHERE status = 'ready'
-             AND deleted_at IS NULL
-             AND retention_expires_at IS NOT NULL
-             AND retention_expires_at <= ?
-             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
-        )
-        .run(nowIso);
+      await q`
+        UPDATE sources
+        SET status = 'expired'
+        WHERE status = 'ready'
+          AND deleted_at IS NULL
+          AND retention_expires_at IS NOT NULL
+          AND retention_expires_at <= ${nowIso}::timestamptz
+          AND account_id IN (SELECT id FROM accounts WHERE plan IN ('pro', 'agency'))
+      `;
 
-      this.db
-        .prepare(
-          `UPDATE projects
-           SET status = 'expired'
-           WHERE status NOT IN ('deleted', 'expired')
-             AND deleted_at IS NULL
-             AND clip_retention_expires_at IS NOT NULL
-             AND clip_retention_expires_at <= ?
-             AND (source_retention_expires_at IS NULL OR source_retention_expires_at <= ?)
-             AND user_id IN (SELECT id FROM users WHERE plan IN ('pro', 'agency'))`
-        )
-        .run(nowIso, nowIso);
+      await q`
+        UPDATE projects
+        SET status = 'expired'
+        WHERE status NOT IN ('deleted', 'expired')
+          AND deleted_at IS NULL
+          AND clip_retention_expires_at IS NOT NULL
+          AND clip_retention_expires_at <= ${nowIso}::timestamptz
+          AND (source_retention_expires_at IS NULL OR source_retention_expires_at <= ${nowIso}::timestamptz)
+          AND account_id IN (SELECT id FROM accounts WHERE plan IN ('pro', 'agency'))
+      `;
     }
   }
 
-  getTrialStatus(userId: string): TrialStatusDto {
-    const user = this.getUserPlanRow(userId);
-    if (!user) {
-      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+  async getTrialStatus(userId: string): Promise<TrialStatusDto> {
+    const account = await this.getAccountPlanRow(userId);
+    if (!account) {
+      throw new AppError(404, "USER_NOT_FOUND", "Account not found.");
     }
 
-    if (user.plan !== "free_trial") {
-      this.syncExpiry(userId);
-      const planDef = PLANS[user.plan];
+    await this.syncExpiry(userId);
+
+    if (account.plan !== "free_trial") {
+      const planDef = PLANS[account.plan];
       return {
         isTrialUser: false,
         hasUsedAttempt: false,
         attemptUsedAt: null,
         trialExpiresAt: null,
         isExpired: false,
+        trialIneligible: false,
         remainingHours: null,
         maxSourceMinutes: planDef.monthlyMinutes,
         maxClipsPerRun: planDef.maxClipsPerRun,
@@ -437,12 +461,15 @@ export class TrialService {
       };
     }
 
-    this.syncExpiry(userId);
-
-    const rawGuard = this.db
-      .prepare(`SELECT * FROM trial_guards WHERE user_id = ? LIMIT 1`)
-      .get(userId);
-    const guard = rawGuard ? trialGuardRowSchema.parse(rawGuard) : null;
+    const sql = requirePg(this.pg);
+    const guardRows = await sql`
+      SELECT id, account_id, email_normalized, device_id_hash, ip_hash,
+             attempt_used_at, trial_expires_at, created_at
+      FROM trial_guards
+      WHERE account_id = ${userId}
+      LIMIT 1
+    `;
+    const guard = guardRows[0] ? trialGuardRowSchema.parse(guardRows[0]) : null;
 
     const nowMs = this.clock.now().getTime();
     const attemptUsedAt = guard?.attempt_used_at ?? null;
@@ -458,12 +485,13 @@ export class TrialService {
       attemptUsedAt,
       trialExpiresAt,
       isExpired,
+      trialIneligible: account.trial_ineligible,
       remainingHours,
       maxSourceMinutes: PLANS.free_trial.trialMaxSourceMinutes ?? 10,
       maxClipsPerRun: TRIAL_MAX_CLIPS_PER_RUN,
       retentionHours: TRIAL_RETENTION_HOURS,
       capabilities: {
-        canAnalyze: attemptUsedAt === null && !isExpired,
+        canAnalyze: attemptUsedAt === null && !isExpired && !account.trial_ineligible,
         canRender: !isExpired,
         canDownload: !isExpired,
         canEditBasic: !isExpired,
@@ -483,18 +511,34 @@ export class TrialService {
     ).toISOString();
   }
 
-  assertTrialAnalysisEligible(input: {
+  async assertTrialAnalysisEligible(input: {
     userId: string;
     selectedDurationSec: number;
     fingerprint?: RequestFingerprint;
-  }): void {
-    const user = this.getUserPlanRow(input.userId);
-    if (!user || user.plan !== "free_trial") {
+  }): Promise<void> {
+    const account = await this.getAccountPlanRow(input.userId);
+    if (!account || account.plan !== "free_trial") {
       return;
     }
 
-    this.syncExpiry(input.userId);
-    const guard = this.ensureGuardRow(input.userId, user.email, input.fingerprint);
+    await this.syncExpiry(input.userId);
+
+    if (account.trial_ineligible) {
+      throw new AppError(
+        403,
+        "TRIAL_ABUSE_GUARD",
+        "A free trial has already been used from this email, device, or network. Upgrade to Pro or Agency to continue.",
+        { feature: "trial_used" }
+      );
+    }
+
+    const sql = requirePg(this.pg);
+    const guard = await this.ensureGuardRow(
+      sql,
+      input.userId,
+      account.owner_email,
+      input.fingerprint
+    );
 
     const now = this.clock.now();
     if (guard.trial_expires_at && Date.parse(guard.trial_expires_at) <= now.getTime()) {
@@ -515,13 +559,16 @@ export class TrialService {
       );
     }
 
-    const conflict = this.findConflictingConsumedGuard({
+    const conflict = await this.findConflictingConsumedGuard({
       emailNormalized: guard.email_normalized,
       deviceIdHash: input.fingerprint?.deviceIdHash ?? guard.device_id_hash,
       ipHash: input.fingerprint?.ipHash ?? guard.ip_hash,
       excludeUserId: input.userId
     });
     if (conflict) {
+      await sql`
+        UPDATE accounts SET trial_ineligible = true WHERE id = ${input.userId}
+      `;
       throw new AppError(
         403,
         "TRIAL_ABUSE_GUARD",
@@ -544,95 +591,124 @@ export class TrialService {
     }
   }
 
-  consumeTrialAttempt(input: {
-    userId: string;
-    projectId: string;
-    sourceId: string;
-    fingerprint?: RequestFingerprint;
-  }): void {
-    const user = this.getUserPlanRow(input.userId);
-    if (!user || user.plan !== "free_trial") {
+  async consumeTrialAttempt(
+    input: {
+      userId: string;
+      projectId: string;
+      sourceId: string;
+      fingerprint?: RequestFingerprint;
+    },
+    queryable?: PgQueryable
+  ): Promise<void> {
+    const account = await this.getAccountPlanRow(input.userId, queryable);
+    if (!account || account.plan !== "free_trial") {
       return;
     }
 
-    const guard = this.ensureGuardRow(input.userId, user.email, input.fingerprint);
-    const now = this.clock.now();
-    const nowIso = now.toISOString();
-    const expiresAt = new Date(
-      now.getTime() + TRIAL_RETENTION_HOURS * 3_600_000
-    ).toISOString();
+    const sql = requirePg(this.pg);
+    const execute = async (q: PgQueryable) => {
+      const guard = await this.ensureGuardRow(
+        q,
+        input.userId,
+        account.owner_email,
+        input.fingerprint
+      );
+      const now = this.clock.now();
+      const nowIso = now.toISOString();
+      const expiresAt = new Date(
+        now.getTime() + TRIAL_RETENTION_HOURS * 3_600_000
+      ).toISOString();
 
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `UPDATE trial_guards
-           SET attempt_used_at = ?,
-               trial_expires_at = ?,
-               device_id_hash = COALESCE(device_id_hash, ?),
-               ip_hash = COALESCE(ip_hash, ?)
-           WHERE id = ?`
-        )
-        .run(
-          nowIso,
-          expiresAt,
-          input.fingerprint?.deviceIdHash ?? null,
-          input.fingerprint?.ipHash ?? null,
-          guard.id
-        );
+      await q`
+        UPDATE trial_guards
+        SET attempt_used_at = ${nowIso},
+            trial_expires_at = ${expiresAt},
+            device_id_hash = COALESCE(device_id_hash, ${input.fingerprint?.deviceIdHash ?? null}),
+            ip_hash = COALESCE(ip_hash, ${input.fingerprint?.ipHash ?? null})
+        WHERE id = ${guard.id}
+      `;
 
-      this.db
-        .prepare(`UPDATE projects SET expires_at = ? WHERE id = ? AND user_id = ?`)
-        .run(expiresAt, input.projectId, input.userId);
+      if (isUuid(input.projectId)) {
+        await q`
+          UPDATE projects
+          SET expires_at = ${expiresAt}
+          WHERE id = ${input.projectId} AND account_id = ${input.userId}
+        `;
+      }
 
-      this.db
-        .prepare(`UPDATE sources SET retention_expires_at = ? WHERE id = ? AND user_id = ?`)
-        .run(expiresAt, input.sourceId, input.userId);
-    });
+      if (isUuid(input.sourceId)) {
+        await q`
+          UPDATE sources
+          SET retention_expires_at = ${expiresAt}
+          WHERE id = ${input.sourceId} AND account_id = ${input.userId}
+        `;
+      }
+    };
+
+    if (queryable) {
+      await execute(queryable);
+    } else {
+      await runPgTransaction(sql, execute);
+    }
   }
 
-  restoreTrialAttemptOnFailure(input: {
-    userId: string;
-    projectId: string;
-    sourceId: string;
-  }): void {
-    const user = this.getUserPlanRow(input.userId);
-    if (!user || user.plan !== "free_trial") {
+  async restoreTrialAttemptOnFailure(
+    input: {
+      userId: string;
+      projectId: string;
+      sourceId: string;
+    },
+    queryable?: PgQueryable
+  ): Promise<void> {
+    const account = await this.getAccountPlanRow(input.userId, queryable);
+    if (!account || account.plan !== "free_trial") {
       return;
     }
 
-    runInTransaction(this.db, () => {
-      const completed = this.db
-        .prepare(
-          `SELECT 1 FROM analysis_jobs
-           WHERE user_id = ? AND status = 'completed'
-           LIMIT 1`
-        )
-        .get(input.userId);
-      if (completed) {
+    const sql = requirePg(this.pg);
+    const execute = async (q: PgQueryable) => {
+      const completed = await q`
+        SELECT 1 FROM analysis_jobs
+        WHERE account_id = ${input.userId} AND status = 'completed'
+        LIMIT 1
+      `;
+      if (completed[0]) {
         return;
       }
 
-      this.db
-        .prepare(
-          `UPDATE trial_guards
-           SET attempt_used_at = NULL,
-               trial_expires_at = NULL
-           WHERE user_id = ?`
-        )
-        .run(input.userId);
+      await q`
+        UPDATE trial_guards
+        SET attempt_used_at = NULL,
+            trial_expires_at = NULL
+        WHERE account_id = ${input.userId}
+      `;
 
-      this.db
-        .prepare(`UPDATE projects SET expires_at = NULL WHERE id = ? AND user_id = ?`)
-        .run(input.projectId, input.userId);
+      if (isUuid(input.projectId)) {
+        await q`
+          UPDATE projects
+          SET expires_at = NULL
+          WHERE id = ${input.projectId} AND account_id = ${input.userId}
+        `;
+      }
 
-      this.db
-        .prepare(`UPDATE sources SET retention_expires_at = NULL WHERE id = ? AND user_id = ?`)
-        .run(input.sourceId, input.userId);
-    });
+      if (isUuid(input.sourceId)) {
+        await q`
+          UPDATE sources
+          SET retention_expires_at = NULL
+          WHERE id = ${input.sourceId} AND account_id = ${input.userId}
+        `;
+      }
+    };
+
+    if (queryable) {
+      await execute(queryable);
+    } else {
+      await runPgTransaction(sql, execute);
+    }
   }
 
-  assertAiMusicAllowed(input: { userId: string; aiMusic: boolean }): void {
-    if (input.aiMusic && this.isTrialUser(input.userId)) {
+  async assertAiMusicAllowed(input: { userId: string; aiMusic: boolean }): Promise<void> {
+    if (input.aiMusic && (await this.isTrialUser(input.userId))) {
       throw new AppError(
         403,
         "TRIAL_UPGRADE_REQUIRED",
@@ -642,32 +718,40 @@ export class TrialService {
     }
   }
 
-  assertAndConsumeTrialAttempt(input: {
+  async assertAndConsumeTrialAttempt(input: {
     userId: string;
     projectId: string;
     sourceId: string;
     selectedDurationSec: number;
     fingerprint?: RequestFingerprint;
-  }): void {
-    this.assertTrialAnalysisEligible(input);
-    this.consumeTrialAttempt(input);
+  }): Promise<void> {
+    await this.assertTrialAnalysisEligible(input);
+    await this.consumeTrialAttempt(input);
   }
 
-  assertProjectNotExpired(projectId: string, userId: string): void {
-    if (!this.isTrialUser(userId)) {
+  async assertProjectNotExpired(projectId: string, userId: string): Promise<void> {
+    if (!isUuid(projectId) || !isUuid(userId)) {
       return;
     }
-    this.syncExpiry(userId);
-
-    const row = this.db
-      .prepare(`SELECT status, expires_at FROM projects WHERE id = ? AND user_id = ?`)
-      .get(projectId, userId) as
-      | { status: string; expires_at: string | null }
-      | undefined;
-
-    if (!row) {
+    if (!(await this.isTrialUser(userId))) {
       return;
     }
+    await this.syncExpiry(userId);
+
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT status, expires_at
+      FROM projects
+      WHERE id = ${projectId} AND account_id = ${userId}
+      LIMIT 1
+    `;
+    const raw = rows[0];
+    if (!raw) {
+      return;
+    }
+    const row = z
+      .object({ status: z.string(), expires_at: pgNullableTimestampSchema })
+      .parse(raw);
 
     const nowMs = this.clock.now().getTime();
     const expired =
@@ -684,28 +768,33 @@ export class TrialService {
     }
   }
 
-  assertSourceNotExpiredOrDeleted(sourceId: string, userId: string): void {
-    this.syncExpiry(userId);
-
-    const row = this.db
-      .prepare(
-        `SELECT s.status, s.retention_expires_at, s.deleted_at, u.plan
-         FROM sources s
-         JOIN users u ON u.id = s.user_id
-         WHERE s.id = ? AND s.user_id = ?`
-      )
-      .get(sourceId, userId) as
-      | {
-          status: string;
-          retention_expires_at: string | null;
-          deleted_at: string | null;
-          plan: string;
-        }
-      | undefined;
-
-    if (!row) {
+  async assertSourceNotExpiredOrDeleted(sourceId: string, userId: string): Promise<void> {
+    if (!isUuid(sourceId) || !isUuid(userId)) {
       throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
     }
+    await this.syncExpiry(userId);
+
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT s.status, s.retention_expires_at, s.deleted_at, a.plan
+      FROM sources s
+      JOIN accounts a ON a.id = s.account_id
+      WHERE s.id = ${sourceId} AND s.account_id = ${userId}
+      LIMIT 1
+    `;
+    const raw = rows[0];
+    if (!raw) {
+      throw new AppError(404, "SOURCE_NOT_FOUND", "Source video not found.");
+    }
+
+    const row = z
+      .object({
+        status: z.string(),
+        retention_expires_at: pgNullableTimestampSchema,
+        deleted_at: pgNullableTimestampSchema,
+        plan: z.string()
+      })
+      .parse(raw);
 
     if (row.status === "deleted" || row.deleted_at !== null) {
       throw new AppError(
@@ -739,29 +828,42 @@ export class TrialService {
     }
   }
 
-  assertClipNotExpired(clipId: string, projectId: string, userId: string): void {
-    this.syncExpiry(userId);
-    if (this.isTrialUser(userId)) {
-      this.assertProjectNotExpired(projectId, userId);
+  async assertClipNotExpired(
+    clipId: string,
+    projectId: string,
+    userId: string
+  ): Promise<void> {
+    if (!isUuid(clipId) || !isUuid(projectId) || !isUuid(userId)) {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
+    await this.syncExpiry(userId);
+    if (await this.isTrialUser(userId)) {
+      await this.assertProjectNotExpired(projectId, userId);
       return;
     }
 
-    const row = this.db
-      .prepare(
-        `SELECT c.retention_expires_at, c.deleted_at, p.status AS project_status
-         FROM clips c
-         JOIN projects p ON p.id = c.project_id
-         WHERE c.id = ? AND p.id = ? AND p.user_id = ?`
-      )
-      .get(clipId, projectId, userId) as
-      | {
-          retention_expires_at: string | null;
-          deleted_at: string | null;
-          project_status: string;
-        }
-      | undefined;
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT c.retention_expires_at, c.deleted_at, p.status AS project_status
+      FROM clips c
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.id = ${clipId} AND p.id = ${projectId} AND p.account_id = ${userId}
+      LIMIT 1
+    `;
+    const raw = rows[0];
+    if (!raw) {
+      throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
+    }
 
-    if (!row || row.deleted_at !== null || row.project_status === "deleted") {
+    const row = z
+      .object({
+        retention_expires_at: pgNullableTimestampSchema,
+        deleted_at: pgNullableTimestampSchema,
+        project_status: z.string()
+      })
+      .parse(raw);
+
+    if (row.deleted_at !== null || row.project_status === "deleted") {
       throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
     }
 
@@ -781,8 +883,8 @@ export class TrialService {
     }
   }
 
-  assertRenderCountAllowed(userId: string, clipCount: number): void {
-    if (this.isTrialUser(userId) && clipCount > TRIAL_MAX_CLIPS_PER_RUN) {
+  async assertRenderCountAllowed(userId: string, clipCount: number): Promise<void> {
+    if ((await this.isTrialUser(userId)) && clipCount > TRIAL_MAX_CLIPS_PER_RUN) {
       throw new AppError(
         403,
         "TRIAL_CLIP_LIMIT_EXCEEDED",
@@ -792,14 +894,14 @@ export class TrialService {
     }
   }
 
-  assertClipEditAllowed(input: {
+  async assertClipEditAllowed(input: {
     userId: string;
     currentCropOffsetX: number;
     nextCropOffsetX?: number;
     currentAppearance: ClipAppearanceDto;
     nextAppearance?: Partial<ClipAppearanceDto>;
-  }): void {
-    if (!this.isTrialUser(input.userId)) {
+  }): Promise<void> {
+    if (!(await this.isTrialUser(input.userId))) {
       return;
     }
 
@@ -830,12 +932,12 @@ export class TrialService {
     }
   }
 
-  assertDownloadOptionAllowed(input: {
+  async assertDownloadOptionAllowed(input: {
     userId: string;
     requestedResolution?: string;
     requestedClean?: boolean;
-  }): void {
-    if (!this.isTrialUser(input.userId)) {
+  }): Promise<void> {
+    if (!(await this.isTrialUser(input.userId))) {
       return;
     }
 
@@ -858,8 +960,8 @@ export class TrialService {
     }
   }
 
-  assertPublishAllowed(userId: string): void {
-    if (!this.isTrialUser(userId)) {
+  async assertPublishAllowed(userId: string): Promise<void> {
+    if (!(await this.isTrialUser(userId))) {
       return;
     }
     throw new AppError(

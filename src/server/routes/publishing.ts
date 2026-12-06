@@ -36,7 +36,7 @@ export function createBoardRoutes(
 
   router.use("*", requireAuth);
 
-  router.get("/", (c) => {
+  router.get("/", async (c) => {
     const auth = c.get("auth");
     const workspaceId = c.req.query("workspaceId") || auth.activeWorkspace.id;
     const rawStatus = c.req.query("status");
@@ -54,7 +54,7 @@ export function createBoardRoutes(
       statusFilter = parsedStatus.data;
     }
 
-    const board = publishingService.getBoard(auth.user.id, workspaceId, statusFilter);
+    const board = await publishingService.getBoard(auth.user.id, workspaceId, statusFilter);
     return c.json(board, 200);
   });
 
@@ -79,7 +79,7 @@ export function registerClipPublishingRoutes(
       );
     }
 
-    const result = publishingService.updateClipApprovalStatus({
+    const result = await publishingService.updateClipApprovalStatus({
       clipId,
       userId: auth.user.id,
       approvalStatus: parsed.data.approvalStatus

@@ -22,6 +22,15 @@ import {
 } from "../../shared/types.js";
 import type { Clock } from "../adapters/ports.js";
 import { runInTransaction, type AppDatabase } from "../db/database.js";
+import {
+  isUuid,
+  pgNullableTimestampSchema,
+  pgTimestampSchema,
+  requirePg,
+  runPgTransaction,
+  type PgQueryable,
+  type PgSql
+} from "../db/pg-client.js";
 import { AppError } from "./errors.js";
 
 const userLedgerRowSchema = z.object({
@@ -80,6 +89,34 @@ const jobBillingMetaSchema = z.object({
     )
     .default([]),
   renderRefundedMinutes: z.number().int().min(0).default(0)
+});
+
+const pgAccountLedgerRowSchema = z.object({
+  id: z.string(),
+  plan: z.enum(PLAN_TIERS),
+  billing_interval: z.enum(BILLING_INTERVALS).nullable(),
+  billing_cycle_start: pgNullableTimestampSchema,
+  billing_cycle_end: pgNullableTimestampSchema,
+  created_at: pgTimestampSchema
+});
+
+const pgSumRowSchema = z.object({
+  total: z.coerce.number().nullable()
+});
+
+const pgCountRowSchema = z.object({
+  cnt: z.coerce.number()
+});
+
+const pgTopupPackRowSchema = z.object({
+  id: z.string(),
+  account_id: z.string(),
+  pack_code: z.string(),
+  total_minutes: z.number(),
+  remaining_minutes: z.number(),
+  price_cents: z.number(),
+  expires_at: pgTimestampSchema,
+  created_at: pgTimestampSchema
 });
 
 export type JobBillingMeta = z.infer<typeof jobBillingMetaSchema>;
@@ -142,10 +179,333 @@ function computeUncoveredSeconds(
 export class LedgerService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
+  private readonly pg: PgSql | null;
 
-  constructor(db: AppDatabase, clock: Clock) {
+  constructor(db: AppDatabase, clock: Clock, pg: PgSql | null = null) {
     this.db = db;
     this.clock = clock;
+    this.pg = pg;
+  }
+
+  private async getAccountRowPg(
+    queryable: PgQueryable,
+    accountId: string
+  ): Promise<z.infer<typeof pgAccountLedgerRowSchema>> {
+    if (!isUuid(accountId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const rows = await queryable`
+      SELECT id, plan, billing_interval, billing_cycle_start, billing_cycle_end, created_at
+      FROM accounts
+      WHERE id = ${accountId}
+      LIMIT 1
+    `;
+    if (!rows[0]) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    return pgAccountLedgerRowSchema.parse(rows[0]);
+  }
+
+  async ensureInitialMonthlyGrantAsync(
+    accountId: string,
+    queryable?: PgQueryable
+  ): Promise<void> {
+    if (!isUuid(accountId)) {
+      throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+    }
+    const run = async (q: PgQueryable) => {
+      const lockedRows = await q`
+        SELECT id, plan, billing_interval, billing_cycle_start, billing_cycle_end, created_at
+        FROM accounts
+        WHERE id = ${accountId}
+        FOR UPDATE
+      `;
+      if (!lockedRows[0]) {
+        throw new AppError(404, "USER_NOT_FOUND", "User not found.");
+      }
+      const account = pgAccountLedgerRowSchema.parse(lockedRows[0]);
+
+      const countRows = await q`
+        SELECT COUNT(*)::int AS cnt
+        FROM minute_ledger
+        WHERE account_id = ${accountId} AND entry_type = 'monthly_grant'
+      `;
+      const existingCount = pgCountRowSchema.parse(countRows[0]).cnt;
+      if (existingCount > 0) {
+        return;
+      }
+
+      const nowIso = this.clock.now().toISOString();
+      const resetDate = this.resolveResetDate(account, nowIso);
+      const planDef = PLANS[account.plan];
+
+      if (account.plan !== "free_trial" && !account.billing_cycle_end) {
+        const cycleStart = account.billing_cycle_start ?? nowIso;
+        await q`
+          UPDATE accounts
+          SET billing_cycle_start = ${cycleStart},
+              billing_cycle_end = ${resetDate}
+          WHERE id = ${accountId}
+        `;
+      }
+
+      await q`
+        INSERT INTO minute_ledger (
+          id, account_id, job_id, entry_type, bucket, minutes_delta, expires_at, note, created_at
+        ) VALUES (
+          ${randomUUID()},
+          ${accountId},
+          NULL,
+          'monthly_grant',
+          'monthly',
+          ${planDef.monthlyMinutes},
+          ${account.plan === "free_trial" ? null : resetDate},
+          ${`Initial ${planDef.name} processing minutes`},
+          ${nowIso}
+        )
+      `;
+    };
+
+    if (queryable) {
+      await run(queryable);
+    } else {
+      await runPgTransaction(requirePg(this.pg), run);
+    }
+  }
+
+  async syncClockExpirationsAndResetsAsync(accountId: string): Promise<void> {
+    const sql = requirePg(this.pg);
+    await this.ensureInitialMonthlyGrantAsync(accountId);
+
+    const nowIso = this.clock.now().toISOString();
+    await runPgTransaction(sql, async (tx) => {
+      let account = await this.getAccountRowPg(tx, accountId);
+
+      if (account.plan !== "free_trial") {
+        let cycleEnd = account.billing_cycle_end;
+        if (!cycleEnd) {
+          cycleEnd = this.resolveResetDate(account, nowIso);
+          await tx`
+            UPDATE accounts
+            SET billing_cycle_start = COALESCE(billing_cycle_start, created_at),
+                billing_cycle_end = ${cycleEnd}
+            WHERE id = ${accountId}
+          `;
+        }
+
+        while (cycleEnd <= nowIso) {
+          const unusedRows = await tx`
+            SELECT COALESCE(SUM(minutes_delta), 0)::int AS total
+            FROM minute_ledger
+            WHERE account_id = ${accountId}
+              AND bucket = 'monthly'
+              AND (expires_at IS NULL OR expires_at <= ${cycleEnd}::timestamptz)
+          `;
+          const unusedInCycle = pgSumRowSchema.parse(unusedRows[0]).total ?? 0;
+
+          if (unusedInCycle > 0) {
+            await tx`
+              INSERT INTO minute_ledger (
+                id, account_id, job_id, entry_type, bucket, minutes_delta, expires_at, note, created_at
+              ) VALUES (
+                ${randomUUID()},
+                ${accountId},
+                NULL,
+                'monthly_expire',
+                'monthly',
+                ${-unusedInCycle},
+                ${cycleEnd},
+                'Unused monthly plan minutes expired at end of billing cycle',
+                ${cycleEnd}
+              )
+            `;
+          }
+
+          const nextCycleEnd = addUtcMonths(cycleEnd, 1);
+          const planDef = PLANS[account.plan];
+          const intervalNote =
+            account.billing_interval === "annual" ? "annual billing, monthly reset" : "monthly";
+
+          await tx`
+            INSERT INTO minute_ledger (
+              id, account_id, job_id, entry_type, bucket, minutes_delta, expires_at, note, created_at
+            ) VALUES (
+              ${randomUUID()},
+              ${accountId},
+              NULL,
+              'monthly_grant',
+              'monthly',
+              ${planDef.monthlyMinutes},
+              ${nextCycleEnd},
+              ${`${planDef.name} monthly allowance (${intervalNote})`},
+              ${cycleEnd}
+            )
+          `;
+
+          await tx`
+            UPDATE accounts
+            SET billing_cycle_start = ${cycleEnd}, billing_cycle_end = ${nextCycleEnd}
+            WHERE id = ${accountId}
+          `;
+
+          cycleEnd = nextCycleEnd;
+          account = await this.getAccountRowPg(tx, accountId);
+        }
+      }
+
+      const expiredPackRows = await tx`
+        SELECT id, account_id, pack_code, total_minutes, remaining_minutes, price_cents, expires_at, created_at
+        FROM topup_packs
+        WHERE account_id = ${accountId}
+          AND remaining_minutes > 0
+          AND expires_at <= ${nowIso}::timestamptz
+      `;
+      const expiredPacks = expiredPackRows.map((row) => pgTopupPackRowSchema.parse(row));
+
+      for (const pack of expiredPacks) {
+        await tx`
+          INSERT INTO minute_ledger (
+            id, account_id, job_id, entry_type, bucket, minutes_delta, expires_at, note, created_at
+          ) VALUES (
+            ${randomUUID()},
+            ${accountId},
+            NULL,
+            'topup_expire',
+            'topup',
+            ${-pack.remaining_minutes},
+            ${pack.expires_at},
+            ${`Top-up pack (${pack.pack_code}) expired after 12 months`},
+            ${pack.expires_at}
+          )
+        `;
+
+        await tx`
+          UPDATE topup_packs SET remaining_minutes = 0 WHERE id = ${pack.id}
+        `;
+      }
+    });
+  }
+
+  async getBalanceSummaryAsync(accountId: string): Promise<BalanceSummaryDto> {
+    await this.syncClockExpirationsAndResetsAsync(accountId);
+    const sql = requirePg(this.pg);
+
+    const account = await this.getAccountRowPg(sql, accountId);
+    const nowIso = this.clock.now().toISOString();
+    const planDef = PLANS[account.plan];
+    const resetDate = this.resolveResetDate(account, nowIso);
+
+    const monthlyRows = await sql`
+      SELECT COALESCE(SUM(minutes_delta), 0)::int AS total
+      FROM minute_ledger
+      WHERE account_id = ${accountId}
+        AND bucket = 'monthly'
+        AND (expires_at IS NULL OR expires_at > ${nowIso}::timestamptz)
+    `;
+    const monthlySum = pgSumRowSchema.parse(monthlyRows[0]).total ?? 0;
+
+    const topupRows = await sql`
+      SELECT COALESCE(SUM(remaining_minutes), 0)::int AS total
+      FROM topup_packs
+      WHERE account_id = ${accountId}
+        AND remaining_minutes > 0
+        AND expires_at > ${nowIso}::timestamptz
+    `;
+    const topupSum = pgSumRowSchema.parse(topupRows[0]).total ?? 0;
+
+    const monthlyRemainingMinutes = Math.max(0, monthlySum);
+    const topupRemainingMinutes = Math.max(0, topupSum);
+
+    return {
+      plan: account.plan,
+      monthlyLimitMinutes: planDef.monthlyMinutes,
+      monthlyRemainingMinutes,
+      topupRemainingMinutes,
+      remainingMinutes: monthlyRemainingMinutes + topupRemainingMinutes,
+      resetDate,
+      isTrialAllowance: account.plan === "free_trial"
+    };
+  }
+
+  async getUncoveredSecondsAsync(
+    sourceId: string,
+    language: string,
+    timeframeStartSec: number,
+    timeframeEndSec: number
+  ): Promise<number> {
+    const startSec = Math.max(0, Math.floor(timeframeStartSec));
+    const endSec = Math.max(startSec, Math.floor(timeframeEndSec));
+    if (!isUuid(sourceId)) {
+      return computeUncoveredSeconds(startSec, endSec, []);
+    }
+    const sql = requirePg(this.pg);
+    const rows = await sql`
+      SELECT covered_start_sec, covered_end_sec
+      FROM cached_transcripts
+      WHERE source_id = ${sourceId} AND language = ${language}
+    `;
+    const intervals = rows.map((row) => {
+      const parsed = transcriptIntervalRowSchema.parse(row);
+      return {
+        start: parsed.covered_start_sec,
+        end: parsed.covered_end_sec
+      };
+    });
+    return computeUncoveredSeconds(startSec, endSec, intervals);
+  }
+
+  async estimateCostAsync(input: {
+    userId: string;
+    sourceId?: string | null;
+    language?: string;
+    timeframeStartSec: number;
+    timeframeEndSec: number;
+  }): Promise<CostPreviewDto> {
+    const balance = await this.getBalanceSummaryAsync(input.userId);
+    const startSec = Math.max(0, Math.floor(input.timeframeStartSec));
+    const endSec = Math.max(startSec, Math.floor(input.timeframeEndSec));
+    const selectedDurationSec = endSec - startSec;
+    const estimatedMinutes =
+      selectedDurationSec === 0 ? 0 : Math.ceil(selectedDurationSec / 60);
+
+    const uncoveredSeconds =
+      input.sourceId && selectedDurationSec > 0
+        ? await this.getUncoveredSecondsAsync(
+            input.sourceId,
+            input.language ?? "en",
+            startSec,
+            endSec
+          )
+        : selectedDurationSec;
+
+    const billedMinutes =
+      uncoveredSeconds === 0 ? 0 : Math.ceil(uncoveredSeconds / 60);
+    const reusedMinutes = Math.max(0, estimatedMinutes - billedMinutes);
+    const remainingAfterRunMinutes = balance.remainingMinutes - billedMinutes;
+    const trialCap = PLANS.free_trial.trialMaxSourceMinutes ?? 10;
+    const exceedsBalance = billedMinutes > balance.remainingMinutes;
+    const exceedsTrialCap = balance.plan === "free_trial" && billedMinutes > trialCap;
+
+    return {
+      timeframeStartSec: startSec,
+      timeframeEndSec: endSec,
+      selectedDurationSec,
+      estimatedMinutes,
+      reusedMinutes,
+      billedMinutes,
+      remainingAfterRunMinutes,
+      exceedsBalance,
+      exceedsTrialCap,
+      outOfMinutes:
+        exceedsBalance || exceedsTrialCap
+          ? this.buildOutOfMinutesOptions({
+              balance,
+              timeframeStartSec: startSec,
+              timeframeEndSec: endSec,
+              billedMinutes
+            })
+          : null
+    };
   }
 
   private getUserRow(userId: string): z.infer<typeof userLedgerRowSchema> {

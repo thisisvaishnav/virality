@@ -5,14 +5,17 @@ import {
   StubRenderAdapter,
   StubTranscriptionScoringAdapter
 } from "../../src/server/adapters/stubs.js";
+import { createPgTestContext, type PgTestContext } from "../helpers/pg-test.js";
 
 describe("Public metadata-only YouTube inspection and operational trust config", () => {
+  let ctx: PgTestContext;
   let instance: AppInstance;
   let clock: MutableClock;
   let transcriptionSpy: ReturnType<typeof vi.spyOn>;
   let renderSpy: ReturnType<typeof vi.spyOn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    ctx = await createPgTestContext();
     clock = new MutableClock("2026-06-01T10:00:00.000Z");
     const transcription = new StubTranscriptionScoringAdapter();
     const render = new StubRenderAdapter();
@@ -20,15 +23,20 @@ describe("Public metadata-only YouTube inspection and operational trust config",
     renderSpy = vi.spyOn(render, "renderClip");
 
     instance = createApp({
-      dbPath: ":memory:",
+      pg: ctx.sql,
       clock,
       transcriptionScoring: transcription,
-      render
+      render,
+      supabaseConfig: {
+        url: "https://example.supabase.co",
+        publishableKey: "sb_publishable_test_key"
+      }
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     instance.close();
+    await ctx.cleanup();
   });
 
   it("inspects YouTube metadata without triggering transcription or rendering and calculates processing minutes", async () => {
@@ -62,12 +70,12 @@ describe("Public metadata-only YouTube inspection and operational trust config",
     expect(transcriptionSpy).not.toHaveBeenCalled();
     expect(renderSpy).not.toHaveBeenCalled();
 
-    const events = instance.services.db
-      .prepare(`SELECT event_name, properties_json FROM analytics_events`)
-      .all() as Array<{ event_name: string; properties_json: string }>;
+    const events = await ctx.sql<
+      Array<{ event_name: string; properties: Record<string, unknown> }>
+    >`SELECT event_name, properties FROM analytics_events`;
     expect(events).toHaveLength(1);
     expect(events[0]?.event_name).toBe("landing_video_pasted");
-    expect(JSON.parse(events[0]!.properties_json)).toMatchObject({
+    expect(events[0]?.properties).toMatchObject({
       videoId: "dQw4w9WgXcQ",
       durationSec: 480,
       requiredMinutes: 8
@@ -145,7 +153,7 @@ describe("Public metadata-only YouTube inspection and operational trust config",
     });
 
     const unverifiedApp = createApp({
-      dbPath: ":memory:",
+      pg: ctx.sql,
       trustClaims: {
         noModelTraining: false,
         deleteAnytime: true,
