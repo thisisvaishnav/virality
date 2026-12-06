@@ -1,0 +1,302 @@
+import type {
+  AspectRatio,
+  BillingInterval,
+  ClipAppearanceDto,
+  ClipType,
+  PlanTier,
+  QualityMode,
+  SocialPlatform
+} from "../../shared/types.js";
+
+export interface Clock {
+  now(): Date;
+}
+
+export type YouTubeFailureCode =
+  | "invalid_url"
+  | "private"
+  | "deleted"
+  | "region_restricted";
+
+export type YouTubeMetadataResult =
+  | {
+      ok: true;
+      videoId: string;
+      title: string;
+      thumbnailUrl: string;
+      durationSec: number;
+    }
+  | {
+      ok: false;
+      code: YouTubeFailureCode;
+      reason: string;
+    };
+
+export interface YouTubeMetadataPort {
+  inspectUrl(url: string): Promise<YouTubeMetadataResult>;
+}
+
+export interface MediaUploadInput {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationHintSec?: number;
+}
+
+export type MediaUploadResult =
+  | {
+      ok: true;
+      title: string;
+      durationSec: number;
+      filePath: string;
+    }
+  | {
+      ok: false;
+      code: "invalid_file" | "unsupported_format";
+      reason: string;
+    };
+
+export interface MediaUploadPort {
+  inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult>;
+}
+
+export interface TranscriptCue {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface ScoredCandidate {
+  startSec: number;
+  endSec: number;
+  suggestedStartSec: number | null;
+  suggestedEndSec: number | null;
+  autoFixed: boolean;
+  fixConfidence: "high" | "low" | "none";
+  fixNote: string | null;
+  summary: string;
+  oneLineReason: string;
+  weakTraitWarning: string | null;
+  overallScore: number;
+  strengthLabel: "strong" | "medium" | "weak";
+  hookScore: number;
+  retentionScore: number;
+  emotionScore: number;
+  clarityScore: number;
+  trendScore: number;
+  isWeakerCandidate: boolean;
+  transcriptExcerpt: string;
+}
+
+export interface TranscriptionScoringInput {
+  sourceId: string;
+  youtubeVideoId: string | null;
+  title: string;
+  timeframeStartSec: number;
+  timeframeEndSec: number;
+  clipType: ClipType;
+  qualityMode: QualityMode;
+  language: string;
+  durationMode: "auto" | "custom";
+  durationMinSec: number;
+  durationMaxSec: number;
+  cachedCues?: TranscriptCue[];
+}
+
+export interface TranscriptionScoringResult {
+  cues: TranscriptCue[];
+  candidates: ScoredCandidate[];
+}
+
+export interface TranscriptionScoringPort {
+  analyze(input: TranscriptionScoringInput): Promise<TranscriptionScoringResult>;
+}
+
+export interface RenderClipInput {
+  clipId: string;
+  momentId?: string | null;
+  sourceId: string;
+  title: string;
+  startSec: number;
+  endSec: number;
+  aspectRatio: AspectRatio;
+  resolution: "720p" | "1080p";
+  watermarked: boolean;
+  captionCues: TranscriptCue[];
+  cropOffsetX: number;
+  appearance?: ClipAppearanceDto;
+}
+
+export type RenderClipOutput =
+  | {
+      ok: true;
+      mediaBytes: Uint8Array;
+      vttContent: string;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
+
+export interface RenderPort {
+  renderClip(input: RenderClipInput): Promise<RenderClipOutput>;
+}
+
+export interface VerificationEmailInput {
+  to: string;
+  token: string;
+  verifyUrl: string;
+  pendingSourceUrl: string | null;
+}
+
+export interface JobCompleteEmailInput {
+  to: string;
+  projectId: string;
+  projectTitle: string;
+  projectUrl: string;
+  clipCount: number;
+}
+
+export interface TeamInviteEmailInput {
+  to: string;
+  token: string;
+  inviteUrl: string;
+  memberName: string;
+  invitedByEmail: string;
+  expiresAt: string;
+}
+
+export interface SocialConnectionAlertEmailInput {
+  to: string;
+  workspaceId: string;
+  workspaceName: string;
+  platform: SocialPlatform;
+  action: "connected" | "disconnected";
+  actorEmail: string;
+  actorSeatId: string | null;
+}
+
+export type SentEmail =
+  | {
+      id: string;
+      kind: "verification";
+      to: string;
+      subject: string;
+      text: string;
+      token: string;
+      verifyUrl: string;
+      pendingSourceUrl: string | null;
+      sentAt: string;
+    }
+  | {
+      id: string;
+      kind: "job_complete";
+      to: string;
+      subject: string;
+      text: string;
+      projectId: string;
+      projectUrl: string;
+      sentAt: string;
+    }
+  | {
+      id: string;
+      kind: "team_invite";
+      to: string;
+      subject: string;
+      text: string;
+      token: string;
+      inviteUrl: string;
+      memberName: string;
+      invitedByEmail: string;
+      expiresAt: string;
+      sentAt: string;
+    }
+  | {
+      id: string;
+      kind: "social_connection_alert";
+      to: string;
+      subject: string;
+      text: string;
+      workspaceId: string;
+      workspaceName: string;
+      platform: SocialPlatform;
+      action: "connected" | "disconnected";
+      actorEmail: string;
+      actorSeatId: string | null;
+      sentAt: string;
+    };
+
+export interface EmailPort {
+  readonly outbox: readonly SentEmail[];
+  sendVerificationEmail(input: VerificationEmailInput): Promise<void>;
+  sendJobCompleteEmail(input: JobCompleteEmailInput): Promise<void>;
+  sendTeamInviteEmail(input: TeamInviteEmailInput): Promise<void>;
+  sendSocialConnectionAlertEmail(input: SocialConnectionAlertEmailInput): Promise<void>;
+}
+
+export interface SocialConnectionInfo {
+  platform: SocialPlatform;
+  accountLabel: string;
+  handle: string;
+  oauthTokenRef: string;
+}
+
+export interface PublishedPostRecord {
+  id: string;
+  workspaceId: string;
+  clipId: string;
+  platform: SocialPlatform;
+  destinationLabel: string;
+  title: string;
+  description: string;
+  hashtags: string[];
+  scheduledFor: string | null;
+  publishedAt: string;
+  externalPostId: string;
+}
+
+export interface SocialPublishPort {
+  readonly publishedPosts: readonly PublishedPostRecord[];
+  connectAccount(input: {
+    workspaceId: string;
+    platform: SocialPlatform;
+    accountLabel?: string;
+    handle?: string;
+  }): Promise<SocialConnectionInfo>;
+  suggestCopy(input: {
+    clipTitle: string;
+    transcriptExcerpt: string;
+    platform: SocialPlatform;
+  }): Promise<{ title: string; description: string; hashtags: string[] }>;
+  publishPost(input: {
+    workspaceId: string;
+    clipId: string;
+    platform: SocialPlatform;
+    destinationLabel: string;
+    title: string;
+    description: string;
+    hashtags: string[];
+    scheduledFor: string | null;
+  }): Promise<{ externalPostId: string; publishedAt: string }>;
+  getOptimalPostingTimes(input: {
+    workspaceId: string;
+    platform: SocialPlatform;
+  }): Promise<string[]>;
+}
+
+export interface BillingPort {
+  checkoutPlan(input: {
+    userId: string;
+    plan: Exclude<PlanTier, "free_trial">;
+    interval: BillingInterval;
+  }): Promise<{ ok: true; subscriptionRef: string }>;
+  purchaseTopup(input: {
+    userId: string;
+    packCode: string;
+    priceCents: number;
+  }): Promise<{ ok: true; paymentRef: string }>;
+  addExtraSeats(input: {
+    userId: string;
+    seats: number;
+  }): Promise<{ ok: true; paymentRef: string }>;
+}

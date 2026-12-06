@@ -1,0 +1,98 @@
+import { execSync } from "node:child_process";
+import { launchBrowser } from "./harness.js";
+import { runAuthOnboardingE2e } from "./auth-onboarding.e2e.js";
+import { runBillingMinutesE2e } from "./billing-minutes.e2e.js";
+import { runFreeTrialE2e } from "./free-trial.e2e.js";
+import { runLandingDemoE2e } from "./landing-demo.e2e.js";
+import { runLandingPageE2e } from "./landing-page.e2e.js";
+import { runMomentReviewE2e } from "./moment-review.e2e.js";
+import { runPublishingBoardE2e } from "./publishing-board.e2e.js";
+import { runRenderEditorE2e } from "./render-editor.e2e.js";
+import { runRetentionDeletionE2e } from "./retention-deletion.e2e.js";
+import { runSourceConfigureE2e } from "./source-configure.e2e.js";
+import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
+import { runWorkspacesE2e } from "./workspaces.e2e.js";
+import { runSeatAuthE2e } from "./seat-auth.e2e.js";
+import { runAnalyticsBenchmarkE2e } from "./analytics-benchmark.e2e.js";
+
+async function main(): Promise<void> {
+  execSync("pnpm vite build", { stdio: "inherit" });
+
+  const browser = await launchBrowser();
+  try {
+    const suites: Array<{ name: string; run: () => Promise<void> }> = [
+      {
+        name: "auth-onboarding",
+        run: () => runAuthOnboardingE2e(browser)
+      },
+      {
+        name: "landing-demo",
+        run: () => runLandingDemoE2e(browser)
+      },
+      {
+        name: "landing-page",
+        run: () => runLandingPageE2e(browser)
+      },
+      {
+        name: "source-configure",
+        run: () => runSourceConfigureE2e(browser)
+      },
+      {
+        name: "moment-review",
+        run: () => runMomentReviewE2e(browser)
+      },
+      {
+        name: "waiting-surface",
+        run: () => runWaitingSurfaceE2e(browser)
+      },
+      {
+        name: "render-editor",
+        run: () => runRenderEditorE2e(browser)
+      },
+      {
+        name: "billing-minutes",
+        run: () => runBillingMinutesE2e(browser)
+      },
+      {
+        name: "free-trial",
+        run: () => runFreeTrialE2e(browser)
+      },
+      {
+        name: "workspaces",
+        run: () => runWorkspacesE2e(browser)
+      },
+      {
+        name: "seat-auth",
+        run: () => runSeatAuthE2e(browser)
+      },
+      {
+        name: "publishing-board",
+        run: () => runPublishingBoardE2e(browser)
+      },
+      {
+        name: "retention-deletion",
+        run: () => runRetentionDeletionE2e(browser)
+      },
+      {
+        name: "analytics-benchmark",
+        run: () => runAnalyticsBenchmarkE2e(browser)
+      }
+    ];
+
+    for (const suite of suites) {
+      const startedAt = Date.now();
+      await suite.run();
+      const elapsedMs = Date.now() - startedAt;
+      process.stdout.write(`PASS e2e/${suite.name} (${elapsedMs}ms)\n`);
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((error: unknown) => {
+  process.stderr.write(
+    `E2E failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`
+  );
+  process.exitCode = 1;
+});

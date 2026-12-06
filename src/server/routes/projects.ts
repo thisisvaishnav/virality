@@ -1,0 +1,317 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import {
+  ASPECT_RATIOS,
+  CLIP_TYPES,
+  DURATION_MODES,
+  QUALITY_MODES
+} from "../../shared/types.js";
+import type { AnalysisService } from "../services/analysis.js";
+import type { AuthService } from "../services/auth.js";
+import { AppError } from "../services/errors.js";
+import type { QueueService } from "../services/queue.js";
+import type { RenderService } from "../services/render.js";
+import type { SourceService } from "../services/source.js";
+import type { WorkspaceService } from "../services/workspace.js";
+import { extractRequestFingerprint } from "../services/trial.js";
+import { createAuthMiddleware, type AppVariables } from "./middleware.js";
+
+const renderProjectBodySchema = z
+  .object({
+    momentIds: z.array(z.string().min(1)).optional(),
+    topN: z.number().int().min(1).max(20).optional()
+  })
+  .optional();
+
+const analyzeBodySchema = z
+  .object({
+    clipType: z.enum(CLIP_TYPES).optional(),
+    qualityMode: z.enum(QUALITY_MODES).optional(),
+    timeframeStartSec: z.number().min(0).optional(),
+    timeframeEndSec: z.number().min(1).optional(),
+    async: z.boolean().optional(),
+    mode: z.enum(["sync", "async"]).optional()
+  })
+  .optional();
+
+const updateMomentBodySchema = z.object({
+  startSec: z.number().min(0).optional(),
+  endSec: z.number().min(0).optional(),
+  applySuggestedFix: z.boolean().optional(),
+  selected: z.boolean().optional()
+});
+
+const bulkMomentsBodySchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.enum(["select", "reject"]),
+    momentIds: z.array(z.string().min(1)).min(1)
+  }),
+  z.object({
+    action: z.enum(["select_top_n", "generate_top_n"]),
+    topN: z.number().int().min(1).max(20)
+  })
+]);
+
+const updateConfigBodySchema = z.object({
+  clipType: z.enum(CLIP_TYPES),
+  durationMode: z.enum(DURATION_MODES),
+  durationMinSec: z.number().int().optional(),
+  durationMaxSec: z.number().int().optional(),
+  aspectRatio: z.enum(ASPECT_RATIOS),
+  language: z.string().min(1),
+  qualityMode: z.enum(QUALITY_MODES).optional(),
+  timeframeStartSec: z.number().min(0),
+  timeframeEndSec: z.number().min(1),
+  autoHook: z.boolean(),
+  smartReframing: z.boolean(),
+  aiMusic: z.boolean(),
+  captionStyle: z.string().min(1),
+  fontFamily: z.string().optional(),
+  primaryColor: z.string().optional(),
+  accentColor: z.string().optional(),
+  splitScreenEnabled: z.boolean(),
+  splitScreenPreset: z.string().nullable(),
+  splitRatio: z.string().min(1),
+  resumePending: z.boolean().optional()
+});
+
+function parseOptionalInt(value: string | undefined): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return undefined;
+  }
+  return Math.floor(parsed);
+}
+
+export function createProjectRoutes(
+  authService: AuthService,
+  sourceService: SourceService,
+  analysisService: AnalysisService,
+  renderService: RenderService,
+  queueService?: QueueService,
+  workspaceService?: WorkspaceService
+): Hono<{ Variables: AppVariables }> {
+  const router = new Hono<{ Variables: AppVariables }>();
+  const requireAuth = createAuthMiddleware(authService);
+
+  router.use("*", requireAuth);
+
+  router.get("/", (c) => {
+    const auth = c.get("auth");
+    const workspaceId = c.req.query("workspaceId");
+    const projects = sourceService.listProjectsForUser(auth.user.id, workspaceId);
+    return c.json({ projects }, 200);
+  });
+
+  router.get("/configure-context", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.query("projectId") || undefined;
+    const timeframeStartSec = parseOptionalInt(c.req.query("timeframeStartSec"));
+    const timeframeEndSec = parseOptionalInt(c.req.query("timeframeEndSec"));
+    const language = c.req.query("language") || undefined;
+    const trackView = c.req.query("track") === "1";
+
+    const context = sourceService.getConfigureContext({
+      userId: auth.user.id,
+      activeWorkspaceId: auth.activeWorkspace.id,
+      projectId,
+      timeframeStartSec,
+      timeframeEndSec,
+      language,
+      trackView
+    });
+
+    return c.json(context, 200);
+  });
+
+  router.get("/:id", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const details = sourceService.getProjectDetails(projectId, auth.user.id);
+    return c.json(details, 200);
+  });
+
+  router.delete("/:id", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const result = sourceService.deleteProject(projectId, auth.user.id);
+    return c.json(result, 200);
+  });
+
+  router.put("/:id/config", async (c) => {
+    const auth = c.get("auth");
+    const sessionId = c.get("sessionId");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = updateConfigBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid project configuration payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const updated = sourceService.updateProjectConfig({
+      projectId,
+      userId: auth.user.id,
+      patch: parsed.data
+    });
+
+    if (parsed.data.resumePending) {
+      authService.clearPendingSource(sessionId);
+    }
+
+    return c.json(updated, 200);
+  });
+
+  router.post("/:id/analyze", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => undefined);
+    const parsed = analyzeBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid moment analysis payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
+    const isAsync = parsed.data?.async === true || parsed.data?.mode === "async";
+    const overrides = parsed.data
+      ? {
+          clipType: parsed.data.clipType,
+          qualityMode: parsed.data.qualityMode,
+          timeframeStartSec: parsed.data.timeframeStartSec,
+          timeframeEndSec: parsed.data.timeframeEndSec
+        }
+      : undefined;
+
+    if (isAsync && queueService) {
+      const queued = queueService.enqueueJob({
+        projectId,
+        userId: auth.user.id,
+        overrides,
+        fingerprint
+      });
+      return c.json(queued, 202);
+    }
+
+    const result = await analysisService.analyzeProject({
+      projectId,
+      userId: auth.user.id,
+      overrides,
+      fingerprint
+    });
+
+    const ws = workspaceService?.findByIdForUser(
+      result.project.workspaceId,
+      auth.user.id
+    );
+    if (
+      ws?.autoGenerateEnabled &&
+      !result.project.isTrial &&
+      result.moments.length > 0
+    ) {
+      renderService.startRenderBatch({
+        projectId,
+        userId: auth.user.id,
+        topN: Math.min(3, result.moments.length)
+      });
+    }
+
+    return c.json(result, 201);
+  });
+
+  router.get("/:id/moments", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const result = analysisService.getProjectMoments(projectId, auth.user.id);
+    return c.json(result, 200);
+  });
+
+  router.patch("/:id/moments/:momentId", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const momentId = c.req.param("momentId");
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = updateMomentBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid moment update payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const updated = analysisService.updateMoment({
+      projectId,
+      momentId,
+      userId: auth.user.id,
+      ...parsed.data
+    });
+    return c.json(updated, 200);
+  });
+
+  router.post("/:id/moments/bulk", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = bulkMomentsBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid bulk moment action payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const result = analysisService.bulkUpdateMoments({
+      projectId,
+      userId: auth.user.id,
+      ...parsed.data
+    });
+    return c.json(result, 200);
+  });
+
+  router.post("/:id/render", async (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const rawBody = await c.req.json().catch(() => undefined);
+    const parsed = renderProjectBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid render request payload.",
+        parsed.error.flatten()
+      );
+    }
+
+    const result = renderService.startRenderBatch({
+      projectId,
+      userId: auth.user.id,
+      momentIds: parsed.data?.momentIds,
+      topN: parsed.data?.topN
+    });
+    return c.json(result, 202);
+  });
+
+  router.get("/:id/clips", (c) => {
+    const auth = c.get("auth");
+    const projectId = c.req.param("id");
+    const result = renderService.listProjectClips(projectId, auth.user.id);
+    return c.json(result, 200);
+  });
+
+  return router;
+}

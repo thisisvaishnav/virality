@@ -12,6 +12,9 @@ coverage/
 # Cache & temp
 .cache/
 tmp/
+*.sqlite*
+*.db*
+test-results/
 
 # Environment & secrets
 .env
