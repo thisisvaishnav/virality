@@ -1,6 +1,7 @@
 import type {
   AspectRatio,
   BillingInterval,
+  ClipAppearanceDto,
   ClipType,
   PlanTier,
   QualityMode,
@@ -113,6 +114,7 @@ export interface TranscriptionScoringPort {
 
 export interface RenderClipInput {
   clipId: string;
+  momentId?: string | null;
   sourceId: string;
   title: string;
   startSec: number;
@@ -122,6 +124,7 @@ export interface RenderClipInput {
   watermarked: boolean;
   captionCues: TranscriptCue[];
   cropOffsetX: number;
+  appearance?: ClipAppearanceDto;
 }
 
 export type RenderClipOutput =

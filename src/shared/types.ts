@@ -388,3 +388,69 @@ export interface ProjectMomentsResultDto {
   qualityFraming: QualityFramingDto;
   transcriptCues: TranscriptCueDto[];
 }
+
+export const RENDER_STATUSES = ["queued", "rendering", "ready", "failed"] as const;
+export type RenderStatus = (typeof RENDER_STATUSES)[number];
+
+export const APPROVAL_STATUSES = [
+  "ready",
+  "needs_review",
+  "approved",
+  "scheduled",
+  "published"
+] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+export const CLIP_RESOLUTIONS = ["720p", "1080p"] as const;
+export type ClipResolution = (typeof CLIP_RESOLUTIONS)[number];
+
+export const EDITOR_FONT_FAMILIES = [
+  "Geist",
+  "Inter",
+  "Space Grotesk",
+  "Plus Jakarta Sans"
+] as const;
+
+export interface ClipAppearanceDto {
+  captionStyle: string;
+  fontFamily: string;
+  primaryColor: string;
+  accentColor: string;
+}
+
+export interface ClipDto {
+  id: string;
+  projectId: string;
+  workspaceId: string;
+  momentId: string | null;
+  title: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  captionCues: TranscriptCueDto[];
+  cropOffsetX: number;
+  appearance: ClipAppearanceDto;
+  resolution: ClipResolution;
+  watermarked: boolean;
+  renderStatus: RenderStatus;
+  autoRetryCount: number;
+  renderError: string | null;
+  approvalStatus: ApprovalStatus;
+  mediaUrl: string | null;
+  vttUrl: string | null;
+  createdAt: string;
+}
+
+export interface RenderBatchSummaryDto {
+  total: number;
+  queued: number;
+  rendering: number;
+  ready: number;
+  failed: number;
+}
+
+export interface ProjectClipsResultDto {
+  projectId: string;
+  clips: ClipDto[];
+  summary: RenderBatchSummaryDto;
+}

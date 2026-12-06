@@ -4,6 +4,7 @@ import { runAuthOnboardingE2e } from "./auth-onboarding.e2e.js";
 import { runLandingDemoE2e } from "./landing-demo.e2e.js";
 import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runMomentReviewE2e } from "./moment-review.e2e.js";
+import { runRenderEditorE2e } from "./render-editor.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
 
 async function main(): Promise<void> {
@@ -31,6 +32,10 @@ async function main(): Promise<void> {
       {
         name: "moment-review",
         run: () => runMomentReviewE2e(browser)
+      },
+      {
+        name: "render-editor",
+        run: () => runRenderEditorE2e(browser)
       }
     ];
 

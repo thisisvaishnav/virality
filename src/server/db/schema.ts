@@ -238,6 +238,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     render_error TEXT,
     approval_status TEXT NOT NULL DEFAULT 'ready',
     media_url TEXT,
+    media_bytes BLOB,
+    vtt_content TEXT,
     retention_expires_at TEXT,
     deleted_at TEXT,
     created_at TEXT NOT NULL
@@ -315,5 +317,15 @@ export function applySchema(db: DatabaseSync): void {
     .all() as Array<{ name: string }>;
   if (!projectCols.some((col) => col.name === "config_json")) {
     db.exec(`ALTER TABLE projects ADD COLUMN config_json TEXT`);
+  }
+
+  const clipCols = db
+    .prepare(`PRAGMA table_info(clips)`)
+    .all() as Array<{ name: string }>;
+  if (!clipCols.some((col) => col.name === "media_bytes")) {
+    db.exec(`ALTER TABLE clips ADD COLUMN media_bytes BLOB`);
+  }
+  if (!clipCols.some((col) => col.name === "vtt_content")) {
+    db.exec(`ALTER TABLE clips ADD COLUMN vtt_content TEXT`);
   }
 }
