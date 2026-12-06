@@ -29,6 +29,7 @@ import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
 import { Link, navigate, useLocation } from "../lib/router.js";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
@@ -293,7 +294,8 @@ export function ConfigurePage() {
   }
 
   const handleDismissPending = async () => {
-    await api.clearPendingSource();
+    clearStoredPendingSource();
+    clearPendingAuthIntent();
     setSourceUrl("");
     setPendingInspectionTitle(null);
     setPendingInspectionDurationSec(null);
@@ -325,6 +327,8 @@ export function ConfigurePage() {
       });
       applyIngestResult(result);
       if (session.pendingSource) {
+        clearStoredPendingSource();
+        clearPendingAuthIntent();
         await refreshSession();
       }
     } catch (err: unknown) {
@@ -359,6 +363,8 @@ export function ConfigurePage() {
       });
       applyIngestResult(result);
       if (session.pendingSource) {
+        clearStoredPendingSource();
+        clearPendingAuthIntent();
         await refreshSession();
       }
     } catch (err: unknown) {
@@ -425,6 +431,8 @@ export function ConfigurePage() {
 
     applyIngestResult(updated);
     if (session.pendingSource) {
+      clearStoredPendingSource();
+      clearPendingAuthIntent();
       await refreshSession();
     }
     return updated;

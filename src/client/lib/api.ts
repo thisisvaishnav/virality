@@ -18,6 +18,7 @@ import type {
   EnqueueAnalysisResultDto,
   InvitePreviewDto,
   JobStatusResponseDto,
+  PendingSource,
   PendingSourceMeta,
   PlanTier,
   PostingSchedulePreferencesDto,
@@ -30,7 +31,6 @@ import type {
   PublishPlatformTargetInput,
   PublishPrepareResponseDto,
   QualityMode,
-  SignupResultDto,
   SocialConnectionDto,
   SocialPlatform,
   TrackedAnalyticsEventName,
@@ -50,6 +50,8 @@ import type {
   YouTubeInspectResultDto,
   YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
+import { buildRequestHeaders } from "./auth-helpers.js";
+import { getCurrentAccessToken } from "./supabase.js";
 
 const DEVICE_ID_STORAGE_KEY = "virality_device_id";
 
@@ -90,14 +92,19 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const isFormData =
     typeof FormData !== "undefined" && init?.body instanceof FormData;
   const deviceId = getClientDeviceId();
+  const accessToken = url.startsWith("/api/public/")
+    ? null
+    : await getCurrentAccessToken();
+  const headers = buildRequestHeaders(init?.headers, {
+    accessToken,
+    deviceId,
+    hasBody: Boolean(init?.body),
+    isFormData
+  });
   const res = await fetch(url, {
     credentials: "same-origin",
     ...init,
-    headers: {
-      ...(deviceId ? { "x-device-id": deviceId } : {}),
-      ...(init?.body && !isFormData ? { "content-type": "application/json" } : {}),
-      ...init?.headers
-    }
+    headers
   });
 
   if (!res.ok) {
@@ -138,22 +145,14 @@ export const api = {
     });
   },
 
-  signup(input: {
-    email: string;
-    password: string;
-    pendingSourceUrl?: string;
-    pendingSourceMeta?: PendingSourceMeta;
-  }): Promise<SignupResultDto> {
-    return requestJson<SignupResultDto>("/api/auth/signup", {
+  bootstrap(input?: {
+    pendingSource?: PendingSource | null;
+  }): Promise<VerifyEmailResultDto> {
+    return requestJson<VerifyEmailResultDto>("/api/auth/bootstrap", {
       method: "POST",
-      body: JSON.stringify(input)
-    });
-  },
-
-  verifyEmail(token: string): Promise<VerifyEmailResultDto> {
-    return requestJson<VerifyEmailResultDto>("/api/auth/verify-email", {
-      method: "POST",
-      body: JSON.stringify({ token })
+      body: JSON.stringify({
+        pendingSource: input?.pendingSource ?? null
+      })
     });
   },
 
@@ -174,19 +173,6 @@ export const api = {
     });
   },
 
-  login(input: { email: string; password: string }): Promise<AuthSessionDto> {
-    return requestJson<AuthSessionDto>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify(input)
-    });
-  },
-
-  logout(): Promise<{ ok: true }> {
-    return requestJson<{ ok: true }>("/api/auth/logout", {
-      method: "POST"
-    });
-  },
-
   getMe(): Promise<AuthSessionDto> {
     return requestJson<AuthSessionDto>("/api/auth/me");
   },
@@ -195,12 +181,6 @@ export const api = {
     return requestJson<AuthSessionDto>("/api/auth/active-workspace", {
       method: "POST",
       body: JSON.stringify({ workspaceId })
-    });
-  },
-
-  clearPendingSource(): Promise<{ ok: true }> {
-    return requestJson<{ ok: true }>("/api/auth/pending-source", {
-      method: "DELETE"
     });
   },
 

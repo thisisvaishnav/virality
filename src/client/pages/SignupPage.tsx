@@ -1,16 +1,22 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { PendingSource } from "../../shared/types.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { PublicHeader } from "../components/PublicHeader.js";
-import { api, ApiClientError } from "../lib/api.js";
+import { api } from "../lib/api.js";
+import { useAuth } from "../lib/auth-context.js";
+import { resolvePostAuthRedirect } from "../lib/auth-helpers.js";
 import {
-  clearStoredPendingSource,
-  readPendingSourceFromContext
+  clearPendingAuthIntent,
+  readPendingSourceFromContext,
+  savePendingAuthIntent,
+  savePendingSource
 } from "../lib/pending-source.js";
-import { Link, useLocation } from "../lib/router.js";
+import { Link, navigate, useLocation } from "../lib/router.js";
+import { getSupabaseClient } from "../lib/supabase.js";
 
 export function SignupPage() {
   const { search } = useLocation();
+  const { setSession } = useAuth();
   const initialPending = useMemo(() => readPendingSourceFromContext(search), [search]);
   const isManualUploadIntent = useMemo(
     () => new URLSearchParams(search).get("mode") === "upload",
@@ -19,10 +25,29 @@ export function SignupPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [pendingSource, setPendingSource] = useState<PendingSource | null>(initialPending);
+  const [pendingSource] = useState<PendingSource | null>(initialPending);
   const [submitting, setSubmitting] = useState(false);
+  const [oauthSubmitting, setOauthSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialPending) {
+      savePendingSource(initialPending);
+    } else if (isManualUploadIntent) {
+      savePendingAuthIntent("upload");
+    } else {
+      clearPendingAuthIntent();
+    }
+  }, [initialPending, isManualUploadIntent]);
+
+  const preserveRedirectContext = () => {
+    if (pendingSource) {
+      savePendingSource(pendingSource);
+    } else if (isManualUploadIntent) {
+      savePendingAuthIntent("upload");
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -30,27 +55,70 @@ export function SignupPage() {
     setSubmitting(true);
 
     try {
-      const result = await api.signup({
-        email,
+      preserveRedirectContext();
+      const supabase = await getSupabaseClient();
+      const redirectTo = `${window.location.origin}/auth/callback`;
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
         password,
-        ...(pendingSource
-          ? {
-              pendingSourceUrl: pendingSource.url,
-              ...(pendingSource.meta ? { pendingSourceMeta: pendingSource.meta } : {})
-            }
-          : {})
+        options: {
+          emailRedirectTo: redirectTo
+        }
       });
-      clearStoredPendingSource();
-      setVerificationSentTo(result.user.email);
-      setPendingSource(result.pendingSource);
-    } catch (error) {
-      if (error instanceof ApiClientError) {
+
+      if (error) {
         setErrorMessage(error.message);
-      } else {
-        setErrorMessage("Could not create account. Please try again.");
+        return;
       }
+
+      if (data.session) {
+        const bootstrapped = await api.bootstrap({ pendingSource });
+        setSession({
+          ...bootstrapped,
+          pendingSource: bootstrapped.pendingSource ?? pendingSource
+        });
+        const nextRoute = resolvePostAuthRedirect({
+          bootstrapRedirectTo: bootstrapped.redirectTo,
+          pendingSource,
+          pendingIntent: isManualUploadIntent ? "upload" : null
+        });
+        navigate(nextRoute, { replace: true });
+        return;
+      }
+
+      setVerificationSentTo(email.trim());
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not create account. Please try again."
+      );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGoogleSignUp = async () => {
+    setErrorMessage(null);
+    setOauthSubmitting(true);
+    try {
+      preserveRedirectContext();
+      const supabase = await getSupabaseClient();
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`
+        }
+      });
+      if (error) {
+        setErrorMessage(error.message);
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Could not start Google sign-in."
+      );
+    } finally {
+      setOauthSubmitting(false);
     }
   };
 
@@ -110,6 +178,16 @@ export function SignupPage() {
                 </div>
               ) : null}
 
+              <button
+                type="button"
+                className="btn"
+                data-testid="google-oauth-button"
+                disabled={submitting || oauthSubmitting}
+                onClick={() => void handleGoogleSignUp()}
+              >
+                {oauthSubmitting ? "Redirecting to Google..." : "Continue with Google"}
+              </button>
+
               <form className="form-stack" onSubmit={(e) => void handleSubmit(e)}>
                 <div className="field">
                   <label htmlFor="signup-email">Work email</label>
@@ -143,7 +221,7 @@ export function SignupPage() {
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={submitting}
+                  disabled={submitting || oauthSubmitting}
                 >
                   {submitting ? "Creating account..." : "Create account & send verification"}
                 </button>
