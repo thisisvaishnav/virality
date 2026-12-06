@@ -1,0 +1,207 @@
+import { existsSync, readFileSync } from "node:fs";
+import { extname, join, normalize, resolve } from "node:path";
+import { Hono } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { openDatabase, type AppDatabase } from "./db/database.js";
+import type {
+  BillingPort,
+  Clock,
+  EmailPort,
+  MediaUploadPort,
+  RenderPort,
+  SocialPublishPort,
+  TranscriptionScoringPort,
+  YouTubeMetadataPort
+} from "./adapters/ports.js";
+import {
+  StubBillingAdapter,
+  StubEmailAdapter,
+  StubMediaUploadAdapter,
+  StubRenderAdapter,
+  StubSocialPublishAdapter,
+  StubTranscriptionScoringAdapter,
+  StubYouTubeMetadataAdapter,
+  SystemClock
+} from "./adapters/stubs.js";
+import { AnalyticsService } from "./services/analytics.js";
+import { AuthService } from "./services/auth.js";
+import { AppError } from "./services/errors.js";
+import { WorkspaceService } from "./services/workspace.js";
+import { createAuthRoutes } from "./routes/auth.js";
+import { createWorkspaceRoutes } from "./routes/workspaces.js";
+
+export interface AppServices {
+  db: AppDatabase;
+  clock: Clock;
+  youtubeMetadata: YouTubeMetadataPort;
+  mediaUpload: MediaUploadPort;
+  transcriptionScoring: TranscriptionScoringPort;
+  render: RenderPort;
+  email: EmailPort;
+  socialPublish: SocialPublishPort;
+  billing: BillingPort;
+  analytics: AnalyticsService;
+  workspaces: WorkspaceService;
+  auth: AuthService;
+}
+
+export interface AppOverrides {
+  dbPath?: string;
+  db?: AppDatabase;
+  clock?: Clock;
+  youtubeMetadata?: YouTubeMetadataPort;
+  mediaUpload?: MediaUploadPort;
+  transcriptionScoring?: TranscriptionScoringPort;
+  render?: RenderPort;
+  email?: EmailPort;
+  socialPublish?: SocialPublishPort;
+  billing?: BillingPort;
+  clientDistDir?: string;
+  enableDevOutbox?: boolean;
+}
+
+export interface AppInstance {
+  app: Hono;
+  services: AppServices;
+  close: () => void;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2"
+};
+
+export function createApp(overrides: AppOverrides = {}): AppInstance {
+  const ownsDb = !overrides.db;
+  const db = overrides.db ?? openDatabase(overrides.dbPath ?? ":memory:");
+  const clock = overrides.clock ?? new SystemClock();
+  const youtubeMetadata = overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter();
+  const mediaUpload = overrides.mediaUpload ?? new StubMediaUploadAdapter();
+  const transcriptionScoring =
+    overrides.transcriptionScoring ?? new StubTranscriptionScoringAdapter();
+  const render = overrides.render ?? new StubRenderAdapter();
+  const email = overrides.email ?? new StubEmailAdapter(clock);
+  const socialPublish = overrides.socialPublish ?? new StubSocialPublishAdapter(clock);
+  const billing = overrides.billing ?? new StubBillingAdapter();
+
+  const analytics = new AnalyticsService(db, clock);
+  const workspaces = new WorkspaceService(db, clock, analytics);
+  const auth = new AuthService(db, clock, email, workspaces, analytics);
+
+  const services: AppServices = {
+    db,
+    clock,
+    youtubeMetadata,
+    mediaUpload,
+    transcriptionScoring,
+    render,
+    email,
+    socialPublish,
+    billing,
+    analytics,
+    workspaces,
+    auth
+  };
+
+  const app = new Hono();
+
+  app.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json(
+        {
+          error: {
+            code: err.code,
+            message: err.message,
+            ...(err.details !== undefined ? { details: err.details } : {})
+          }
+        },
+        err.status as ContentfulStatusCode
+      );
+    }
+    return c.json(
+      {
+        error: {
+          code: "INTERNAL_ERROR",
+          message: err instanceof Error ? err.message : "Unexpected server error."
+        }
+      },
+      500
+    );
+  });
+
+  app.get("/api/health", (c) => {
+    return c.json({ ok: true, time: clock.now().toISOString() }, 200);
+  });
+
+  app.route("/api/auth", createAuthRoutes(auth));
+  app.route("/api/workspaces", createWorkspaceRoutes(auth, workspaces));
+
+  const devOutboxEnabled =
+    overrides.enableDevOutbox ?? process.env.NODE_ENV !== "production";
+  if (devOutboxEnabled) {
+    app.get("/api/dev/outbox", (c) => {
+      const to = c.req.query("to")?.trim().toLowerCase();
+      const items = to
+        ? email.outbox.filter((item) => item.to.toLowerCase() === to)
+        : email.outbox;
+      return c.json({ emails: items }, 200);
+    });
+  }
+
+  app.all("/api/*", (c) => {
+    return c.json(
+      { error: { code: "NOT_FOUND", message: `API route not found: ${c.req.path}` } },
+      404
+    );
+  });
+
+  const clientDistDir = resolve(
+    overrides.clientDistDir ?? join(process.cwd(), "dist", "client")
+  );
+  if (existsSync(clientDistDir)) {
+    app.get("*", (c) => {
+      const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
+      const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
+      const candidatePath = resolve(clientDistDir, `.${safeRel}`);
+      const indexPath = join(clientDistDir, "index.html");
+
+      if (
+        candidatePath.startsWith(clientDistDir) &&
+        existsSync(candidatePath) &&
+        !candidatePath.endsWith("/")
+      ) {
+        try {
+          const content = readFileSync(candidatePath);
+          const mime = MIME_BY_EXT[extname(candidatePath)] ?? "application/octet-stream";
+          return c.body(content, 200, { "content-type": mime });
+        } catch {
+          // Fall back to SPA index.html
+        }
+      }
+
+      if (existsSync(indexPath)) {
+        const html = readFileSync(indexPath, "utf-8");
+        return c.html(html, 200);
+      }
+
+      return c.text("Not Found", 404);
+    });
+  }
+
+  return {
+    app,
+    services,
+    close: () => {
+      if (ownsDb) {
+        db.close();
+      }
+    }
+  };
+}
