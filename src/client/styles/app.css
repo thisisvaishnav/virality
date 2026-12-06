@@ -1834,3 +1834,31 @@
     grid-template-columns: 1fr;
   }
 }
+
+.plan-banner-expired {
+  border-bottom-color: rgba(255, 107, 107, 0.45);
+  background: rgba(255, 107, 107, 0.08);
+  color: var(--text);
+}
+
+.editor-section-locked {
+  opacity: 0.85;
+  border-style: dashed;
+}
+
+.paywall-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(11, 13, 10, 0.78);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.paywall-dialog {
+  width: min(580px, 100%);
+  border-color: rgba(197, 250, 82, 0.45);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}

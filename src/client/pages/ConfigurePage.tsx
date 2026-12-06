@@ -14,12 +14,14 @@ import {
   type ClipType,
   type CostPreviewDto,
   type DurationMode,
+  type PaywallFeature,
   type ProjectDto,
   type QualityMode,
   type SourceDto,
   type SourceIngestResultDto
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { ApiClientError, api } from "../lib/api.js";
@@ -102,6 +104,7 @@ export function ConfigurePage() {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [generatingClips, setGeneratingClips] = useState(false);
+  const [paywallFeature, setPaywallFeature] = useState<PaywallFeature | null>(null);
 
   // Configuration state prefilled from active workspace
   const [clipType, setClipType] = useState<ClipType>(ws?.defaultClipType ?? "viral_clips");
@@ -469,6 +472,13 @@ export function ConfigurePage() {
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
         setSaveError(err.message);
+        if (err.code === "TRIAL_SOURCE_CAP_EXCEEDED") {
+          setPaywallFeature("source_cap");
+        } else if (err.code === "TRIAL_ATTEMPT_USED" || err.code === "TRIAL_ABUSE_GUARD") {
+          setPaywallFeature("trial_used");
+        } else if (err.code === "TRIAL_EXPIRED") {
+          setPaywallFeature("expired");
+        }
       } else {
         setSaveError("Moment analysis failed. Please try again.");
       }
@@ -675,10 +685,42 @@ export function ConfigurePage() {
           </div>
 
           {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
-            <div className="error-banner" style={{ marginTop: "12px" }} role="status">
-              {costPreview.exceedsTrialCap
-                ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
-                : "Selected timeframe exceeds your remaining minute balance. Trim the processing timeframe below, buy a top-up pack, or upgrade your plan."}
+            <div
+              className="error-banner stack-sm"
+              style={{ marginTop: "12px" }}
+              role="status"
+              data-testid="trial-cap-banner"
+            >
+              <span>
+                {costPreview.exceedsTrialCap
+                  ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
+                  : "Selected timeframe exceeds your remaining minute balance. Trim the processing timeframe below, buy a top-up pack, or upgrade your plan."}
+              </span>
+              {costPreview.exceedsTrialCap ? (
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="trim-to-10m-btn"
+                    onClick={() => {
+                      setTimeframeStartSec(0);
+                      setTimeframeEndSec(
+                        maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
+                      );
+                    }}
+                  >
+                    Trim to first 10:00
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    data-testid="trial-cap-upgrade-btn"
+                    onClick={() => setPaywallFeature("source_cap")}
+                  >
+                    Upgrade for longer videos
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -1054,6 +1096,12 @@ export function ConfigurePage() {
           </div>
         </form>
       </div>
+
+      <ContextualPaywall
+        feature={paywallFeature}
+        projectId={loadedProject?.id}
+        onClose={() => setPaywallFeature(null)}
+      />
     </AppShell>
   );
 }

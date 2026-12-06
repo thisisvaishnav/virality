@@ -14,6 +14,7 @@ import {
 } from "../../shared/types.js";
 import type { WorkspaceService } from "./workspace.js";
 import type { AnalyticsService } from "./analytics.js";
+import type { RequestFingerprint, TrialService } from "./trial.js";
 import { AppError } from "./errors.js";
 
 const VERIFICATION_TTL_HOURS = 24;
@@ -121,6 +122,7 @@ export interface SignupInput {
   password: string;
   pendingSourceUrl?: string;
   pendingSourceMeta?: PendingSourceMeta;
+  fingerprint?: RequestFingerprint;
 }
 
 export class AuthService {
@@ -129,19 +131,22 @@ export class AuthService {
   private readonly emailPort: EmailPort;
   private readonly workspaces: WorkspaceService;
   private readonly analytics: AnalyticsService;
+  private readonly trial: TrialService;
 
   constructor(
     db: AppDatabase,
     clock: Clock,
     emailPort: EmailPort,
     workspaces: WorkspaceService,
-    analytics: AnalyticsService
+    analytics: AnalyticsService,
+    trial: TrialService
   ) {
     this.db = db;
     this.clock = clock;
     this.emailPort = emailPort;
     this.workspaces = workspaces;
     this.analytics = analytics;
+    this.trial = trial;
   }
 
   async signup(input: SignupInput): Promise<SignupResultDto> {
@@ -152,6 +157,11 @@ export class AuthService {
     if (existing) {
       throw new AppError(409, "EMAIL_EXISTS", "An account with this email already exists.");
     }
+
+    this.trial.assertSignupEligible({
+      email: normalizedEmail,
+      fingerprint: input.fingerprint
+    });
 
     const userId = randomUUID();
     const verificationId = randomUUID();
@@ -199,7 +209,10 @@ export class AuthService {
     };
   }
 
-  verifyEmail(token: string): { sessionId: string; result: VerifyEmailResultDto } {
+  verifyEmail(
+    token: string,
+    fingerprint?: RequestFingerprint
+  ): { sessionId: string; result: VerifyEmailResultDto } {
     const raw = this.db
       .prepare(`SELECT * FROM email_verifications WHERE token = ?`)
       .get(token);
@@ -269,8 +282,17 @@ export class AuthService {
         throw new AppError(404, "USER_NOT_FOUND", "User not found.");
       }
 
+      const userDto = toUserDto(rawUser);
+      if (userDto.plan === "free_trial") {
+        this.trial.recordVerifiedTrialAccount({
+          userId: userDto.id,
+          email: userDto.email,
+          fingerprint
+        });
+      }
+
       return {
-        user: toUserDto(rawUser),
+        user: userDto,
         defaultWorkspace: defaultWs,
         allWorkspaces: this.workspaces.listForUser(verification.user_id)
       };
@@ -280,6 +302,7 @@ export class AuthService {
       verification.pending_source_url,
       verification.pending_source_meta_json
     );
+    const trial = this.trial.getTrialStatus(user.id);
 
     return {
       sessionId,
@@ -288,6 +311,7 @@ export class AuthService {
         activeWorkspace: defaultWorkspace,
         workspaces: allWorkspaces,
         pendingSource,
+        trial,
         redirectTo: pendingSource ? "/app/configure" : "/app"
       }
     };
@@ -336,7 +360,8 @@ export class AuthService {
         user: toUserDto(rawUser),
         activeWorkspace,
         workspaces: allWorkspaces,
-        pendingSource: null
+        pendingSource: null,
+        trial: this.trial.getTrialStatus(row.id)
       }
     };
   }
@@ -388,7 +413,8 @@ export class AuthService {
       pendingSource: parsePendingSource(
         sessionRow.pending_source_url,
         sessionRow.pending_source_meta_json
-      )
+      ),
+      trial: this.trial.getTrialStatus(user.id)
     };
   }
 

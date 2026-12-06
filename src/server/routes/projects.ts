@@ -11,6 +11,7 @@ import type { AuthService } from "../services/auth.js";
 import { AppError } from "../services/errors.js";
 import type { RenderService } from "../services/render.js";
 import type { SourceService } from "../services/source.js";
+import { extractRequestFingerprint } from "../services/trial.js";
 import { createAuthMiddleware, type AppVariables } from "./middleware.js";
 
 const renderProjectBodySchema = z
@@ -169,10 +170,12 @@ export function createProjectRoutes(
       );
     }
 
+    const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
     const result = await analysisService.analyzeProject({
       projectId,
       userId: auth.user.id,
-      overrides: parsed.data
+      overrides: parsed.data,
+      fingerprint
     });
     return c.json(result, 201);
   });

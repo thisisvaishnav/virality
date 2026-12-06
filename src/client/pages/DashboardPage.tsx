@@ -88,38 +88,65 @@ export function DashboardPage() {
         </section>
 
         <div className="grid-2">
-          <section className="card">
-            <h2 style={{ margin: "0 0 8px", fontSize: "1.0625rem" }}>Processing Queue</h2>
+          <section className="card stack-sm">
+            <div className="row-between">
+              <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Processing Queue &amp; Setup</h2>
+              <Link to="/app/workspaces" className="btn btn-sm" data-testid="dashboard-workspaces-link">
+                Prepare workspaces
+              </Link>
+            </div>
             <p className="muted" style={{ margin: 0 }}>
-              No active jobs in {ws.name}. Add a YouTube link or upload a source video to
-              start discovering strong moments.
+              {session.trial.isExpired
+                ? "Your 24-hour free trial has expired. You can still inspect past projects and create client workspaces before upgrading."
+                : `No active jobs in ${ws.name}. Add a YouTube link or upload a source video to start discovering strong moments.`}
             </p>
           </section>
 
-          <section className="card stack-sm">
+          <section className="card stack-sm" data-testid="dashboard-projects-section">
             <h2 style={{ margin: "0 0 8px", fontSize: "1.0625rem" }}>Needs Approval</h2>
             {projects.length > 0 ? (
               <div className="stack-sm">
-                {projects.map((proj) => (
-                  <div key={proj.id} className="row-between card-subtle">
-                    <div className="stack-sm" style={{ gap: "2px" }}>
-                      <strong>{proj.title}</strong>
-                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                        Status: {proj.status}
-                      </span>
-                    </div>
-                    <Link
-                      to={
-                        proj.status === "configuring"
-                          ? `/app/configure?projectId=${proj.id}`
-                          : `/app/projects/${proj.id}`
-                      }
-                      className="btn btn-sm btn-primary"
+                {projects.map((proj) => {
+                  const expired = proj.isExpired || proj.status === "expired";
+                  return (
+                    <div
+                      key={proj.id}
+                      className="row-between card-subtle"
+                      data-testid={`dashboard-project-${proj.id}`}
                     >
-                      {proj.status === "configuring" ? "Resume Configure" : "Review moments"}
-                    </Link>
-                  </div>
-                ))}
+                      <div className="stack-sm" style={{ gap: "4px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <strong>{proj.title}</strong>
+                          {expired ? (
+                            <span
+                              className="badge badge-warn"
+                              data-testid={`project-expired-badge-${proj.id}`}
+                            >
+                              Expired (24h trial ended)
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                          Status: {proj.status}
+                        </span>
+                      </div>
+                      <Link
+                        to={
+                          proj.status === "configuring" && !expired
+                            ? `/app/configure?projectId=${proj.id}`
+                            : `/app/projects/${proj.id}`
+                        }
+                        className={`btn btn-sm ${expired ? "" : "btn-primary"}`}
+                      >
+                        {expired
+                          ? "View expired project"
+                          : proj.status === "configuring"
+                          ? "Resume Configure"
+                          : "Review moments"}
+                      </Link>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <p className="muted" style={{ margin: 0 }}>

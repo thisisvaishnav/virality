@@ -78,7 +78,14 @@ export function createClipRoutes(
     const auth = c.get("auth");
     const clipId = c.req.param("id");
     const inline = c.req.query("inline") === "1";
-    const { clip, mediaBytes } = renderService.getClipDownload(clipId, auth.user.id);
+    const requestedResolution = c.req.query("resolution");
+    const requestedClean =
+      c.req.query("clean") === "1" || c.req.query("clean") === "true";
+    const { clip, mediaBytes } = renderService.getClipDownload(clipId, auth.user.id, {
+      inline,
+      requestedResolution,
+      requestedClean
+    });
     const filename = `virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`;
 
     return new Response(new Uint8Array(mediaBytes), {

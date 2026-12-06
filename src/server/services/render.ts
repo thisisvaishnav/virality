@@ -17,6 +17,7 @@ import { runInTransaction, type AppDatabase } from "../db/database.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { SourceService } from "./source.js";
+import type { TrialService } from "./trial.js";
 
 const captionCueSchema = z.object({
   startSec: z.number().min(0),
@@ -149,6 +150,7 @@ export class RenderService {
   private readonly renderPort: RenderPort;
   private readonly sourceService: SourceService;
   private readonly analytics: AnalyticsService;
+  private readonly trial: TrialService;
   private readonly activeTasks = new Set<Promise<void>>();
   private isClosed = false;
 
@@ -157,13 +159,15 @@ export class RenderService {
     clock: Clock,
     renderPort: RenderPort,
     sourceService: SourceService,
-    analytics: AnalyticsService
+    analytics: AnalyticsService,
+    trial: TrialService
   ) {
     this.db = db;
     this.clock = clock;
     this.renderPort = renderPort;
     this.sourceService = sourceService;
     this.analytics = analytics;
+    this.trial = trial;
   }
 
   shutdown(): void {
@@ -410,6 +414,7 @@ export class RenderService {
     momentIds?: string[];
     topN?: number;
   }): ProjectClipsResultDto {
+    this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = this.sourceService.getProjectDetails(input.projectId, input.userId);
     const latestJob = this.db
       .prepare(
@@ -438,6 +443,7 @@ export class RenderService {
 
     let targetMoments: MomentCandidateRow[];
     if (input.topN !== undefined) {
+      this.trial.assertRenderCountAllowed(input.userId, input.topN);
       const qualifying = allMoments.filter((m) => m.is_weaker_candidate === 0);
       targetMoments = qualifying.slice(0, Math.max(1, Math.min(20, input.topN)));
       const targetSet = new Set(targetMoments.map((m) => m.id));
@@ -475,6 +481,8 @@ export class RenderService {
         "Select at least one moment to render."
       );
     }
+
+    this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
 
     const { resolution, watermarked } = this.resolveOutputTierForUser(input.userId);
     const cachedCues = this.getCachedCues(details.source.id, details.config.language);
@@ -537,7 +545,7 @@ export class RenderService {
                  start_sec, end_sec, caption_cues_json, crop_offset_x, appearance_json,
                  resolution, watermarked, render_status, auto_retry_count, render_error,
                  approval_status, media_url, retention_expires_at, deleted_at, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'queued', 0, NULL, 'ready', NULL, NULL, NULL, ?)`
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'queued', 0, NULL, 'ready', NULL, ?, NULL, ?)`
             )
             .run(
               clipId,
@@ -551,6 +559,7 @@ export class RenderService {
               JSON.stringify(defaultAppearance),
               resolution,
               watermarked ? 1 : 0,
+              details.project.expiresAt,
               nowIso
             );
           queuedClipIds.push(clipId);
@@ -600,6 +609,15 @@ export class RenderService {
   async updateClip(input: UpdateClipInput): Promise<{ clip: ClipDto }> {
     const { clip, sourceId, sourceDurationSec, aspectRatio, projectUserId } =
       this.getOwnedClipContext(input.clipId, input.userId);
+
+    this.trial.assertProjectNotExpired(clip.projectId, input.userId);
+    this.trial.assertClipEditAllowed({
+      userId: input.userId,
+      currentCropOffsetX: clip.cropOffsetX,
+      nextCropOffsetX: input.cropOffsetX,
+      currentAppearance: clip.appearance,
+      nextAppearance: input.appearance
+    });
 
     const nextTitle =
       input.title !== undefined && input.title.trim().length > 0
@@ -692,6 +710,7 @@ export class RenderService {
 
   retryClip(clipId: string, userId: string): { clip: ClipDto } {
     const { clip, sourceId, aspectRatio } = this.getOwnedClipContext(clipId, userId);
+    this.trial.assertProjectNotExpired(clip.projectId, userId);
 
     this.db
       .prepare(
@@ -715,12 +734,24 @@ export class RenderService {
 
   getClipDownload(
     clipId: string,
-    userId: string
+    userId: string,
+    options?: {
+      inline?: boolean;
+      requestedResolution?: string;
+      requestedClean?: boolean;
+    }
   ): {
     clip: ClipDto;
     mediaBytes: Uint8Array;
   } {
     const { clip } = this.getOwnedClipContext(clipId, userId);
+    this.trial.assertProjectNotExpired(clip.projectId, userId);
+    this.trial.assertDownloadOptionAllowed({
+      userId,
+      requestedResolution: options?.requestedResolution,
+      requestedClean: options?.requestedClean
+    });
+
     if (clip.renderStatus !== "ready") {
       throw new AppError(
         409,
@@ -741,6 +772,20 @@ export class RenderService {
       );
     }
 
+    if (!options?.inline && this.trial.isTrialUser(userId)) {
+      this.analytics.track({
+        userId,
+        workspaceId: clip.workspaceId,
+        projectId: clip.projectId,
+        eventName: "trial_clip_downloaded",
+        properties: {
+          clipId: clip.id,
+          resolution: clip.resolution,
+          watermarked: clip.watermarked
+        }
+      });
+    }
+
     return {
       clip,
       mediaBytes: new Uint8Array(row.media_bytes)
@@ -749,6 +794,7 @@ export class RenderService {
 
   getClipCaptions(clipId: string, userId: string): string {
     const { clip } = this.getOwnedClipContext(clipId, userId);
+    this.trial.assertProjectNotExpired(clip.projectId, userId);
     if (clip.renderStatus !== "ready") {
       throw new AppError(409, "CLIP_NOT_READY", "Clip captions are not ready yet.");
     }

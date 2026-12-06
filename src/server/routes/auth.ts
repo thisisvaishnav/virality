@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AuthService } from "../services/auth.js";
+import { extractRequestFingerprint } from "../services/trial.js";
 import { parseJsonBody } from "./http.js";
 import {
   createAuthMiddleware,
@@ -43,13 +44,15 @@ export function createAuthRoutes(authService: AuthService): Hono<{ Variables: Ap
 
   router.post("/signup", async (c) => {
     const body = await parseJsonBody(c.req.raw, signupBodySchema);
-    const result = await authService.signup(body);
+    const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
+    const result = await authService.signup({ ...body, fingerprint });
     return c.json(result, 201);
   });
 
   router.post("/verify-email", async (c) => {
     const body = await parseJsonBody(c.req.raw, verifyEmailBodySchema);
-    const { sessionId, result } = authService.verifyEmail(body.token);
+    const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
+    const { sessionId, result } = authService.verifyEmail(body.token, fingerprint);
     setCookie(c, SESSION_COOKIE_NAME, sessionId, {
       path: "/",
       httpOnly: true,

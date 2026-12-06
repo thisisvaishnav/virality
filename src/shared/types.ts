@@ -111,11 +111,46 @@ export interface PendingSource {
   meta: PendingSourceMeta | null;
 }
 
+export type PaywallFeature =
+  | "post"
+  | "edit"
+  | "resolution_1080p"
+  | "clean_export"
+  | "expired"
+  | "source_cap"
+  | "trial_used";
+
+export interface TrialCapabilitiesDto {
+  canAnalyze: boolean;
+  canRender: boolean;
+  canDownload: boolean;
+  canEditBasic: boolean;
+  canEditAdvanced: boolean;
+  canExport1080p: boolean;
+  canCleanExport: boolean;
+  canDirectPublish: boolean;
+  canCreateWorkspace: boolean;
+}
+
+export interface TrialStatusDto {
+  isTrialUser: boolean;
+  hasUsedAttempt: boolean;
+  attemptUsedAt: string | null;
+  trialExpiresAt: string | null;
+  isExpired: boolean;
+  remainingHours: number | null;
+  maxSourceMinutes: number;
+  maxClipsPerRun: number;
+  retentionHours: number;
+  capabilities: TrialCapabilitiesDto;
+}
+
 export interface AuthSessionDto {
   user: UserDto;
   activeWorkspace: WorkspaceDto;
   workspaces: WorkspaceDto[];
   pendingSource: PendingSource | null;
+  trial: TrialStatusDto;
 }
 
 export interface SignupResultDto {
@@ -233,6 +268,8 @@ export interface ProjectDto {
   title: string;
   isTrial: boolean;
   status: ProjectStatus;
+  expiresAt: string | null;
+  isExpired: boolean;
   createdAt: string;
 }
 
@@ -370,8 +407,8 @@ export interface CandidateMomentDto {
 }
 
 export interface QualityFramingDto {
-  maxClipsCeiling: 20;
-  headline: "Up to 20 quality clips";
+  maxClipsCeiling: number;
+  headline: string;
   qualityMode: QualityMode;
   clipType: ClipType;
   zeroResultExplanation: string | null;

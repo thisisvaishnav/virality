@@ -42,6 +42,10 @@ async function createVerifiedSession(
     user: { id: string };
     activeWorkspace: { id: string };
   };
+  // Moment Review & 20-clip ceiling contract tests exercise paid Pro tier capacity
+  instance.services.db
+    .prepare(`UPDATE users SET plan = 'pro' WHERE id = ?`)
+    .run(body.user.id);
   return {
     cookie,
     userId: body.user.id,
