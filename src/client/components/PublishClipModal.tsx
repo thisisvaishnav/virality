@@ -8,6 +8,23 @@ import type {
 } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import "../pages/review-board.css";
+import {
+  Banner,
+  Checkbox,
+  Field,
+  HardwareChassis,
+  Icon,
+  Input,
+  LoadingChassis,
+  Modal,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Textarea,
+  Typography
+} from "./ui/index.js";
 
 export interface PublishClipModalProps {
   clipId: string | null;
@@ -114,19 +131,6 @@ export function PublishClipModal({
       cancelled = true;
     };
   }, [clipId]);
-
-  useEffect(() => {
-    if (!clipId) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [clipId, onClose]);
-
-  if (!clipId) {
-    return null;
-  }
 
   const buildTargets = (): PublishPlatformTargetInput[] => {
     const targets: PublishPlatformTargetInput[] = [];
@@ -286,324 +290,352 @@ export function PublishClipModal({
       : "Select a destination";
 
   return (
-    <div
-      className="paywall-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="card publish-modal-wide stack-md"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="publish-modal-title"
-        data-testid="publish-modal"
-      >
-        <div className="row-between">
-          <div className="stack-sm" style={{ gap: "2px" }}>
-            <span className="badge badge-lime" style={{ alignSelf: "flex-start" }}>
-              Unified Publishing · YouTube Shorts &amp; Instagram Reels
-            </span>
-            <h2 id="publish-modal-title" style={{ margin: 0, fontSize: "1.25rem" }}>
-              {prep ? `Publish "${prep.clip.title}"` : "Prepare publishing"}
-            </h2>
-          </div>
+    <Modal
+      open={Boolean(clipId)}
+      onClose={onClose}
+      closeDisabled={submitting || connectingOauth}
+      size="lg"
+      showScrews
+      showCloseButton={false}
+      testId="publish-modal"
+      titleId="publish-modal-title"
+      className="sv-publish-modal"
+      eyebrow={
+        <>
+          <SkeuoBadge variant="lime" size="sm">
+            <StatusLed size={7} tone="lime" />
+            <span>Unified Publishing · YouTube Shorts &amp; Instagram Reels</span>
+          </SkeuoBadge>
           <button
             type="button"
-            className="btn btn-sm"
+            className="skeuo-pill-tab sv-modal-close"
             data-testid="publish-close-btn"
+            disabled={submitting || connectingOauth}
             onClick={onClose}
           >
-            Close
+            <Icon name="close" size={16} />
+            <span>Close</span>
           </button>
-        </div>
-
-        {loading ? (
-          <p className="muted" style={{ margin: 0 }}>
-            Generating platform-specific copy suggestions...
-          </p>
-        ) : loadError ? (
-          <p className="error-text" style={{ margin: 0 }}>
-            {loadError}
-          </p>
-        ) : prep ? (
+        </>
+      }
+      title={prep ? `Publish "${prep.clip.title}"` : "Prepare publishing"}
+      footer={
+        prep ? (
           <>
-            {/* Active workspace destination summary */}
-            <div
-              className="card-subtle destination-banner"
-              data-testid="publish-destination-summary"
+            <Typography
+              variant="body-md"
+              tone="muted"
+              style={{ fontSize: "13px", lineHeight: "18px" }}
             >
-              <div className="stack-sm" style={{ gap: "2px" }}>
-                <span className="kv-label">Target Workspace Destination</span>
-                <strong>
-                  {prep.workspace.name}
-                  {prep.workspace.creatorName ? ` (${prep.workspace.creatorName})` : ""}
-                </strong>
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <span className={`badge ${ytConn ? "badge-lime" : ""}`}>
+              TikTok publishing is not included at launch.
+            </Typography>
+            <SkeuoButton
+              variant="lime"
+              size="md"
+              data-testid="publish-submit-btn"
+              disabled={submitting || connectingOauth || (!includeYouTube && !includeInstagram)}
+              onClick={() => void handlePressPublish()}
+            >
+              <Icon name="send" size={16} />
+              <span>{submitting ? "Publishing..." : primaryCtaLabel}</span>
+            </SkeuoButton>
+          </>
+        ) : undefined
+      }
+    >
+      {loading ? (
+        <LoadingChassis compact label="Generating platform-specific copy suggestions..." />
+      ) : loadError ? (
+        <Banner tone="danger" role="alert">
+          {loadError}
+        </Banner>
+      ) : prep ? (
+        <>
+          {/* Active workspace destination summary */}
+          <RecessedWell
+            className="sv-well-pad sv-publish-destination-banner"
+            data-testid="publish-destination-summary"
+          >
+            <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+              <Typography variant="label-md" tone="muted">
+                Target Workspace Destination
+              </Typography>
+              <Typography variant="title-md" tone="default">
+                {prep.workspace.name}
+                {prep.workspace.creatorName ? ` (${prep.workspace.creatorName})` : ""}
+              </Typography>
+            </div>
+            <div className="sv-cluster" style={{ gap: "8px" }}>
+              <SkeuoBadge variant={ytConn ? "lime" : "neutral"} size="sm">
+                <StatusLed size={7} tone={ytConn ? "lime" : "muted"} />
+                <span>
                   YouTube Shorts: {ytConn ? ytConn.handle : "Connects on Publish"}
                 </span>
-                <span className={`badge ${igConn ? "badge-lime" : ""}`}>
+              </SkeuoBadge>
+              <SkeuoBadge variant={igConn ? "lime" : "neutral"} size="sm">
+                <StatusLed size={7} tone={igConn ? "lime" : "muted"} />
+                <span>
                   Instagram Reels: {igConn ? igConn.handle : "Connects on Publish"}
                 </span>
+              </SkeuoBadge>
+            </div>
+          </RecessedWell>
+
+          {/* Side-by-side YouTube Shorts & Instagram Reels copy */}
+          <div className="sv-grid-2" data-testid="publish-side-by-side">
+            <HardwareChassis
+              className="sv-publish-platform-col"
+              data-testid="publish-panel-youtube"
+            >
+              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                <Checkbox
+                  label="YouTube Shorts"
+                  checked={includeYouTube}
+                  data-testid="publish-toggle-youtube"
+                  onChange={(event) => {
+                    setIncludeYouTube(event.target.checked);
+                    setMissingPlatforms([]);
+                  }}
+                />
+                <SkeuoBadge variant={ytConn ? "lime" : "neutral"} size="sm">
+                  {ytConn ? ytConn.handle : "Lazy OAuth"}
+                </SkeuoBadge>
+              </div>
+
+              <Field htmlFor="publish-yt-title" label="YouTube Shorts Title">
+                <Input
+                  id="publish-yt-title"
+                  data-testid="publish-youtube-title"
+                  disabled={!includeYouTube}
+                  value={ytTitle}
+                  onChange={(event) => setYtTitle(event.target.value)}
+                />
+              </Field>
+              <Field htmlFor="publish-yt-desc" label="YouTube Description">
+                <Textarea
+                  id="publish-yt-desc"
+                  rows={3}
+                  data-testid="publish-youtube-description"
+                  disabled={!includeYouTube}
+                  value={ytDescription}
+                  onChange={(event) => setYtDescription(event.target.value)}
+                />
+              </Field>
+              <Field htmlFor="publish-yt-tags" label="YouTube Hashtags">
+                <Input
+                  id="publish-yt-tags"
+                  data-testid="publish-youtube-hashtags"
+                  disabled={!includeYouTube}
+                  value={ytHashtags}
+                  onChange={(event) => setYtHashtags(event.target.value)}
+                />
+              </Field>
+            </HardwareChassis>
+
+            <HardwareChassis
+              className="sv-publish-platform-col"
+              data-testid="publish-panel-instagram"
+            >
+              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                <Checkbox
+                  label="Instagram Reels"
+                  checked={includeInstagram}
+                  data-testid="publish-toggle-instagram"
+                  onChange={(event) => {
+                    setIncludeInstagram(event.target.checked);
+                    setMissingPlatforms([]);
+                  }}
+                />
+                <SkeuoBadge variant={igConn ? "lime" : "neutral"} size="sm">
+                  {igConn ? igConn.handle : "Lazy OAuth"}
+                </SkeuoBadge>
+              </div>
+
+              <Field htmlFor="publish-ig-title" label="Reels Hook / Title">
+                <Input
+                  id="publish-ig-title"
+                  data-testid="publish-instagram-title"
+                  disabled={!includeInstagram}
+                  value={igTitle}
+                  onChange={(event) => setIgTitle(event.target.value)}
+                />
+              </Field>
+              <Field htmlFor="publish-ig-desc" label="Instagram Caption">
+                <Textarea
+                  id="publish-ig-desc"
+                  rows={3}
+                  data-testid="publish-instagram-description"
+                  disabled={!includeInstagram}
+                  value={igDescription}
+                  onChange={(event) => setIgDescription(event.target.value)}
+                />
+              </Field>
+              <Field htmlFor="publish-ig-tags" label="Instagram Hashtags">
+                <Input
+                  id="publish-ig-tags"
+                  data-testid="publish-instagram-hashtags"
+                  disabled={!includeInstagram}
+                  value={igHashtags}
+                  onChange={(event) => setIgHashtags(event.target.value)}
+                />
+              </Field>
+            </HardwareChassis>
+          </div>
+
+          {/* Advisory posting-time suggestions & scheduling */}
+          <RecessedWell
+            className="sv-well-pad sv-stack-sm"
+            data-testid="advisory-posting-times"
+          >
+            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
+              <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                <Typography variant="title-md" tone="default">
+                  Timing &amp; Scheduling
+                </Typography>
+                <Typography
+                  variant="body-md"
+                  tone="muted"
+                  style={{ fontSize: "13px", lineHeight: "18px" }}
+                >
+                  {prep.advisoryPostingTimes.advisoryNote}
+                </Typography>
+                {prep.workspace.postingSchedule ? (
+                  <Typography
+                    variant="body-md"
+                    tone="muted"
+                    style={{ fontSize: "13px", lineHeight: "18px" }}
+                  >
+                    Workspace rule ({prep.workspace.postingSchedule.timezone}):{" "}
+                    {prep.workspace.postingSchedule.preferredDays.join(", ") || "Daily"} ·{" "}
+                    {prep.workspace.postingSchedule.preferredTimes.join(", ") || "Flexible"}{" "}
+                    {prep.workspace.postingSchedule.cadenceNote
+                      ? `— ${prep.workspace.postingSchedule.cadenceNote}`
+                      : ""}
+                  </Typography>
+                ) : null}
+              </div>
+
+              <div className="sv-cluster" style={{ gap: "8px" }}>
+                <SkeuoButton
+                  variant={publishMode === "publish" ? "tab-active" : "tab"}
+                  size="sm"
+                  data-testid="publish-mode-publish"
+                  onClick={() => setPublishMode("publish")}
+                >
+                  Publish now
+                </SkeuoButton>
+                <SkeuoButton
+                  variant={publishMode === "schedule" ? "tab-active" : "tab"}
+                  size="sm"
+                  data-testid="publish-mode-schedule"
+                  onClick={() => setPublishMode("schedule")}
+                >
+                  <Icon name="schedule" size={15} />
+                  <span>Schedule</span>
+                </SkeuoButton>
               </div>
             </div>
 
-            {/* Side-by-side YouTube Shorts & Instagram Reels copy */}
-            <div className="grid-2" data-testid="publish-side-by-side">
-              <div className="card-subtle stack-sm publish-platform-col" data-testid="publish-panel-youtube">
-                <div className="row-between">
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 600 }}>
-                    <input
-                      type="checkbox"
-                      checked={includeYouTube}
-                      data-testid="publish-toggle-youtube"
-                      onChange={(event) => {
-                        setIncludeYouTube(event.target.checked);
-                        setMissingPlatforms([]);
-                      }}
-                    />
-                    YouTube Shorts
-                  </label>
-                  <span className="badge">{ytConn ? ytConn.handle : "Lazy OAuth"}</span>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="publish-yt-title">YouTube Shorts Title</label>
-                  <input
-                    id="publish-yt-title"
-                    className="input"
-                    data-testid="publish-youtube-title"
-                    disabled={!includeYouTube}
-                    value={ytTitle}
-                    onChange={(event) => setYtTitle(event.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="publish-yt-desc">YouTube Description</label>
-                  <textarea
-                    id="publish-yt-desc"
-                    rows={3}
-                    className="input"
-                    data-testid="publish-youtube-description"
-                    disabled={!includeYouTube}
-                    value={ytDescription}
-                    onChange={(event) => setYtDescription(event.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="publish-yt-tags">YouTube Hashtags</label>
-                  <input
-                    id="publish-yt-tags"
-                    className="input"
-                    data-testid="publish-youtube-hashtags"
-                    disabled={!includeYouTube}
-                    value={ytHashtags}
-                    onChange={(event) => setYtHashtags(event.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="card-subtle stack-sm publish-platform-col" data-testid="publish-panel-instagram">
-                <div className="row-between">
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 600 }}>
-                    <input
-                      type="checkbox"
-                      checked={includeInstagram}
-                      data-testid="publish-toggle-instagram"
-                      onChange={(event) => {
-                        setIncludeInstagram(event.target.checked);
-                        setMissingPlatforms([]);
-                      }}
-                    />
-                    Instagram Reels
-                  </label>
-                  <span className="badge">{igConn ? igConn.handle : "Lazy OAuth"}</span>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="publish-ig-title">Reels Hook / Title</label>
-                  <input
-                    id="publish-ig-title"
-                    className="input"
-                    data-testid="publish-instagram-title"
-                    disabled={!includeInstagram}
-                    value={igTitle}
-                    onChange={(event) => setIgTitle(event.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="publish-ig-desc">Instagram Caption</label>
-                  <textarea
-                    id="publish-ig-desc"
-                    rows={3}
-                    className="input"
-                    data-testid="publish-instagram-description"
-                    disabled={!includeInstagram}
-                    value={igDescription}
-                    onChange={(event) => setIgDescription(event.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="publish-ig-tags">Instagram Hashtags</label>
-                  <input
-                    id="publish-ig-tags"
-                    className="input"
-                    data-testid="publish-instagram-hashtags"
-                    disabled={!includeInstagram}
-                    value={igHashtags}
-                    onChange={(event) => setIgHashtags(event.target.value)}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Advisory posting-time suggestions & scheduling */}
-            <div className="card-subtle stack-sm" data-testid="advisory-posting-times">
-              <div className="row-between">
-                <div className="stack-sm" style={{ gap: "2px" }}>
-                  <strong style={{ fontSize: "0.9375rem" }}>Timing &amp; Scheduling</strong>
-                  <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                    {prep.advisoryPostingTimes.advisoryNote}
-                  </span>
-                  {prep.workspace.postingSchedule ? (
-                    <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                      Workspace rule ({prep.workspace.postingSchedule.timezone}):{" "}
-                      {prep.workspace.postingSchedule.preferredDays.join(", ") || "Daily"} ·{" "}
-                      {prep.workspace.postingSchedule.preferredTimes.join(", ") || "Flexible"}{" "}
-                      {prep.workspace.postingSchedule.cadenceNote
-                        ? `— ${prep.workspace.postingSchedule.cadenceNote}`
-                        : ""}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div style={{ display: "flex", gap: "6px" }}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${publishMode === "publish" ? "btn-primary" : ""}`}
-                    data-testid="publish-mode-publish"
-                    onClick={() => setPublishMode("publish")}
-                  >
-                    Publish now
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${publishMode === "schedule" ? "btn-primary" : ""}`}
-                    data-testid="publish-mode-schedule"
-                    onClick={() => setPublishMode("schedule")}
-                  >
-                    Schedule
-                  </button>
-                </div>
-              </div>
-
-              {advisoryTimes.length > 0 ? (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <span className="kv-label">Advisory times:</span>
-                  {advisoryTimes.map((timeLabel) => (
-                    <button
-                      key={timeLabel}
-                      type="button"
-                      className={`btn btn-sm advisory-chip ${
-                        selectedAdvisoryTime === timeLabel ? "btn-primary" : ""
-                      }`}
-                      data-testid={`advisory-time-chip-${timeLabel}`}
-                      onClick={() => {
-                        setPublishMode("schedule");
-                        setSelectedAdvisoryTime(timeLabel);
-                        setScheduleDateTime(toScheduleDateTimeFromUtcLabel(timeLabel));
-                      }}
-                    >
-                      {timeLabel}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-
-              {publishMode === "schedule" ? (
-                <div className="field" style={{ maxWidth: "280px" }}>
-                  <label htmlFor="publish-schedule-dt">Scheduled UTC date &amp; time</label>
-                  <input
-                    id="publish-schedule-dt"
-                    type="datetime-local"
-                    className="input"
-                    data-testid="publish-schedule-input"
-                    value={scheduleDateTime}
-                    onChange={(event) => {
-                      setScheduleDateTime(event.target.value);
-                      setSelectedAdvisoryTime(null);
+            {advisoryTimes.length > 0 ? (
+              <div className="sv-cluster" style={{ gap: "8px" }}>
+                <Typography variant="label-md" tone="muted">
+                  Advisory times:
+                </Typography>
+                {advisoryTimes.map((timeLabel) => (
+                  <SkeuoButton
+                    key={timeLabel}
+                    variant={selectedAdvisoryTime === timeLabel ? "tab-active" : "tab"}
+                    size="sm"
+                    className="sv-advisory-chip"
+                    data-testid={`advisory-time-chip-${timeLabel}`}
+                    onClick={() => {
+                      setPublishMode("schedule");
+                      setSelectedAdvisoryTime(timeLabel);
+                      setScheduleDateTime(toScheduleDateTimeFromUtcLabel(timeLabel));
                     }}
-                  />
-                </div>
-              ) : null}
-            </div>
-
-            {/* Lazy OAuth connection prompt when pressing Publish on an unconnected destination */}
-            {missingPlatforms.length > 0 ? (
-              <div
-                className="card-subtle stack-sm"
-                style={{ borderColor: "rgba(197, 250, 82, 0.55)" }}
-                data-testid="lazy-oauth-prompt"
-              >
-                <strong>
-                  Connect {missingPlatforms.map((p) => (p === "youtube" ? "YouTube Shorts" : "Instagram Reels")).join(" & ")} to{" "}
-                  {prep.workspace.name}
-                </strong>
-                <p className="muted" style={{ margin: 0, fontSize: "0.8125rem" }}>
-                  Social accounts are connected on demand per client workspace so you never
-                  post to the wrong creator channel. Authorize{" "}
-                  <strong>{prep.workspace.creatorName || prep.workspace.name}</strong> to
-                  complete publishing.
-                </p>
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    data-testid="lazy-oauth-connect-btn"
-                    disabled={connectingOauth}
-                    onClick={() => void handleConnectLazilyAndPublish()}
                   >
+                    {timeLabel}
+                  </SkeuoButton>
+                ))}
+              </div>
+            ) : null}
+
+            {publishMode === "schedule" ? (
+              <Field
+                htmlFor="publish-schedule-dt"
+                label="Scheduled UTC date & time"
+                className="sv-publish-schedule-field"
+              >
+                <Input
+                  id="publish-schedule-dt"
+                  type="datetime-local"
+                  data-testid="publish-schedule-input"
+                  value={scheduleDateTime}
+                  onChange={(event) => {
+                    setScheduleDateTime(event.target.value);
+                    setSelectedAdvisoryTime(null);
+                  }}
+                />
+              </Field>
+            ) : null}
+          </RecessedWell>
+
+          {/* Lazy OAuth connection prompt when pressing Publish on an unconnected destination */}
+          {missingPlatforms.length > 0 ? (
+            <HardwareChassis
+              className="sv-well-pad sv-stack-sm sv-publish-oauth-prompt"
+              data-testid="lazy-oauth-prompt"
+            >
+              <Typography variant="title-md" tone="default">
+                Connect{" "}
+                {missingPlatforms
+                  .map((p) => (p === "youtube" ? "YouTube Shorts" : "Instagram Reels"))
+                  .join(" & ")}{" "}
+                to {prep.workspace.name}
+              </Typography>
+              <Typography
+                variant="body-md"
+                tone="muted"
+                style={{ fontSize: "13px", lineHeight: "19px" }}
+              >
+                Social accounts are connected on demand per client workspace so you never
+                post to the wrong creator channel. Authorize{" "}
+                <strong>{prep.workspace.creatorName || prep.workspace.name}</strong> to
+                complete publishing.
+              </Typography>
+              <div className="sv-cluster" style={{ gap: "8px" }}>
+                <SkeuoButton
+                  variant="lime"
+                  size="sm"
+                  data-testid="lazy-oauth-connect-btn"
+                  disabled={connectingOauth}
+                  onClick={() => void handleConnectLazilyAndPublish()}
+                >
+                  <Icon name="link" size={15} />
+                  <span>
                     {connectingOauth
                       ? "Connecting & publishing..."
                       : `Connect & ${publishMode === "schedule" ? "schedule" : "publish"} to ${prep.workspace.name}`}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setMissingPlatforms([])}
-                  >
-                    Cancel
-                  </button>
-                </div>
+                  </span>
+                </SkeuoButton>
+                <SkeuoButton
+                  variant="tab"
+                  size="sm"
+                  onClick={() => setMissingPlatforms([])}
+                >
+                  Cancel
+                </SkeuoButton>
               </div>
-            ) : null}
+            </HardwareChassis>
+          ) : null}
 
-            {submitError ? (
-              <p className="error-text" style={{ margin: 0 }}>
-                {submitError}
-              </p>
-            ) : null}
-
-            <div className="row-between">
-              <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                TikTok publishing is not included at launch.
-              </span>
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="publish-submit-btn"
-                disabled={submitting || connectingOauth || (!includeYouTube && !includeInstagram)}
-                onClick={() => void handlePressPublish()}
-              >
-                {submitting ? "Publishing..." : primaryCtaLabel}
-              </button>
-            </div>
-          </>
-        ) : null}
-      </div>
-    </div>
+          {submitError ? (
+            <Banner tone="danger" role="alert">
+              {submitError}
+            </Banner>
+          ) : null}
+        </>
+      ) : null}
+    </Modal>
   );
 }

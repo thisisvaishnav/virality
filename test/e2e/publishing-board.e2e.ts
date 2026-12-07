@@ -87,6 +87,48 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await paywall.waitFor({ state: "visible" });
     assert.equal(await paywall.getAttribute("data-paywall-feature"), "post");
     assert.equal(socialPublish.publishedPosts.length, 0);
+
+    // ContextualPaywall skeuomorphic modal chassis, screws, :focus-visible, and 375px zero-overflow
+    const paywallHardware = await page.evaluate(() => {
+      const dialog = document.querySelector('[data-testid="contextual-paywall"]');
+      return {
+        hasChassis: Boolean(dialog?.querySelector(".skeuo-chassis")),
+        screwCount: dialog?.querySelectorAll(".skeuo-screw").length ?? 0,
+        wellCount: dialog?.querySelectorAll(".skeuo-well").length ?? 0
+      };
+    });
+    assert.equal(paywallHardware.hasChassis, true, "ContextualPaywall must render .skeuo-chassis");
+    assert.equal(paywallHardware.screwCount, 4, "ContextualPaywall must render 4 corner screws");
+    assert.ok(paywallHardware.wellCount >= 2, "ContextualPaywall must render .skeuo-well cards");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobilePaywallOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    assert.ok(
+      mobilePaywallOverflow.scrollWidth <= mobilePaywallOverflow.innerWidth,
+      `Mobile 375px ContextualPaywall horizontal overflow: ${JSON.stringify(mobilePaywallOverflow)}`
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const paywallUpgradeBtn = page.getByTestId("paywall-upgrade-btn");
+    await paywallUpgradeBtn.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const paywallUpgradeFocus = await paywallUpgradeBtn.evaluate((el) => ({
+      isActiveElement: document.activeElement === el,
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(paywallUpgradeFocus.isActiveElement, true);
+    assert.equal(paywallUpgradeFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      paywallUpgradeFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on Paywall upgrade button"
+    );
+
     await page.getByTestId("paywall-close-btn").click();
 
     // 2. Upgrade to Pro and create a new client workspace "Creator Studio" (no social connections yet)
@@ -144,6 +186,37 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
 
     const readyGroup = page.getByTestId("board-group-ready");
     await readyGroup.waitFor({ state: "visible" });
+
+    // Approval Board skeuomorphic chassis, wells, and desktop + 375px mobile zero-overflow
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.ok(
+      (await page.locator(".sv-root main .skeuo-chassis").count()) >= 2,
+      "ApprovalBoardPage must render .skeuo-chassis sections"
+    );
+    assert.ok(
+      (await page.locator(".sv-root main .skeuo-well").count()) >= 2,
+      "ApprovalBoardPage must render .skeuo-well surfaces"
+    );
+    const desktopBoardOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    assert.ok(
+      desktopBoardOverflow.scrollWidth <= desktopBoardOverflow.innerWidth,
+      `Desktop ApprovalBoardPage horizontal overflow: ${JSON.stringify(desktopBoardOverflow)}`
+    );
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobileBoardOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    assert.ok(
+      mobileBoardOverflow.scrollWidth <= mobileBoardOverflow.innerWidth,
+      `Mobile 375px ApprovalBoardPage horizontal overflow: ${JSON.stringify(mobileBoardOverflow)}`
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     const firstClipCard = readyGroup.locator('[data-testid^="board-clip-"]').first();
     const clip1TestId = await firstClipCard.getAttribute("data-testid");
     assert.ok(clip1TestId);
@@ -168,6 +241,47 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await page.getByTestId("publish-panel-youtube").waitFor({ state: "visible" });
     await page.getByTestId("publish-panel-instagram").waitFor({ state: "visible" });
     assert.equal(await page.getByTestId("publish-panel-tiktok").count(), 0);
+
+    // PublishClipModal skeuomorphic chassis, screws, :focus-visible, and 375px zero-overflow
+    const publishHardware = await page.evaluate(() => {
+      const modal = document.querySelector('[data-testid="publish-modal"]');
+      return {
+        hasChassis: Boolean(modal?.querySelector(".skeuo-chassis")),
+        screwCount: modal?.querySelectorAll(".skeuo-screw").length ?? 0,
+        wellCount: modal?.querySelectorAll(".skeuo-well").length ?? 0
+      };
+    });
+    assert.equal(publishHardware.hasChassis, true, "PublishClipModal must render .skeuo-chassis");
+    assert.equal(publishHardware.screwCount, 4, "PublishClipModal must render 4 corner screws");
+    assert.ok(publishHardware.wellCount >= 4, "PublishClipModal must render .skeuo-well surfaces");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobilePublishOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    assert.ok(
+      mobilePublishOverflow.scrollWidth <= mobilePublishOverflow.innerWidth,
+      `Mobile 375px PublishClipModal horizontal overflow: ${JSON.stringify(mobilePublishOverflow)}`
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const publishSubmitBtn = page.getByTestId("publish-submit-btn");
+    await publishSubmitBtn.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const publishSubmitFocus = await publishSubmitBtn.evaluate((el) => ({
+      isActiveElement: document.activeElement === el,
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(publishSubmitFocus.isActiveElement, true);
+    assert.equal(publishSubmitFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      publishSubmitFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on Publish submit button"
+    );
 
     // Advisory posting times displayed without overriding workspace schedule
     const advisoryText =
