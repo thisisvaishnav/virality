@@ -28,7 +28,10 @@ export interface WorkerEnv {
 }
 
 export interface WorkerHandlerDeps {
-  createPg?: (connectionString: string) => PgSql;
+  createPg?: (
+    connectionString: string,
+    options?: { isHyperdrive?: boolean }
+  ) => PgSql;
 }
 
 function toStringEnv(env: WorkerEnv): Record<string, string | undefined> {
@@ -43,28 +46,48 @@ function toStringEnv(env: WorkerEnv): Record<string, string | undefined> {
   };
 }
 
-function resolveWorkerDatabaseUrl(
+interface ResolvedWorkerDatabase {
+  connectionString: string;
+  isHyperdrive: boolean;
+}
+
+function resolveWorkerDatabase(
   env: WorkerEnv,
   stringEnv: Record<string, string | undefined>
-): string | null {
+): ResolvedWorkerDatabase | null {
   const hyperdriveUrl = env.HYPERDRIVE?.connectionString?.trim();
   if (hyperdriveUrl) {
-    return hyperdriveUrl;
+    return { connectionString: hyperdriveUrl, isHyperdrive: true };
   }
-  if (env.DATABASE_URL?.trim()) {
-    return getDatabaseUrl(stringEnv);
+  const hasDatabaseUrl = Boolean(env.DATABASE_URL?.trim());
+  if (env.NODE_ENV === "production") {
+    if (hasDatabaseUrl) {
+      throw new Error(
+        "HYPERDRIVE binding is required in production; direct DATABASE_URL fallback is disabled."
+      );
+    }
+    return null;
+  }
+  if (hasDatabaseUrl) {
+    return { connectionString: getDatabaseUrl(stringEnv), isHyperdrive: false };
   }
   return null;
 }
 
+export function createWorkerPgClient(
+  connectionString: string,
+  options: { isHyperdrive?: boolean } = {}
+): PgSql {
+  return createPgClient(connectionString, {
+    max: 3,
+    idleTimeoutSeconds: 5,
+    isHyperdrive: options.isHyperdrive,
+    fetchTypes: false
+  });
+}
+
 export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
-  const createPg =
-    deps.createPg ??
-    ((connectionString: string) =>
-      createPgClient(connectionString, {
-        max: 3,
-        idleTimeoutSeconds: 5
-      }));
+  const createPg = deps.createPg ?? createWorkerPgClient;
 
   return {
     async fetch(
@@ -73,8 +96,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       ctx: WorkerExecutionContext
     ): Promise<Response> {
       const stringEnv = toStringEnv(env);
-      const dbUrl = resolveWorkerDatabaseUrl(env, stringEnv);
-      const pg = dbUrl ? createPg(dbUrl) : null;
+      const dbTarget = resolveWorkerDatabase(env, stringEnv);
+      const pg = dbTarget
+        ? createPg(dbTarget.connectionString, { isHyperdrive: dbTarget.isHyperdrive })
+        : null;
       const instance = createApp({
         pg,
         env: stringEnv,
