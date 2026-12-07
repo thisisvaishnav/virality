@@ -48,9 +48,13 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       return el?.textContent?.includes("Pro") ?? false;
     });
 
-    // 2. Navigate to /app/workspaces and verify 1/3 capacity
+    // 2. Navigate to /app/workspaces and verify 1/3 capacity + GLOSSARY-aligned eyebrow
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
     await page.waitForURL("**/app/workspaces");
+    assert.equal(
+      await page.getByText("Workspace Management", { exact: true }).count(),
+      1
+    );
     assert.equal(
       (await page.getByTestId("workspace-capacity-badge").textContent())?.trim(),
       "1/3 workspaces"
@@ -204,15 +208,15 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       /1\/3 seats/
     );
 
-    // Fill included seats (1 owner + 2 team members = 3/3)
-    await page.getByLabel("Team member email").fill("editor1@agency.com");
+    // Fill included seats (1 owner + 2 members = 3/3)
+    await page.getByLabel("Member email", { exact: true }).fill("editor1@agency.com");
     await page.getByTestId("add-seat-btn").click();
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="seat-capacity-badge"]');
       return el?.textContent?.includes("2/3 seats") ?? false;
     });
 
-    await page.getByLabel("Team member email").fill("editor2@agency.com");
+    await page.getByLabel("Member email", { exact: true }).fill("editor2@agency.com");
     await page.getByTestId("add-seat-btn").click();
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="seat-capacity-badge"]');
@@ -220,7 +224,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     });
 
     // 4th seat blocked until +1 extra seat purchased
-    await page.getByLabel("Team member email").fill("editor3@agency.com");
+    await page.getByLabel("Member email", { exact: true }).fill("editor3@agency.com");
     await page.getByTestId("add-seat-btn").click();
     const seatErr =
       (await page.getByTestId("workspaces-error-banner").textContent()) ?? "";
@@ -232,7 +236,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       return el?.textContent?.includes("3/4 seats") ?? false;
     });
 
-    await page.getByLabel("Team member email").fill("editor3@agency.com");
+    await page.getByLabel("Member email", { exact: true }).fill("editor3@agency.com");
     await page.getByTestId("add-seat-btn").click();
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="seat-capacity-badge"]');
@@ -306,7 +310,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       `Desktop overflow on /app/workspaces: ${workspacesSkeuoCheck.desktopScrollWidth} > ${workspacesSkeuoCheck.desktopInnerWidth}`
     );
 
-    const seatEmailInput = page.getByLabel("Team member email");
+    const seatEmailInput = page.getByLabel("Member email", { exact: true });
     await seatEmailInput.focus();
     const seatEmailFocus = await seatEmailInput.evaluate((el) => ({
       matchesFocusVisible: el.matches(":focus-visible"),
@@ -316,7 +320,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     assert.notEqual(
       seatEmailFocus.boxShadow,
       "none",
-      "Expected explicit :focus-visible box-shadow on Team member email input"
+      "Expected explicit :focus-visible box-shadow on Member email input"
     );
 
     await page.keyboard.press("Tab");

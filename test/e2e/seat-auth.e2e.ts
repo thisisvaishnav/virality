@@ -44,15 +44,15 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await ownerPage.waitForURL("**/app/workspaces");
 
     // Inviting owner's own email yields neutral conflict error
-    await ownerPage.getByLabel("Team member email").fill(ownerEmail);
+    await ownerPage.getByLabel("Member email", { exact: true }).fill(ownerEmail);
     await ownerPage.getByTestId("add-seat-btn").click();
     const conflictErr =
       (await ownerPage.getByTestId("workspaces-error-banner").textContent()) ?? "";
     assert.match(conflictErr, /Unable to send an invite to this email address/);
 
-    // Invite teammate
-    await ownerPage.getByLabel("Team member email").fill(memberEmail);
-    await ownerPage.getByLabel("Team member name").fill("Taylor Editor");
+    // Invite Member
+    await ownerPage.getByLabel("Member email", { exact: true }).fill(memberEmail);
+    await ownerPage.getByLabel("Member name", { exact: true }).fill("Taylor Editor");
     await ownerPage.getByTestId("add-seat-btn").click();
     await ownerPage.waitForFunction(() => {
       const el = document.querySelector('[data-testid="seat-capacity-badge"]');
