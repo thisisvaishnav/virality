@@ -18,6 +18,7 @@ import {
   LoadingChassis,
   Modal,
   RecessedWell,
+  SegmentedTabs,
   SkeuoBadge,
   SkeuoButton,
   StatusLed,
@@ -428,30 +429,24 @@ export function BillingPage() {
                 monthly minute resets (no giant yearly pool).
               </Typography>
             </div>
-            <RecessedWell
-              className="sv-billing-toggle"
-              role="group"
-              aria-label="Billing interval"
-            >
-              <SkeuoButton
-                variant={interval === "monthly" ? "tab-active" : "tab"}
-                size="sm"
-                data-testid="billing-interval-monthly"
-                aria-pressed={interval === "monthly"}
-                onClick={() => setInterval("monthly")}
-              >
-                Monthly
-              </SkeuoButton>
-              <SkeuoButton
-                variant={interval === "annual" ? "tab-active" : "tab"}
-                size="sm"
-                data-testid="billing-interval-annual"
-                aria-pressed={interval === "annual"}
-                onClick={() => setInterval("annual")}
-              >
-                Annual (20% off)
-              </SkeuoButton>
-            </RecessedWell>
+            <SegmentedTabs
+              ariaLabel="Billing interval"
+              size="sm"
+              value={interval}
+              onChange={setInterval}
+              items={[
+                {
+                  value: "monthly",
+                  label: "Monthly",
+                  testId: "billing-interval-monthly"
+                },
+                {
+                  value: "annual",
+                  label: "Annual (20% off)",
+                  testId: "billing-interval-annual"
+                }
+              ]}
+            />
           </div>
 
           <div className="sv-grid-2">

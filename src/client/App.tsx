@@ -1,9 +1,6 @@
 import { useEffect, type ReactNode } from "react";
-import {
-  LoadingChassis,
-  SkeuoButton,
-  SuspendedState
-} from "./components/ui/index.js";
+import { SuspendedSeatScreen } from "./components/SuspendedSeatScreen.js";
+import { LoadingChassis } from "./components/ui/index.js";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
@@ -50,24 +47,12 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <div className="sv-root">
         <main className="sv-auth-wrap">
-          <div className="sv-auth-stage-md">
-            <SuspendedState
-              testId="seat-suspended-screen"
-              badge="Seat suspended"
-              title="Member Seat suspended"
-              message={suspendedError}
-              action={
-                <SkeuoButton
-                  variant="lime"
-                  onClick={() => {
-                    void logout().then(() => navigate("/login", { replace: true }));
-                  }}
-                >
-                  Sign out
-                </SkeuoButton>
-              }
-            />
-          </div>
+          <SuspendedSeatScreen
+            description={suspendedError}
+            onSignOut={() => {
+              void logout().then(() => navigate("/login", { replace: true }));
+            }}
+          />
         </main>
       </div>
     );

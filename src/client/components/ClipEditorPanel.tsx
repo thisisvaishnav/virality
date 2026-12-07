@@ -30,31 +30,37 @@ export interface ClipEditorPanelProps {
   clip: ClipDto;
   aspectRatio: AspectRatio;
   sourceDurationSec: number;
-  isTrialWorkspace?: boolean;
+  isFreeTrialPlan?: boolean;
   isExpired?: boolean;
   onRequestPaywall?: (feature: PaywallFeature) => void;
   onUpdated: (updated: ClipDto) => void;
   onClose: () => void;
 }
 
+const CROP_PAN_PRESETS: ReadonlyArray<{ offset: number; label: string }> = [
+  { offset: -30, label: "Pan left (-30%)" },
+  { offset: 0, label: "Center (0%)" },
+  { offset: 30, label: "Pan right (+30%)" }
+];
+
 /**
  * Focused post-render lightweight editor: trim boundaries, edit caption text,
  * adjust horizontal crop/reframing, and tweak lightweight appearance controls.
- * Trial Workspaces can preview & save basic trim and caption edits while advanced
+ * Free trial Accounts can preview & save basic trim and caption edits while advanced
  * crop/appearance controls trigger a contextual paywall.
  */
 export function ClipEditorPanel({
   clip,
   aspectRatio,
   sourceDurationSec,
-  isTrialWorkspace: isTrialProp,
+  isFreeTrialPlan: isFreeTrialProp,
   isExpired: isExpiredProp,
   onRequestPaywall,
   onUpdated,
   onClose
 }: ClipEditorPanelProps) {
   const { session } = useAuth();
-  const isTrialWorkspace = isTrialProp ?? session?.user.plan === "free_trial";
+  const isFreeTrialPlan = isFreeTrialProp ?? session?.user.plan === "free_trial";
   const isExpired = isExpiredProp ?? Boolean(session?.trial.isExpired);
   const [startSec, setStartSec] = useState<number>(clip.startSec);
   const [endSec, setEndSec] = useState<number>(clip.endSec);
@@ -88,6 +94,14 @@ export function ClipEditorPanel({
     );
   };
 
+  const handleSelectCropOffset = (nextOffset: number) => {
+    if (isFreeTrialPlan) {
+      onRequestPaywall?.(isExpired ? "expired" : "edit");
+      return;
+    }
+    setCropOffsetX(nextOffset);
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isExpired) {
@@ -98,7 +112,7 @@ export function ClipEditorPanel({
     setSaveError(null);
     setSaveNotice(null);
     try {
-      const payload = isTrialWorkspace
+      const payload = isFreeTrialPlan
         ? {
             startSec,
             endSec,
@@ -119,7 +133,7 @@ export function ClipEditorPanel({
       const res = await api.updateClip(clip.id, payload);
       onUpdated(res.clip);
       setSaveNotice(
-        isTrialWorkspace
+        isFreeTrialPlan
           ? "Basic trim & caption edits saved (720p watermarked)."
           : "Clip edits saved and re-rendered."
       );
@@ -276,7 +290,7 @@ export function ClipEditorPanel({
             )
           ) : null}
 
-          {isTrialWorkspace ? (
+          {isFreeTrialPlan ? (
             <div className="sv-cluster sv-gap-sm">
               <SkeuoButton
                 variant="tab"
@@ -365,7 +379,7 @@ export function ClipEditorPanel({
           {/* 3. Crop / Reframing */}
           <fieldset
             className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
-              isTrialWorkspace ? "sv-editor-section-locked" : ""
+              isFreeTrialPlan ? "sv-editor-section-locked" : ""
             }`}
             data-testid="editor-advanced-crop-section"
           >
@@ -373,7 +387,7 @@ export function ClipEditorPanel({
               <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
                 3. Crop / reframing
               </legend>
-              {isTrialWorkspace ? (
+              {isFreeTrialPlan ? (
                 <SkeuoButton
                   variant="tab"
                   size="sm"
@@ -394,51 +408,28 @@ export function ClipEditorPanel({
               max={50}
               step={5}
               value={cropOffsetX}
-              disabled={isTrialWorkspace}
+              disabled={isFreeTrialPlan}
               onChange={(e) => setCropOffsetX(Number(e.target.value))}
             />
 
             <div className="sv-cluster sv-gap-sm">
-              <SkeuoButton
-                variant={cropOffsetX === -30 ? "tab-active" : "tab"}
-                size="sm"
-                onClick={() =>
-                  isTrialWorkspace
-                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
-                    : setCropOffsetX(-30)
-                }
-              >
-                Pan left (-30%)
-              </SkeuoButton>
-              <SkeuoButton
-                variant={cropOffsetX === 0 ? "tab-active" : "tab"}
-                size="sm"
-                onClick={() =>
-                  isTrialWorkspace
-                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
-                    : setCropOffsetX(0)
-                }
-              >
-                Center (0%)
-              </SkeuoButton>
-              <SkeuoButton
-                variant={cropOffsetX === 30 ? "tab-active" : "tab"}
-                size="sm"
-                onClick={() =>
-                  isTrialWorkspace
-                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
-                    : setCropOffsetX(30)
-                }
-              >
-                Pan right (+30%)
-              </SkeuoButton>
+              {CROP_PAN_PRESETS.map((preset) => (
+                <SkeuoButton
+                  key={preset.offset}
+                  variant={cropOffsetX === preset.offset ? "tab-active" : "tab"}
+                  size="sm"
+                  onClick={() => handleSelectCropOffset(preset.offset)}
+                >
+                  {preset.label}
+                </SkeuoButton>
+              ))}
             </div>
           </fieldset>
 
           {/* 4. Lightweight Appearance */}
           <fieldset
             className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
-              isTrialWorkspace ? "sv-editor-section-locked" : ""
+              isFreeTrialPlan ? "sv-editor-section-locked" : ""
             }`}
             data-testid="editor-advanced-appearance-section"
           >
@@ -446,7 +437,7 @@ export function ClipEditorPanel({
               <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
                 4. Lightweight appearance
               </legend>
-              {isTrialWorkspace ? (
+              {isFreeTrialPlan ? (
                 <SkeuoButton
                   variant="tab"
                   size="sm"
@@ -464,7 +455,7 @@ export function ClipEditorPanel({
                 <Select
                   id="clip-appearance-style"
                   value={captionStyle}
-                  disabled={isTrialWorkspace}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setCaptionStyle(e.target.value)}
                   options={CAPTION_STYLES.map((style) => ({
                     value: style.id,
@@ -476,7 +467,7 @@ export function ClipEditorPanel({
                 <Select
                   id="clip-appearance-font"
                   value={fontFamily}
-                  disabled={isTrialWorkspace}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setFontFamily(e.target.value)}
                   options={EDITOR_FONT_FAMILIES.map((font) => ({
                     value: font,
@@ -492,7 +483,7 @@ export function ClipEditorPanel({
                   id="clip-appearance-accent"
                   type="text"
                   value={accentColor}
-                  disabled={isTrialWorkspace}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setAccentColor(e.target.value)}
                 />
               </Field>
@@ -501,7 +492,7 @@ export function ClipEditorPanel({
                   id="clip-appearance-primary"
                   type="text"
                   value={primaryColor}
-                  disabled={isTrialWorkspace}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setPrimaryColor(e.target.value)}
                 />
               </Field>
@@ -522,7 +513,7 @@ export function ClipEditorPanel({
                   ? "Unlock to save edits"
                   : saving
                   ? "Saving & re-rendering..."
-                  : isTrialWorkspace
+                  : isFreeTrialPlan
                   ? "Save trim & caption preview"
                   : "Save & re-render clip"}
               </span>

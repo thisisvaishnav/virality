@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { VerifyEmailResultDto } from "../../shared/types.js";
 import { PublicHeader } from "../components/PublicHeader.js";
+import { SuspendedSeatScreen } from "../components/SuspendedSeatScreen.js";
 import {
   Banner,
   DitheredCanvas,
@@ -9,7 +10,6 @@ import {
   SkeuoBadge,
   SkeuoButton,
   StatusLed,
-  SuspendedState,
   Typography,
   heroPixelGradient
 } from "../components/ui/index.js";
@@ -160,27 +160,12 @@ export function AuthCallbackPage() {
         ) : null}
 
         {status === "suspended" ? (
-          <div className="sv-auth-stage-md">
-            <SuspendedState
-              testId="seat-suspended-screen"
-              badge="Seat suspended"
-              title="Member Seat suspended"
-              message={
-                errorMessage ??
-                "Your Member Seat is currently suspended. Ask the Account Owner to reactivate Agency Seats."
-              }
-              action={
-                <SkeuoButton
-                  variant="lime"
-                  onClick={() => {
-                    void logout().then(() => navigate("/login", { replace: true }));
-                  }}
-                >
-                  Sign out
-                </SkeuoButton>
-              }
-            />
-          </div>
+          <SuspendedSeatScreen
+            description={errorMessage}
+            onSignOut={() => {
+              void logout().then(() => navigate("/login", { replace: true }));
+            }}
+          />
         ) : null}
 
         {status === "verified" && result ? (
