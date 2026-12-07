@@ -5,6 +5,9 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MarketingNav, PageHeader } from "../../src/client/components/layout/index.js";
+import { MomentReviewCard } from "../../src/client/components/project-review/MomentReviewCard.js";
+import { RENDER_STATUS_META } from "../../src/client/components/project-review/RenderedClipsSection.js";
+import { SuspendedSeatScreen } from "../../src/client/components/SuspendedSeatScreen.js";
 import { PublicStubPage } from "../../src/client/pages/PlaceholderPages.js";
 import {
   Banner,
@@ -281,6 +284,25 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(statesHtml).toContain("skeuo-led-pulse");
     expect(statesHtml).toContain('data-testid="seat-suspended-screen"');
     expect(statesHtml).toContain("Seat suspended");
+
+    const suspendedScreenDefaultHtml = renderToStaticMarkup(
+      h(SuspendedSeatScreen, { onSignOut: () => {} })
+    );
+    expect(suspendedScreenDefaultHtml).toContain("sv-auth-stage-md");
+    expect(suspendedScreenDefaultHtml).toContain('data-testid="seat-suspended-screen"');
+    expect(suspendedScreenDefaultHtml).toContain("Member Seat suspended");
+    expect(suspendedScreenDefaultHtml).toContain(
+      "Your Member Seat is currently suspended. Ask the Account Owner to reactivate Agency Seats."
+    );
+    expect(suspendedScreenDefaultHtml).toContain("Sign out");
+
+    const suspendedScreenCustomHtml = renderToStaticMarkup(
+      h(SuspendedSeatScreen, {
+        description: "Seat suspended by owner.",
+        onSignOut: () => {}
+      })
+    );
+    expect(suspendedScreenCustomHtml).toContain("Seat suspended by owner.");
   });
 
   it("renders MarketingNav with mobile toggle button and PageHeader layout primitive", () => {
@@ -353,7 +375,7 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(skeuoCss).toMatch(/\.sv-modal-title\s*\{/);
     expect(skeuoCss).toMatch(/\.look-split-pane/);
     expect(skeuoCss).toMatch(/\.sv-pricing-card\s*\{/);
-    expect(skeuoCss).toMatch(/\.sv-billing-toggle\s*\{/);
+    expect(skeuoCss).toMatch(/\.sv-segmented\s*\{/);
     expect(skeuoCss).toMatch(/\.sv-not-found-card/);
 
     const componentsDir = resolve(REPO_ROOT, "src/client/components");
@@ -371,5 +393,78 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     );
     expect(notFoundHtml).toContain("sv-not-found-card");
     expect(notFoundHtml).not.toContain("sv-suspended-card");
+
+    expect(RENDER_STATUS_META.queued).toMatchObject({
+      progressPct: 15,
+      badgeVariant: "neutral",
+      ledTone: "muted",
+      label: "Queued",
+      pulse: true
+    });
+    expect(RENDER_STATUS_META.rendering).toMatchObject({
+      progressPct: 55,
+      badgeVariant: "info",
+      ledTone: "info",
+      label: "Rendering...",
+      pulse: true
+    });
+    expect(RENDER_STATUS_META.ready).toMatchObject({
+      progressPct: 100,
+      badgeVariant: "lime",
+      ledTone: "lime",
+      label: "Ready",
+      pulse: false
+    });
+    expect(RENDER_STATUS_META.failed).toMatchObject({
+      progressPct: 100,
+      badgeVariant: "danger",
+      ledTone: "danger",
+      label: "Failed",
+      pulse: false
+    });
+
+    const momentCardHtml = renderToStaticMarkup(
+      h(MomentReviewCard, {
+        moment: {
+          id: "m1",
+          projectId: "p1",
+          jobId: "j1",
+          rankOrder: 1,
+          startSec: 12,
+          endSec: 44,
+          predictedLengthSec: 32,
+          overallScore: 91,
+          strengthLabel: "strong",
+          subScores: {
+            hook: 95,
+            retention: 90,
+            emotion: 88,
+            clarity: 92,
+            trendRelevance: 86
+          },
+          summary: "Cold open hook",
+          oneLineReason: "Strong opening question.",
+          transcriptExcerpt: "Did you know...",
+          selected: true,
+          isWeakerCandidate: false,
+          autoFixed: true,
+          fixConfidence: "high",
+          fixNote: null,
+          suggestedStartSec: null,
+          suggestedEndSec: null,
+          weakTraitWarning: null
+        },
+        isActive: true,
+        isBreakdownOpen: true,
+        scoringNote: "Weighted toward hook and retention.",
+        onToggleSelect: () => {},
+        onSelectActive: () => {},
+        onToggleBreakdown: () => {},
+        onAcceptSuggestedFix: () => {}
+      })
+    );
+    expect(momentCardHtml).toContain('data-testid="moment-card-1"');
+    expect(momentCardHtml).toContain("Viral Potential 91");
+    expect(momentCardHtml).toContain('data-testid="score-breakdown-m1"');
   });
 });

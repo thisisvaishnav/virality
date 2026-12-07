@@ -11,6 +11,7 @@ import {
   HardwareChassis,
   Icon,
   RecessedWell,
+  SegmentedTabs,
   SkeuoBadge,
   SkeuoButton,
   Typography,
@@ -140,28 +141,16 @@ export function PricingPage() {
             title="Simple minute-based plans for creators and agencies"
             description="Metered by source processing minutes, never per clip. Annual billing saves 20% while keeping monthly minute resets predictable."
             actions={
-              <RecessedWell
-                role="group"
-                aria-label="Billing interval"
-                className="sv-billing-toggle"
-              >
-                <SkeuoButton
-                  variant={interval === "monthly" ? "tab-active" : "tab"}
-                  size="sm"
-                  aria-pressed={interval === "monthly"}
-                  onClick={() => setInterval("monthly")}
-                >
-                  Monthly
-                </SkeuoButton>
-                <SkeuoButton
-                  variant={interval === "annual" ? "tab-active" : "tab"}
-                  size="sm"
-                  aria-pressed={interval === "annual"}
-                  onClick={() => setInterval("annual")}
-                >
-                  Annual (20% off)
-                </SkeuoButton>
-              </RecessedWell>
+              <SegmentedTabs
+                ariaLabel="Billing interval"
+                size="sm"
+                value={interval}
+                onChange={setInterval}
+                items={[
+                  { value: "monthly", label: "Monthly" },
+                  { value: "annual", label: "Annual (20% off)" }
+                ]}
+              />
             }
           />
         </section>

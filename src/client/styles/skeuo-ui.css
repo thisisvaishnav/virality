@@ -2964,16 +2964,6 @@ button:disabled {
   gap: 12px;
 }
 
-.sv-billing-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--sv-radius-full);
-  max-width: 100%;
-}
-
 .sv-pricing-card {
   position: relative;
   display: flex;

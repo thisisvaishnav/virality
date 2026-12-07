@@ -51,6 +51,115 @@ function toScheduleDateTimeFromUtcLabel(timeLabel: string): string {
   return next.toISOString().slice(0, 16);
 }
 
+interface PublishPlatformMeta {
+  platform: SocialPlatform;
+  checkboxLabel: string;
+  idPrefix: string;
+  titleLabel: string;
+  descriptionLabel: string;
+  hashtagsLabel: string;
+}
+
+const PUBLISH_PLATFORMS: Record<SocialPlatform, PublishPlatformMeta> = {
+  youtube: {
+    platform: "youtube",
+    checkboxLabel: "YouTube Shorts",
+    idPrefix: "publish-yt",
+    titleLabel: "YouTube Shorts Title",
+    descriptionLabel: "YouTube Description",
+    hashtagsLabel: "YouTube Hashtags"
+  },
+  instagram: {
+    platform: "instagram",
+    checkboxLabel: "Instagram Reels",
+    idPrefix: "publish-ig",
+    titleLabel: "Reels Hook / Title",
+    descriptionLabel: "Instagram Caption",
+    hashtagsLabel: "Instagram Hashtags"
+  }
+};
+
+interface PublishPlatformColumnProps {
+  meta: PublishPlatformMeta;
+  included: boolean;
+  connection: SocialConnectionDto | undefined;
+  title: string;
+  description: string;
+  hashtags: string;
+  onToggleIncluded: (included: boolean) => void;
+  onTitleChange: (value: string) => void;
+  onDescriptionChange: (value: string) => void;
+  onHashtagsChange: (value: string) => void;
+}
+
+/**
+ * Per-destination copy & toggle column inside PublishClipModal.
+ */
+function PublishPlatformColumn({
+  meta,
+  included,
+  connection,
+  title,
+  description,
+  hashtags,
+  onToggleIncluded,
+  onTitleChange,
+  onDescriptionChange,
+  onHashtagsChange
+}: PublishPlatformColumnProps) {
+  const titleId = `${meta.idPrefix}-title`;
+  const descId = `${meta.idPrefix}-desc`;
+  const tagsId = `${meta.idPrefix}-tags`;
+
+  return (
+    <HardwareChassis
+      className="sv-publish-platform-col"
+      data-testid={`publish-panel-${meta.platform}`}
+    >
+      <div className="sv-row-between sv-row-wrap sv-gap-sm">
+        <Checkbox
+          label={meta.checkboxLabel}
+          checked={included}
+          data-testid={`publish-toggle-${meta.platform}`}
+          onChange={(event) => onToggleIncluded(event.target.checked)}
+        />
+        <SkeuoBadge variant={connection ? "lime" : "neutral"} size="sm">
+          {connection ? connection.handle : "Lazy OAuth"}
+        </SkeuoBadge>
+      </div>
+
+      <Field htmlFor={titleId} label={meta.titleLabel}>
+        <Input
+          id={titleId}
+          data-testid={`publish-${meta.platform}-title`}
+          disabled={!included}
+          value={title}
+          onChange={(event) => onTitleChange(event.target.value)}
+        />
+      </Field>
+      <Field htmlFor={descId} label={meta.descriptionLabel}>
+        <Textarea
+          id={descId}
+          rows={3}
+          data-testid={`publish-${meta.platform}-description`}
+          disabled={!included}
+          value={description}
+          onChange={(event) => onDescriptionChange(event.target.value)}
+        />
+      </Field>
+      <Field htmlFor={tagsId} label={meta.hashtagsLabel}>
+        <Input
+          id={tagsId}
+          data-testid={`publish-${meta.platform}-hashtags`}
+          disabled={!included}
+          value={hashtags}
+          onChange={(event) => onHashtagsChange(event.target.value)}
+        />
+      </Field>
+    </HardwareChassis>
+  );
+}
+
 export function PublishClipModal({
   clipId,
   onClose,
@@ -366,103 +475,36 @@ export function PublishClipModal({
 
           {/* Side-by-side YouTube Shorts & Instagram Reels copy */}
           <div className="sv-grid-2" data-testid="publish-side-by-side">
-            <HardwareChassis
-              className="sv-publish-platform-col"
-              data-testid="publish-panel-youtube"
-            >
-              <div className="sv-row-between sv-row-wrap sv-gap-sm">
-                <Checkbox
-                  label="YouTube Shorts"
-                  checked={includeYouTube}
-                  data-testid="publish-toggle-youtube"
-                  onChange={(event) => {
-                    setIncludeYouTube(event.target.checked);
-                    setMissingPlatforms([]);
-                  }}
-                />
-                <SkeuoBadge variant={ytConn ? "lime" : "neutral"} size="sm">
-                  {ytConn ? ytConn.handle : "Lazy OAuth"}
-                </SkeuoBadge>
-              </div>
-
-              <Field htmlFor="publish-yt-title" label="YouTube Shorts Title">
-                <Input
-                  id="publish-yt-title"
-                  data-testid="publish-youtube-title"
-                  disabled={!includeYouTube}
-                  value={ytTitle}
-                  onChange={(event) => setYtTitle(event.target.value)}
-                />
-              </Field>
-              <Field htmlFor="publish-yt-desc" label="YouTube Description">
-                <Textarea
-                  id="publish-yt-desc"
-                  rows={3}
-                  data-testid="publish-youtube-description"
-                  disabled={!includeYouTube}
-                  value={ytDescription}
-                  onChange={(event) => setYtDescription(event.target.value)}
-                />
-              </Field>
-              <Field htmlFor="publish-yt-tags" label="YouTube Hashtags">
-                <Input
-                  id="publish-yt-tags"
-                  data-testid="publish-youtube-hashtags"
-                  disabled={!includeYouTube}
-                  value={ytHashtags}
-                  onChange={(event) => setYtHashtags(event.target.value)}
-                />
-              </Field>
-            </HardwareChassis>
-
-            <HardwareChassis
-              className="sv-publish-platform-col"
-              data-testid="publish-panel-instagram"
-            >
-              <div className="sv-row-between sv-row-wrap sv-gap-sm">
-                <Checkbox
-                  label="Instagram Reels"
-                  checked={includeInstagram}
-                  data-testid="publish-toggle-instagram"
-                  onChange={(event) => {
-                    setIncludeInstagram(event.target.checked);
-                    setMissingPlatforms([]);
-                  }}
-                />
-                <SkeuoBadge variant={igConn ? "lime" : "neutral"} size="sm">
-                  {igConn ? igConn.handle : "Lazy OAuth"}
-                </SkeuoBadge>
-              </div>
-
-              <Field htmlFor="publish-ig-title" label="Reels Hook / Title">
-                <Input
-                  id="publish-ig-title"
-                  data-testid="publish-instagram-title"
-                  disabled={!includeInstagram}
-                  value={igTitle}
-                  onChange={(event) => setIgTitle(event.target.value)}
-                />
-              </Field>
-              <Field htmlFor="publish-ig-desc" label="Instagram Caption">
-                <Textarea
-                  id="publish-ig-desc"
-                  rows={3}
-                  data-testid="publish-instagram-description"
-                  disabled={!includeInstagram}
-                  value={igDescription}
-                  onChange={(event) => setIgDescription(event.target.value)}
-                />
-              </Field>
-              <Field htmlFor="publish-ig-tags" label="Instagram Hashtags">
-                <Input
-                  id="publish-ig-tags"
-                  data-testid="publish-instagram-hashtags"
-                  disabled={!includeInstagram}
-                  value={igHashtags}
-                  onChange={(event) => setIgHashtags(event.target.value)}
-                />
-              </Field>
-            </HardwareChassis>
+            <PublishPlatformColumn
+              meta={PUBLISH_PLATFORMS.youtube}
+              included={includeYouTube}
+              connection={ytConn}
+              title={ytTitle}
+              description={ytDescription}
+              hashtags={ytHashtags}
+              onToggleIncluded={(checked) => {
+                setIncludeYouTube(checked);
+                setMissingPlatforms([]);
+              }}
+              onTitleChange={setYtTitle}
+              onDescriptionChange={setYtDescription}
+              onHashtagsChange={setYtHashtags}
+            />
+            <PublishPlatformColumn
+              meta={PUBLISH_PLATFORMS.instagram}
+              included={includeInstagram}
+              connection={igConn}
+              title={igTitle}
+              description={igDescription}
+              hashtags={igHashtags}
+              onToggleIncluded={(checked) => {
+                setIncludeInstagram(checked);
+                setMissingPlatforms([]);
+              }}
+              onTitleChange={setIgTitle}
+              onDescriptionChange={setIgDescription}
+              onHashtagsChange={setIgHashtags}
+            />
           </div>
 
           {/* Advisory posting-time suggestions & scheduling */}

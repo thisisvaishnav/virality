@@ -248,14 +248,14 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.match(pricingText, /\$29/);
       assertNoBannedMarketingCopy(pricingText, "PricingPage");
 
-      const monthlyBtn = page.getByRole("button", { name: /^Monthly$/i });
-      const annualBtn = page.getByRole("button", { name: /Annual.*20% off/i });
-      assert.equal(await monthlyBtn.getAttribute("aria-pressed"), "true");
-      assert.equal(await annualBtn.getAttribute("aria-pressed"), "false");
+      const monthlyBtn = page.getByRole("tab", { name: /^Monthly$/i });
+      const annualBtn = page.getByRole("tab", { name: /Annual.*20% off/i });
+      assert.equal(await monthlyBtn.getAttribute("aria-selected"), "true");
+      assert.equal(await annualBtn.getAttribute("aria-selected"), "false");
 
       await annualBtn.click();
-      assert.equal(await annualBtn.getAttribute("aria-pressed"), "true");
-      assert.equal(await monthlyBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(await annualBtn.getAttribute("aria-selected"), "true");
+      assert.equal(await monthlyBtn.getAttribute("aria-selected"), "false");
       const annualText = (await page.locator("main").textContent()) ?? "";
       assert.match(annualText, /\$31\.20/);
       assert.match(annualText, /\$119\.20/);
@@ -472,9 +472,9 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         );
       }
 
-      // Keyboard toggle on /pricing interval button
+      // Keyboard toggle on /pricing interval tab
       await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
-      const mobileAnnualBtn = page.getByRole("button", { name: /Annual.*20% off/i });
+      const mobileAnnualBtn = page.getByRole("tab", { name: /Annual.*20% off/i });
       await mobileAnnualBtn.focus();
       const pricingToggleFocus = await mobileAnnualBtn.evaluate((el) => ({
         boxShadow: window.getComputedStyle(el).boxShadow,
@@ -483,7 +483,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(pricingToggleFocus.matchesFocusVisible, true);
       assert.notEqual(pricingToggleFocus.boxShadow, "none");
       await page.keyboard.press("Enter");
-      assert.equal(await mobileAnnualBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(await mobileAnnualBtn.getAttribute("aria-selected"), "true");
       assert.match((await page.locator("main").textContent()) ?? "", /\$31\.20/);
 
       // Keyboard toggle on /faq accordion
