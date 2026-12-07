@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { MarketingNav, PageHeader } from "../../src/client/components/layout/index.js";
+import {
+  MarketingNav,
+  PageHeader,
+  PublicIdentityMenu,
+  resolvePublicIdentity,
+  type PublicIdentityState
+} from "../../src/client/components/layout/index.js";
 import { MomentReviewCard } from "../../src/client/components/project-review/MomentReviewCard.js";
 import { RENDER_STATUS_META } from "../../src/client/components/project-review/RenderedClipsSection.js";
 import { SuspendedSeatScreen } from "../../src/client/components/SuspendedSeatScreen.js";
@@ -466,5 +472,202 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(momentCardHtml).toContain('data-testid="moment-card-1"');
     expect(momentCardHtml).toContain("Viral Potential 91");
     expect(momentCardHtml).toContain('data-testid="score-breakdown-m1"');
+  });
+
+  it("renders person Icon and PublicIdentityMenu with Owner Billing gating and ARIA menu semantics", () => {
+    const css = readFileSync(resolve(REPO_ROOT, "src/client/styles/skeuo-ui.css"), "utf8");
+    expect(css).toMatch(/\.sv-identity-trigger/);
+    expect(css).toMatch(/\.sv-identity-trigger:focus-visible/);
+    expect(css).toMatch(/\.sv-identity-dropdown/);
+    expect(css).toMatch(/\.sv-identity-menu-item/);
+    expect(css).toMatch(/\.sv-identity-divider/);
+
+    const personIconHtml = renderToStaticMarkup(h(Icon, { name: "person", size: 18 }));
+    expect(personIconHtml).toContain('aria-hidden="true"');
+    expect(personIconHtml).toContain("<path");
+
+    const closedIdentity: PublicIdentityState = {
+      kind: "active",
+      actor: {
+        type: "owner",
+        userId: "u1",
+        seatId: null,
+        email: "owner@example.com",
+        name: "Owner",
+        isOwner: true
+      }
+    };
+    const closedHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        identity: closedIdentity,
+        defaultOpen: false,
+        onSignOut: async () => {}
+      })
+    );
+    expect(closedHtml).toContain('aria-haspopup="menu"');
+    expect(closedHtml).toContain('aria-expanded="false"');
+    expect(closedHtml).not.toContain('role="menu"');
+
+    const ownerOpenHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        identity: {
+          kind: "active",
+          actor: {
+            type: "owner",
+            userId: "u1",
+            seatId: null,
+            email: "very.long.account.owner.email@example.com",
+            name: "Owner",
+            isOwner: true
+          }
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(ownerOpenHtml).toContain('aria-expanded="true"');
+    expect(ownerOpenHtml).toContain('role="menu"');
+    expect(ownerOpenHtml).toContain('title="very.long.account.owner.email@example.com"');
+    expect(ownerOpenHtml).toContain('href="/app"');
+    expect(ownerOpenHtml).toContain("Dashboard");
+    expect(ownerOpenHtml).toContain('href="/app/workspaces"');
+    expect(ownerOpenHtml).toContain("Workspaces");
+    expect(ownerOpenHtml).toContain('href="/app/board"');
+    expect(ownerOpenHtml).toContain("Approval Board");
+    expect(ownerOpenHtml).toContain('href="/app/billing"');
+    expect(ownerOpenHtml).toContain("Billing");
+    expect(ownerOpenHtml).toContain('role="separator"');
+    expect(ownerOpenHtml).toContain('role="menuitem"');
+    expect(ownerOpenHtml).toContain("Sign out");
+
+    const memberOpenHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        identity: {
+          kind: "active",
+          actor: {
+            type: "member",
+            userId: "u1",
+            seatId: "s1",
+            email: "member@example.com",
+            name: "Member",
+            isOwner: false
+          }
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(memberOpenHtml).toContain("Dashboard");
+    expect(memberOpenHtml).toContain("Workspaces");
+    expect(memberOpenHtml).toContain("Approval Board");
+    expect(memberOpenHtml).toContain("Sign out");
+    expect(memberOpenHtml).not.toContain("Billing");
+    expect(memberOpenHtml).not.toContain("/app/billing");
+
+    const suspendedOpenHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        identity: {
+          kind: "suspended",
+          email: "suspended.member@example.com"
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(suspendedOpenHtml).toContain('role="menu"');
+    expect(suspendedOpenHtml).toContain('title="suspended.member@example.com"');
+    expect(suspendedOpenHtml).toContain("suspended.member@example.com");
+    expect(suspendedOpenHtml).toContain('href="/app"');
+    expect(suspendedOpenHtml).toContain("View seat status");
+    expect(suspendedOpenHtml).toContain('role="separator"');
+    expect(suspendedOpenHtml).toContain("Sign out");
+    expect(suspendedOpenHtml).not.toContain("Dashboard");
+    expect(suspendedOpenHtml).not.toContain("Workspaces");
+    expect(suspendedOpenHtml).not.toContain("Approval Board");
+    expect(suspendedOpenHtml).not.toContain("Billing");
+    expect(suspendedOpenHtml).not.toContain("/app/workspaces");
+    expect(suspendedOpenHtml).not.toContain("/app/board");
+    expect(suspendedOpenHtml).not.toContain("/app/billing");
+
+    const suspendedNullEmailHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        identity: {
+          kind: "suspended",
+          email: null
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(suspendedNullEmailHtml).toContain('title="Suspended Seat"');
+    expect(suspendedNullEmailHtml).toContain(">Suspended Seat<");
+    expect(suspendedNullEmailHtml).toContain("View seat status");
+    expect(suspendedNullEmailHtml).toContain("Sign out");
+
+    const suspendedEmptyEmailHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        identity: {
+          kind: "suspended",
+          email: "   "
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(suspendedEmptyEmailHtml).toContain('title="Suspended Seat"');
+    expect(suspendedEmptyEmailHtml).toContain(">Suspended Seat<");
+  });
+
+  it("resolvePublicIdentity resolves active, suspended (with null or string email), loading, and signed-out states", () => {
+    const memberActor = {
+      type: "member" as const,
+      userId: "u1",
+      seatId: "s1",
+      email: "member@example.com",
+      name: "Member",
+      isOwner: false as const
+    };
+
+    expect(resolvePublicIdentity(null)).toBeNull();
+    expect(
+      resolvePublicIdentity({
+        loading: true,
+        actor: memberActor,
+        identityEmail: memberActor.email,
+        suspendedError: "Seat suspended"
+      })
+    ).toBeNull();
+    expect(
+      resolvePublicIdentity({
+        loading: false,
+        actor: null,
+        identityEmail: null,
+        suspendedError: null
+      })
+    ).toBeNull();
+    expect(
+      resolvePublicIdentity({
+        loading: false,
+        actor: memberActor,
+        identityEmail: memberActor.email,
+        suspendedError: null
+      })
+    ).toEqual({ kind: "active", actor: memberActor });
+    expect(
+      resolvePublicIdentity({
+        loading: false,
+        actor: null,
+        identityEmail: null,
+        suspendedError: "Your seat is suspended."
+      })
+    ).toEqual({ kind: "suspended", email: null });
+    expect(
+      resolvePublicIdentity({
+        loading: false,
+        actor: null,
+        identityEmail: "suspended@example.com",
+        suspendedError: "Your seat is suspended."
+      })
+    ).toEqual({ kind: "suspended", email: "suspended@example.com" });
   });
 });

@@ -1,6 +1,30 @@
+import { useOptionalAuth, type AuthContextValue } from "../../lib/auth-context.js";
 import { Link } from "../../lib/router.js";
 import { useMobileDrawer } from "../../lib/use-mobile-drawer.js";
 import { Icon, SkeuoButton, Typography, ViralityPixelLogo } from "../ui/index.js";
+import { PublicIdentityMenu, type PublicIdentityState } from "./PublicIdentityMenu.js";
+
+export type PublicAuthSnapshot = Pick<
+  AuthContextValue,
+  "loading" | "actor" | "identityEmail" | "suspendedError"
+>;
+
+/**
+ * Resolves the public header Identity state from client auth state.
+ * Any non-loading `suspendedError` resolves to `{ kind: "suspended", email }` even if `email` is null.
+ */
+export function resolvePublicIdentity(auth: PublicAuthSnapshot | null): PublicIdentityState | null {
+  if (!auth || auth.loading) {
+    return null;
+  }
+  if (auth.actor) {
+    return { kind: "active", actor: auth.actor };
+  }
+  if (auth.suspendedError) {
+    return { kind: "suspended", email: auth.identityEmail };
+  }
+  return null;
+}
 
 export interface MarketingNavLinkItem {
   label: string;
@@ -71,6 +95,11 @@ export function MarketingNav({
   activeHref
 }: MarketingNavProps) {
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer();
+  const auth = useOptionalAuth();
+  const publicIdentity = resolvePublicIdentity(auth);
+  const resolvedPrimaryCta: MarketingNavLinkItem = publicIdentity
+    ? { label: "Go to app", href: "/app" }
+    : primaryCta;
 
   return (
     <header className="sv-header">
@@ -94,7 +123,13 @@ export function MarketingNav({
         </nav>
 
         <div className="sv-header-actions">
-          {signInLink ? (
+          {publicIdentity && auth ? (
+            <PublicIdentityMenu
+              identity={publicIdentity}
+              onSignOut={auth.logout}
+              onBeforeOpen={close}
+            />
+          ) : signInLink ? (
             <Link to={signInLink.href} className="sv-nav-link sv-header-signin">
               <Typography variant="label-lg" tone="muted">
                 {signInLink.label}
@@ -108,12 +143,12 @@ export function MarketingNav({
             data-component-id="button-secondary"
             data-component-type="button"
             data-component-variant="secondary"
-            {...(isHashHref(primaryCta.href)
-              ? { href: primaryCta.href }
-              : { to: primaryCta.href })}
+            {...(isHashHref(resolvedPrimaryCta.href)
+              ? { href: resolvedPrimaryCta.href }
+              : { to: resolvedPrimaryCta.href })}
           >
             <Typography variant="label-lg" tone="inverse">
-              {primaryCta.label}
+              {resolvedPrimaryCta.label}
             </Typography>
             <Icon name="arrow_forward" size={18} />
           </SkeuoButton>
@@ -144,7 +179,7 @@ export function MarketingNav({
                   onNavigate={close}
                 />
               ))}
-              {signInLink ? (
+              {!publicIdentity && signInLink ? (
                 <NavItemLink
                   item={signInLink}
                   activeHref={activeHref}
