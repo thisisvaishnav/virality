@@ -298,6 +298,61 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await secondFaqDetails.getAttribute("open"), null);
       await page.keyboard.press("Enter");
       assert.equal(await secondFaqDetails.getAttribute("open"), "");
+
+      // Explicit :focus-visible box-shadow ring on FAQ summary & footer links via keyboard navigation
+      await page.keyboard.press("Tab");
+      await secondFaqSummary.focus();
+      const summaryFocusStyle = await secondFaqSummary.evaluate((el) => {
+        const style = window.getComputedStyle(el);
+        return {
+          boxShadow: style.boxShadow,
+          matchesFocusVisible: el.matches(":focus-visible")
+        };
+      });
+      assert.equal(summaryFocusStyle.matchesFocusVisible, true);
+      assert.notEqual(
+        summaryFocusStyle.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on .sv-accordion-summary"
+      );
+
+      const footerLink = page.locator(".sv-footer-link").first();
+      await footerLink.focus();
+      const footerFocusStyle = await footerLink.evaluate((el) => ({
+        boxShadow: window.getComputedStyle(el).boxShadow,
+        matchesFocusVisible: el.matches(":focus-visible")
+      }));
+      assert.equal(footerFocusStyle.matchesFocusVisible, true);
+      assert.notEqual(
+        footerFocusStyle.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on .sv-footer-link"
+      );
+
+      // Mobile MarketingNav toggle opens drawer with navigation & sign-in links without overflow, and closes on Escape
+      const navToggle = page.getByRole("button", { name: /navigation menu/i });
+      await navToggle.waitFor({ state: "visible" });
+      assert.equal(await navToggle.getAttribute("aria-expanded"), "false");
+      await navToggle.click();
+      assert.equal(await navToggle.getAttribute("aria-expanded"), "true");
+
+      const mobileNav = page.getByRole("navigation", { name: "Mobile navigation" });
+      await mobileNav.waitFor({ state: "visible" });
+      assert.equal(await mobileNav.getByRole("link", { name: "Pricing" }).getAttribute("href"), "/pricing");
+      assert.equal(await mobileNav.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
+
+      const drawerOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        drawerOverflow.scrollWidth <= drawerOverflow.innerWidth,
+        `Mobile nav drawer caused horizontal overflow: ${JSON.stringify(drawerOverflow)}`
+      );
+
+      await page.keyboard.press("Escape");
+      assert.equal(await navToggle.getAttribute("aria-expanded"), "false");
+      assert.equal(await mobileNav.count(), 0);
     } finally {
       await context.close();
       await server.close();

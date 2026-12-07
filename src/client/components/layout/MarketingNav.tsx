@@ -1,3 +1,4 @@
+import { useEffect, useId, useState } from "react";
 import { Link } from "../../lib/router.js";
 import { Icon, SkeuoButton, Typography, ViralityPixelLogo } from "../ui/index.js";
 
@@ -12,10 +13,53 @@ export interface MarketingNavProps {
   links: readonly MarketingNavLinkItem[];
   signInLink?: MarketingNavLinkItem;
   primaryCta: MarketingNavLinkItem;
+  activeHref?: string;
 }
 
 function isHashHref(href: string): boolean {
   return href.startsWith("#");
+}
+
+function NavItemLink({
+  item,
+  activeHref,
+  className,
+  onNavigate
+}: {
+  item: MarketingNavLinkItem;
+  activeHref?: string;
+  className: string;
+  onNavigate?: () => void;
+}) {
+  const isActive = activeHref !== undefined && item.href === activeHref;
+
+  if (isHashHref(item.href)) {
+    return (
+      <a
+        href={item.href}
+        className={className}
+        aria-current={isActive ? "page" : undefined}
+        onClick={onNavigate}
+      >
+        <Typography variant="label-lg" tone={isActive ? "default" : "muted"}>
+          {item.label}
+        </Typography>
+      </a>
+    );
+  }
+
+  return (
+    <Link
+      to={item.href}
+      className={className}
+      aria-current={isActive ? "page" : undefined}
+      onClick={onNavigate}
+    >
+      <Typography variant="label-lg" tone={isActive ? "default" : "muted"}>
+        {item.label}
+      </Typography>
+    </Link>
+  );
 }
 
 export function MarketingNav({
@@ -23,12 +67,29 @@ export function MarketingNav({
   brandTo = "/",
   links,
   signInLink,
-  primaryCta
+  primaryCta,
+  activeHref
 }: MarketingNavProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const drawerId = useId();
+
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mobileMenuOpen]);
+
   return (
     <header className="sv-header">
       <div className="sv-container sv-header-inner">
-        <Link to={brandTo} className="sv-brand-link">
+        <Link to={brandTo} className="sv-brand-link" onClick={() => setMobileMenuOpen(false)}>
           <ViralityPixelLogo size={26} />
           <Typography variant="title-lg" tone="default" style={{ letterSpacing: "-0.025em" }}>
             {brandLabel}
@@ -36,21 +97,14 @@ export function MarketingNav({
         </Link>
 
         <nav aria-label="Primary navigation" className="sv-nav">
-          {links.map((item) =>
-            isHashHref(item.href) ? (
-              <a key={item.href + item.label} href={item.href} className="sv-nav-link">
-                <Typography variant="label-lg" tone="muted">
-                  {item.label}
-                </Typography>
-              </a>
-            ) : (
-              <Link key={item.href + item.label} to={item.href} className="sv-nav-link">
-                <Typography variant="label-lg" tone="muted">
-                  {item.label}
-                </Typography>
-              </Link>
-            )
-          )}
+          {links.map((item) => (
+            <NavItemLink
+              key={item.href + item.label}
+              item={item}
+              activeHref={activeHref}
+              className="sv-nav-link"
+            />
+          ))}
         </nav>
 
         <div className="sv-header-actions">
@@ -77,8 +131,45 @@ export function MarketingNav({
             </Typography>
             <Icon name="arrow_forward" size={18} />
           </SkeuoButton>
+
+          <button
+            type="button"
+            className="skeuo-pill-tab sv-nav-toggle"
+            aria-expanded={mobileMenuOpen}
+            aria-controls={drawerId}
+            aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+            onClick={() => setMobileMenuOpen((open) => !open)}
+          >
+            <Icon name={mobileMenuOpen ? "close" : "menu"} size={18} />
+          </button>
         </div>
       </div>
+
+      {mobileMenuOpen ? (
+        <div id={drawerId} className="sv-container sv-mobile-drawer-wrap">
+          <div className="skeuo-chassis sv-mobile-drawer">
+            <nav aria-label="Mobile navigation" className="sv-mobile-nav">
+              {links.map((item) => (
+                <NavItemLink
+                  key={`mobile-${item.href}-${item.label}`}
+                  item={item}
+                  activeHref={activeHref}
+                  className="sv-mobile-nav-link"
+                  onNavigate={() => setMobileMenuOpen(false)}
+                />
+              ))}
+              {signInLink ? (
+                <NavItemLink
+                  item={signInLink}
+                  activeHref={activeHref}
+                  className="sv-mobile-nav-link"
+                  onNavigate={() => setMobileMenuOpen(false)}
+                />
+              ) : null}
+            </nav>
+          </div>
+        </div>
+      ) : null}
     </header>
   );
 }
