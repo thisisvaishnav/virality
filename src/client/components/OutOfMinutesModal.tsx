@@ -1,7 +1,19 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { formatPriceFromCents } from "../../shared/marketing.js";
 import type { BillingInterval, OutOfMinutesOptionsDto } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
+import { useAuth } from "../lib/auth-context.js";
+import "../pages/configure-wait.css";
+import {
+  Banner,
+  Modal,
+  RecessedWell,
+  SegmentedTabs,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
 interface OutOfMinutesModalProps {
   options: OutOfMinutesOptionsDto;
@@ -16,19 +28,11 @@ export function OutOfMinutesModal({
   onApplyTrim,
   onBalanceUpdated
 }: OutOfMinutesModalProps) {
+  const { session } = useAuth();
+  const isOwner = session?.actor.isOwner ?? true;
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [busyAction, setBusyAction] = useState<"topup" | "upgrade" | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const handleBuyTopup = async () => {
     if (!options.topUp.available) return;
@@ -79,190 +83,203 @@ export function OutOfMinutesModal({
       : options.upgrade.monthlyPriceCents;
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="oom-modal-title"
-      data-testid="out-of-minutes-modal"
-    >
-      <div className="modal-panel card stack-md">
-        <div className="row-between">
-          <div className="stack-sm" style={{ gap: "4px" }}>
-            <span className="badge">No automatic overage charges</span>
-            <h2 id="oom-modal-title" style={{ margin: 0, fontSize: "1.375rem" }}>
-              Run exceeds your available balance
-            </h2>
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label="Close out-of-minutes modal"
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
-
-        <p className="muted" style={{ margin: 0 }}>
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      testId="out-of-minutes-modal"
+      titleId="oom-modal-title"
+      closeButtonLabel="Close"
+      closeDisabled={busyAction !== null}
+      eyebrow={
+        <SkeuoBadge variant="neutral" size="sm">
+          <StatusLed size={7} tone="lime" />
+          <span>No automatic overage charges</span>
+        </SkeuoBadge>
+      }
+      title="Run exceeds your available balance"
+      subtitle={
+        <span className="sv-tabular">
           This selection needs{" "}
           <strong>{options.requiredMinutes} processing minutes</strong>, and you have{" "}
           <strong>{options.remainingMinutes} minutes remaining</strong> (shortfall:{" "}
           {options.shortfallMinutes} min). Choose one of the three paths below—Virality never
           triggers surprise overage charges.
-        </p>
+        </span>
+      }
+    >
+      {!isOwner ? (
+        <Banner tone="info" testId="oom-member-notice">
+          Billing is managed by your Account Owner. You can trim the timeframe below ($0) or
+          ask your Account Owner to purchase a top-up pack or upgrade the Plan.
+        </Banner>
+      ) : null}
 
-        {error ? (
-          <div className="error-banner" role="alert">
-            {error}
-          </div>
-        ) : null}
+      {error ? (
+        <Banner tone="danger" role="alert">
+          {error}
+        </Banner>
+      ) : null}
 
-        <div className="oom-options-grid">
-          {/* Option 1: Trim timeframe */}
-          <article
-            className={`card-subtle stack-sm oom-option-card ${
-              options.recommendedOption === "trim_timeframe" ? "oom-option-recommended" : ""
-            }`}
-            data-testid="oom-option-trim"
-          >
-            <div className="row-between">
-              <strong>1. {options.trimTimeframe.label}</strong>
+      <div className="sv-oom-grid">
+        {/* Option 1: Trim timeframe */}
+        <RecessedWell
+          className={[
+            "sv-oom-card",
+            options.recommendedOption === "trim_timeframe" ? "sv-oom-card-recommended" : ""
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-testid="oom-option-trim"
+        >
+          <div className="sv-stack-sm">
+            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+              <Typography as="strong" variant="title-md" tone="default">
+                1. {options.trimTimeframe.label}
+              </Typography>
               {options.recommendedOption === "trim_timeframe" ? (
-                <span className="badge badge-lime" data-testid="oom-recommended-badge">
+                <SkeuoBadge variant="lime" size="sm" data-testid="oom-recommended-badge">
                   Least-expensive option
-                </span>
+                </SkeuoBadge>
               ) : (
-                <span className="badge">$0</span>
+                <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
+                  $0
+                </SkeuoBadge>
               )}
             </div>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
               {options.trimTimeframe.description}
-            </p>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                options.recommendedOption === "trim_timeframe" ? "btn-primary" : ""
-              }`}
-              data-testid="oom-trim-btn"
-              disabled={!options.trimTimeframe.available || busyAction !== null}
-              onClick={() => {
-                onApplyTrim(
-                  options.trimTimeframe.suggestedStartSec,
-                  options.trimTimeframe.suggestedEndSec
-                );
-                onClose();
-              }}
-            >
-              {options.trimTimeframe.available
-                ? `Trim to ${options.trimTimeframe.maxAffordableMinutes} min ($0)`
-                : "Unavailable (0 min remaining)"}
-            </button>
-          </article>
-
-          {/* Option 2: Buy top-up pack */}
-          <article
-            className={`card-subtle stack-sm oom-option-card ${
-              options.recommendedOption === "top_up" ? "oom-option-recommended" : ""
-            }`}
-            data-testid="oom-option-topup"
+            </Typography>
+          </div>
+          <SkeuoButton
+            variant={options.recommendedOption === "trim_timeframe" ? "lime" : "tab"}
+            size="sm"
+            fullWidth
+            data-testid="oom-trim-btn"
+            disabled={!options.trimTimeframe.available || busyAction !== null}
+            onClick={() => {
+              onApplyTrim(
+                options.trimTimeframe.suggestedStartSec,
+                options.trimTimeframe.suggestedEndSec
+              );
+              onClose();
+            }}
           >
-            <div className="row-between">
-              <strong>2. Buy top-up pack</strong>
+            {options.trimTimeframe.available
+              ? `Trim to ${options.trimTimeframe.maxAffordableMinutes} min ($0)`
+              : "Unavailable (0 min remaining)"}
+          </SkeuoButton>
+        </RecessedWell>
+
+        {/* Option 2: Buy top-up pack */}
+        <RecessedWell
+          className={[
+            "sv-oom-card",
+            options.recommendedOption === "top_up" ? "sv-oom-card-recommended" : ""
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-testid="oom-option-topup"
+        >
+          <div className="sv-stack-sm">
+            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+              <Typography as="strong" variant="title-md" tone="default">
+                2. Buy top-up pack
+              </Typography>
               {options.recommendedOption === "top_up" ? (
-                <span className="badge badge-lime" data-testid="oom-recommended-badge">
+                <SkeuoBadge variant="lime" size="sm" data-testid="oom-recommended-badge">
                   Least-expensive option
-                </span>
+                </SkeuoBadge>
               ) : (
-                <span className="badge">
+                <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
                   {formatPriceFromCents(options.topUp.priceCents)}
-                </span>
+                </SkeuoBadge>
               )}
             </div>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
               {options.topUp.description}
-            </p>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                options.recommendedOption === "top_up" ? "btn-primary" : ""
-              }`}
-              data-testid="oom-topup-btn"
-              disabled={!options.topUp.available || busyAction !== null}
-              onClick={() => void handleBuyTopup()}
-            >
-              {busyAction === "topup"
-                ? "Purchasing top-up..."
-                : options.topUp.available
-                  ? `Buy ${options.topUp.packLabel} (${formatPriceFromCents(
-                      options.topUp.priceCents
-                    )})`
-                  : "Requires Pro or Agency plan"}
-            </button>
-          </article>
-
-          {/* Option 3: Upgrade plan */}
-          <article
-            className={`card-subtle stack-sm oom-option-card ${
-              options.recommendedOption === "upgrade" ? "oom-option-recommended" : ""
-            }`}
-            data-testid="oom-option-upgrade"
+            </Typography>
+          </div>
+          <SkeuoButton
+            variant={options.recommendedOption === "top_up" ? "lime" : "tab"}
+            size="sm"
+            fullWidth
+            data-testid="oom-topup-btn"
+            disabled={!options.topUp.available || busyAction !== null}
+            onClick={() => void handleBuyTopup()}
           >
-            <div className="row-between">
-              <strong>3. Upgrade to {options.upgrade.planName}</strong>
+            {busyAction === "topup"
+              ? "Purchasing top-up..."
+              : options.topUp.available
+                ? `Buy ${options.topUp.packLabel} (${formatPriceFromCents(
+                    options.topUp.priceCents
+                  )})`
+                : "Requires Pro or Agency plan"}
+          </SkeuoButton>
+        </RecessedWell>
+
+        {/* Option 3: Upgrade plan */}
+        <RecessedWell
+          className={[
+            "sv-oom-card",
+            options.recommendedOption === "upgrade" ? "sv-oom-card-recommended" : ""
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-testid="oom-option-upgrade"
+        >
+          <div className="sv-stack-sm">
+            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+              <Typography as="strong" variant="title-md" tone="default">
+                3. Upgrade to {options.upgrade.planName}
+              </Typography>
               {options.recommendedOption === "upgrade" ? (
-                <span className="badge badge-lime" data-testid="oom-recommended-badge">
+                <SkeuoBadge variant="lime" size="sm" data-testid="oom-recommended-badge">
                   Least-expensive option
-                </span>
+                </SkeuoBadge>
               ) : (
-                <span className="badge">
+                <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
                   {options.upgrade.available
                     ? `${formatPriceFromCents(upgradeDisplayPriceCents)}/mo`
                     : "Current top tier"}
-                </span>
+                </SkeuoBadge>
               )}
             </div>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
               {options.upgrade.description}
-            </p>
+            </Typography>
             {options.upgrade.available ? (
-              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${interval === "monthly" ? "btn-primary" : ""}`}
-                  onClick={() => setInterval("monthly")}
-                >
-                  Monthly
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${interval === "annual" ? "btn-primary" : ""}`}
-                  onClick={() => setInterval("annual")}
-                >
-                  Annual (20% off)
-                </button>
-              </div>
+              <SegmentedTabs
+                ariaLabel="Billing interval"
+                size="sm"
+                fullWidth
+                value={interval}
+                onChange={setInterval}
+                items={[
+                  { value: "monthly", label: "Monthly" },
+                  { value: "annual", label: "Annual (20% off)" }
+                ]}
+              />
             ) : null}
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                options.recommendedOption === "upgrade" ? "btn-primary" : ""
-              }`}
-              data-testid="oom-upgrade-btn"
-              disabled={!options.upgrade.available || busyAction !== null}
-              onClick={() => void handleUpgrade()}
-            >
-              {busyAction === "upgrade"
-                ? "Upgrading plan..."
-                : options.upgrade.available
-                  ? `Upgrade to ${options.upgrade.planName} (${formatPriceFromCents(
-                      upgradeDisplayPriceCents
-                    )}/mo)`
-                  : "Already on Agency"}
-            </button>
-          </article>
-        </div>
+          </div>
+          <SkeuoButton
+            variant={options.recommendedOption === "upgrade" ? "lime" : "tab"}
+            size="sm"
+            fullWidth
+            data-testid="oom-upgrade-btn"
+            disabled={!options.upgrade.available || busyAction !== null}
+            onClick={() => void handleUpgrade()}
+          >
+            {busyAction === "upgrade"
+              ? "Upgrading plan..."
+              : options.upgrade.available
+                ? `Upgrade to ${options.upgrade.planName} (${formatPriceFromCents(
+                    upgradeDisplayPriceCents
+                  )}/mo)`
+                : "Already on Agency"}
+          </SkeuoButton>
+        </RecessedWell>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -2,9 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { JobStatusResponseDto, QueueTier } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { WaitingGame } from "../components/WaitingGame.js";
+import {
+  Banner,
+  HardwareChassis,
+  Icon,
+  LoadingChassis,
+  ProgressBar,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { Link, navigate } from "../lib/router.js";
+import { navigate } from "../lib/router.js";
+import "./configure-wait.css";
 
 const PIPELINE_STEPS = [
   { key: "fetching", label: "Fetching video", minPct: 15 },
@@ -200,10 +213,8 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
   if (loading && !data) {
     return (
       <AppShell>
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            Loading processing queue status...
-          </p>
+        <div className="sv-wait-layout">
+          <LoadingChassis label="Loading processing queue status..." />
         </div>
       </AppShell>
     );
@@ -212,13 +223,17 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
   if (error && !data) {
     return (
       <AppShell>
-        <div className="card stack-md">
-          <div className="error-banner" role="alert">
-            {error}
-          </div>
-          <Link to="/app" className="btn btn-sm" style={{ alignSelf: "flex-start" }}>
-            Back to Dashboard
-          </Link>
+        <div className="sv-wait-layout">
+          <HardwareChassis className="sv-card-pad sv-stack-md">
+            <Banner tone="danger" role="alert">
+              {error}
+            </Banner>
+            <div>
+              <SkeuoButton to="/app" variant="tab" size="sm">
+                Back to Dashboard
+              </SkeuoButton>
+            </div>
+          </HardwareChassis>
         </div>
       </AppShell>
     );
@@ -240,22 +255,27 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
 
   return (
     <AppShell>
-      <div className="stack-lg job-wait-layout" data-testid="job-wait-page">
-        <div className="row-between">
-          <div className="stack-sm" style={{ gap: "4px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <span className="badge badge-lime" data-testid="job-tier-badge">
-                {formatTierLabel(job.queueTier)}
-              </span>
-              <span className="badge">{source.kind === "youtube" ? "YouTube" : "Uploaded file"}</span>
+      <div className="sv-stack-lg sv-wait-layout" data-testid="job-wait-page">
+        <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 16 }}>
+          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+            <div className="sv-cluster" style={{ gap: 8 }}>
+              <SkeuoBadge variant="lime" size="sm" data-testid="job-tier-badge">
+                <StatusLed size={7} tone="lime" pulse={!isCompleted && !isFailed} />
+                <span>{formatTierLabel(job.queueTier)}</span>
+              </SkeuoBadge>
+              <SkeuoBadge variant="neutral" size="sm">
+                {source.kind === "youtube" ? "YouTube" : "Uploaded file"}
+              </SkeuoBadge>
             </div>
-            <h1 style={{ margin: 0, fontSize: "1.75rem" }}>{project.title}</h1>
+            <Typography as="h1" variant="headline-md" tone="default" style={{ overflowWrap: "anywhere" }}>
+              {project.title}
+            </Typography>
           </div>
 
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="btn btn-sm"
+          <div className="sv-cluster" style={{ gap: 8 }}>
+            <SkeuoButton
+              variant="tab"
+              size="sm"
               data-testid="enable-browser-notify-btn"
               onClick={() => void handleRequestNotifications()}
               disabled={notifyPermission === "granted" || notifyPermission === "unsupported"}
@@ -265,169 +285,241 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
                 : notifyPermission === "unsupported"
                   ? "Browser alerts unavailable"
                   : "Notify me when ready"}
-            </button>
-            <Link to="/app" className="btn btn-sm" data-testid="leave-wait-page-link">
+            </SkeuoButton>
+            <SkeuoButton
+              to="/app"
+              variant="tab"
+              size="sm"
+              data-testid="leave-wait-page-link"
+            >
               Back to Dashboard
-            </Link>
+            </SkeuoButton>
           </div>
         </div>
 
         {isCompleted ? (
-          <section
-            className="card card-prominent row-between"
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-row-between sv-wait-complete-card"
+            style={{ flexWrap: "wrap", gap: 16 }}
             role="status"
             data-testid="job-complete-banner"
           >
-            <div className="stack-sm" style={{ gap: "4px" }}>
-              <span className="badge badge-lime">Complete</span>
-              <h2 style={{ margin: 0, fontSize: "1.25rem" }}>Your clips are ready</h2>
-              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+              <div>
+                <SkeuoBadge variant="lime" size="sm">
+                  <StatusLed size={7} tone="lime" />
+                  <span>Complete</span>
+                </SkeuoBadge>
+              </div>
+              <Typography as="h2" variant="title-lg" tone="default">
+                Your clips are ready
+              </Typography>
+              <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
                 Ranked moments and score breakdowns are ready for review.
-              </p>
+              </Typography>
             </div>
-            <Link
+            <SkeuoButton
               to={`/app/projects/${job.projectId}`}
-              className="btn btn-primary"
+              variant="lime"
+              size="md"
               data-testid="view-clips-btn"
             >
-              View clips
-            </Link>
-          </section>
+              <span>View clips</span>
+              <Icon name="arrow_forward" size={16} />
+            </SkeuoButton>
+          </HardwareChassis>
         ) : null}
 
         {isFailed ? (
-          <section className="error-banner stack-sm" role="alert" data-testid="job-failed-banner">
-            <strong>Processing failed</strong>
-            <span>{job.failureReason ?? "An unexpected error occurred during analysis."}</span>
-            <Link
-              to={`/app/configure?projectId=${job.projectId}`}
-              className="btn btn-sm"
-              style={{ alignSelf: "flex-start" }}
-            >
-              Return to Configure
-            </Link>
-          </section>
+          <Banner
+            tone="danger"
+            role="alert"
+            testId="job-failed-banner"
+            title="Processing failed"
+            actions={
+              <SkeuoButton
+                to={`/app/configure?projectId=${job.projectId}`}
+                variant="tab"
+                size="sm"
+              >
+                Return to Configure
+              </SkeuoButton>
+            }
+          >
+            {job.failureReason ?? "An unexpected error occurred during analysis."}
+          </Banner>
         ) : null}
 
         {congestionNotice ? (
-          <div className="congestion-banner" role="status" data-testid="job-congestion-notice">
+          <Banner tone="warning" role="status" testId="job-congestion-notice">
             <strong>High demand notice:</strong> {congestionNotice}
-          </div>
+          </Banner>
         ) : null}
 
-        <section className="card stack-md" data-testid="job-stage-card">
-          <div className="row-between">
-            <div className="stack-sm" style={{ gap: "4px" }}>
-              <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                Current pipeline stage
-              </span>
-              <h2 style={{ margin: 0, fontSize: "1.375rem" }} data-testid="job-friendly-stage">
-                {job.friendlyStage}
-              </h2>
+        <HardwareChassis
+          as="section"
+          showScrews
+          screwSize="sm"
+          className="sv-card-pad sv-stack-md"
+          data-testid="job-stage-card"
+        >
+          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+            <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+              <Typography variant="label-sm" tone="muted">
+                CURRENT PIPELINE STAGE
+              </Typography>
+              <Typography as="h2" variant="title-lg" tone="default">
+                <span data-testid="job-friendly-stage">{job.friendlyStage}</span>
+              </Typography>
             </div>
 
-            <div className="stack-sm" style={{ alignItems: "flex-end", gap: "2px" }} data-testid="job-queue-metrics">
-              <span style={{ fontWeight: 700, fontSize: "1.125rem" }} data-testid="job-progress-pct">
-                {job.progressPct}%
-              </span>
+            <div
+              className="sv-stack-xs"
+              style={{ alignItems: "flex-end", textAlign: "right" }}
+              data-testid="job-queue-metrics"
+            >
+              <Typography variant="title-lg" tone="lime" tabularNums>
+                <span data-testid="job-progress-pct">{job.progressPct}%</span>
+              </Typography>
               {job.status === "queued" ? (
-                <span className="muted" style={{ fontSize: "0.8125rem" }} data-testid="job-queue-position">
-                  Queue position #{job.queuePosition}
-                </span>
+                <Typography variant="label-sm" tone="muted" tabularNums>
+                  <span data-testid="job-queue-position">
+                    Queue position #{job.queuePosition}
+                  </span>
+                </Typography>
               ) : null}
               {!isCompleted && !isFailed ? (
-                <span className="muted" style={{ fontSize: "0.8125rem" }} data-testid="job-eta">
-                  Estimated wait: {formatEta(job.etaSeconds)}
-                </span>
+                <Typography variant="label-sm" tone="muted" tabularNums>
+                  <span data-testid="job-eta">
+                    Estimated wait: {formatEta(job.etaSeconds)}
+                  </span>
+                </Typography>
               ) : null}
             </div>
           </div>
 
-          <div
-            className="progress-track"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={job.progressPct}
-            aria-label="Processing progress"
-            data-testid="job-progress-bar"
-          >
-            <div
-              className="progress-fill"
-              style={{ width: `${Math.max(0, Math.min(100, job.progressPct))}%` }}
-            />
-          </div>
+          <ProgressBar
+            value={job.progressPct}
+            max={100}
+            tone={isFailed ? "danger" : "lime"}
+            size="md"
+            ariaLabel="Processing progress"
+            testId="job-progress-bar"
+          />
 
-          <div className="stage-list" data-testid="job-stage-stepper">
+          <div className="sv-wait-stage-list" data-testid="job-stage-stepper">
             {PIPELINE_STEPS.map((step) => {
               const isDone = job.progressPct > step.minPct || isCompleted;
               const isCurrent = job.status === step.key;
               return (
-                <div
+                <RecessedWell
                   key={step.key}
-                  className={`stage-item${isDone ? " is-done" : ""}${isCurrent ? " is-current" : ""}`}
+                  className={[
+                    "sv-wait-stage-item",
+                    isDone ? "is-done" : "",
+                    isCurrent ? "is-current" : ""
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                   data-testid={`stage-step-${step.key}`}
                 >
-                  <span className="stage-dot" aria-hidden="true" />
+                  <StatusLed
+                    size={8}
+                    tone={isCurrent ? "lime" : isDone ? "success" : "muted"}
+                    pulse={isCurrent}
+                  />
                   <span>{step.label}</span>
-                </div>
+                </RecessedWell>
               );
             })}
           </div>
 
-          <div className="stack-sm">
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ alignSelf: "flex-start" }}
-              data-testid="job-technical-details-toggle"
-              aria-expanded={showTechDetails}
-              onClick={() => setShowTechDetails((prev) => !prev)}
-            >
-              {showTechDetails ? "Hide technical details" : "Show technical details"}
-            </button>
+          <div className="sv-stack-sm">
+            <div>
+              <SkeuoButton
+                variant="tab"
+                size="sm"
+                data-testid="job-technical-details-toggle"
+                aria-expanded={showTechDetails}
+                onClick={() => setShowTechDetails((prev) => !prev)}
+              >
+                {showTechDetails ? "Hide technical details" : "Show technical details"}
+              </SkeuoButton>
+            </div>
 
             {showTechDetails ? (
-              <div className="card-subtle stack-sm" data-testid="job-technical-details">
-                <code style={{ fontSize: "0.8125rem" }}>
+              <RecessedWell className="sv-well-pad sv-stack-xs" data-testid="job-technical-details">
+                <code
+                  style={{
+                    fontFamily: "var(--sv-font-label)",
+                    fontSize: "12px",
+                    color: "var(--sv-acid-lime)",
+                    overflowWrap: "anywhere"
+                  }}
+                >
                   {job.technicalDetail ?? `Stage=${job.status}`}
                 </code>
-                <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                <Typography
+                  variant="label-sm"
+                  tone="muted"
+                  tabularNums
+                  style={{ overflowWrap: "anywhere" }}
+                >
                   Job ID: {job.id} · Status: {job.status} · Queue tier: {job.queueTier} ·
                   Timeframe: {job.timeframeStartSec}s–{job.timeframeEndSec}s · Billed:{" "}
                   {job.billedMinutes} min (Reused: {job.reusedMinutes} min)
-                </span>
-              </div>
+                </Typography>
+              </RecessedWell>
             ) : null}
           </div>
-        </section>
+        </HardwareChassis>
 
-        <div className="grid-2">
-          <section className="card stack-sm" data-testid="safe-to-leave-notice">
-            <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Leave page safely</h2>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+        <div className="sv-grid-2">
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-sm"
+            data-testid="safe-to-leave-notice"
+          >
+            <div className="sv-cluster" style={{ gap: 8 }}>
+              <Icon name="schedule" size={18} className="sv-tone-lime" />
+              <Typography as="h2" variant="title-md" tone="default">
+                Leave page safely
+              </Typography>
+            </div>
+            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
               You can leave this page safely — processing continues in the background and
               we&apos;ll email you a direct link to your clips as soon as analysis finishes.
-            </p>
-          </section>
+            </Typography>
+          </HardwareChassis>
 
-          <section className="card stack-sm" data-testid="waiting-tips-card">
-            <div className="row-between">
-              <span className="badge">Workflow tip</span>
-              <button
-                type="button"
-                className="btn btn-sm"
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-sm"
+            data-testid="waiting-tips-card"
+          >
+            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+              <SkeuoBadge variant="neutral" size="sm">
+                Workflow tip
+              </SkeuoBadge>
+              <SkeuoButton
+                variant="tab"
+                size="sm"
                 data-testid="next-waiting-tip-btn"
                 onClick={() => setTipIndex((prev) => (prev + 1) % WAITING_TIPS.length)}
               >
                 Next tip
-              </button>
+              </SkeuoButton>
             </div>
-            <strong data-testid="waiting-tip-title">{currentTip.title}</strong>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <Typography as="strong" variant="title-md" tone="default">
+              <span data-testid="waiting-tip-title">{currentTip.title}</span>
+            </Typography>
+            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
               {currentTip.body}
-            </p>
-          </section>
+            </Typography>
+          </HardwareChassis>
         </div>
 
         {showWaitingGame ? (
