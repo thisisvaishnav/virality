@@ -24,13 +24,21 @@ export {
 } from "./DataTable.js";
 export {
   DEFAULT_DARK_RAMP,
+  DEFAULT_PIXEL_SWEEP_DURATION_MS,
   DitheredCanvas,
   bottomPixelGradient,
+  computeSweepProgress,
   ctaPixelGradient,
+  easeOutCubic,
   heroPixelGradient,
+  renderDitheredGrid,
+  startPixelSweep,
   studioAccentGradient,
   type DitherGradientFn,
-  type DitheredCanvasProps
+  type DitherRevealTrigger,
+  type DitheredCanvasProps,
+  type RenderDitheredGridOptions,
+  type StartPixelSweepOptions
 } from "./DitheredCanvas.js";
 export {
   Checkbox,

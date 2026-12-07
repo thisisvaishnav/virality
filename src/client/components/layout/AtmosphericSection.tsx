@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { DitheredCanvas, type DitherGradientFn } from "../ui/DitheredCanvas.js";
+import {
+  DitheredCanvas,
+  type DitherGradientFn,
+  type DitherRevealTrigger
+} from "../ui/DitheredCanvas.js";
 
 export interface AtmosphericSectionProps {
   canvasId?: string;
@@ -7,6 +11,8 @@ export interface AtmosphericSectionProps {
   gap?: number;
   canvasOpacity?: number;
   gradient: DitherGradientFn;
+  revealTrigger?: DitherRevealTrigger;
+  revealDurationMs?: number;
   children: ReactNode;
 }
 
@@ -16,6 +22,8 @@ export function AtmosphericSection({
   gap = 1,
   canvasOpacity = 0.9,
   gradient,
+  revealTrigger,
+  revealDurationMs,
   children
 }: AtmosphericSectionProps) {
   return (
@@ -25,6 +33,8 @@ export function AtmosphericSection({
         pixelSize={pixelSize}
         gap={gap}
         gradient={gradient}
+        revealTrigger={revealTrigger}
+        revealDurationMs={revealDurationMs}
         className="sv-atmospheric-canvas"
         style={{ opacity: canvasOpacity }}
       />
