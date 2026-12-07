@@ -17,9 +17,25 @@ import {
   type DeleteTarget
 } from "../components/DeleteConfirmationModal.js";
 import { PublishClipModal } from "../components/PublishClipModal.js";
+import { PageHeader } from "../components/layout/index.js";
+import {
+  Banner,
+  Field,
+  HardwareChassis,
+  Icon,
+  Input,
+  LoadingChassis,
+  ProgressBar,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { Link, navigate } from "../lib/router.js";
+import { navigate } from "../lib/router.js";
+import "./review-board.css";
 
 function formatSeconds(totalSec: number): string {
   const clamped = Math.max(0, Math.floor(totalSec));
@@ -32,6 +48,14 @@ function formatStrengthLabel(label: CandidateMomentDto["strengthLabel"]): string
   if (label === "strong") return "Strong";
   if (label === "medium") return "Medium";
   return "Weak";
+}
+
+function strengthBadgeVariant(
+  label: CandidateMomentDto["strengthLabel"]
+): "lime" | "warning" | "danger" {
+  if (label === "strong") return "lime";
+  if (label === "medium") return "warning";
+  return "danger";
 }
 
 function ScoreBreakdownDrawer({
@@ -50,25 +74,43 @@ function ScoreBreakdownDrawer({
   ];
 
   return (
-    <div className="score-breakdown-drawer" data-testid={`score-breakdown-${moment.id}`}>
-      <p className="muted" style={{ margin: "0 0 10px", fontSize: "0.8125rem" }}>
+    <RecessedWell
+      className="sv-well-pad sv-stack-sm sv-review-score-drawer"
+      data-testid={`score-breakdown-${moment.id}`}
+    >
+      <Typography
+        as="p"
+        variant="body-md"
+        tone="muted"
+        style={{ fontSize: "13px", lineHeight: "18px" }}
+      >
         {scoringNote}
-      </p>
-      <div className="score-bars-list">
+      </Typography>
+      <div className="sv-review-score-bars">
         {factors.map((factor) => (
-          <div key={factor.label} className="score-bar-row">
-            <span className="score-bar-label">{factor.label}</span>
-            <div className="score-bar-track" aria-hidden="true">
-              <div
-                className="score-bar-fill"
-                style={{ width: `${Math.max(0, Math.min(100, factor.value))}%` }}
-              />
-            </div>
-            <span className="score-bar-value">{factor.value}</span>
+          <div key={factor.label} className="sv-review-score-row">
+            <Typography variant="body-md" tone="muted" style={{ fontSize: "13px" }}>
+              {factor.label}
+            </Typography>
+            <ProgressBar
+              value={factor.value}
+              max={100}
+              size="sm"
+              tone="lime"
+              ariaLabel={`${factor.label} score`}
+            />
+            <Typography
+              variant="label-md"
+              tone="default"
+              tabularNums
+              style={{ textAlign: "right" }}
+            >
+              {factor.value}
+            </Typography>
           </div>
         ))}
       </div>
-    </div>
+    </RecessedWell>
   );
 }
 
@@ -429,11 +471,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   if (loading) {
     return (
       <AppShell>
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            Loading discovered moments...
-          </p>
-        </div>
+        <LoadingChassis label="Loading discovered moments..." />
       </AppShell>
     );
   }
@@ -441,14 +479,16 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   if (error || !data) {
     return (
       <AppShell>
-        <div className="card stack-md">
-          <div className="error-banner" role="alert">
+        <HardwareChassis className="sv-card-pad sv-stack-md">
+          <Banner tone="danger" role="alert">
             {error ?? "Project not found."}
+          </Banner>
+          <div>
+            <SkeuoButton to="/app/configure" variant="lime" size="md">
+              Back to Configure
+            </SkeuoButton>
           </div>
-          <Link to="/app/configure" className="btn btn-primary" style={{ alignSelf: "flex-start" }}>
-            Back to Configure
-          </Link>
-        </div>
+        </HardwareChassis>
       </AppShell>
     );
   }
@@ -469,82 +509,109 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       moment.suggestedEndSec !== null;
 
     return (
-      <article
+      <HardwareChassis
+        as="article"
         key={moment.id}
-        className={`card moment-card ${isActive ? "moment-card-active" : ""}`}
+        className={`sv-review-moment-card ${
+          isActive ? "sv-review-moment-card-active" : ""
+        }`}
         data-testid={`moment-card-${moment.rankOrder}`}
       >
-        <div className="moment-card-top">
-          <div className="moment-card-left">
-            <label className="moment-checkbox-label">
+        <div className="sv-review-moment-top">
+          <div className="sv-review-moment-left">
+            <label className="sv-review-checkbox-label">
               <input
                 type="checkbox"
+                className="sv-checkbox-input"
                 checked={moment.selected}
                 aria-label={`Select moment #${moment.rankOrder}: ${moment.summary}`}
                 onChange={() => void handleToggleSelect(moment)}
               />
-              <span className="badge">#{moment.rankOrder}</span>
+              <SkeuoBadge variant="well" size="sm">
+                #{moment.rankOrder}
+              </SkeuoBadge>
             </label>
             <button
               type="button"
-              className="moment-title-btn"
+              className="sv-review-title-btn"
               onClick={() => setActiveMomentId(moment.id)}
             >
               <strong>{moment.summary}</strong>
             </button>
           </div>
 
-          <div className="moment-score-cluster">
-            <span
-              className={`strength-badge strength-${moment.strengthLabel}`}
+          <div className="sv-cluster" style={{ gap: "8px" }}>
+            <SkeuoBadge
+              variant={strengthBadgeVariant(moment.strengthLabel)}
+              size="sm"
               data-testid={`strength-badge-${moment.rankOrder}`}
             >
               {formatStrengthLabel(moment.strengthLabel)}
-            </span>
-            <span
-              className="score-pill"
+            </SkeuoBadge>
+            <SkeuoBadge
+              variant="well"
+              size="sm"
               data-testid={`viral-potential-${moment.rankOrder}`}
               title="Viral Potential score"
             >
               Viral Potential {moment.overallScore}
-            </span>
+            </SkeuoBadge>
           </div>
         </div>
 
-        <div className="moment-meta-row">
-          <span className="ranked-meta">
+        <div className="sv-cluster" style={{ gap: "8px" }}>
+          <Typography variant="label-sm" tone="muted" tabularNums>
             {formatSeconds(moment.startSec)} – {formatSeconds(moment.endSec)} ·{" "}
             {moment.predictedLengthSec}s predicted
-          </span>
+          </Typography>
           {moment.autoFixed && moment.fixConfidence === "high" ? (
-            <span className="badge badge-lime" data-testid={`auto-fixed-badge-${moment.rankOrder}`}>
+            <SkeuoBadge
+              variant="lime"
+              size="sm"
+              data-testid={`auto-fixed-badge-${moment.rankOrder}`}
+            >
               Auto-trimmed
-            </span>
+            </SkeuoBadge>
           ) : null}
           {hasSuggestedTrim ? (
-            <span className="badge badge-amber" data-testid={`suggested-trim-badge-${moment.rankOrder}`}>
+            <SkeuoBadge
+              variant="warning"
+              size="sm"
+              data-testid={`suggested-trim-badge-${moment.rankOrder}`}
+            >
               Suggested trim
-            </span>
+            </SkeuoBadge>
           ) : null}
           {moment.weakTraitWarning ? (
-            <span className="badge badge-warn" data-testid={`weak-trait-warning-${moment.rankOrder}`}>
+            <SkeuoBadge
+              variant="danger"
+              size="sm"
+              data-testid={`weak-trait-warning-${moment.rankOrder}`}
+            >
               {moment.weakTraitWarning}
-            </span>
+            </SkeuoBadge>
           ) : null}
         </div>
 
-        <p style={{ margin: 0, fontSize: "0.9375rem" }}>{moment.oneLineReason}</p>
+        <Typography as="p" variant="body-md" tone="default">
+          {moment.oneLineReason}
+        </Typography>
 
         {moment.fixNote ? (
-          <p className="muted" style={{ margin: 0, fontSize: "0.8125rem" }}>
+          <Typography
+            as="p"
+            variant="body-md"
+            tone="muted"
+            style={{ fontSize: "13px", lineHeight: "18px" }}
+          >
             {moment.fixNote}
-          </p>
+          </Typography>
         ) : null}
 
-        <div className="moment-card-actions">
-          <button
-            type="button"
-            className="btn btn-sm"
+        <div className="sv-cluster" style={{ gap: "8px" }}>
+          <SkeuoButton
+            variant={isBreakdownOpen ? "tab-active" : "tab"}
+            size="sm"
             aria-expanded={isBreakdownOpen}
             onClick={() =>
               setExpandedScores((prev) => ({
@@ -554,26 +621,26 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             }
           >
             Why this clip works
-          </button>
+          </SkeuoButton>
 
-          <button
-            type="button"
-            className="btn btn-sm"
+          <SkeuoButton
+            variant={isActive ? "tab-active" : "tab"}
+            size="sm"
             onClick={() => setActiveMomentId(moment.id)}
           >
             Preview &amp; trim
-          </button>
+          </SkeuoButton>
 
           {hasSuggestedTrim ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
+            <SkeuoButton
+              variant="lime"
+              size="sm"
               data-testid={`accept-suggested-trim-${moment.rankOrder}`}
               onClick={() => void handleAcceptSuggestedFix(moment)}
             >
               Accept suggested trim ({formatSeconds(moment.suggestedStartSec!)}–
               {formatSeconds(moment.suggestedEndSec!)})
-            </button>
+            </SkeuoButton>
           ) : null}
         </div>
 
@@ -583,86 +650,99 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             scoringNote={qualityFraming.scoringNote}
           />
         ) : null}
-      </article>
+      </HardwareChassis>
     );
   };
 
   return (
     <AppShell>
-      <div className="stack-lg">
+      <div className="sv-stack-lg sv-review-page">
         {/* Header & Quality Ceiling Framing */}
-        <div className="row-between">
-          <div className="stack-sm">
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <span className="badge badge-lime">{qualityFraming.headline}</span>
-              <span className="badge">{CLIP_TYPE_LABELS[config.clipType]}</span>
-              <span className="badge">{QUALITY_MODE_LABELS[config.qualityMode]}</span>
-              {!project.isTrial ? (
-                <>
-                  <span
-                    className={`badge ${
-                      source.status === "deleted" ||
-                      source.status === "expired" ||
-                      project.isSourceExpired
-                        ? "badge-warn"
-                        : ""
-                    }`}
-                    data-testid="project-source-retention"
-                  >
-                    Source:{" "}
-                    {source.status === "deleted"
-                      ? "Deleted"
-                      : source.status === "expired" || project.isSourceExpired
-                      ? "Expired"
-                      : formatRetentionRemaining({
-                          isExpired: false,
-                          remainingDays: project.sourceRemainingDays,
-                          remainingHours: project.sourceRemainingHours
-                        }) ?? "30d left"}
-                  </span>
-                  {project.clipRetentionExpiresAt || (clipsData && clipsData.clips.length > 0) ? (
-                    <span
-                      className={`badge ${project.isClipExpired ? "badge-warn" : ""}`}
-                      data-testid="project-clip-retention"
-                    >
-                      Clips:{" "}
-                      {project.isClipExpired
-                        ? "Expired"
-                        : formatRetentionRemaining({
-                            isExpired: false,
-                            remainingDays: project.clipRemainingDays,
-                            remainingHours: project.clipRemainingHours
-                          }) ?? "90d left"}
-                    </span>
-                  ) : null}
-                </>
-              ) : (
-                <span
-                  className={`badge ${isExpired ? "badge-warn" : ""}`}
-                  data-testid="project-trial-retention"
+        <div className="sv-stack-sm">
+          <div className="sv-cluster" style={{ gap: "8px" }}>
+            <SkeuoBadge variant="lime" size="sm">
+              <StatusLed size={7} tone="lime" />
+              <span>{qualityFraming.headline}</span>
+            </SkeuoBadge>
+            <SkeuoBadge variant="well" size="sm">
+              {CLIP_TYPE_LABELS[config.clipType]}
+            </SkeuoBadge>
+            <SkeuoBadge variant="neutral" size="sm">
+              {QUALITY_MODE_LABELS[config.qualityMode]}
+            </SkeuoBadge>
+            {!project.isTrial ? (
+              <>
+                <SkeuoBadge
+                  variant={
+                    source.status === "deleted" ||
+                    source.status === "expired" ||
+                    project.isSourceExpired
+                      ? "warning"
+                      : "neutral"
+                  }
+                  size="sm"
+                  data-testid="project-source-retention"
                 >
-                  Trial:{" "}
-                  {isExpired
-                    ? "Expired (24h)"
+                  Source:{" "}
+                  {source.status === "deleted"
+                    ? "Deleted"
+                    : source.status === "expired" || project.isSourceExpired
+                    ? "Expired"
                     : formatRetentionRemaining({
                         isExpired: false,
                         remainingDays: project.sourceRemainingDays,
-                        remainingHours: project.sourceRemainingHours,
-                        isTrial: true
-                      }) ?? "24h left"}
-                </span>
-              )}
-              {isExpired && isTrialUser ? (
-                <span className="badge badge-warn" data-testid="project-expired-status">
-                  Expired (24h trial ended)
-                </span>
-              ) : null}
-            </div>
-            <h1 style={{ margin: 0, fontSize: "1.75rem" }}>
-              Moment Review — {project.title}
-            </h1>
-            <p className="muted" style={{ margin: 0 }}>
-              {moments.length > 0
+                        remainingHours: project.sourceRemainingHours
+                      }) ?? "30d left"}
+                </SkeuoBadge>
+                {project.clipRetentionExpiresAt || (clipsData && clipsData.clips.length > 0) ? (
+                  <SkeuoBadge
+                    variant={project.isClipExpired ? "warning" : "neutral"}
+                    size="sm"
+                    data-testid="project-clip-retention"
+                  >
+                    Clips:{" "}
+                    {project.isClipExpired
+                      ? "Expired"
+                      : formatRetentionRemaining({
+                          isExpired: false,
+                          remainingDays: project.clipRemainingDays,
+                          remainingHours: project.clipRemainingHours
+                        }) ?? "90d left"}
+                  </SkeuoBadge>
+                ) : null}
+              </>
+            ) : (
+              <SkeuoBadge
+                variant={isExpired ? "warning" : "neutral"}
+                size="sm"
+                data-testid="project-trial-retention"
+              >
+                Trial:{" "}
+                {isExpired
+                  ? "Expired (24h)"
+                  : formatRetentionRemaining({
+                      isExpired: false,
+                      remainingDays: project.sourceRemainingDays,
+                      remainingHours: project.sourceRemainingHours,
+                      isTrial: true
+                    }) ?? "24h left"}
+              </SkeuoBadge>
+            )}
+            {isExpired && isTrialUser ? (
+              <SkeuoBadge
+                variant="danger"
+                size="sm"
+                data-testid="project-expired-status"
+              >
+                Expired (24h trial ended)
+              </SkeuoBadge>
+            ) : null}
+          </div>
+
+          <PageHeader
+            title={`Moment Review — ${project.title}`}
+            description={
+              moments.length > 0
                 ? isTrialUser
                   ? `Showing ${moments.length} diverse trial moment${
                       moments.length === 1 ? "" : "s"
@@ -670,104 +750,127 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   : `Showing ${moments.length} quality moment${
                       moments.length === 1 ? "" : "s"
                     } (up to 20 quality clips, never padded · 30d source / 90d clip retention).`
-                : "Zero moments met the active quality bar for this run."}
-            </p>
-          </div>
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-            {source.status !== "expired" && source.status !== "deleted" ? (
-              <Link to={`/app/configure?projectId=${project.id}`} className="btn">
-                Adjust settings in Configure
-              </Link>
-            ) : null}
-            {source.status !== "deleted" ? (
-              <button
-                type="button"
-                className="btn"
-                data-testid="delete-source-btn"
-                onClick={() =>
-                  setDeleteTarget({
-                    kind: "source",
-                    id: source.id,
-                    title: source.title
-                  })
-                }
-              >
-                Delete source
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="btn"
-              data-testid="delete-project-btn"
-              onClick={() =>
-                setDeleteTarget({
-                  kind: "project",
-                  id: project.id,
-                  title: project.title
-                })
-              }
-            >
-              Delete project
-            </button>
-          </div>
+                : "Zero moments met the active quality bar for this run."
+            }
+            actions={
+              <>
+                {source.status !== "expired" && source.status !== "deleted" ? (
+                  <SkeuoButton
+                    to={`/app/configure?projectId=${project.id}`}
+                    variant="tab"
+                    size="sm"
+                  >
+                    <Icon name="tune" size={15} />
+                    <span>Adjust settings in Configure</span>
+                  </SkeuoButton>
+                ) : null}
+                {source.status !== "deleted" ? (
+                  <SkeuoButton
+                    variant="tab"
+                    size="sm"
+                    data-testid="delete-source-btn"
+                    onClick={() =>
+                      setDeleteTarget({
+                        kind: "source",
+                        id: source.id,
+                        title: source.title
+                      })
+                    }
+                  >
+                    <Icon name="delete" size={15} />
+                    <span>Delete source</span>
+                  </SkeuoButton>
+                ) : null}
+                <SkeuoButton
+                  variant="danger"
+                  size="sm"
+                  data-testid="delete-project-btn"
+                  onClick={() =>
+                    setDeleteTarget({
+                      kind: "project",
+                      id: project.id,
+                      title: project.title
+                    })
+                  }
+                >
+                  <Icon name="delete" size={15} />
+                  <span>Delete project</span>
+                </SkeuoButton>
+              </>
+            }
+          />
         </div>
 
         {isExpired && isTrialUser ? (
-          <div className="error-banner stack-sm" data-testid="expired-project-banner" role="status">
-            <div className="row-between">
-              <strong>Trial expired after 24 hours — project actions are locked</strong>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <Link to="/app/workspaces" className="btn btn-sm">
+          <Banner
+            tone="danger"
+            role="status"
+            testId="expired-project-banner"
+            title="Trial expired after 24 hours — project actions are locked"
+            actions={
+              <>
+                <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
                   Prepare workspaces
-                </Link>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
+                </SkeuoButton>
+                <SkeuoButton
+                  variant="lime"
+                  size="sm"
                   data-testid="expired-banner-upgrade-btn"
                   onClick={() => setPaywallFeature("expired")}
                 >
                   Upgrade to restore
-                </button>
-              </div>
-            </div>
-            <span>
-              Your discovered moments and clip summaries remain visible. Editing, rendering,
-              downloading, and publishing require an active Pro or Agency plan.
-            </span>
-          </div>
+                </SkeuoButton>
+              </>
+            }
+          >
+            Your discovered moments and clip summaries remain visible. Editing, rendering,
+            downloading, and publishing require an active Pro or Agency plan.
+          </Banner>
         ) : null}
 
         {!isTrialUser && (source.status === "expired" || project.isSourceExpired) ? (
-          <div className="error-banner stack-sm" data-testid="source-expired-banner" role="status">
-            <strong>Source retention (30 days) has ended</strong>
-            <span>
-              New analysis and reruns on this source are blocked, while unexpired clips remain
-              accessible for download and publishing up to 90 days.
-            </span>
-          </div>
+          <Banner
+            tone="warning"
+            role="status"
+            testId="source-expired-banner"
+            title="Source retention (30 days) has ended"
+          >
+            New analysis and reruns on this source are blocked, while unexpired clips remain
+            accessible for download and publishing up to 90 days.
+          </Banner>
         ) : null}
 
         {source.status === "deleted" ? (
-          <div className="error-banner stack-sm" data-testid="source-deleted-banner" role="status">
-            <strong>Source asset deleted</strong>
-            <span>
-              The source video and cached transcripts were removed from Virality. New analysis
-              and reruns are disabled; any existing clips remain accessible until their
-              retention ends.
-            </span>
-          </div>
+          <Banner
+            tone="warning"
+            role="status"
+            testId="source-deleted-banner"
+            title="Source asset deleted"
+          >
+            The source video and cached transcripts were removed from Virality. New analysis
+            and reruns are disabled; any existing clips remain accessible until their
+            retention ends.
+          </Banner>
         ) : null}
 
         {/* Visual Timeline of Marked Moments */}
-        <section className="card stack-sm" data-testid="moment-visual-timeline">
-          <div className="row-between">
-            <h2 style={{ margin: 0, fontSize: "1rem" }}>Source timeline</h2>
-            <span className="ranked-meta">
+        <HardwareChassis
+          as="section"
+          className="sv-card-pad sv-stack-sm"
+          data-testid="moment-visual-timeline"
+        >
+          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+            <div className="sv-cluster" style={{ gap: "8px" }}>
+              <StatusLed size={8} tone="lime" />
+              <Typography as="h2" variant="title-md" tone="default">
+                Source timeline
+              </Typography>
+            </div>
+            <Typography variant="label-sm" tone="muted" tabularNums>
               {formatSeconds(0)} — {formatSeconds(totalDuration)}
-            </span>
+            </Typography>
           </div>
-          <div className="review-timeline-track">
+          <RecessedWell className="sv-review-timeline-track">
             {moments.map((moment) => {
               const leftPct = (moment.startSec / totalDuration) * 100;
               const widthPct = Math.max(
@@ -779,7 +882,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 <button
                   key={moment.id}
                   type="button"
-                  className={`review-timeline-marker ${
+                  className={`sv-review-timeline-marker ${
                     isActive ? "is-active" : moment.selected ? "is-selected" : "is-muted"
                   }`}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
@@ -791,36 +894,48 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 />
               );
             })}
+          </RecessedWell>
+          <div className="sv-row-between">
+            <Typography variant="label-sm" tone="muted" tabularNums>
+              0:00
+            </Typography>
+            <Typography variant="label-sm" tone="muted" tabularNums>
+              {formatSeconds(Math.floor(totalDuration / 2))}
+            </Typography>
+            <Typography variant="label-sm" tone="muted" tabularNums>
+              {formatSeconds(totalDuration)}
+            </Typography>
           </div>
-          <div className="row-between ranked-meta">
-            <span>0:00</span>
-            <span>{formatSeconds(Math.floor(totalDuration / 2))}</span>
-            <span>{formatSeconds(totalDuration)}</span>
-          </div>
-        </section>
+        </HardwareChassis>
 
         {actionError ? (
-          <div className="error-banner" role="alert">
+          <Banner tone="danger" role="alert">
             {actionError}
-          </div>
+          </Banner>
         ) : null}
 
         {actionNotice ? (
-          <div className="pending-source-banner" data-testid="render-handoff-banner">
-            <strong>{actionNotice}</strong>
-          </div>
+          <Banner tone="lime" testId="render-handoff-banner">
+            {actionNotice}
+          </Banner>
         ) : null}
 
         {/* Bulk Actions & Generate Top N */}
         {moments.length > 0 ? (
-          <section className="card row-between" data-testid="moment-bulk-toolbar">
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-review-bulk-toolbar"
+            data-testid="moment-bulk-toolbar"
+          >
+            <div className="sv-cluster" style={{ gap: "10px" }}>
               <strong data-testid="selected-moments-count">
-                {totalSelectedCount} of {moments.length} selected
+                <Typography variant="title-md" tone="default">
+                  {totalSelectedCount} of {moments.length} selected
+                </Typography>
               </strong>
-              <button
-                type="button"
-                className="btn btn-sm"
+              <SkeuoButton
+                variant="tab"
+                size="sm"
                 onClick={() =>
                   void handleBulkSelect(
                     "select",
@@ -829,10 +944,10 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 }
               >
                 Select all
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
+              </SkeuoButton>
+              <SkeuoButton
+                variant="tab"
+                size="sm"
                 onClick={() =>
                   void handleBulkSelect(
                     "reject",
@@ -842,29 +957,28 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 disabled={selectedMoments.length === 0}
               >
                 Reject selected
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
+              </SkeuoButton>
+              <SkeuoButton
+                variant="lime"
+                size="sm"
                 data-testid="render-selected-btn"
                 onClick={() => void handleRenderSelected()}
                 disabled={totalSelectedCount === 0 || startingRender}
               >
                 Render selected ({totalSelectedCount})
-              </button>
+              </SkeuoButton>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <label htmlFor="generate-top-n-input" className="muted" style={{ fontSize: "0.875rem" }}>
+            <div className="sv-cluster" style={{ gap: "10px" }}>
+              <label htmlFor="generate-top-n-input" className="sv-field-label">
                 Top N:
               </label>
-              <input
+              <Input
                 id="generate-top-n-input"
                 type="number"
                 min={1}
                 max={Math.min(qualityFraming.maxClipsCeiling, moments.length)}
-                className="input"
-                style={{ width: "76px", padding: "6px 10px" }}
+                className="sv-review-topn-input"
                 value={topNInput}
                 onChange={(event) =>
                   setTopNInput(
@@ -875,53 +989,79 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   )
                 }
               />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
+              <SkeuoButton
+                variant="lime"
+                size="sm"
                 data-testid="generate-top-n-btn"
                 disabled={startingRender}
                 onClick={() => void handleGenerateTopN()}
               >
                 Generate top {Math.min(topNInput, moments.length)}
-              </button>
+              </SkeuoButton>
             </div>
-          </section>
+          </HardwareChassis>
         ) : null}
 
         {/* Progressive Render Grid & Lightweight Post-Render Editor */}
         {clipsData && clipsData.clips.length > 0 ? (
-          <section className="card stack-md" data-testid="rendered-clips-section">
-            <div className="row-between">
-              <div className="stack-sm">
-                <h2 style={{ margin: 0, fontSize: "1.25rem" }}>Rendered clips</h2>
-                <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-md"
+            data-testid="rendered-clips-section"
+          >
+            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
+              <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                <Typography as="h2" variant="title-lg" tone="default">
+                  Rendered clips
+                </Typography>
+                <Typography
+                  as="p"
+                  variant="body-md"
+                  tone="muted"
+                  style={{ fontSize: "14px", lineHeight: "20px" }}
+                >
                   Completed clips appear immediately while remaining clips render.
-                </p>
+                </Typography>
               </div>
               <div
-                style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}
+                className="sv-cluster"
+                style={{ gap: "8px" }}
                 data-testid="render-progress-summary"
               >
-                <span className="badge badge-lime">
-                  {clipsData.summary.ready} of {clipsData.summary.total} ready
-                </span>
-                {clipsData.summary.rendering + clipsData.summary.queued > 0 ? (
-                  <span className="badge">
-                    {clipsData.summary.rendering + clipsData.summary.queued} rendering
+                <SkeuoBadge variant="lime" size="sm">
+                  <StatusLed size={7} tone="lime" />
+                  <span>
+                    {clipsData.summary.ready} of {clipsData.summary.total} ready
                   </span>
+                </SkeuoBadge>
+                {clipsData.summary.rendering + clipsData.summary.queued > 0 ? (
+                  <SkeuoBadge variant="info" size="sm">
+                    <StatusLed size={7} tone="info" pulse />
+                    <span>
+                      {clipsData.summary.rendering + clipsData.summary.queued} rendering
+                    </span>
+                  </SkeuoBadge>
                 ) : null}
                 {clipsData.summary.failed > 0 ? (
-                  <span className="badge badge-warn">
-                    {clipsData.summary.failed} failed
-                  </span>
+                  <SkeuoBadge variant="danger" size="sm">
+                    <StatusLed size={7} tone="danger" />
+                    <span>{clipsData.summary.failed} failed</span>
+                  </SkeuoBadge>
                 ) : null}
-                <Link to="/app/board" className="btn btn-sm" data-testid="review-board-link">
+                <SkeuoButton
+                  to="/app/board"
+                  variant="tab"
+                  size="sm"
+                  data-testid="review-board-link"
+                >
                   Approval Board
-                </Link>
+                </SkeuoButton>
               </div>
             </div>
 
-            <div className="rendered-clips-grid">
+            <div className="sv-review-clips-grid">
               {clipsData.clips.map((clip) => {
                 const progressPct =
                   clip.renderStatus === "ready"
@@ -931,102 +1071,131 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     : clip.renderStatus === "queued"
                     ? 15
                     : 100;
+                const statusBadgeVariant =
+                  clip.renderStatus === "ready"
+                    ? "lime"
+                    : clip.renderStatus === "failed"
+                    ? "danger"
+                    : clip.renderStatus === "rendering"
+                    ? "info"
+                    : "neutral";
+                const statusLedTone =
+                  clip.renderStatus === "ready"
+                    ? "lime"
+                    : clip.renderStatus === "failed"
+                    ? "danger"
+                    : clip.renderStatus === "rendering"
+                    ? "info"
+                    : "muted";
                 return (
                   <article
                     key={clip.id}
-                    className="card-subtle stack-sm rendered-clip-card"
+                    className="skeuo-well sv-well-pad sv-stack-sm sv-review-clip-card"
                     data-testid={`clip-card-${clip.id}`}
                     data-clip-status={clip.renderStatus}
                   >
-                    <div className="row-between">
-                      <span
-                        className={`badge ${
-                          clip.renderStatus === "ready"
-                            ? "badge-lime"
-                            : clip.renderStatus === "failed"
-                            ? "badge-warn"
-                            : ""
-                        }`}
-                        data-testid={`clip-status-${clip.id}`}
-                      >
-                        {clip.renderStatus === "ready"
-                          ? "Ready"
-                          : clip.renderStatus === "rendering"
-                          ? "Rendering..."
-                          : clip.renderStatus === "queued"
-                          ? "Queued"
-                          : "Failed"}
-                      </span>
-                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                        {(clip.retentionExpiresAt || clip.isExpired) ? (
-                          <span
-                            className={`badge ${clip.isExpired ? "badge-warn" : ""}`}
-                            data-testid={`clip-retention-${clip.id}`}
-                          >
-                            {clip.isExpired
-                              ? "Expired"
-                              : `Retention: ${formatRetentionRemaining({
-                                  isExpired: clip.isExpired,
-                                  remainingDays: clip.remainingDays,
-                                  remainingHours: clip.remainingHours,
-                                  isTrial: isTrialUser
-                                })}`}
+                    <div className="sv-stack-sm">
+                      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                        <SkeuoBadge
+                          variant={statusBadgeVariant}
+                          size="sm"
+                          data-testid={`clip-status-${clip.id}`}
+                        >
+                          <StatusLed
+                            size={7}
+                            tone={statusLedTone}
+                            pulse={
+                              clip.renderStatus === "rendering" ||
+                              clip.renderStatus === "queued"
+                            }
+                          />
+                          <span>
+                            {clip.renderStatus === "ready"
+                              ? "Ready"
+                              : clip.renderStatus === "rendering"
+                              ? "Rendering..."
+                              : clip.renderStatus === "queued"
+                              ? "Queued"
+                              : "Failed"}
                           </span>
-                        ) : null}
-                        <span className="badge">
-                          {clip.resolution} · {clip.watermarked ? "Watermarked" : "Clean"}
-                        </span>
+                        </SkeuoBadge>
+                        <div className="sv-cluster" style={{ gap: "6px" }}>
+                          {clip.retentionExpiresAt || clip.isExpired ? (
+                            <SkeuoBadge
+                              variant={clip.isExpired ? "warning" : "neutral"}
+                              size="sm"
+                              data-testid={`clip-retention-${clip.id}`}
+                            >
+                              {clip.isExpired
+                                ? "Expired"
+                                : `Retention: ${formatRetentionRemaining({
+                                    isExpired: clip.isExpired,
+                                    remainingDays: clip.remainingDays,
+                                    remainingHours: clip.remainingHours,
+                                    isTrial: isTrialUser
+                                  })}`}
+                            </SkeuoBadge>
+                          ) : null}
+                          <SkeuoBadge variant="chassis" size="sm">
+                            {clip.resolution} · {clip.watermarked ? "Watermarked" : "Clean"}
+                          </SkeuoBadge>
+                        </div>
                       </div>
-                    </div>
 
-                    <strong style={{ fontSize: "1rem" }}>{clip.title}</strong>
-                    <span className="ranked-meta">
-                      {formatSeconds(clip.startSec)} – {formatSeconds(clip.endSec)} (
-                      {clip.durationSec}s) · Crop {clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}
-                    </span>
+                      <Typography as="strong" variant="title-md" tone="default">
+                        {clip.title}
+                      </Typography>
+                      <Typography variant="label-sm" tone="muted" tabularNums>
+                        {formatSeconds(clip.startSec)} – {formatSeconds(clip.endSec)} (
+                        {clip.durationSec}s) · Crop{" "}
+                        {clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}
+                      </Typography>
 
-                    <div className="clip-progress-track" aria-hidden="true">
-                      <div
-                        className={`clip-progress-fill ${
-                          clip.renderStatus === "failed" ? "is-failed" : ""
-                        }`}
-                        style={{ width: `${progressPct}%` }}
+                      <ProgressBar
+                        value={progressPct}
+                        max={100}
+                        size="sm"
+                        tone={clip.renderStatus === "failed" ? "danger" : "lime"}
+                        ariaLabel={`Render progress for ${clip.title}`}
                       />
                     </div>
 
                     {clip.renderStatus === "ready" ? (
-                      <div className="moment-card-actions">
+                      <div className="sv-cluster" style={{ gap: "8px" }}>
                         {clip.isExpired && !isTrialUser ? (
-                          <span className="badge badge-warn">
+                          <SkeuoBadge variant="warning" size="sm">
                             Clip expired (90-day retention ended)
-                          </span>
+                          </SkeuoBadge>
                         ) : (
                           <>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
+                            <SkeuoButton
+                              variant="tab"
+                              size="sm"
                               data-testid={`edit-clip-btn-${clip.id}`}
                               onClick={() =>
                                 isExpired ? setPaywallFeature("expired") : setEditingClipId(clip.id)
                               }
                             >
-                              Edit clip
-                            </button>
+                              <Icon name="edit" size={14} />
+                              <span>Edit clip</span>
+                            </SkeuoButton>
                             {clip.mediaUrl ? (
                               isExpired ? (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
+                                <SkeuoButton
+                                  variant="tab"
+                                  size="sm"
                                   data-testid={`download-clip-locked-${clip.id}`}
                                   onClick={() => setPaywallFeature("expired")}
                                 >
-                                  Download locked
-                                </button>
+                                  <Icon name="lock" size={14} />
+                                  <span>Download locked</span>
+                                </SkeuoButton>
                               ) : (
-                                <a
+                                <SkeuoButton
                                   href={clip.mediaUrl}
                                   download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
-                                  className="btn btn-primary btn-sm"
+                                  variant="lime"
+                                  size="sm"
                                   data-testid={`download-clip-btn-${clip.id}`}
                                   onClick={(event) => {
                                     event.preventDefault();
@@ -1036,13 +1205,14 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                                     );
                                   }}
                                 >
-                                  Download clip
-                                </a>
+                                  <Icon name="download" size={14} />
+                                  <span>Download clip</span>
+                                </SkeuoButton>
                               )
                             ) : null}
-                            <button
-                              type="button"
-                              className="btn btn-sm"
+                            <SkeuoButton
+                              variant="tab"
+                              size="sm"
                               data-testid={`post-clip-btn-${clip.id}`}
                               onClick={() =>
                                 isExpired
@@ -1052,37 +1222,38 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                                   : setPublishingClipId(clip.id)
                               }
                             >
-                              Publish
-                            </button>
+                              <Icon name="send" size={14} />
+                              <span>Publish</span>
+                            </SkeuoButton>
                             {isTrialUser ? (
                               <>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
+                                <SkeuoButton
+                                  variant="tab"
+                                  size="sm"
                                   data-testid={`export-1080p-btn-${clip.id}`}
                                   onClick={() =>
                                     setPaywallFeature(isExpired ? "expired" : "resolution_1080p")
                                   }
                                 >
                                   1080p
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
+                                </SkeuoButton>
+                                <SkeuoButton
+                                  variant="tab"
+                                  size="sm"
                                   data-testid={`clean-export-btn-${clip.id}`}
                                   onClick={() =>
                                     setPaywallFeature(isExpired ? "expired" : "clean_export")
                                   }
                                 >
                                   Clean export
-                                </button>
+                                </SkeuoButton>
                               </>
                             ) : null}
                           </>
                         )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
+                        <SkeuoButton
+                          variant="danger"
+                          size="sm"
                           data-testid={`delete-clip-btn-${clip.id}`}
                           onClick={() =>
                             setDeleteTarget({
@@ -1092,25 +1263,27 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                             })
                           }
                         >
-                          Delete clip
-                        </button>
+                          <Icon name="delete" size={14} />
+                          <span>Delete clip</span>
+                        </SkeuoButton>
                       </div>
                     ) : null}
 
                     {clip.renderStatus === "failed" ? (
-                      <div className="stack-sm">
-                        <p className="muted" style={{ margin: 0, fontSize: "0.8125rem", color: "#ffb3b3" }}>
+                      <div className="sv-stack-sm">
+                        <Banner tone="danger" role="status">
                           {clip.renderError ?? "Render failed."}
                           {clip.autoRetryCount > 0 ? " (Automatic retry failed)" : ""}
-                        </p>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
+                        </Banner>
+                        <SkeuoButton
+                          variant="tab"
+                          size="sm"
                           data-testid={`retry-clip-btn-${clip.id}`}
                           onClick={() => void handleRetryClip(clip.id)}
                         >
-                          Retry render
-                        </button>
+                          <Icon name="refresh" size={14} />
+                          <span>Retry render</span>
+                        </SkeuoButton>
                       </div>
                     ) : null}
                   </article>
@@ -1135,26 +1308,30 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 ) : null;
               })()
             ) : null}
-          </section>
+          </HardwareChassis>
         ) : null}
 
         {/* Zero-Result Explanation + View Weaker Candidates */}
         {moments.length === 0 ? (
-          <section className="card stack-md" data-testid="zero-result-panel">
-            <div className="stack-sm">
-              <h2 style={{ margin: 0, fontSize: "1.25rem" }}>
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-md"
+            data-testid="zero-result-panel"
+          >
+            <div className="sv-stack-xs">
+              <Typography as="h2" variant="title-lg" tone="default">
                 No clips met the quality bar
-              </h2>
-              <p className="muted" style={{ margin: 0 }}>
+              </Typography>
+              <Typography as="p" variant="body-md" tone="muted">
                 {qualityFraming.zeroResultExplanation}
-              </p>
+              </Typography>
             </div>
 
             {weakerMoments.length > 0 ? (
-              <div className="row-between">
-                <button
-                  type="button"
-                  className="btn"
+              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
+                <SkeuoButton
+                  variant="tab"
+                  size="md"
                   data-testid="toggle-weaker-candidates"
                   aria-expanded={showWeaker}
                   onClick={() => {
@@ -1168,71 +1345,96 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   {showWeaker
                     ? "Hide weaker candidates"
                     : `View weaker candidates (${weakerMoments.length})`}
-                </button>
-                <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                </SkeuoButton>
+                <Typography
+                  variant="body-md"
+                  tone="muted"
+                  style={{ fontSize: "13px", lineHeight: "18px" }}
+                >
                   Weaker candidates start unselected by default.
-                </span>
+                </Typography>
               </div>
             ) : null}
 
             {showWeaker && weakerMoments.length > 0 ? (
-              <div className="stack-md" data-testid="weaker-candidates-list">
+              <div className="sv-stack-md" data-testid="weaker-candidates-list">
                 {weakerMoments.map(renderMomentCard)}
               </div>
             ) : null}
-          </section>
+          </HardwareChassis>
         ) : null}
 
         {/* Main Split Layout: Ranked List + Preview/Transcript/Boundary Editor */}
         {(moments.length > 0 || (showWeaker && weakerMoments.length > 0)) && (
-          <div className="review-layout">
-            <div className="stack-md" data-testid="moment-ranked-list">
+          <div className="sv-review-layout">
+            <div className="sv-stack-md" data-testid="moment-ranked-list">
               {moments.map(renderMomentCard)}
             </div>
 
             {activeMoment ? (
-              <aside className="card stack-md review-detail-sticky" data-testid="moment-detail-panel">
-                <div className="row-between">
-                  <span className="badge badge-lime">
-                    Active #{activeMoment.rankOrder}
-                  </span>
-                  <span className="ranked-meta">
+              <aside className="sv-review-detail-sticky">
+                <HardwareChassis
+                  showScrews
+                  screwSize="sm"
+                  className="sv-card-pad sv-stack-md"
+                  data-testid="moment-detail-panel"
+                >
+                <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                  <SkeuoBadge variant="lime" size="sm">
+                    <StatusLed size={7} tone="lime" />
+                    <span>Active #{activeMoment.rankOrder}</span>
+                  </SkeuoBadge>
+                  <Typography variant="label-sm" tone="muted" tabularNums>
                     {formatSeconds(activeMoment.startSec)} –{" "}
                     {formatSeconds(activeMoment.endSec)} ({activeMoment.predictedLengthSec}s)
-                  </span>
+                  </Typography>
                 </div>
 
-                <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
+                <Typography as="h2" variant="title-lg" tone="default">
                   {activeMoment.summary}
-                </h2>
+                </Typography>
 
                 {/* Clip Preview Surface */}
-                <div className="moment-preview-frame" data-testid="moment-preview-box">
-                  <div className="row-between" style={{ width: "100%" }}>
-                    <span className="badge">{config.aspectRatio}</span>
-                    <span className="ranked-meta">
+                <RecessedWell
+                  className="sv-review-preview-frame"
+                  data-testid="moment-preview-box"
+                >
+                  <div className="sv-row-between" style={{ width: "100%", flexWrap: "wrap", gap: "8px" }}>
+                    <SkeuoBadge variant="tab" size="sm">
+                      {config.aspectRatio}
+                    </SkeuoBadge>
+                    <Typography variant="label-sm" tone="muted" tabularNums>
                       Playhead: {formatSeconds(previewSec)} /{" "}
                       {formatSeconds(activeMoment.endSec)}
-                    </span>
+                    </Typography>
                   </div>
-                  <p className="moment-preview-caption">
+                  <Typography
+                    as="p"
+                    variant="body-md"
+                    tone="default"
+                    style={{ fontWeight: 600 }}
+                  >
                     {activeMoment.transcriptExcerpt}
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
+                  </Typography>
+                  <SkeuoButton
+                    variant="tab"
+                    size="sm"
                     onClick={() => setIsPlayingPreview((prev) => !prev)}
                   >
-                    {isPlayingPreview ? "Pause preview" : "Preview moment"}
-                  </button>
-                </div>
+                    <Icon name="play_arrow" size={15} />
+                    <span>{isPlayingPreview ? "Pause preview" : "Preview moment"}</span>
+                  </SkeuoButton>
+                </RecessedWell>
 
                 {/* Transcript around the moment */}
-                <div className="stack-sm">
-                  <h3 style={{ margin: 0, fontSize: "0.9375rem" }}>
+                <div className="sv-stack-sm">
+                  <Typography as="h3" variant="title-md" tone="default">
                     Transcript around moment
-                  </h3>
-                  <div className="card-subtle stack-sm" data-testid="moment-transcript-excerpt">
+                  </Typography>
+                  <RecessedWell
+                    className="sv-well-pad sv-stack-xs sv-review-transcript-box"
+                    data-testid="moment-transcript-excerpt"
+                  >
                     {transcriptCues.length > 0 ? (
                       transcriptCues.map((cue, idx) => {
                         const overlaps =
@@ -1241,71 +1443,82 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                         return (
                           <div
                             key={`${cue.startSec}-${idx}`}
-                            className={`transcript-cue ${overlaps ? "is-highlighted" : ""}`}
+                            className={`sv-review-transcript-cue ${
+                              overlaps ? "is-highlighted" : ""
+                            }`}
                           >
-                            <span className="ranked-meta">
+                            <Typography variant="label-sm" tone="muted" tabularNums>
                               {formatSeconds(cue.startSec)}
-                            </span>
-                            <span style={{ fontSize: "0.875rem" }}>{cue.text}</span>
+                            </Typography>
+                            <Typography
+                              variant="body-md"
+                              tone="default"
+                              style={{ fontSize: "14px", lineHeight: "20px" }}
+                            >
+                              {cue.text}
+                            </Typography>
                           </div>
                         );
                       })
                     ) : (
-                      <p style={{ margin: 0, fontSize: "0.875rem" }}>
+                      <Typography
+                        as="p"
+                        variant="body-md"
+                        tone="default"
+                        style={{ fontSize: "14px", lineHeight: "20px" }}
+                      >
                         {activeMoment.transcriptExcerpt}
-                      </p>
+                      </Typography>
                     )}
-                  </div>
+                  </RecessedWell>
                 </div>
 
                 {/* Editable In/Out Boundaries */}
-                <form className="stack-sm" onSubmit={handleSaveBoundaries}>
-                  <h3 style={{ margin: 0, fontSize: "0.9375rem" }}>
+                <form className="sv-stack-sm" onSubmit={handleSaveBoundaries}>
+                  <Typography as="h3" variant="title-md" tone="default">
                     Adjust in/out boundaries
-                  </h3>
-                  <div className="timeframe-row">
-                    <div className="field" style={{ flex: 1 }}>
-                      <label htmlFor="moment-edit-start">In boundary (sec)</label>
-                      <input
+                  </Typography>
+                  <div className="sv-review-timeframe-row">
+                    <Field htmlFor="moment-edit-start" label="In boundary (sec)">
+                      <Input
                         id="moment-edit-start"
                         type="number"
                         min={0}
                         max={Math.max(0, editEndSec - 1)}
-                        className="input"
                         value={editStartSec}
                         onChange={(event) =>
                           setEditStartSec(Math.max(0, Number(event.target.value) || 0))
                         }
                       />
-                    </div>
-                    <div className="field" style={{ flex: 1 }}>
-                      <label htmlFor="moment-edit-end">Out boundary (sec)</label>
-                      <input
+                    </Field>
+                    <Field htmlFor="moment-edit-end" label="Out boundary (sec)">
+                      <Input
                         id="moment-edit-end"
                         type="number"
                         min={1}
                         max={totalDuration}
-                        className="input"
                         value={editEndSec}
                         onChange={(event) =>
                           setEditEndSec(Math.max(1, Number(event.target.value) || 1))
                         }
                       />
-                    </div>
+                    </Field>
                   </div>
-                  <div className="row-between">
-                    <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                  <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "10px" }}>
+                    <Typography variant="label-sm" tone="muted" tabularNums>
                       New length: {Math.max(0, Math.round(editEndSec - editStartSec))}s
-                    </span>
-                    <button
+                    </Typography>
+                    <SkeuoButton
                       type="submit"
-                      className="btn btn-primary btn-sm"
+                      variant="lime"
+                      size="sm"
                       disabled={savingBoundaries}
                     >
                       {savingBoundaries ? "Saving..." : "Save boundaries"}
-                    </button>
+                    </SkeuoButton>
                   </div>
                 </form>
+                </HardwareChassis>
               </aside>
             ) : null}
           </div>

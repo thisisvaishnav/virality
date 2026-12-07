@@ -1,7 +1,16 @@
-import { useEffect } from "react";
 import type { PaywallFeature } from "../../shared/types.js";
 import { api } from "../lib/api.js";
 import { navigate } from "../lib/router.js";
+import "../pages/review-board.css";
+import {
+  Icon,
+  Modal,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
 interface PaywallCopy {
   badge: string;
@@ -97,19 +106,6 @@ export function ContextualPaywall({
   projectId,
   onClose
 }: ContextualPaywallProps) {
-  useEffect(() => {
-    if (!feature) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [feature, onClose]);
-
   if (!feature) {
     return null;
   }
@@ -132,71 +128,85 @@ export function ContextualPaywall({
 
   return (
     <div
-      className="paywall-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      data-testid="contextual-paywall"
+      data-paywall-feature={feature}
+      className="sv-paywall-portal"
     >
-      <div
-        className="card paywall-dialog stack-md"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="contextual-paywall-title"
-        data-testid="contextual-paywall"
-        data-paywall-feature={feature}
+      <Modal
+        open
+        onClose={onClose}
+        size="md"
+        showScrews
+        showCloseButton={false}
+        titleId="contextual-paywall-title"
+        className="sv-paywall-modal"
+        eyebrow={
+          <>
+            <SkeuoBadge variant="lime" size="sm">
+              <StatusLed size={7} tone="lime" pulse />
+              <span>{copy.badge}</span>
+            </SkeuoBadge>
+            <button
+              type="button"
+              className="skeuo-pill-tab sv-modal-close"
+              aria-label="Close upgrade dialog"
+              data-testid="paywall-close-btn"
+              onClick={onClose}
+            >
+              <Icon name="close" size={16} />
+              <span>Close</span>
+            </button>
+          </>
+        }
+        title={copy.title}
+        subtitle={copy.description}
+        footer={
+          <>
+            <SkeuoButton variant="tab" size="md" onClick={onClose}>
+              Keep reviewing trial
+            </SkeuoButton>
+            <SkeuoButton
+              variant="lime"
+              size="md"
+              data-testid="paywall-upgrade-btn"
+              onClick={handleUpgrade}
+            >
+              <Icon name="auto_awesome" size={16} />
+              <span>Upgrade to Pro ($39/mo)</span>
+            </SkeuoButton>
+          </>
+        }
       >
-        <div className="row-between">
-          <span className="badge badge-lime">{copy.badge}</span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label="Close upgrade dialog"
-            data-testid="paywall-close-btn"
-            onClick={onClose}
+        <div className="sv-grid-2">
+          <RecessedWell className="sv-well-pad sv-stack-xs">
+            <Typography variant="label-md" tone="muted">
+              Included in Free Trial
+            </Typography>
+            <Typography
+              variant="body-md"
+              tone="default"
+              style={{ fontSize: "14px", lineHeight: "20px" }}
+            >
+              {copy.includedOnTrial}
+            </Typography>
+          </RecessedWell>
+          <RecessedWell
+            className="sv-well-pad sv-stack-xs"
+            style={{ borderColor: "rgba(184, 248, 66, 0.45)" }}
           >
-            Close
-          </button>
-        </div>
-
-        <div className="stack-sm">
-          <h2 id="contextual-paywall-title" style={{ margin: 0, fontSize: "1.375rem" }}>
-            {copy.title}
-          </h2>
-          <p className="muted" style={{ margin: 0 }}>
-            {copy.description}
-          </p>
-        </div>
-
-        <div className="grid-2">
-          <div className="card-subtle stack-sm">
-            <span className="kv-label">Included in Free Trial</span>
-            <span style={{ fontSize: "0.875rem" }}>{copy.includedOnTrial}</span>
-          </div>
-          <div className="card-subtle stack-sm" style={{ borderColor: "rgba(197, 250, 82, 0.4)" }}>
-            <span className="kv-label" style={{ color: "var(--lime)" }}>
+            <Typography variant="label-md" tone="lime">
               Unlocked on Pro ($39/mo) &amp; Agency ($149/mo)
-            </span>
-            <span style={{ fontSize: "0.875rem" }}>{copy.unlockedOnPro}</span>
-          </div>
+            </Typography>
+            <Typography
+              variant="body-md"
+              tone="default"
+              style={{ fontSize: "14px", lineHeight: "20px" }}
+            >
+              {copy.unlockedOnPro}
+            </Typography>
+          </RecessedWell>
         </div>
-
-        <div className="row-between">
-          <button type="button" className="btn" onClick={onClose}>
-            Keep reviewing trial
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            data-testid="paywall-upgrade-btn"
-            onClick={handleUpgrade}
-          >
-            Upgrade to Pro ($39/mo)
-          </button>
-        </div>
-      </div>
+      </Modal>
     </div>
   );
 }
