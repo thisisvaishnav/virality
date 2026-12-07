@@ -9,7 +9,7 @@ import {
 } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import "../pages/review-board.css";
+import { formatDuration } from "../lib/format.js";
 import {
   Banner,
   Field,
@@ -26,18 +26,11 @@ import {
   Typography
 } from "./ui/index.js";
 
-function formatSec(totalSec: number): string {
-  const clamped = Math.max(0, Math.floor(totalSec));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
-
 export interface ClipEditorPanelProps {
   clip: ClipDto;
   aspectRatio: AspectRatio;
   sourceDurationSec: number;
-  isTrialUser?: boolean;
+  isTrialWorkspace?: boolean;
   isExpired?: boolean;
   onRequestPaywall?: (feature: PaywallFeature) => void;
   onUpdated: (updated: ClipDto) => void;
@@ -47,21 +40,21 @@ export interface ClipEditorPanelProps {
 /**
  * Focused post-render lightweight editor: trim boundaries, edit caption text,
  * adjust horizontal crop/reframing, and tweak lightweight appearance controls.
- * Trial users can preview & save basic trim and caption edits while advanced
+ * Trial Workspaces can preview & save basic trim and caption edits while advanced
  * crop/appearance controls trigger a contextual paywall.
  */
 export function ClipEditorPanel({
   clip,
   aspectRatio,
   sourceDurationSec,
-  isTrialUser: isTrialProp,
+  isTrialWorkspace: isTrialProp,
   isExpired: isExpiredProp,
   onRequestPaywall,
   onUpdated,
   onClose
 }: ClipEditorPanelProps) {
   const { session } = useAuth();
-  const isTrialUser = isTrialProp ?? session?.user.plan === "free_trial";
+  const isTrialWorkspace = isTrialProp ?? session?.user.plan === "free_trial";
   const isExpired = isExpiredProp ?? Boolean(session?.trial.isExpired);
   const [startSec, setStartSec] = useState<number>(clip.startSec);
   const [endSec, setEndSec] = useState<number>(clip.endSec);
@@ -105,7 +98,7 @@ export function ClipEditorPanel({
     setSaveError(null);
     setSaveNotice(null);
     try {
-      const payload = isTrialUser
+      const payload = isTrialWorkspace
         ? {
             startSec,
             endSec,
@@ -126,7 +119,7 @@ export function ClipEditorPanel({
       const res = await api.updateClip(clip.id, payload);
       onUpdated(res.clip);
       setSaveNotice(
-        isTrialUser
+        isTrialWorkspace
           ? "Basic trim & caption edits saved (720p watermarked)."
           : "Clip edits saved and re-rendered."
       );
@@ -161,9 +154,9 @@ export function ClipEditorPanel({
       data-testid="clip-editor-panel"
       aria-label={`Lightweight clip editor for ${clip.title}`}
     >
-      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
-        <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-          <div className="sv-cluster" style={{ gap: "8px" }}>
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-stack-xs sv-min-0">
+          <div className="sv-cluster sv-gap-sm">
             <SkeuoBadge variant="lime" size="sm">
               <StatusLed size={7} tone="lime" />
               <span>Lightweight clip editor</span>
@@ -178,12 +171,7 @@ export function ClipEditorPanel({
           <Typography as="h2" variant="title-lg" tone="default">
             {clip.title}
           </Typography>
-          <Typography
-            as="p"
-            variant="body-md"
-            tone="muted"
-            style={{ fontSize: "13px", lineHeight: "19px" }}
-          >
+          <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
             Focused controls only—trim timing, fix captions, adjust crop framing, and style text.
           </Typography>
         </div>
@@ -214,7 +202,7 @@ export function ClipEditorPanel({
             data-testid="clip-editor-preview"
             style={{ fontFamily }}
           >
-            <div className="sv-row-between" style={{ width: "100%" }}>
+            <div className="sv-row-between sv-w-full">
               <SkeuoBadge variant="tab" size="sm">
                 {clip.watermarked ? "Virality Trial · 720p" : "1080p Clean"}
               </SkeuoBadge>
@@ -233,7 +221,7 @@ export function ClipEditorPanel({
                 Subject frame ({aspectRatio})
               </Typography>
               <Typography variant="label-sm" tone="muted" tabularNums>
-                {formatSec(startSec)} – {formatSec(endSec)} (
+                {formatDuration(startSec)} – {formatDuration(endSec)} (
                 {Math.max(0, Math.round(endSec - startSec))}s)
               </Typography>
             </div>
@@ -247,7 +235,7 @@ export function ClipEditorPanel({
                 borderColor: accentColor
               }}
             >
-              <span style={{ color: accentColor, fontWeight: 700 }}>● </span>
+              <span className="sv-weight-bold" style={{ color: accentColor }}>● </span>
               {previewCaptionText}
             </p>
           </RecessedWell>
@@ -288,8 +276,8 @@ export function ClipEditorPanel({
             )
           ) : null}
 
-          {isTrialUser ? (
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+          {isTrialWorkspace ? (
+            <div className="sv-cluster sv-gap-sm">
               <SkeuoButton
                 variant="tab"
                 size="sm"
@@ -325,7 +313,7 @@ export function ClipEditorPanel({
             <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
               1. Trim boundaries
             </legend>
-            <div className="sv-review-timeframe-row">
+            <div className="sv-timeframe-row">
               <Field htmlFor="clip-trim-start" label="Trim start (sec)">
                 <Input
                   id="clip-trim-start"
@@ -362,7 +350,7 @@ export function ClipEditorPanel({
               <Field
                 key={`${cue.startSec}-${idx}`}
                 htmlFor={`clip-caption-cue-${idx}`}
-                label={`Caption line ${idx + 1} (${formatSec(cue.startSec)} – ${formatSec(cue.endSec)})`}
+                label={`Caption line ${idx + 1} (${formatDuration(cue.startSec)} – ${formatDuration(cue.endSec)})`}
               >
                 <Textarea
                   id={`clip-caption-cue-${idx}`}
@@ -377,15 +365,15 @@ export function ClipEditorPanel({
           {/* 3. Crop / Reframing */}
           <fieldset
             className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
-              isTrialUser ? "sv-editor-section-locked" : ""
+              isTrialWorkspace ? "sv-editor-section-locked" : ""
             }`}
             data-testid="editor-advanced-crop-section"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
               <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
                 3. Crop / reframing
               </legend>
-              {isTrialUser ? (
+              {isTrialWorkspace ? (
                 <SkeuoButton
                   variant="tab"
                   size="sm"
@@ -406,16 +394,16 @@ export function ClipEditorPanel({
               max={50}
               step={5}
               value={cropOffsetX}
-              disabled={isTrialUser}
+              disabled={isTrialWorkspace}
               onChange={(e) => setCropOffsetX(Number(e.target.value))}
             />
 
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+            <div className="sv-cluster sv-gap-sm">
               <SkeuoButton
                 variant={cropOffsetX === -30 ? "tab-active" : "tab"}
                 size="sm"
                 onClick={() =>
-                  isTrialUser
+                  isTrialWorkspace
                     ? onRequestPaywall?.(isExpired ? "expired" : "edit")
                     : setCropOffsetX(-30)
                 }
@@ -426,7 +414,7 @@ export function ClipEditorPanel({
                 variant={cropOffsetX === 0 ? "tab-active" : "tab"}
                 size="sm"
                 onClick={() =>
-                  isTrialUser
+                  isTrialWorkspace
                     ? onRequestPaywall?.(isExpired ? "expired" : "edit")
                     : setCropOffsetX(0)
                 }
@@ -437,7 +425,7 @@ export function ClipEditorPanel({
                 variant={cropOffsetX === 30 ? "tab-active" : "tab"}
                 size="sm"
                 onClick={() =>
-                  isTrialUser
+                  isTrialWorkspace
                     ? onRequestPaywall?.(isExpired ? "expired" : "edit")
                     : setCropOffsetX(30)
                 }
@@ -450,15 +438,15 @@ export function ClipEditorPanel({
           {/* 4. Lightweight Appearance */}
           <fieldset
             className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
-              isTrialUser ? "sv-editor-section-locked" : ""
+              isTrialWorkspace ? "sv-editor-section-locked" : ""
             }`}
             data-testid="editor-advanced-appearance-section"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
               <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
                 4. Lightweight appearance
               </legend>
-              {isTrialUser ? (
+              {isTrialWorkspace ? (
                 <SkeuoButton
                   variant="tab"
                   size="sm"
@@ -471,12 +459,12 @@ export function ClipEditorPanel({
               ) : null}
             </div>
 
-            <div className="sv-review-timeframe-row">
+            <div className="sv-timeframe-row">
               <Field htmlFor="clip-appearance-style" label="Caption style">
                 <Select
                   id="clip-appearance-style"
                   value={captionStyle}
-                  disabled={isTrialUser}
+                  disabled={isTrialWorkspace}
                   onChange={(e) => setCaptionStyle(e.target.value)}
                   options={CAPTION_STYLES.map((style) => ({
                     value: style.id,
@@ -488,7 +476,7 @@ export function ClipEditorPanel({
                 <Select
                   id="clip-appearance-font"
                   value={fontFamily}
-                  disabled={isTrialUser}
+                  disabled={isTrialWorkspace}
                   onChange={(e) => setFontFamily(e.target.value)}
                   options={EDITOR_FONT_FAMILIES.map((font) => ({
                     value: font,
@@ -498,13 +486,13 @@ export function ClipEditorPanel({
               </Field>
             </div>
 
-            <div className="sv-review-timeframe-row">
+            <div className="sv-timeframe-row">
               <Field htmlFor="clip-appearance-accent" label="Accent color">
                 <Input
                   id="clip-appearance-accent"
                   type="text"
                   value={accentColor}
-                  disabled={isTrialUser}
+                  disabled={isTrialWorkspace}
                   onChange={(e) => setAccentColor(e.target.value)}
                 />
               </Field>
@@ -513,14 +501,14 @@ export function ClipEditorPanel({
                   id="clip-appearance-primary"
                   type="text"
                   value={primaryColor}
-                  disabled={isTrialUser}
+                  disabled={isTrialWorkspace}
                   onChange={(e) => setPrimaryColor(e.target.value)}
                 />
               </Field>
             </div>
           </fieldset>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+          <div className="sv-justify-end">
             <SkeuoButton
               type="submit"
               variant="lime"
@@ -534,7 +522,7 @@ export function ClipEditorPanel({
                   ? "Unlock to save edits"
                   : saving
                   ? "Saving & re-rendering..."
-                  : isTrialUser
+                  : isTrialWorkspace
                   ? "Save trim & caption preview"
                   : "Save & re-render clip"}
               </span>

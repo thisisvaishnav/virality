@@ -3,7 +3,6 @@ import {
   SPLIT_SCREEN_PRESETS,
   type AspectRatio
 } from "../../shared/types.js";
-import "../pages/configure-wait.css";
 import {
   GlassSheen,
   HardwareChassis,
@@ -73,8 +72,8 @@ export function LookPreview({
       className="sv-look-preview-panel sv-stack-sm"
       data-testid="configure-look-preview"
     >
-      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div className="sv-cluster" style={{ gap: 8 }}>
+      <div className="sv-row-between sv-row-wrap sv-gap-sm">
+        <div className="sv-cluster sv-gap-sm">
           <StatusLed size={8} tone="lime" />
           <Typography variant="label-md" tone="muted">
             Live Visual Preview ({aspectRatio})

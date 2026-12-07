@@ -142,17 +142,16 @@ export function AuthCallbackPage() {
   return (
     <div className="sv-root">
       <PublicHeader />
-      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+      <main className="sv-auth-wrap sv-auth-main">
         <DitheredCanvas
           pixelSize={6}
           gap={1}
           gradient={heroPixelGradient}
-          className="sv-atmospheric-canvas"
-          style={{ opacity: 0.4 }}
+          className="sv-atmospheric-canvas sv-auth-canvas"
         />
 
         {status === "verifying" ? (
-          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 480 }}>
+          <div className="sv-auth-stage-sm">
             <LoadingChassis
               label="Completing sign-in..."
               detail="Provisioning your Workspace and restoring any pending video."
@@ -161,14 +160,14 @@ export function AuthCallbackPage() {
         ) : null}
 
         {status === "suspended" ? (
-          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 520 }}>
+          <div className="sv-auth-stage-md">
             <SuspendedState
               testId="seat-suspended-screen"
               badge="Seat suspended"
-              title="Team Seat suspended"
+              title="Member Seat suspended"
               message={
                 errorMessage ??
-                "Your team Seat is currently suspended. Ask the Account Owner to reactivate Agency seats."
+                "Your Member Seat is currently suspended. Ask the Account Owner to reactivate Agency Seats."
               }
               action={
                 <SkeuoButton
@@ -188,10 +187,9 @@ export function AuthCallbackPage() {
           <HardwareChassis
             showScrews
             screwSize="md"
-            className="sv-auth-card sv-stack-md"
-            style={{ position: "relative", zIndex: 10 }}
+            className="sv-auth-card sv-stack-md sv-auth-layer"
           >
-            <div className="sv-cluster" style={{ gap: 8 }}>
+            <div className="sv-cluster sv-gap-sm">
               <StatusLed size={8} tone="success" />
               <SkeuoBadge variant="lime">Signed in</SkeuoBadge>
             </div>
@@ -213,8 +211,7 @@ export function AuthCallbackPage() {
           <HardwareChassis
             showScrews
             screwSize="md"
-            className="sv-auth-card sv-stack-md"
-            style={{ position: "relative", zIndex: 10 }}
+            className="sv-auth-card sv-stack-md sv-auth-layer"
           >
             <Banner tone="danger" role="alert" title="Verification error">
               {errorMessage ?? "Authentication link is invalid or expired."}

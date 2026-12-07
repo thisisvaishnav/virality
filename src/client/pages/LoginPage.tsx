@@ -136,22 +136,20 @@ export function LoginPage() {
   return (
     <div className="sv-root">
       <PublicHeader />
-      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+      <main className="sv-auth-wrap sv-auth-main">
         <DitheredCanvas
           pixelSize={6}
           gap={1}
           gradient={heroPixelGradient}
-          className="sv-atmospheric-canvas"
-          style={{ opacity: 0.4 }}
+          className="sv-atmospheric-canvas sv-auth-canvas"
         />
         <HardwareChassis
           showScrews
           screwSize="md"
-          className="sv-auth-card sv-stack-md"
-          style={{ position: "relative", zIndex: 10 }}
+          className="sv-auth-card sv-stack-md sv-auth-layer"
         >
           <div className="sv-stack-xs">
-            <div className="sv-cluster" style={{ gap: 8 }}>
+            <div className="sv-cluster sv-gap-sm">
               <StatusLed size={8} tone="lime" />
               <Typography variant="label-md" tone="lime">
                 IDENTITY SIGN IN
@@ -213,7 +211,7 @@ export function LoginPage() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                style={{ alignSelf: "flex-start", paddingInline: 0 }}
+                className="sv-link-inline-start"
                 onClick={() => {
                   setShowForgotPassword(false);
                   setResetSentTo(null);
@@ -273,12 +271,12 @@ export function LoginPage() {
                 </SkeuoButton>
               </form>
 
-              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+              <div className="sv-row-between sv-row-wrap sv-gap-md">
                 <SkeuoButton
                   type="button"
                   variant="ghost"
                   size="sm"
-                  style={{ paddingInline: 0 }}
+                  className="sv-link-inline"
                   data-testid="forgot-password-toggle"
                   onClick={() => {
                     setResetEmail(email);
@@ -289,12 +287,11 @@ export function LoginPage() {
                   Forgot password?
                 </SkeuoButton>
 
-                <Typography variant="body-md" tone="muted" style={{ fontSize: "14px" }}>
+                <Typography variant="body-md" tone="muted" className="sv-text-md">
                   Need an Account?{" "}
                   <Link
                     to="/signup"
-                    className="sv-tone-lime"
-                    style={{ fontWeight: 600, textDecoration: "none" }}
+                    className="sv-tone-lime sv-auth-link"
                   >
                     Create one
                   </Link>

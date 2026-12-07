@@ -1,7 +1,6 @@
 import type { PaywallFeature } from "../../shared/types.js";
 import { api } from "../lib/api.js";
 import { navigate } from "../lib/router.js";
-import "../pages/review-board.css";
 import {
   Icon,
   Modal,
@@ -137,26 +136,15 @@ export function ContextualPaywall({
         onClose={onClose}
         size="md"
         showScrews
-        showCloseButton={false}
+        closeButtonTestId="paywall-close-btn"
+        closeButtonAriaLabel="Close upgrade dialog"
         titleId="contextual-paywall-title"
         className="sv-paywall-modal"
         eyebrow={
-          <>
-            <SkeuoBadge variant="lime" size="sm">
-              <StatusLed size={7} tone="lime" pulse />
-              <span>{copy.badge}</span>
-            </SkeuoBadge>
-            <button
-              type="button"
-              className="skeuo-pill-tab sv-modal-close"
-              aria-label="Close upgrade dialog"
-              data-testid="paywall-close-btn"
-              onClick={onClose}
-            >
-              <Icon name="close" size={16} />
-              <span>Close</span>
-            </button>
-          </>
+          <SkeuoBadge variant="lime" size="sm">
+            <StatusLed size={7} tone="lime" pulse />
+            <span>{copy.badge}</span>
+          </SkeuoBadge>
         }
         title={copy.title}
         subtitle={copy.description}
@@ -182,26 +170,15 @@ export function ContextualPaywall({
             <Typography variant="label-md" tone="muted">
               Included in Free Trial
             </Typography>
-            <Typography
-              variant="body-md"
-              tone="default"
-              style={{ fontSize: "14px", lineHeight: "20px" }}
-            >
+            <Typography variant="body-md" tone="default" className="sv-text-md">
               {copy.includedOnTrial}
             </Typography>
           </RecessedWell>
-          <RecessedWell
-            className="sv-well-pad sv-stack-xs"
-            style={{ borderColor: "rgba(184, 248, 66, 0.45)" }}
-          >
+          <RecessedWell className="sv-well-pad sv-stack-xs sv-border-lime">
             <Typography variant="label-md" tone="lime">
               Unlocked on Pro ($39/mo) &amp; Agency ($149/mo)
             </Typography>
-            <Typography
-              variant="body-md"
-              tone="default"
-              style={{ fontSize: "14px", lineHeight: "20px" }}
-            >
+            <Typography variant="body-md" tone="default" className="sv-text-md">
               {copy.unlockedOnPro}
             </Typography>
           </RecessedWell>

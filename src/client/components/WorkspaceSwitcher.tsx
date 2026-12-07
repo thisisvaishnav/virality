@@ -14,68 +14,30 @@ export function WorkspaceSwitcher() {
 
   return (
     <div
-      className="skeuo-well"
+      className="skeuo-well sv-ws-switcher"
       data-testid="workspace-switcher"
-      style={{
-        display: "inline-flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: "8px",
-        padding: "5px 10px",
-        borderRadius: "var(--sv-radius-md)",
-        maxWidth: "100%",
-        minWidth: 0
-      }}
     >
-      <div
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "6px",
-          minWidth: 0,
-          maxWidth: "100%"
-        }}
-      >
+      <div className="sv-ws-switcher-group">
         <Icon name="workspaces" size={14} className="sv-tone-lime" />
         <label
           htmlFor="active-workspace-select"
-          className="sv-type-label-sm sv-tone-muted"
-          style={{
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            flexShrink: 0
-          }}
+          className="sv-type-label-sm sv-tone-muted sv-ws-switcher-label"
         >
           Workspace
         </label>
-        <div className="sv-select-wrap" style={{ width: "auto", maxWidth: "100%" }}>
+        <div className="sv-select-wrap sv-ws-switcher-select-wrap">
           <select
             id="active-workspace-select"
             aria-label="Active workspace"
-            className="sv-select"
+            className="sv-select sv-ws-switcher-select"
             data-testid="workspace-switcher-btn"
-            style={{
-              background: "transparent",
-              borderWidth: 0,
-              boxShadow: "none",
-              padding: "2px 24px 2px 4px",
-              fontSize: "13px",
-              lineHeight: "18px",
-              fontWeight: 600,
-              width: "auto",
-              maxWidth: "200px"
-            }}
             value={activeWorkspace.id}
             onChange={(event) => {
               void switchWorkspace(event.target.value);
             }}
           >
             {workspaces.map((ws) => (
-              <option
-                key={ws.id}
-                value={ws.id}
-                style={{ background: "#131313", color: "#f1f1f1" }}
-              >
+              <option key={ws.id} value={ws.id}>
                 {ws.creatorName ? `${ws.name} (${ws.creatorName})` : ws.name}
               </option>
             ))}
@@ -83,8 +45,7 @@ export function WorkspaceSwitcher() {
           <Icon
             name="expand_more"
             size={14}
-            className="sv-select-chevron"
-            style={{ right: "4px" }}
+            className="sv-select-chevron sv-ws-switcher-chevron"
           />
         </div>
       </div>
@@ -104,7 +65,7 @@ export function WorkspaceSwitcher() {
         size="sm"
         data-testid="workspace-switcher-destinations"
         title="Connected publishing destinations for active workspace"
-        style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}
+        className="sv-ws-switcher-dest"
       >
         <StatusLed size={7} tone={ytConn || igConn ? "success" : "muted"} />
         <span>

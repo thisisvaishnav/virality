@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from "react";
 import { Link } from "../../lib/router.js";
+import { useMobileDrawer } from "../../lib/use-mobile-drawer.js";
 import { Icon, SkeuoButton, Typography, ViralityPixelLogo } from "../ui/index.js";
 
 export interface MarketingNavLinkItem {
@@ -70,28 +70,14 @@ export function MarketingNav({
   primaryCta,
   activeHref
 }: MarketingNavProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const drawerId = useId();
-
-  useEffect(() => {
-    if (!mobileMenuOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileMenuOpen]);
+  const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer();
 
   return (
     <header className="sv-header">
       <div className="sv-container sv-header-inner">
-        <Link to={brandTo} className="sv-brand-link" onClick={() => setMobileMenuOpen(false)}>
+        <Link to={brandTo} className="sv-brand-link" onClick={close}>
           <ViralityPixelLogo size={26} />
-          <Typography variant="title-lg" tone="default" style={{ letterSpacing: "-0.025em" }}>
+          <Typography variant="title-lg" tone="default" className="sv-brand-wordmark">
             {brandLabel}
           </Typography>
         </Link>
@@ -138,7 +124,7 @@ export function MarketingNav({
             aria-expanded={mobileMenuOpen}
             aria-controls={drawerId}
             aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
-            onClick={() => setMobileMenuOpen((open) => !open)}
+            onClick={toggle}
           >
             <Icon name={mobileMenuOpen ? "close" : "menu"} size={18} />
           </button>
@@ -155,7 +141,7 @@ export function MarketingNav({
                   item={item}
                   activeHref={activeHref}
                   className="sv-mobile-nav-link"
-                  onNavigate={() => setMobileMenuOpen(false)}
+                  onNavigate={close}
                 />
               ))}
               {signInLink ? (
@@ -163,7 +149,7 @@ export function MarketingNav({
                   item={signInLink}
                   activeHref={activeHref}
                   className="sv-mobile-nav-link"
-                  onNavigate={() => setMobileMenuOpen(false)}
+                  onNavigate={close}
                 />
               ) : null}
             </nav>

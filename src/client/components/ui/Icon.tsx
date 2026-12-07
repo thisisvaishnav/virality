@@ -139,8 +139,7 @@ export function YouTubeBadgeIcon({
       viewBox="0 0 26 18"
       fill="none"
       aria-hidden="true"
-      className={className}
-      style={{ flexShrink: 0 }}
+      className={["sv-shrink-0", className ?? ""].filter(Boolean).join(" ")}
     >
       <rect width="26" height="18" rx="4" fill="#FF0000" />
       <path d="M10.5 5.2L17 9L10.5 12.8V5.2Z" fill="#FFFFFF" />

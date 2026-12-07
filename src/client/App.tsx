@@ -38,7 +38,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <div className="sv-root">
         <main className="sv-auth-wrap">
-          <div style={{ width: "100%", maxWidth: 480 }}>
+          <div className="sv-auth-stage-sm">
             <LoadingChassis label="Loading Workspace..." />
           </div>
         </main>
@@ -50,11 +50,11 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <div className="sv-root">
         <main className="sv-auth-wrap">
-          <div style={{ width: "100%", maxWidth: 520 }}>
+          <div className="sv-auth-stage-md">
             <SuspendedState
               testId="seat-suspended-screen"
               badge="Seat suspended"
-              title="Team Seat suspended"
+              title="Member Seat suspended"
               message={suspendedError}
               action={
                 <SkeuoButton

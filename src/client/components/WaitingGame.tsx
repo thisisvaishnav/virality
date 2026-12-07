@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import "../pages/configure-wait.css";
 import {
   HardwareChassis,
   RecessedWell,
@@ -247,9 +246,9 @@ export function WaitingGame({
       className="sv-card-pad sv-stack-md"
       data-testid="waiting-game-card"
     >
-      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 12 }}>
-        <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-          <div className="sv-cluster" style={{ gap: 8 }}>
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-stack-xs sv-min-0">
+          <div className="sv-cluster sv-gap-sm">
             <Typography as="h2" variant="title-md" tone="default">
               Hook Catcher (Optional Wait Mini-Game)
             </Typography>
@@ -257,13 +256,13 @@ export function WaitingGame({
               Original · Client-only
             </SkeuoBadge>
           </div>
-          <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "18px" }}>
+          <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
             Shown only for longer waits (&gt;1 min). Catch lime hook markers while your video
             processes.
           </Typography>
         </div>
 
-        <div className="sv-cluster" style={{ gap: 8 }}>
+        <div className="sv-cluster sv-gap-sm">
           <SkeuoButton
             variant={soundEnabled ? "tab-active" : "tab"}
             size="sm"
@@ -307,7 +306,7 @@ export function WaitingGame({
             <Typography as="h3" variant="title-lg" tone="default">
               Your clips are ready
             </Typography>
-            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               Game paused automatically so you don&apos;t miss your ranked moments.
             </Typography>
             <SkeuoButton
@@ -336,8 +335,8 @@ export function WaitingGame({
         ) : null}
       </RecessedWell>
 
-      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 12 }}>
-        <div className="sv-cluster" style={{ gap: 8 }}>
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-cluster sv-gap-sm">
           {[0, 1, 2].map((lane) => (
             <SkeuoButton
               key={lane}
@@ -351,7 +350,7 @@ export function WaitingGame({
             </SkeuoButton>
           ))}
         </div>
-        <div className="sv-cluster" style={{ gap: 12 }}>
+        <div className="sv-cluster sv-gap-md">
           <Typography variant="label-md" tone="default" tabularNums>
             <span data-testid="waiting-game-score">Score: {score}</span>
           </Typography>

@@ -150,16 +150,7 @@ export function DeleteConfirmationModal({
       <RecessedWell className="sv-well-pad">
         <ul
           data-testid="delete-impact-summary"
-          style={{
-            margin: 0,
-            paddingLeft: "18px",
-            display: "flex",
-            flexDirection: "column",
-            gap: "8px",
-            fontSize: "13px",
-            lineHeight: "19px",
-            color: "var(--sv-dark-on-surface-variant)"
-          }}
+          className="sv-delete-impact-list"
         >
           {copy.removals.map((line) => (
             <li key={line}>{line}</li>

@@ -137,23 +137,21 @@ export function SignupPage() {
   return (
     <div className="sv-root">
       <PublicHeader />
-      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+      <main className="sv-auth-wrap sv-auth-main">
         <DitheredCanvas
           pixelSize={6}
           gap={1}
           gradient={heroPixelGradient}
-          className="sv-atmospheric-canvas"
-          style={{ opacity: 0.4 }}
+          className="sv-atmospheric-canvas sv-auth-canvas"
         />
         <HardwareChassis
           showScrews
           screwSize="md"
-          className="sv-auth-card sv-stack-md"
-          style={{ position: "relative", zIndex: 10 }}
+          className="sv-auth-card sv-stack-md sv-auth-layer"
         >
           {verificationSentTo ? (
             <div className="sv-stack-md" data-testid="verification-pending">
-              <div className="sv-cluster" style={{ gap: 8 }}>
+              <div className="sv-cluster sv-gap-sm">
                 <StatusLed size={8} tone="lime" pulse />
                 <SkeuoBadge variant="lime">Email verification required</SkeuoBadge>
               </div>
@@ -172,7 +170,7 @@ export function SignupPage() {
                   testId="pending-source-card"
                 />
               ) : null}
-              <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: "13px" }}>
+              <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
                 Once verified, your default Workspace (Viral Clips · 9:16) will open
                 automatically.
               </Typography>
@@ -180,7 +178,7 @@ export function SignupPage() {
           ) : (
             <>
               <div className="sv-stack-xs">
-                <div className="sv-cluster" style={{ gap: 8 }}>
+                <div className="sv-cluster sv-gap-sm">
                   <StatusLed size={8} tone="lime" />
                   <Typography variant="label-md" tone="lime">
                     NEW ACCOUNT
@@ -273,12 +271,11 @@ export function SignupPage() {
                 </SkeuoButton>
               </form>
 
-              <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: "14px" }}>
+              <Typography as="p" variant="body-md" tone="muted" className="sv-text-md">
                 Already verified?{" "}
                 <Link
                   to="/login"
-                  className="sv-tone-lime"
-                  style={{ fontWeight: 600, textDecoration: "none" }}
+                  className="sv-tone-lime sv-auth-link"
                 >
                   Sign in
                 </Link>

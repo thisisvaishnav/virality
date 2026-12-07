@@ -34,15 +34,9 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { formatDuration } from "../lib/format.js";
 import { navigate } from "../lib/router.js";
 import "./review-board.css";
-
-function formatSeconds(totalSec: number): string {
-  const clamped = Math.max(0, Math.floor(totalSec));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
 
 function formatStrengthLabel(label: CandidateMomentDto["strengthLabel"]): string {
   if (label === "strong") return "Strong";
@@ -82,14 +76,14 @@ function ScoreBreakdownDrawer({
         as="p"
         variant="body-md"
         tone="muted"
-        style={{ fontSize: "13px", lineHeight: "18px" }}
+        className="sv-text-sm"
       >
         {scoringNote}
       </Typography>
       <div className="sv-review-score-bars">
         {factors.map((factor) => (
           <div key={factor.label} className="sv-review-score-row">
-            <Typography variant="body-md" tone="muted" style={{ fontSize: "13px" }}>
+            <Typography variant="body-md" tone="muted" className="sv-text-sm">
               {factor.label}
             </Typography>
             <ProgressBar
@@ -103,7 +97,7 @@ function ScoreBreakdownDrawer({
               variant="label-md"
               tone="default"
               tabularNums
-              style={{ textAlign: "right" }}
+              className="sv-align-right"
             >
               {factor.value}
             </Typography>
@@ -242,7 +236,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     });
   };
 
-  const isTrialUser = session?.user.plan === "free_trial";
+  const isTrialWorkspace = session?.user.plan === "free_trial";
   const isExpired = Boolean(data?.project.isExpired || data?.project.status === "expired");
 
   const handleToggleSelect = async (moment: CandidateMomentDto) => {
@@ -281,9 +275,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       });
       replaceMoment(res.moment);
       setActionNotice(
-        `Applied suggested trim for "${res.moment.summary}" (${formatSeconds(
+        `Applied suggested trim for "${res.moment.summary}" (${formatDuration(
           res.moment.startSec
-        )} – ${formatSeconds(res.moment.endSec)}).`
+        )} – ${formatDuration(res.moment.endSec)}).`
       );
     } catch (err: unknown) {
       if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
@@ -314,9 +308,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       });
       replaceMoment(res.moment);
       setActionNotice(
-        `Updated boundaries for "${res.moment.summary}" to ${formatSeconds(
+        `Updated boundaries for "${res.moment.summary}" to ${formatDuration(
           res.moment.startSec
-        )} – ${formatSeconds(res.moment.endSec)}.`
+        )} – ${formatDuration(res.moment.endSec)}.`
       );
     } catch (err: unknown) {
       if (err instanceof ApiClientError && err.code === "TRIAL_EXPIRED") {
@@ -540,7 +534,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             </button>
           </div>
 
-          <div className="sv-cluster" style={{ gap: "8px" }}>
+          <div className="sv-cluster sv-gap-sm">
             <SkeuoBadge
               variant={strengthBadgeVariant(moment.strengthLabel)}
               size="sm"
@@ -559,9 +553,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </div>
         </div>
 
-        <div className="sv-cluster" style={{ gap: "8px" }}>
+        <div className="sv-cluster sv-gap-sm">
           <Typography variant="label-sm" tone="muted" tabularNums>
-            {formatSeconds(moment.startSec)} – {formatSeconds(moment.endSec)} ·{" "}
+            {formatDuration(moment.startSec)} – {formatDuration(moment.endSec)} ·{" "}
             {moment.predictedLengthSec}s predicted
           </Typography>
           {moment.autoFixed && moment.fixConfidence === "high" ? (
@@ -602,13 +596,13 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             as="p"
             variant="body-md"
             tone="muted"
-            style={{ fontSize: "13px", lineHeight: "18px" }}
+            className="sv-text-sm"
           >
             {moment.fixNote}
           </Typography>
         ) : null}
 
-        <div className="sv-cluster" style={{ gap: "8px" }}>
+        <div className="sv-cluster sv-gap-sm">
           <SkeuoButton
             variant={isBreakdownOpen ? "tab-active" : "tab"}
             size="sm"
@@ -638,8 +632,8 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
               data-testid={`accept-suggested-trim-${moment.rankOrder}`}
               onClick={() => void handleAcceptSuggestedFix(moment)}
             >
-              Accept suggested trim ({formatSeconds(moment.suggestedStartSec!)}–
-              {formatSeconds(moment.suggestedEndSec!)})
+              Accept suggested trim ({formatDuration(moment.suggestedStartSec!)}–
+              {formatDuration(moment.suggestedEndSec!)})
             </SkeuoButton>
           ) : null}
         </div>
@@ -659,7 +653,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       <div className="sv-stack-lg sv-review-page">
         {/* Header & Quality Ceiling Framing */}
         <div className="sv-stack-sm">
-          <div className="sv-cluster" style={{ gap: "8px" }}>
+          <div className="sv-cluster sv-gap-sm">
             <SkeuoBadge variant="lime" size="sm">
               <StatusLed size={7} tone="lime" />
               <span>{qualityFraming.headline}</span>
@@ -728,7 +722,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     }) ?? "24h left"}
               </SkeuoBadge>
             )}
-            {isExpired && isTrialUser ? (
+            {isExpired && isTrialWorkspace ? (
               <SkeuoBadge
                 variant="danger"
                 size="sm"
@@ -743,7 +737,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             title={`Moment Review — ${project.title}`}
             description={
               moments.length > 0
-                ? isTrialUser
+                ? isTrialWorkspace
                   ? `Showing ${moments.length} diverse trial moment${
                       moments.length === 1 ? "" : "s"
                     } (up to 3 clips, never padded · 720p watermarked · 24h retention).`
@@ -801,7 +795,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           />
         </div>
 
-        {isExpired && isTrialUser ? (
+        {isExpired && isTrialWorkspace ? (
           <Banner
             tone="danger"
             role="status"
@@ -828,7 +822,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </Banner>
         ) : null}
 
-        {!isTrialUser && (source.status === "expired" || project.isSourceExpired) ? (
+        {!isTrialWorkspace && (source.status === "expired" || project.isSourceExpired) ? (
           <Banner
             tone="warning"
             role="status"
@@ -859,15 +853,15 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           className="sv-card-pad sv-stack-sm"
           data-testid="moment-visual-timeline"
         >
-          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+          <div className="sv-row-between sv-row-wrap sv-gap-sm">
+            <div className="sv-cluster sv-gap-sm">
               <StatusLed size={8} tone="lime" />
               <Typography as="h2" variant="title-md" tone="default">
                 Source timeline
               </Typography>
             </div>
             <Typography variant="label-sm" tone="muted" tabularNums>
-              {formatSeconds(0)} — {formatSeconds(totalDuration)}
+              {formatDuration(0)} — {formatDuration(totalDuration)}
             </Typography>
           </div>
           <RecessedWell className="sv-review-timeline-track">
@@ -886,9 +880,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     isActive ? "is-active" : moment.selected ? "is-selected" : "is-muted"
                   }`}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  title={`#${moment.rankOrder} ${moment.summary} (${formatSeconds(
+                  title={`#${moment.rankOrder} ${moment.summary} (${formatDuration(
                     moment.startSec
-                  )}–${formatSeconds(moment.endSec)})`}
+                  )}–${formatDuration(moment.endSec)})`}
                   aria-label={`Jump to moment #${moment.rankOrder}: ${moment.summary}`}
                   onClick={() => setActiveMomentId(moment.id)}
                 />
@@ -900,10 +894,10 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
               0:00
             </Typography>
             <Typography variant="label-sm" tone="muted" tabularNums>
-              {formatSeconds(Math.floor(totalDuration / 2))}
+              {formatDuration(Math.floor(totalDuration / 2))}
             </Typography>
             <Typography variant="label-sm" tone="muted" tabularNums>
-              {formatSeconds(totalDuration)}
+              {formatDuration(totalDuration)}
             </Typography>
           </div>
         </HardwareChassis>
@@ -927,7 +921,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             className="sv-card-pad sv-review-bulk-toolbar"
             data-testid="moment-bulk-toolbar"
           >
-            <div className="sv-cluster" style={{ gap: "10px" }}>
+            <div className="sv-cluster sv-gap-10">
               <strong data-testid="selected-moments-count">
                 <Typography variant="title-md" tone="default">
                   {totalSelectedCount} of {moments.length} selected
@@ -969,7 +963,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
               </SkeuoButton>
             </div>
 
-            <div className="sv-cluster" style={{ gap: "10px" }}>
+            <div className="sv-cluster sv-gap-10">
               <label htmlFor="generate-top-n-input" className="sv-field-label">
                 Top N:
               </label>
@@ -1011,8 +1005,8 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             className="sv-card-pad sv-stack-md"
             data-testid="rendered-clips-section"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
-              <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-md">
+              <div className="sv-stack-xs sv-min-0">
                 <Typography as="h2" variant="title-lg" tone="default">
                   Rendered clips
                 </Typography>
@@ -1020,14 +1014,13 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   as="p"
                   variant="body-md"
                   tone="muted"
-                  style={{ fontSize: "14px", lineHeight: "20px" }}
+                  className="sv-text-md"
                 >
                   Completed clips appear immediately while remaining clips render.
                 </Typography>
               </div>
               <div
-                className="sv-cluster"
-                style={{ gap: "8px" }}
+                className="sv-cluster sv-gap-sm"
                 data-testid="render-progress-summary"
               >
                 <SkeuoBadge variant="lime" size="sm">
@@ -1095,7 +1088,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     data-clip-status={clip.renderStatus}
                   >
                     <div className="sv-stack-sm">
-                      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                      <div className="sv-row-between sv-row-wrap sv-gap-sm">
                         <SkeuoBadge
                           variant={statusBadgeVariant}
                           size="sm"
@@ -1119,7 +1112,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                               : "Failed"}
                           </span>
                         </SkeuoBadge>
-                        <div className="sv-cluster" style={{ gap: "6px" }}>
+                        <div className="sv-cluster sv-gap-xs">
                           {clip.retentionExpiresAt || clip.isExpired ? (
                             <SkeuoBadge
                               variant={clip.isExpired ? "warning" : "neutral"}
@@ -1132,7 +1125,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                                     isExpired: clip.isExpired,
                                     remainingDays: clip.remainingDays,
                                     remainingHours: clip.remainingHours,
-                                    isTrial: isTrialUser
+                                    isTrial: isTrialWorkspace
                                   })}`}
                             </SkeuoBadge>
                           ) : null}
@@ -1146,7 +1139,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                         {clip.title}
                       </Typography>
                       <Typography variant="label-sm" tone="muted" tabularNums>
-                        {formatSeconds(clip.startSec)} – {formatSeconds(clip.endSec)} (
+                        {formatDuration(clip.startSec)} – {formatDuration(clip.endSec)} (
                         {clip.durationSec}s) · Crop{" "}
                         {clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}
                       </Typography>
@@ -1161,8 +1154,8 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     </div>
 
                     {clip.renderStatus === "ready" ? (
-                      <div className="sv-cluster" style={{ gap: "8px" }}>
-                        {clip.isExpired && !isTrialUser ? (
+                      <div className="sv-cluster sv-gap-sm">
+                        {clip.isExpired && !isTrialWorkspace ? (
                           <SkeuoBadge variant="warning" size="sm">
                             Clip expired (90-day retention ended)
                           </SkeuoBadge>
@@ -1217,7 +1210,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                               onClick={() =>
                                 isExpired
                                   ? setPaywallFeature("expired")
-                                  : isTrialUser
+                                  : isTrialWorkspace
                                   ? setPaywallFeature("post")
                                   : setPublishingClipId(clip.id)
                               }
@@ -1225,7 +1218,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                               <Icon name="send" size={14} />
                               <span>Publish</span>
                             </SkeuoButton>
-                            {isTrialUser ? (
+                            {isTrialWorkspace ? (
                               <>
                                 <SkeuoButton
                                   variant="tab"
@@ -1299,7 +1292,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                     clip={activeClip}
                     aspectRatio={config.aspectRatio}
                     sourceDurationSec={totalDuration}
-                    isTrialUser={isTrialUser}
+                    isTrialWorkspace={isTrialWorkspace}
                     isExpired={isExpired}
                     onRequestPaywall={setPaywallFeature}
                     onUpdated={handleClipUpdated}
@@ -1328,7 +1321,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             </div>
 
             {weakerMoments.length > 0 ? (
-              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
+              <div className="sv-row-between sv-row-wrap sv-gap-md">
                 <SkeuoButton
                   variant="tab"
                   size="md"
@@ -1349,7 +1342,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 <Typography
                   variant="body-md"
                   tone="muted"
-                  style={{ fontSize: "13px", lineHeight: "18px" }}
+                  className="sv-text-sm"
                 >
                   Weaker candidates start unselected by default.
                 </Typography>
@@ -1379,14 +1372,14 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   className="sv-card-pad sv-stack-md"
                   data-testid="moment-detail-panel"
                 >
-                <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                <div className="sv-row-between sv-row-wrap sv-gap-sm">
                   <SkeuoBadge variant="lime" size="sm">
                     <StatusLed size={7} tone="lime" />
                     <span>Active #{activeMoment.rankOrder}</span>
                   </SkeuoBadge>
                   <Typography variant="label-sm" tone="muted" tabularNums>
-                    {formatSeconds(activeMoment.startSec)} –{" "}
-                    {formatSeconds(activeMoment.endSec)} ({activeMoment.predictedLengthSec}s)
+                    {formatDuration(activeMoment.startSec)} –{" "}
+                    {formatDuration(activeMoment.endSec)} ({activeMoment.predictedLengthSec}s)
                   </Typography>
                 </div>
 
@@ -1399,20 +1392,20 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   className="sv-review-preview-frame"
                   data-testid="moment-preview-box"
                 >
-                  <div className="sv-row-between" style={{ width: "100%", flexWrap: "wrap", gap: "8px" }}>
+                  <div className="sv-row-between sv-row-wrap sv-w-full sv-gap-sm">
                     <SkeuoBadge variant="tab" size="sm">
                       {config.aspectRatio}
                     </SkeuoBadge>
                     <Typography variant="label-sm" tone="muted" tabularNums>
-                      Playhead: {formatSeconds(previewSec)} /{" "}
-                      {formatSeconds(activeMoment.endSec)}
+                      Playhead: {formatDuration(previewSec)} /{" "}
+                      {formatDuration(activeMoment.endSec)}
                     </Typography>
                   </div>
                   <Typography
                     as="p"
                     variant="body-md"
                     tone="default"
-                    style={{ fontWeight: 600 }}
+                    className="sv-weight-semibold"
                   >
                     {activeMoment.transcriptExcerpt}
                   </Typography>
@@ -1448,12 +1441,12 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                             }`}
                           >
                             <Typography variant="label-sm" tone="muted" tabularNums>
-                              {formatSeconds(cue.startSec)}
+                              {formatDuration(cue.startSec)}
                             </Typography>
                             <Typography
                               variant="body-md"
                               tone="default"
-                              style={{ fontSize: "14px", lineHeight: "20px" }}
+                              className="sv-text-md"
                             >
                               {cue.text}
                             </Typography>
@@ -1465,7 +1458,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                         as="p"
                         variant="body-md"
                         tone="default"
-                        style={{ fontSize: "14px", lineHeight: "20px" }}
+                        className="sv-text-md"
                       >
                         {activeMoment.transcriptExcerpt}
                       </Typography>
@@ -1504,7 +1497,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                       />
                     </Field>
                   </div>
-                  <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "10px" }}>
+                  <div className="sv-row-between-wrap">
                     <Typography variant="label-sm" tone="muted" tabularNums>
                       New length: {Math.max(0, Math.round(editEndSec - editStartSec))}s
                     </Typography>

@@ -3,7 +3,6 @@ import { formatPriceFromCents } from "../../shared/marketing.js";
 import type { BillingInterval, OutOfMinutesOptionsDto } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import "../pages/configure-wait.css";
 import {
   Banner,
   Modal,
@@ -133,7 +132,7 @@ export function OutOfMinutesModal({
           data-testid="oom-option-trim"
         >
           <div className="sv-stack-sm">
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
               <Typography as="strong" variant="title-md" tone="default">
                 1. {options.trimTimeframe.label}
               </Typography>
@@ -147,7 +146,7 @@ export function OutOfMinutesModal({
                 </SkeuoBadge>
               )}
             </div>
-            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               {options.trimTimeframe.description}
             </Typography>
           </div>
@@ -182,7 +181,7 @@ export function OutOfMinutesModal({
           data-testid="oom-option-topup"
         >
           <div className="sv-stack-sm">
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
               <Typography as="strong" variant="title-md" tone="default">
                 2. Buy top-up pack
               </Typography>
@@ -196,7 +195,7 @@ export function OutOfMinutesModal({
                 </SkeuoBadge>
               )}
             </div>
-            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               {options.topUp.description}
             </Typography>
           </div>
@@ -229,7 +228,7 @@ export function OutOfMinutesModal({
           data-testid="oom-option-upgrade"
         >
           <div className="sv-stack-sm">
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
               <Typography as="strong" variant="title-md" tone="default">
                 3. Upgrade to {options.upgrade.planName}
               </Typography>
@@ -245,7 +244,7 @@ export function OutOfMinutesModal({
                 </SkeuoBadge>
               )}
             </div>
-            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "19px" }}>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               {options.upgrade.description}
             </Typography>
             {options.upgrade.available ? (

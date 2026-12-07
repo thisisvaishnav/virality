@@ -40,7 +40,7 @@ const COMPARISON_ROWS: readonly ComparisonRow[] = [
     agency: "Up to 10 workspaces"
   },
   {
-    feature: "Included team seats",
+    feature: "Included Seats",
     free: "1 seat",
     pro: "1 seat",
     agency: "3 seats (+ $29/mo extra seat)"
@@ -137,7 +137,7 @@ export function PricingPage() {
           <PageHeader
             className="sv-public-hero-header"
             eyebrow="PRICING & CAPACITY"
-            title="Simple minute-based plans for clippers and teams"
+            title="Simple minute-based plans for creators and agencies"
             description="Metered by source processing minutes, never per clip. Annual billing saves 20% while keeping monthly minute resets predictable."
             actions={
               <RecessedWell
@@ -250,7 +250,7 @@ export function PricingPage() {
                 Extra seats &amp; billing rules
               </h2>
               <Typography as="p" variant="body-md" tone="muted" tabularNums>
-                Agency includes {PLANS.agency.includedSeats} team seats. Add extra seats at{" "}
+                Agency includes {PLANS.agency.includedSeats} Seats. Add extra Seats at{" "}
                 {formatPriceFromCents(extraSeatCents)}/month per seat as your clipping
                 operation grows.
               </Typography>

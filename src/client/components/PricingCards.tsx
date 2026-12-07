@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { formatPriceFromCents } from "../../shared/marketing.js";
 import { PLANS } from "../../shared/plans.js";
 import type { BillingInterval } from "../../shared/types.js";
-import "../pages/public-pages.css";
 import {
   HardwareChassis,
   Icon,
@@ -15,7 +14,6 @@ import {
 
 interface PricingCardsProps {
   billingInterval?: BillingInterval;
-  showCtas?: boolean;
 }
 
 interface PricingTierConfig {
@@ -30,13 +28,7 @@ interface PricingTierConfig {
   ctaLabel: string;
 }
 
-function PricingTierCard({
-  tier,
-  showCta
-}: {
-  tier: PricingTierConfig;
-  showCta: boolean;
-}) {
+function PricingTierCard({ tier }: { tier: PricingTierConfig }) {
   return (
     <HardwareChassis
       as="article"
@@ -88,32 +80,29 @@ function PricingTierCard({
         </ul>
       </div>
 
-      {showCta ? (
-        <SkeuoButton
-          variant={tier.featured ? "lime" : "tab"}
-          size="md"
-          fullWidth
-          to="/signup"
-        >
-          {tier.featured ? (
-            <>
-              <Typography variant="label-lg" tone="inverse">
-                {tier.ctaLabel}
-              </Typography>
-              <Icon name="arrow_forward" size={18} />
-            </>
-          ) : (
-            tier.ctaLabel
-          )}
-        </SkeuoButton>
-      ) : null}
+      <SkeuoButton
+        variant={tier.featured ? "lime" : "tab"}
+        size="md"
+        fullWidth
+        to="/signup"
+      >
+        {tier.featured ? (
+          <>
+            <Typography variant="label-lg" tone="inverse">
+              {tier.ctaLabel}
+            </Typography>
+            <Icon name="arrow_forward" size={18} />
+          </>
+        ) : (
+          tier.ctaLabel
+        )}
+      </SkeuoButton>
     </HardwareChassis>
   );
 }
 
 export function PricingCards({
-  billingInterval = "monthly",
-  showCtas = true
+  billingInterval = "monthly"
 }: PricingCardsProps) {
   const free = PLANS.free_trial;
   const pro = PLANS.pro;
@@ -192,7 +181,7 @@ export function PricingCards({
       testId: "pricing-card-agency",
       name: agency.name,
       tagline: agency.tagline,
-      badge: <SkeuoBadge variant="neutral">Team scale</SkeuoBadge>,
+      badge: <SkeuoBadge variant="neutral">Multi-seat scale</SkeuoBadge>,
       priceText: formatPriceFromCents(agencyPrice),
       pricePeriod: paidPeriod,
       specs: [
@@ -224,7 +213,7 @@ export function PricingCards({
   return (
     <div className="sv-grid-3">
       {tiers.map((tier) => (
-        <PricingTierCard key={tier.testId} tier={tier} showCta={showCtas} />
+        <PricingTierCard key={tier.testId} tier={tier} />
       ))}
     </div>
   );

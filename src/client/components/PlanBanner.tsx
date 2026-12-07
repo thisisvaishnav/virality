@@ -1,23 +1,9 @@
 import { PLANS } from "../../shared/plans.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { formatUtcDateTime } from "../lib/format.js";
 import { navigate } from "../lib/router.js";
 import { SkeuoBadge, SkeuoButton, StatusLed, Typography } from "./ui/index.js";
-
-function formatExpiryUtc(isoDate: string): string {
-  const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) {
-    return isoDate;
-  }
-  return date.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-    timeZoneName: "short"
-  });
-}
 
 /**
  * Slim persistent plan and 24-hour trial expiry status bar rendered across authenticated views.
@@ -57,7 +43,7 @@ export function PlanBanner() {
       summaryText =
         "Free trial already used on this email, device, or network · Upgrade to Pro or Agency to analyze videos";
     } else if (trial.hasUsedAttempt && trial.trialExpiresAt) {
-      summaryText = `Active trial · Sources & clips expire ${formatExpiryUtc(
+      summaryText = `Active trial · Sources & clips expire ${formatUtcDateTime(
         trial.trialExpiresAt
       )} (${trial.remainingHours ?? 0}h left) · 720p watermarked`;
     } else {
@@ -72,11 +58,8 @@ export function PlanBanner() {
         }
         data-testid="plan-banner"
       >
-        <div
-          className="sv-container sv-row-between"
-          style={{ flexWrap: "wrap", gap: "10px" }}
-        >
-          <div className="sv-cluster" style={{ gap: "10px", minWidth: 0 }}>
+        <div className="sv-container sv-row-between-wrap">
+          <div className="sv-cluster sv-gap-10 sv-min-0">
             <SkeuoBadge variant={trial.isExpired ? "danger" : "warning"} size="sm">
               <StatusLed
                 size={7}
@@ -89,7 +72,7 @@ export function PlanBanner() {
               variant="body-md"
               tone={trial.isExpired ? "default" : "muted"}
               tabularNums
-              style={{ fontSize: "13px", lineHeight: "18px", overflowWrap: "anywhere" }}
+              className="sv-text-sm sv-wrap-anywhere"
             >
               {actorLabel} · {summaryText}
             </Typography>
@@ -115,11 +98,8 @@ export function PlanBanner() {
 
   return (
     <div className="sv-plan-banner" data-testid="plan-banner">
-      <div
-        className="sv-container sv-row-between"
-        style={{ flexWrap: "wrap", gap: "10px" }}
-      >
-        <div className="sv-cluster" style={{ gap: "10px", minWidth: 0 }}>
+      <div className="sv-container sv-row-between-wrap">
+        <div className="sv-cluster sv-gap-10 sv-min-0">
           <SkeuoBadge variant="lime" size="sm">
             <StatusLed size={7} tone="lime" />
             <span>
@@ -131,7 +111,7 @@ export function PlanBanner() {
             variant="body-md"
             tone="muted"
             tabularNums
-            style={{ fontSize: "13px", lineHeight: "18px", overflowWrap: "anywhere" }}
+            className="sv-text-sm sv-wrap-anywhere"
           >
             {actorLabel} · {plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
             {plan.maxWorkspaces} workspaces

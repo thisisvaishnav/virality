@@ -14,7 +14,7 @@ export function MarketingFooter({
   return (
     <footer className="sv-footer">
       <div className="sv-container sv-footer-inner">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="sv-footer-brand">
           <ViralityPixelLogo size={20} />
           <Typography variant="title-md" tone="default">
             {brandLabel}

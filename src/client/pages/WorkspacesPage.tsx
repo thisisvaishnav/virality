@@ -511,11 +511,11 @@ export function WorkspacesPage() {
       setSeatName("");
       setSeats(res.summary);
       setNotice(
-        `Added team member ${res.seat.email} (${res.summary.usedSeats}/${res.summary.totalSeats} seats).`
+        `Added Member ${res.seat.email} (${res.summary.usedSeats}/${res.summary.totalSeats} seats).`
       );
     } catch (err: unknown) {
       setError(
-        err instanceof ApiClientError ? err.message : "Could not add team seat."
+        err instanceof ApiClientError ? err.message : "Could not add Seat."
       );
     } finally {
       setBusyKey(null);
@@ -529,10 +529,10 @@ export function WorkspacesPage() {
     try {
       const res = await api.removeTeamSeat(seatId);
       setSeats(res.summary);
-      setNotice(`Removed team member (${res.summary.usedSeats}/${res.summary.totalSeats} seats).`);
+      setNotice(`Removed Member (${res.summary.usedSeats}/${res.summary.totalSeats} seats).`);
     } catch (err: unknown) {
       setError(
-        err instanceof ApiClientError ? err.message : "Could not remove team seat."
+        err instanceof ApiClientError ? err.message : "Could not remove Seat."
       );
     } finally {
       setBusyKey(null);
@@ -629,7 +629,7 @@ export function WorkspacesPage() {
           </Banner>
         ) : null}
 
-        {/* Plan Workspace & Team Seat Capacity */}
+        {/* Plan Workspace & Seat Capacity */}
         {limits ? (
           <div className="sv-grid-2" data-testid="workspaces-capacity-panel">
             <HardwareChassis
@@ -638,7 +638,7 @@ export function WorkspacesPage() {
               screwSize="sm"
               className="sv-card-pad sv-stack-sm"
             >
-              <div className="sv-wb-row-between">
+              <div className="sv-row-between-wrap">
                 <Typography as="h2" variant="title-lg" tone="default">
                   Workspace capacity
                 </Typography>
@@ -677,9 +677,9 @@ export function WorkspacesPage() {
               className="sv-card-pad sv-stack-sm"
               data-testid="workspaces-seat-panel"
             >
-              <div className="sv-wb-row-between">
+              <div className="sv-row-between-wrap">
                 <Typography as="h2" variant="title-lg" tone="default">
-                  Team seats
+                  Account Seats
                 </Typography>
                 {isOwner && seats ? (
                   <SkeuoBadge
@@ -707,20 +707,20 @@ export function WorkspacesPage() {
                           className="sv-wb-list-item"
                           data-testid={`seat-row-${seat.id}`}
                         >
-                          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                          <div className="sv-stack-xs sv-min-0">
                             <Typography variant="title-md" tone="default">
                               {seat.name}
                             </Typography>
                             <Typography
                               variant="label-sm"
                               tone="muted"
-                              style={{ wordBreak: "break-all" }}
+                              className="sv-break-all"
                             >
                               {seat.email}
                             </Typography>
                           </div>
 
-                          <div className="sv-cluster" style={{ gap: "8px" }}>
+                          <div className="sv-cluster sv-gap-sm">
                             {seat.isOwner ? (
                               <SkeuoBadge variant="lime" size="sm">
                                 <StatusLed size={7} tone="lime" />
@@ -797,7 +797,7 @@ export function WorkspacesPage() {
                   </form>
 
                   {seats.plan === "agency" ? (
-                    <div className="sv-wb-row-between">
+                    <div className="sv-row-between-wrap">
                       <Typography variant="label-sm" tone="muted" tabularNums>
                         Agency includes 3 seats. Extra seats are $29/mo each.
                       </Typography>
@@ -812,7 +812,7 @@ export function WorkspacesPage() {
                       </SkeuoButton>
                     </div>
                   ) : (
-                    <div className="sv-wb-row-between">
+                    <div className="sv-row-between-wrap">
                       <Typography variant="label-sm" tone="muted" tabularNums>
                         {PLANS[seats.plan].name} includes 1 seat. Agency unlocks 3 included seats
                         + add-on seat support.
@@ -864,9 +864,9 @@ export function WorkspacesPage() {
                       .join(" ")}
                     data-testid={`workspace-card-${ws.id}`}
                   >
-                    <div className="sv-wb-row-between">
-                      <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                    <div className="sv-row-between-wrap">
+                      <div className="sv-stack-xs sv-min-0">
+                        <div className="sv-cluster sv-gap-sm">
                           <Typography as="strong" variant="title-md" tone="default">
                             {ws.name}
                           </Typography>
@@ -888,7 +888,7 @@ export function WorkspacesPage() {
                           {ws.captionStyle}
                         </Typography>
                       </div>
-                      <div className="sv-cluster" style={{ gap: "6px" }}>
+                      <div className="sv-cluster sv-gap-xs">
                         <span
                           className="sv-wb-color-dot"
                           style={{ background: ws.primaryColor }}
@@ -906,8 +906,8 @@ export function WorkspacesPage() {
                       className="sv-well-pad sv-stack-sm"
                       data-testid={`ws-destinations-${ws.id}`}
                     >
-                      <div className="sv-wb-row-between">
-                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                      <div className="sv-row-between-wrap">
+                        <div className="sv-cluster sv-gap-sm">
                           <Typography variant="label-lg" tone="default">
                             <strong>YouTube Shorts:</strong>{" "}
                           </Typography>
@@ -945,8 +945,8 @@ export function WorkspacesPage() {
                         )}
                       </div>
 
-                      <div className="sv-wb-row-between">
-                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                      <div className="sv-row-between-wrap">
+                        <div className="sv-cluster sv-gap-sm">
                           <Typography variant="label-lg" tone="default">
                             <strong>Instagram Reels:</strong>{" "}
                           </Typography>
@@ -985,14 +985,14 @@ export function WorkspacesPage() {
                       </div>
                     </RecessedWell>
 
-                    <div className="sv-wb-row-between">
+                    <div className="sv-row-between-wrap">
                       <Typography variant="label-sm" tone="muted" tabularNums>
                         {item.presets.length} preset{item.presets.length === 1 ? "" : "s"} ·{" "}
                         {item.counts.sources} source{item.counts.sources === 1 ? "" : "s"} ·{" "}
                         {item.counts.projects} project{item.counts.projects === 1 ? "" : "s"} ·{" "}
                         {item.counts.clips} clip{item.counts.clips === 1 ? "" : "s"}
                       </Typography>
-                      <div className="sv-cluster" style={{ gap: "8px" }}>
+                      <div className="sv-cluster sv-gap-sm">
                         {!isActive ? (
                           <SkeuoButton
                             variant="lime"
@@ -1047,7 +1047,7 @@ export function WorkspacesPage() {
                   data-testid="workspace-editor-form"
                   onSubmit={handleSaveWorkspace}
                 >
-                  <div className="sv-wb-row-between">
+                  <div className="sv-row-between-wrap">
                     <Typography as="h2" variant="title-lg" tone="default">
                       {createMode
                         ? "Create new client workspace"
@@ -1147,7 +1147,7 @@ export function WorkspacesPage() {
                         onChange={(event) => setForm({ ...form, logoUrl: event.target.value })}
                       />
                     </Field>
-                    <div style={{ alignSelf: "end" }}>
+                    <div className="sv-align-end">
                       <Checkbox
                         label={`Workspace watermark (${form.watermarkEnabled ? "On" : "Off"})`}
                         checked={form.watermarkEnabled}
@@ -1397,7 +1397,7 @@ export function WorkspacesPage() {
                     sourceTitle={form.creatorName ? `Client: ${form.creatorName}` : null}
                   />
 
-                  <div className="sv-wb-row-between">
+                  <div className="sv-row-between-wrap">
                     {createMode && selectedOverview ? (
                       <SkeuoButton
                         variant="tab"
@@ -1437,7 +1437,7 @@ export function WorkspacesPage() {
                   className="sv-card-pad sv-stack-md"
                   data-testid="workspace-presets-panel"
                 >
-                  <div className="sv-wb-row-between">
+                  <div className="sv-row-between-wrap">
                     <Typography as="h2" variant="title-lg" tone="default">
                       Named Configure presets — {selectedOverview.workspace.name}
                     </Typography>
@@ -1481,7 +1481,7 @@ export function WorkspacesPage() {
                           className="sv-wb-list-item"
                           data-testid={`preset-item-${preset.id}`}
                         >
-                          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                          <div className="sv-stack-xs sv-min-0">
                             <Typography variant="title-md" tone="default">
                               {preset.name}
                             </Typography>
@@ -1492,7 +1492,7 @@ export function WorkspacesPage() {
                               {preset.config.captionStyle}
                             </Typography>
                           </div>
-                          <div className="sv-cluster" style={{ gap: "8px" }}>
+                          <div className="sv-cluster sv-gap-sm">
                             <SkeuoButton
                               variant="lime"
                               size="sm"
@@ -1545,8 +1545,8 @@ export function WorkspacesPage() {
             className="sv-card-pad sv-stack-sm"
             data-testid="account-deletion-section"
           >
-            <div className="sv-wb-row-between">
-              <div className="sv-stack-xs" style={{ minWidth: 0, flex: "1 1 280px" }}>
+            <div className="sv-row-between-wrap">
+              <div className="sv-stack-xs sv-flex-wide">
                 <Typography as="h2" variant="title-lg" tone="default">
                   Delete Account
                 </Typography>

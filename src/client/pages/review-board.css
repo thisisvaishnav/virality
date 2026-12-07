@@ -1,25 +1,5 @@
-/* Skeuomorphic Studio styles for Project Review, Clip Editor, Paywall, Publish Modal, and Approval Board */
+/* Route-scoped Skeuomorphic Studio styles for Project Review and Approval Board pages */
 
-.sv-paywall-portal {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-}
-
-.sv-paywall-modal .sv-modal-title-group,
-.sv-publish-modal .sv-modal-title-group {
-  flex: 1 1 auto;
-}
-
-.sv-paywall-modal .sv-modal-eyebrow,
-.sv-publish-modal .sv-modal-eyebrow {
-  width: 100%;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.sv-paywall-modal .sv-badge,
-.sv-publish-modal .sv-badge,
 .sv-board-page .sv-badge,
 .sv-review-page .sv-badge {
   white-space: normal;
@@ -219,18 +199,6 @@
   border-color: rgba(184, 248, 66, 0.35);
 }
 
-.sv-review-timeframe-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-}
-
-@media (min-width: 480px) {
-  .sv-review-timeframe-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 .sv-review-clips-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
@@ -244,87 +212,8 @@
   min-width: 0;
 }
 
-/* Clip Editor Inspector */
-.sv-editor-panel {
-  border-color: rgba(184, 248, 66, 0.38);
-}
-
-.sv-editor-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-
-@media (min-width: 820px) {
-  .sv-editor-grid {
-    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-  }
-}
-
-.sv-editor-preview {
-  min-height: 360px;
-  padding: 16px;
-  border-radius: var(--sv-radius-md);
-  background:
-    radial-gradient(circle at top center, rgba(184, 248, 66, 0.14), transparent 60%),
-    var(--sv-well-bg);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  overflow: hidden;
-}
-
-.sv-editor-subject-box {
-  width: 72%;
-  padding: 20px 12px;
-  border-radius: var(--sv-radius-md);
-  border: 1px dashed rgba(184, 248, 66, 0.5);
-  background: rgba(7, 7, 7, 0.65);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  text-align: center;
-  transition: transform var(--sv-duration-state) var(--sv-ease-standard);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sv-editor-subject-box {
-    transition: none;
-  }
-}
-
-.sv-editor-caption-overlay {
-  margin: 0;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: var(--sv-radius-sm);
-  border-left: 3px solid var(--sv-acid-lime);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.sv-editor-fieldset {
-  margin: 0;
-  min-width: 0;
-}
-
-.sv-editor-legend {
-  padding: 0 4px;
-}
-
-.sv-editor-section-locked {
-  opacity: 0.72;
-}
-
-/* Approval Board & Publish Modal */
-.sv-board-destination-banner,
-.sv-publish-destination-banner {
+/* Approval Board */
+.sv-board-destination-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -370,26 +259,4 @@
   padding: 6px 32px 6px 10px;
   font-size: 13px;
   line-height: 18px;
-}
-
-.sv-publish-platform-col {
-  border-radius: var(--sv-radius-md);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.sv-publish-schedule-field {
-  max-width: 280px;
-}
-
-.sv-publish-oauth-prompt {
-  border-color: rgba(184, 248, 66, 0.55);
-}
-
-.sv-advisory-chip {
-  font-family: var(--sv-font-label);
-  font-size: 12px;
 }
