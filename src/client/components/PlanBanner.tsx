@@ -1,7 +1,8 @@
 import { PLANS } from "../../shared/plans.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { Link, navigate } from "../lib/router.js";
+import { navigate } from "../lib/router.js";
+import { SkeuoBadge, SkeuoButton, StatusLed, Typography } from "./ui/index.js";
 
 function formatExpiryUtc(isoDate: string): string {
   const date = new Date(isoDate);
@@ -66,26 +67,46 @@ export function PlanBanner() {
 
     return (
       <div
-        className={`plan-banner ${trial.isExpired ? "plan-banner-expired" : ""}`}
+        className={
+          trial.isExpired ? "sv-plan-banner sv-plan-banner-expired" : "sv-plan-banner"
+        }
         data-testid="plan-banner"
       >
-        <div className="container plan-banner-inner">
-          <span>
-            <strong>{plan.name}</strong> · {actorLabel} · {summaryText}
-          </span>
+        <div
+          className="sv-container sv-row-between"
+          style={{ flexWrap: "wrap", gap: "10px" }}
+        >
+          <div className="sv-cluster" style={{ gap: "10px", minWidth: 0 }}>
+            <SkeuoBadge variant={trial.isExpired ? "danger" : "warning"} size="sm">
+              <StatusLed
+                size={7}
+                tone={trial.isExpired ? "danger" : "warning"}
+                pulse={!trial.isExpired && trial.hasUsedAttempt}
+              />
+              <span>{plan.name}</span>
+            </SkeuoBadge>
+            <Typography
+              variant="body-md"
+              tone={trial.isExpired ? "default" : "muted"}
+              tabularNums
+              style={{ fontSize: "13px", lineHeight: "18px", overflowWrap: "anywhere" }}
+            >
+              {actorLabel} · {summaryText}
+            </Typography>
+          </div>
           {isOwner ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
+            <SkeuoButton
+              variant="lime"
+              size="sm"
               data-testid="plan-banner-upgrade-btn"
               onClick={handleUpgradeClick}
             >
               Upgrade to Pro
-            </button>
+            </SkeuoButton>
           ) : (
-            <span className="muted" style={{ fontSize: "0.8125rem" }}>
+            <SkeuoBadge variant="neutral" size="sm">
               Billing managed by owner
-            </span>
+            </SkeuoBadge>
           )}
         </div>
       </div>
@@ -93,25 +114,40 @@ export function PlanBanner() {
   }
 
   return (
-    <div className="plan-banner" data-testid="plan-banner">
-      <div className="container plan-banner-inner">
-        <span>
-          <strong>{plan.name}</strong>
-          {session.user.billingInterval === "annual" ? " (Annual 20% off)" : ""} ·{" "}
-          {actorLabel} · {plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
-          {plan.maxWorkspaces} workspaces
-          {session.user.plan === "agency"
-            ? ` · ${plan.includedSeats + session.user.extraSeats} seats`
-            : ""}
-        </span>
+    <div className="sv-plan-banner" data-testid="plan-banner">
+      <div
+        className="sv-container sv-row-between"
+        style={{ flexWrap: "wrap", gap: "10px" }}
+      >
+        <div className="sv-cluster" style={{ gap: "10px", minWidth: 0 }}>
+          <SkeuoBadge variant="lime" size="sm">
+            <StatusLed size={7} tone="lime" />
+            <span>
+              {plan.name}
+              {session.user.billingInterval === "annual" ? " · Annual 20% off" : ""}
+            </span>
+          </SkeuoBadge>
+          <Typography
+            variant="body-md"
+            tone="muted"
+            tabularNums
+            style={{ fontSize: "13px", lineHeight: "18px", overflowWrap: "anywhere" }}
+          >
+            {actorLabel} · {plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
+            {plan.maxWorkspaces} workspaces
+            {session.user.plan === "agency"
+              ? ` · ${plan.includedSeats + session.user.extraSeats} seats`
+              : ""}
+          </Typography>
+        </div>
         {isOwner ? (
-          <Link to="/app/billing" className="badge">
+          <SkeuoButton to="/app/billing" variant="tab" size="sm">
             Manage plan
-          </Link>
+          </SkeuoButton>
         ) : (
-          <span className="muted" style={{ fontSize: "0.8125rem" }}>
+          <SkeuoBadge variant="neutral" size="sm">
             Owner-managed billing
-          </span>
+          </SkeuoBadge>
         )}
       </div>
     </div>

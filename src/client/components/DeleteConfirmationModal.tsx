@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
 import { ApiClientError, api } from "../lib/api.js";
+import {
+  Banner,
+  Icon,
+  Modal,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed
+} from "./ui/index.js";
 
 export type DeleteTarget =
   | { kind: "clip"; id: string; title: string }
@@ -62,24 +71,15 @@ export function DeleteConfirmationModal({
     if (!target) {
       setError(null);
       setSubmitting(false);
-      return;
     }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [target, submitting, onClose]);
+  }, [target]);
 
-  if (!target) {
-    return null;
-  }
-
-  const copy = IMPACT_COPY[target.kind];
+  const copy = target ? IMPACT_COPY[target.kind] : IMPACT_COPY.project;
 
   const handleConfirm = async () => {
+    if (!target) {
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -107,91 +107,81 @@ export function DeleteConfirmationModal({
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="delete-modal-title"
-      data-testid="delete-confirmation-modal"
-    >
-      <div className="modal-panel card stack-md">
-        <div className="row-between">
-          <span className="badge badge-warn">Confirm deletion</span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={submitting}
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
-
-        <div className="stack-sm">
-          <h2 id="delete-modal-title" style={{ margin: 0, fontSize: "1.25rem" }}>
-            Delete {copy.noun} &ldquo;{target.title}&rdquo;?
-          </h2>
-          <p className="muted" style={{ margin: 0, fontSize: "0.9375rem" }}>
-            This action permanently removes the following items from Virality:
-          </p>
-        </div>
-
-        <ul
-          className="pricing-specs"
-          data-testid="delete-impact-summary"
-          style={{ margin: 0 }}
-        >
-          {copy.removals.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-
-        <div
-          className="card-subtle"
-          data-testid="delete-published-guarantee"
-          style={{ borderColor: "rgba(197, 250, 82, 0.35)" }}
-        >
-          <strong style={{ fontSize: "0.875rem", color: "var(--lime)" }}>
-            Already-published social posts remain untouched
-          </strong>
-          <p className="muted" style={{ margin: "4px 0 0", fontSize: "0.8125rem" }}>
-            Deleting inside Virality never deletes or alters YouTube Shorts or Instagram
-            Reels posts that have already been published.
-          </p>
-        </div>
-
-        {error ? (
-          <p className="error-text" role="alert" style={{ margin: 0 }}>
-            {error}
-          </p>
-        ) : null}
-
-        <div className="row-between">
-          <button
-            type="button"
-            className="btn"
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      closeDisabled={submitting}
+      size="sm"
+      showScrews
+      testId="delete-confirmation-modal"
+      titleId="delete-modal-title"
+      eyebrow={
+        <SkeuoBadge variant="warning" size="sm">
+          <StatusLed size={7} tone="warning" />
+          <span>Confirm deletion</span>
+        </SkeuoBadge>
+      }
+      title={target ? <>Delete {copy.noun} &ldquo;{target.title}&rdquo;?</> : undefined}
+      subtitle="This action permanently removes the following items from Virality:"
+      footer={
+        <>
+          <SkeuoButton
+            variant="tab"
+            size="md"
             data-testid="cancel-delete-btn"
             disabled={submitting}
             onClick={onClose}
           >
             Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{
-              background: "var(--danger)",
-              color: "#ffffff",
-              borderColor: "transparent"
-            }}
+          </SkeuoButton>
+          <SkeuoButton
+            variant="danger"
+            size="md"
             data-testid="confirm-delete-btn"
             disabled={submitting}
             onClick={() => void handleConfirm()}
           >
-            {submitting ? "Deleting..." : copy.buttonLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+            <Icon name="delete" size={16} />
+            <span>{submitting ? "Deleting..." : copy.buttonLabel}</span>
+          </SkeuoButton>
+        </>
+      }
+    >
+      <RecessedWell className="sv-well-pad">
+        <ul
+          data-testid="delete-impact-summary"
+          style={{
+            margin: 0,
+            paddingLeft: "18px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+            fontSize: "13px",
+            lineHeight: "19px",
+            color: "var(--sv-dark-on-surface-variant)"
+          }}
+        >
+          {copy.removals.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </RecessedWell>
+
+      <Banner
+        tone="lime"
+        icon="check_circle"
+        testId="delete-published-guarantee"
+        title="Already-published social posts remain untouched"
+      >
+        Deleting inside Virality never deletes or alters YouTube Shorts or Instagram
+        Reels posts that have already been published.
+      </Banner>
+
+      {error ? (
+        <Banner tone="danger" role="alert">
+          {error}
+        </Banner>
+      ) : null}
+    </Modal>
   );
 }

@@ -122,6 +122,21 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       .count();
     assert.equal(billingNavCount, 0, "Billing nav link should be hidden for Members");
 
+    // Member PlanBanner & mobile drawer also hide Billing and owner upgrade controls
+    assert.match(
+      (await memberPage.getByTestId("plan-banner").textContent()) ?? "",
+      /Owner-managed billing/
+    );
+    assert.equal(await memberPage.getByTestId("plan-banner-upgrade-btn").count(), 0);
+    await memberPage.getByTestId("header-minutes-badge").waitFor({ state: "visible" });
+    await memberPage.setViewportSize({ width: 375, height: 812 });
+    await memberPage.getByTestId("app-mobile-menu-btn").click();
+    const memberDrawer = memberPage.getByTestId("app-mobile-drawer");
+    await memberDrawer.waitFor({ state: "visible" });
+    assert.equal(await memberDrawer.getByRole("link", { name: "Billing" }).count(), 0);
+    await memberPage.getByTestId("app-mobile-menu-btn").click();
+    await memberPage.setViewportSize({ width: 1280, height: 720 });
+
     // Owner reloads Workspaces and sees Active status badge for teammate
     await ownerPage.reload({ waitUntil: "networkidle" });
     const updatedSeatPanel =
