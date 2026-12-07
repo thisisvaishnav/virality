@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { JobStatusResponseDto, QueueTier } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
-import { WaitingGame } from "../components/WaitingGame.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link, navigate } from "../lib/router.js";
+import { loadWaitingGame } from "../lib/waiting-game-loader.js";
+
+const LazyWaitingGame = lazy(loadWaitingGame);
 
 const PIPELINE_STEPS = [
   { key: "fetching", label: "Fetching video", minPct: 15 },
@@ -431,13 +433,27 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
         </div>
 
         {showWaitingGame ? (
-          <WaitingGame
-            completed={isCompleted}
-            projectId={job.projectId}
-            onGameInteract={() => setGameInteracted(true)}
-            onHidePermanently={handleHideWaitingGame}
-            hiding={hidingGame}
-          />
+          <Suspense
+            fallback={
+              <section
+                className="card stack-md"
+                data-testid="waiting-game-loading"
+                aria-busy="true"
+              >
+                <p className="muted" style={{ margin: 0 }}>
+                  Loading waiting mini-game...
+                </p>
+              </section>
+            }
+          >
+            <LazyWaitingGame
+              completed={isCompleted}
+              projectId={job.projectId}
+              onGameInteract={() => setGameInteracted(true)}
+              onHidePermanently={handleHideWaitingGame}
+              hiding={hidingGame}
+            />
+          </Suspense>
         ) : null}
       </div>
     </AppShell>

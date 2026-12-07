@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import type { Browser } from "playwright-core";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Browser, Page } from "playwright-core";
 import type { SentEmail, TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
 import { StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
 import {
+  getBearerHeaders,
   signupAndVerifyOwner,
   startE2eServer,
   upgradeToProViaApi
@@ -50,6 +54,42 @@ function createGatedScoringPort(): {
       });
     }
   };
+}
+
+function resolveWaitingGameChunkFilename(): string {
+  const assetsDir = fileURLToPath(new URL("../../dist/client/assets", import.meta.url));
+  const files = readdirSync(assetsDir);
+  const waitingChunks = files.filter((file) => /^WaitingGame-[^/]+\.js$/.test(file));
+  const indexChunks = files.filter((file) => /^index-[^/]+\.js$/.test(file));
+
+  assert.equal(waitingChunks.length, 1, "Expected a single WaitingGame lazy chunk in dist/client/assets");
+  assert.equal(indexChunks.length, 1, "Expected a single main index chunk in dist/client/assets");
+
+  const waitingChunk = waitingChunks[0]!;
+  const indexChunk = indexChunks[0]!;
+  const waitingBundle = readFileSync(path.join(assetsDir, waitingChunk), "utf8");
+  const indexBundle = readFileSync(path.join(assetsDir, indexChunk), "utf8");
+
+  assert.match(waitingBundle, /waiting-game-card/);
+  assert.doesNotMatch(indexBundle, /waiting-game-card/);
+
+  return waitingChunk;
+}
+
+function trackAssetJsRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (url.includes("/assets/") && url.endsWith(".js")) {
+      urls.push(url);
+    }
+  });
+  return urls;
+}
+
+function countChunkRequests(urls: readonly string[], chunkFilename: string): number {
+  const suffix = `/assets/${chunkFilename}`;
+  return urls.filter((url) => new URL(url).pathname === suffix).length;
 }
 
 export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
@@ -220,6 +260,160 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
     } finally {
       await context.close();
       await server.close();
+    }
+  }
+
+  // Flow 3: Lazy chunk split, Configure preload (enabled vs permanently hidden), no re-fetch on wait, and direct job URL navigation
+  {
+    const waitingGameChunk = resolveWaitingGameChunkFilename();
+    const chunkSuffix = `/assets/${waitingGameChunk}`;
+
+    // 3a: Enabled Actor preloads WaitingGame chunk on Configure and does not re-fetch on JobWaitPage
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const jsRequests = trackAssetJsRequests(page);
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.preload.enabled@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        const preloadResponsePromise = page.waitForResponse(
+          (res) => new URL(res.url()).pathname === chunkSuffix && res.status() === 200
+        );
+        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.waitForURL("**/app/configure");
+        await preloadResponsePromise;
+
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+
+        const requestCountBeforeGenerate = jsRequests.length;
+        await page
+          .getByLabel("YouTube source URL")
+          .fill("https://www.youtube.com/watch?v=long_vid_preload");
+        await page.getByTestId("generate-clips-btn").click();
+        await page.waitForURL("**/app/jobs/**");
+
+        await gate.waitForTranscribe();
+        await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+        assert.equal(
+          countChunkRequests(jsRequests.slice(requestCountBeforeGenerate), waitingGameChunk),
+          0
+        );
+
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+      } finally {
+        await context.close();
+        await server.close();
+      }
+    }
+
+    // 3b: Permanently hidden Actor skips preloading WaitingGame chunk on Configure
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const jsRequests = trackAssetJsRequests(page);
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.preload.hidden@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+
+        const headers = await getBearerHeaders(page);
+        const prefRes = await page.request.patch(`${server.baseUrl}/api/auth/preferences`, {
+          headers,
+          data: { hideWaitingGame: true }
+        });
+        assert.equal(prefRes.status(), 200);
+
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.waitForURL("**/app/configure");
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="cost-remaining-balance"]');
+          return Boolean(el?.textContent && !el.textContent.includes("Loading"));
+        });
+        await page.waitForLoadState("networkidle");
+
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        await page
+          .getByLabel("YouTube source URL")
+          .fill("https://www.youtube.com/watch?v=long_vid_hidden");
+        await page.getByTestId("generate-clips-btn").click();
+        await page.waitForURL("**/app/jobs/**");
+
+        await gate.waitForTranscribe();
+        await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
+        assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+      } finally {
+        await context.close();
+        await server.close();
+      }
+    }
+
+    // 3c: Direct navigation to a long-wait job URL loads WaitingGame smoothly via Suspense without visiting Configure
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const jsRequests = trackAssetJsRequests(page);
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.direct.job@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        const headers = await getBearerHeaders(page);
+        const ingestRes = await page.request.post(`${server.baseUrl}/api/sources/youtube`, {
+          headers,
+          data: { url: "https://www.youtube.com/watch?v=long_vid_direct" }
+        });
+        assert.equal(ingestRes.status(), 201);
+        const ingestJson = (await ingestRes.json()) as { project: { id: string } };
+
+        const analyzeRes = await page.request.post(
+          `${server.baseUrl}/api/projects/${encodeURIComponent(ingestJson.project.id)}/analyze`,
+          {
+            headers,
+            data: { async: true }
+          }
+        );
+        assert.equal(analyzeRes.status(), 202);
+        const analyzeJson = (await analyzeRes.json()) as { job: { id: string } };
+
+        await page.goto(`${server.baseUrl}/app/jobs/${encodeURIComponent(analyzeJson.job.id)}`, {
+          waitUntil: "domcontentloaded"
+        });
+        await gate.waitForTranscribe();
+        await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+      } finally {
+        await context.close();
+        await server.close();
+      }
     }
   }
 }
