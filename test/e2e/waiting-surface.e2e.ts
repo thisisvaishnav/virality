@@ -613,6 +613,16 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         };
       });
 
+    const assertTeardownStatsClean = async (expectedAudioContexts: number): Promise<void> => {
+      const stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, expectedAudioContexts);
+      assert.equal(stats.audioContextClosed, expectedAudioContexts);
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(stats.keydownListeners, 0);
+      assert.equal(stats.visibilityListeners, 0);
+      assert.equal(stats.reducedMotionListeners, 0);
+    };
+
     try {
       await signupAndVerifyOwner(page, server.baseUrl, "wait.audio.lifecycle@example.com");
       await upgradeToProViaApi(page, server.baseUrl);
@@ -640,10 +650,15 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       assert.equal(stats.oscillatorsCreated, 0);
       assert.equal(stats.buffersCreated, 0);
 
-      // Toggle sound ON -> lazily initializes 1 AudioContext and synthesizes cues without buffers
+      // Toggle sound ON -> still 0 AudioContexts until a gameplay cue plays
       const soundBtn = page.getByTestId("waiting-game-sound-toggle");
       await soundBtn.click();
       assert.equal(await soundBtn.getAttribute("aria-pressed"), "true");
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 0);
+      assert.equal(stats.oscillatorsCreated, 0);
+
+      // Gameplay cues lazily initialize 1 AudioContext and synthesize cues without buffers
       await page.getByTestId("waiting-game-start").click();
       await page.keyboard.press("Space");
       await page.keyboard.press("ArrowUp");
@@ -694,13 +709,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       gate.releaseTranscribe();
       await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
 
-      stats = await readTelemetry();
-      assert.equal(stats.audioContextCreated, 1);
-      assert.equal(stats.audioContextClosed, 1);
-      assert.equal(stats.pendingRafCount, 0);
-      assert.equal(stats.keydownListeners, 0);
-      assert.equal(stats.visibilityListeners, 0);
-      assert.equal(stats.reducedMotionListeners, 0);
+      await assertTeardownStatsClean(1);
       assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
       assert.equal(await soundBtn.isDisabled(), true);
 
@@ -730,13 +739,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await page.getByTestId("leave-wait-page-link").click();
       await page.waitForURL((url) => url.pathname === "/app");
 
-      stats = await readTelemetry();
-      assert.equal(stats.audioContextCreated, 2);
-      assert.equal(stats.audioContextClosed, 2);
-      assert.equal(stats.pendingRafCount, 0);
-      assert.equal(stats.keydownListeners, 0);
-      assert.equal(stats.visibilityListeners, 0);
-      assert.equal(stats.reducedMotionListeners, 0);
+      await assertTeardownStatsClean(2);
 
       gate.releaseTranscribe();
       await server.instance.services.queue.waitForIdle();
@@ -755,18 +758,47 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
       await page.getByTestId("waiting-game-sound-toggle").click();
       await page.getByTestId("waiting-game-start").click();
+
+      // Failed permanent hide API request leaves game functional, visible, and recoverable
+      let failHideOnce = true;
+      await page.route("**/api/jobs/waiting-game/hide", async (route) => {
+        if (failHideOnce) {
+          failHideOnce = false;
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Temporary failure" })
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.getByTestId("hide-waiting-game-btn").click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector('[data-testid="hide-waiting-game-btn"]');
+        return btn instanceof HTMLButtonElement && !btn.disabled;
+      });
+      assert.equal(await page.getByTestId("waiting-game-card").count(), 1);
+      const canvasStillIntact = await page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-testid="waiting-game-canvas"]'
+        ) as HTMLCanvasElement | null;
+        return canvas !== null && canvas.width > 0 && canvas.height > 0;
+      });
+      assert.equal(canvasStillIntact, true);
+      stats = await readTelemetry();
+      assert.equal(stats.keydownListeners, 1);
+      assert.equal(stats.audioContextClosed, 2);
+      await page.keyboard.press("Space");
+
+      await page.unroute("**/api/jobs/waiting-game/hide");
       await page.getByTestId("hide-waiting-game-btn").click();
       await page.waitForFunction(() => {
         return document.querySelector('[data-testid="waiting-game-card"]') === null;
       });
 
-      stats = await readTelemetry();
-      assert.equal(stats.audioContextCreated, 3);
-      assert.equal(stats.audioContextClosed, 3);
-      assert.equal(stats.pendingRafCount, 0);
-      assert.equal(stats.keydownListeners, 0);
-      assert.equal(stats.visibilityListeners, 0);
-      assert.equal(stats.reducedMotionListeners, 0);
+      await assertTeardownStatsClean(3);
 
       gate.releaseTranscribe();
       await server.instance.services.queue.waitForIdle();
