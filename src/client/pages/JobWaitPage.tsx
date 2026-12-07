@@ -34,7 +34,7 @@ const WAITING_TIPS = [
   },
   {
     title: "Save client styles per workspace",
-    body: "Each creator workspace keeps its own caption presets, framing defaults, and connected YouTube/Instagram channels."
+    body: "Each creator workspace keeps its own caption presets, framing defaults, and connected YouTube/Instagram accounts."
   },
   {
     title: "Reprocess without repaying",

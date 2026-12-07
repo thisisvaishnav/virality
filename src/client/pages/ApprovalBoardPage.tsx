@@ -41,25 +41,16 @@ const STATUS_LABELS: Record<ApprovalStatus, string> = {
   published: "Published"
 };
 
-function statusBadgeVariant(status: ApprovalStatus): "lime" | "info" | "neutral" {
-  if (status === "published" || status === "approved") {
-    return "lime";
-  }
-  if (status === "scheduled") {
-    return "info";
-  }
-  return "neutral";
-}
-
-function statusLedTone(status: ApprovalStatus): "lime" | "info" | "muted" {
-  if (status === "published" || status === "approved") {
-    return "lime";
-  }
-  if (status === "scheduled") {
-    return "info";
-  }
-  return "muted";
-}
+const APPROVAL_STATUS_META: Record<
+  ApprovalStatus,
+  { badgeVariant: "lime" | "info" | "neutral"; ledTone: "lime" | "info" | "muted" }
+> = {
+  ready: { badgeVariant: "neutral", ledTone: "muted" },
+  needs_review: { badgeVariant: "neutral", ledTone: "muted" },
+  approved: { badgeVariant: "lime", ledTone: "lime" },
+  scheduled: { badgeVariant: "info", ledTone: "info" },
+  published: { badgeVariant: "lime", ledTone: "lime" }
+};
 
 function countForStatus(board: BoardResponseDto, status: ApprovalStatus): number {
   switch (status) {
@@ -119,7 +110,7 @@ export function ApprovalBoardPage() {
     return null;
   }
 
-  const isTrialWorkspace = session.user.plan === "free_trial";
+  const isFreeTrialPlan = session.user.plan === "free_trial";
 
   const handleStatusChange = async (clip: BoardClipDto, nextStatus: ApprovalStatus) => {
     setError(null);
@@ -150,7 +141,7 @@ export function ApprovalBoardPage() {
 
   const handleOpenPublish = (clip: BoardClipDto) => {
     if (clip.isExpired) {
-      if (isTrialWorkspace) {
+      if (isFreeTrialPlan) {
         setPaywallState({ feature: "expired", projectId: clip.projectId });
       } else {
         setError(
@@ -159,7 +150,7 @@ export function ApprovalBoardPage() {
       }
       return;
     }
-    if (isTrialWorkspace) {
+    if (isFreeTrialPlan) {
       setPaywallState({ feature: "post", projectId: clip.projectId });
       return;
     }
@@ -325,7 +316,7 @@ export function ApprovalBoardPage() {
                     >
                       <div className="sv-row-between sv-gap-md">
                         <div className="sv-cluster sv-gap-sm">
-                          <StatusLed size={8} tone={statusLedTone(status)} />
+                          <StatusLed size={8} tone={APPROVAL_STATUS_META[status].ledTone} />
                           <Typography as="h2" variant="title-md" tone="default">
                             {STATUS_LABELS[status]}
                           </Typography>
@@ -354,8 +345,8 @@ export function ApprovalBoardPage() {
                             >
                               <div className="sv-stack-sm">
                                 <div className="sv-row-between sv-row-wrap sv-gap-sm">
-                                  <SkeuoBadge variant={statusBadgeVariant(status)} size="sm">
-                                    <StatusLed size={7} tone={statusLedTone(status)} />
+                                  <SkeuoBadge variant={APPROVAL_STATUS_META[status].badgeVariant} size="sm">
+                                    <StatusLed size={7} tone={APPROVAL_STATUS_META[status].ledTone} />
                                     <span>{STATUS_LABELS[clip.approvalStatus]}</span>
                                   </SkeuoBadge>
                                   <div className="sv-cluster sv-gap-xs">
@@ -371,7 +362,7 @@ export function ApprovalBoardPage() {
                                               isExpired: clip.isExpired,
                                               remainingDays: clip.remainingDays,
                                               remainingHours: clip.remainingHours,
-                                              isTrial: isTrialWorkspace
+                                              isTrial: isFreeTrialPlan
                                             })}`}
                                       </SkeuoBadge>
                                     ) : null}
@@ -456,10 +447,10 @@ export function ApprovalBoardPage() {
                                     variant="lime"
                                     size="sm"
                                     data-testid={`board-publish-btn-${clip.id}`}
-                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isTrialWorkspace)}
+                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isFreeTrialPlan)}
                                     onClick={() => handleOpenPublish(clip)}
                                   >
-                                    {clip.isExpired && !isTrialWorkspace ? "Expired" : "Publish"}
+                                    {clip.isExpired && !isFreeTrialPlan ? "Expired" : "Publish"}
                                   </SkeuoButton>
                                   <SkeuoButton
                                     variant="danger"

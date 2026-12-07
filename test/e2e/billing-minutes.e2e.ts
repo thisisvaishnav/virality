@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
-import { startE2eServer } from "./harness.js";
+import { getBearerHeaders, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -57,6 +57,8 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     await page.getByTestId("oom-option-trim").waitFor({ state: "visible" });
     await page.getByTestId("oom-option-topup").waitFor({ state: "visible" });
     await page.getByTestId("oom-option-upgrade").waitFor({ state: "visible" });
+    assert.equal(await page.getByTestId("oom-member-notice").count(), 0);
+    assert.equal(await page.getByTestId("oom-upgrade-btn").isDisabled(), false);
     const trimCardText = (await page.getByTestId("oom-option-trim").textContent()) ?? "";
     assert.match(trimCardText, /Least-expensive option/i);
 
@@ -260,6 +262,82 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
       (await page.getByTestId("billing-total-remaining").textContent()) ?? "",
       /3,055 min/
     );
+
+    // 4. Invited Member sees OutOfMinutesModal with Owner-only billing controls strictly disabled
+    const memberEmail = "member.oom.e2e@example.com";
+    const ownerHeaders = await getBearerHeaders(page);
+    const inviteRes = await page.request.post(`${server.baseUrl}/api/workspaces/seats`, {
+      headers: ownerHeaders,
+      data: { email: memberEmail, name: "Taylor Member" }
+    });
+    assert.equal(inviteRes.status(), 201);
+
+    const inviteOutboxRes = await page.request.get(
+      `${server.baseUrl}/api/dev/outbox?to=${encodeURIComponent(memberEmail)}`
+    );
+    const inviteOutbox = (await inviteOutboxRes.json()) as { emails: SentEmail[] };
+    const inviteEmail = [...inviteOutbox.emails]
+      .reverse()
+      .find((m) => m.kind === "team_invite");
+    assert.equal(inviteEmail?.kind, "team_invite");
+    if (inviteEmail?.kind !== "team_invite") {
+      throw new Error("Expected team_invite email");
+    }
+
+    const memberContext = await browser.newContext();
+    const memberPage = await memberContext.newPage();
+    try {
+      await memberPage.goto(`${server.baseUrl}${inviteEmail.inviteUrl}`, {
+        waitUntil: "networkidle"
+      });
+      await memberPage.getByLabel("Create password").fill("member-password-123");
+      await memberPage.getByTestId("accept-invite-submit").click();
+      await memberPage.waitForURL((url) => url.pathname === "/app");
+
+      const memberHeaders = await getBearerHeaders(memberPage);
+      const uploadRes = await memberPage.request.post(`${server.baseUrl}/api/sources/upload`, {
+        headers: memberHeaders,
+        data: {
+          fileName: "agency-long-stream.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 102400,
+          durationHintSec: 210000
+        }
+      });
+      assert.equal(uploadRes.status(), 201);
+      const uploadJson = (await uploadRes.json()) as { project: { id: string } };
+
+      await memberPage.goto(
+        `${server.baseUrl}/app/configure?projectId=${uploadJson.project.id}`,
+        { waitUntil: "networkidle" }
+      );
+      await memberPage.getByTestId("generate-clips-btn").click();
+      const memberModal = memberPage.getByTestId("out-of-minutes-modal");
+      await memberModal.waitFor({ state: "visible" });
+
+      await memberModal.getByTestId("oom-member-notice").waitFor({ state: "visible" });
+      await memberModal.getByTestId("oom-option-topup").waitFor({ state: "visible" });
+      await memberModal.getByTestId("oom-option-upgrade").waitFor({ state: "visible" });
+
+      assert.equal(await memberModal.getByTestId("oom-trim-btn").isDisabled(), false);
+      assert.equal(await memberModal.getByTestId("oom-topup-btn").isDisabled(), true);
+      assert.equal(await memberModal.getByTestId("oom-upgrade-btn").isDisabled(), true);
+      assert.match(
+        (await memberModal.getByTestId("oom-topup-btn").textContent()) ?? "",
+        /Account Owner required/
+      );
+      assert.match(
+        (await memberModal.getByTestId("oom-upgrade-btn").textContent()) ?? "",
+        /Account Owner required/
+      );
+      assert.equal(await memberModal.locator('[role="tablist"]').count(), 0);
+
+      // Member can still apply $0 trim timeframe
+      await memberModal.getByTestId("oom-trim-btn").click();
+      await memberModal.waitFor({ state: "hidden" });
+    } finally {
+      await memberContext.close();
+    }
   } finally {
     await context.close();
     await server.close();
