@@ -1,42 +1,248 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent
+} from "react";
+import {
+  FLAPPY_WORLD_HEIGHT,
+  FLAPPY_WORLD_WIDTH,
+  createFlappySimulation,
+  type FlappyPhase,
+  type FlappySimulation
+} from "../lib/flappy-simulation.js";
 import { Link } from "../lib/router.js";
 
-interface BeatMarker {
-  id: number;
-  lane: number;
-  y: number;
-  speed: number;
-  kind: "hook" | "beat";
+const MAX_DPR = 2;
+const WAVEFORM_BAR_COUNT = 32;
+
+function drawPipeSegment(
+  ctx: CanvasRenderingContext2D,
+  pipeX: number,
+  pipeWidth: number,
+  shaftY: number,
+  shaftH: number,
+  capY: number,
+  capH: number,
+  capOverhang: number
+): void {
+  if (shaftH > 0) {
+    ctx.fillStyle = "#1f3208";
+    ctx.fillRect(pipeX, shaftY, pipeWidth, shaftH);
+    ctx.fillStyle = "rgba(197, 250, 82, 0.18)";
+    ctx.fillRect(pipeX + 4, shaftY, 6, shaftH);
+    ctx.strokeStyle = "#467500";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(pipeX + 0.75, shaftY, pipeWidth - 1.5, shaftH);
+  }
+
+  ctx.fillStyle = "#2d4a09";
+  ctx.beginPath();
+  ctx.roundRect(pipeX - capOverhang, capY, pipeWidth + capOverhang * 2, capH, 5);
+  ctx.fill();
+  ctx.strokeStyle = "#c5fa52";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 }
 
-function playCatchChime(): void {
-  if (typeof window === "undefined") {
-    return;
+function drawFlappyFrame(
+  ctx: CanvasRenderingContext2D,
+  sim: FlappySimulation,
+  dpr: number,
+  reducedMotion: boolean
+): void {
+  const { worldWidth, worldHeight, groundHeight } = sim.config;
+  const groundTopY = worldHeight - groundHeight;
+  const scroll = reducedMotion ? 0 : sim.scrollOffset;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Dark Virality sky backdrop
+  ctx.fillStyle = "#0b0d0a";
+  ctx.fillRect(0, 0, worldWidth, worldHeight);
+  ctx.fillStyle = "rgba(197, 250, 82, 0.03)";
+  ctx.fillRect(0, groundTopY * 0.5, worldWidth, groundTopY * 0.5);
+
+  // Subtle scrolling grid
+  ctx.strokeStyle = "rgba(197, 250, 82, 0.05)";
+  ctx.lineWidth = 1;
+  const gridSpacing = 40;
+  const gridOffset = (scroll * 0.25) % gridSpacing;
+  ctx.beginPath();
+  for (let x = -gridOffset; x < worldWidth; x += gridSpacing) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, groundTopY);
   }
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AudioCtx) {
-    return;
+  for (let y = gridSpacing; y < groundTopY; y += gridSpacing) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(worldWidth, y);
   }
-  try {
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.15);
-    setTimeout(() => {
-      void ctx.close().catch(() => undefined);
-    }, 200);
-  } catch {
-    // Ignore browser audio policy errors
+  ctx.stroke();
+
+  // Procedural audio-waveform skyline along the horizon
+  const barStep = worldWidth / WAVEFORM_BAR_COUNT;
+  const waveShift = Math.floor((scroll * 0.35) / barStep);
+  const waveSubOffset = (scroll * 0.35) % barStep;
+  ctx.fillStyle = "rgba(197, 250, 82, 0.11)";
+  for (let i = -1; i <= WAVEFORM_BAR_COUNT; i++) {
+    const sampleIndex = i + waveShift;
+    const barHeight = 8 + ((Math.abs(sampleIndex) * 13 + 5) % 24);
+    const barX = i * barStep - waveSubOffset + 3;
+    ctx.fillRect(barX, groundTopY - barHeight, barStep - 6, barHeight);
+  }
+
+  // Rounded neon-lime pipe obstacles
+  const capHeight = 12;
+  const capOverhang = 3;
+  for (let i = 0; i < sim.pipes.length; i++) {
+    const pipe = sim.pipes[i];
+    if (!pipe || pipe.x + pipe.width < -10 || pipe.x > worldWidth + 10) {
+      continue;
+    }
+
+    const halfGap = pipe.gapHeight * 0.5;
+    const gapTop = pipe.gapCenterY - halfGap;
+    const gapBottom = pipe.gapCenterY + halfGap;
+
+    // Top pipe shaft + lip
+    if (gapTop > 0) {
+      const topCapY = Math.max(0, gapTop - capHeight);
+      const topCapH = Math.min(capHeight, gapTop);
+      drawPipeSegment(
+        ctx,
+        pipe.x,
+        pipe.width,
+        0,
+        Math.max(0, gapTop - capHeight),
+        topCapY,
+        topCapH,
+        capOverhang
+      );
+    }
+
+    // Bottom pipe shaft + lip
+    const bottomH = groundTopY - gapBottom;
+    if (bottomH > 0) {
+      const botCapH = Math.min(capHeight, bottomH);
+      const shaftY = gapBottom + botCapH;
+      drawPipeSegment(
+        ctx,
+        pipe.x,
+        pipe.width,
+        shaftY,
+        Math.max(0, groundTopY - shaftY),
+        gapBottom,
+        botCapH,
+        capOverhang
+      );
+    }
+  }
+
+  // Ground strip
+  ctx.fillStyle = "#131611";
+  ctx.fillRect(0, groundTopY, worldWidth, groundHeight);
+
+  const stripeSpacing = 24;
+  const stripeOffset = scroll % stripeSpacing;
+  ctx.strokeStyle = "#282d24";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let x = -stripeOffset; x < worldWidth + stripeSpacing; x += stripeSpacing) {
+    ctx.moveTo(x, groundTopY + 3);
+    ctx.lineTo(x - 10, worldHeight);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(197, 250, 82, 0.7)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, groundTopY);
+  ctx.lineTo(worldWidth, groundTopY);
+  ctx.stroke();
+
+  // Virality bird mascot
+  ctx.save();
+  ctx.translate(sim.birdX, sim.birdY);
+  ctx.rotate(sim.birdTilt);
+
+  const r = sim.birdRadius;
+  if (sim.phase === "playing") {
+    ctx.fillStyle = "rgba(197, 250, 82, 0.14)";
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Tail accent
+  ctx.fillStyle = "#467500";
+  ctx.beginPath();
+  ctx.moveTo(-r + 1, -3);
+  ctx.lineTo(-r - 7, -6);
+  ctx.lineTo(-r - 5, 0);
+  ctx.lineTo(-r - 7, 5);
+  ctx.lineTo(-r + 1, 3);
+  ctx.closePath();
+  ctx.fill();
+
+  // Bird body
+  ctx.fillStyle = "#c5fa52";
+  ctx.strokeStyle = "#0b0d0a";
+  ctx.lineWidth = 1.75;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r + 1.5, r, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Belly highlight
+  ctx.fillStyle = "rgba(248, 248, 240, 0.32)";
+  ctx.beginPath();
+  ctx.ellipse(1, r * 0.35, r * 0.65, r * 0.38, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated wing
+  const wingOffsetY = Math.sin(sim.wingPhase) * 3.2;
+  ctx.fillStyle = "#f8f8f0";
+  ctx.strokeStyle = "#0b0d0a";
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.ellipse(-2.5, 1 + wingOffsetY * 0.5, 6, 3.8, -0.2 + wingOffsetY * 0.08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Eye
+  ctx.fillStyle = "#f8f8f0";
+  ctx.beginPath();
+  ctx.arc(4.5, -3, 3.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#0b0d0a";
+  ctx.beginPath();
+  ctx.arc(5.5, -3, 1.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Beak
+  ctx.fillStyle = "#f8f8f0";
+  ctx.strokeStyle = "#0b0d0a";
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(r - 1, -2);
+  ctx.lineTo(r + 7, 0.5);
+  ctx.lineTo(r - 1, 3.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+
+  // In-canvas score counter during active flight
+  if (sim.phase === "playing") {
+    ctx.font = "700 22px Geist, Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(11, 13, 10, 0.75)";
+    ctx.fillText(String(sim.score), worldWidth * 0.5 + 1, 13);
+    ctx.fillStyle = "#f8f8f0";
+    ctx.fillText(String(sim.score), worldWidth * 0.5, 12);
   }
 }
 
@@ -49,8 +255,8 @@ export interface WaitingGameProps {
 }
 
 /**
- * Original Virality "Hook Catcher" client-side waiting game.
- * Shown only for >1m waits, muted by default, permanently hideable,
+ * Virality-styled Flappy Bird client-side waiting game.
+ * Shown only for >1m waits, muted by default, permanently hideable per Actor,
  * and cleanly interrupted with "Your clips are ready" on job completion.
  */
 export function WaitingGame({
@@ -61,61 +267,35 @@ export function WaitingGame({
   hiding = false
 }: WaitingGameProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const catcherLaneRef = useRef<number>(1);
-  const markersRef = useRef<BeatMarker[]>([]);
-  const nextIdRef = useRef<number>(1);
+  const simRef = useRef<FlappySimulation | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const completedRef = useRef<boolean>(completed);
+  const onGameInteractRef = useRef(onGameInteract);
   const soundEnabledRef = useRef<boolean>(false);
+  const lastScoreRef = useRef<number>(0);
+  const lastBestRef = useRef<number>(0);
+  const lastPhaseRef = useRef<FlappyPhase>("ready");
 
-  const [started, setStarted] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(false);
-  const [catcherLane, setCatcherLane] = useState(1);
+  const [phase, setPhase] = useState<FlappyPhase>("ready");
   const [score, setScore] = useState(0);
-  const [streak, setStreak] = useState(0);
+  const [bestScore, setBestScore] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+
+  completedRef.current = completed;
+  onGameInteractRef.current = onGameInteract;
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  const moveLane = useCallback(
-    (lane: number) => {
-      const clamped = Math.max(0, Math.min(2, lane));
-      catcherLaneRef.current = clamped;
-      setCatcherLane(clamped);
-      if (!started) {
-        setStarted(true);
-      }
-      onGameInteract();
-    },
-    [onGameInteract, started]
-  );
+  const getSimulation = useCallback((): FlappySimulation => {
+    if (!simRef.current) {
+      simRef.current = createFlappySimulation();
+    }
+    return simRef.current;
+  }, []);
 
-  const handleStart = () => {
-    setStarted(true);
-    onGameInteract();
-  };
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (completed || !started) {
-        return;
-      }
-      if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
-        event.preventDefault();
-        moveLane(catcherLaneRef.current - 1);
-      } else if (
-        event.key === "ArrowRight" ||
-        event.key === "d" ||
-        event.key === "D"
-      ) {
-        event.preventDefault();
-        moveLane(catcherLaneRef.current + 1);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [completed, moveLane, started]);
-
-  useEffect(() => {
+  const drawCurrent = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
@@ -124,125 +304,171 @@ export function WaitingGame({
     if (!ctx) {
       return;
     }
+    const sim = getSimulation();
+    const dpr =
+      typeof window !== "undefined" ? Math.min(MAX_DPR, window.devicePixelRatio || 1) : 1;
+    const targetW = Math.round(FLAPPY_WORLD_WIDTH * dpr);
+    const targetH = Math.round(FLAPPY_WORLD_HEIGHT * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    drawFlappyFrame(ctx, sim, dpr, reducedMotion);
+  }, [getSimulation]);
 
-    const drawFrame = () => {
-      const w = canvas.width;
-      const h = canvas.height;
-      ctx.fillStyle = "#0b0d0a";
-      ctx.fillRect(0, 0, w, h);
+  const syncDiscreteState = useCallback((sim: FlappySimulation) => {
+    if (sim.score !== lastScoreRef.current) {
+      lastScoreRef.current = sim.score;
+      setScore(sim.score);
+    }
+    if (sim.bestScore !== lastBestRef.current) {
+      lastBestRef.current = sim.bestScore;
+      setBestScore(sim.bestScore);
+    }
+    if (sim.phase !== lastPhaseRef.current) {
+      lastPhaseRef.current = sim.phase;
+      setPhase(sim.phase);
+    }
+  }, []);
 
-      const laneWidth = w / 3;
-      ctx.strokeStyle = "#282d24";
-      ctx.lineWidth = 1;
-      for (let i = 1; i < 3; i++) {
-        ctx.beginPath();
-        ctx.moveTo(i * laneWidth, 0);
-        ctx.lineTo(i * laneWidth, h);
-        ctx.stroke();
-      }
+  const stopLoop = useCallback(() => {
+    if (rafIdRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
 
-      // Draw waveform baseline bars (purely procedural original canvas art)
-      ctx.fillStyle = "rgba(197, 250, 82, 0.14)";
-      for (let i = 0; i < 24; i++) {
-        const barH = 6 + ((i * 11) % 16);
-        ctx.fillRect(i * (w / 24) + 3, h - barH - 6, w / 24 - 6, barH);
-      }
-
-      // Draw falling beat markers
-      for (const marker of markersRef.current) {
-        const cx = marker.lane * laneWidth + laneWidth / 2;
-        ctx.fillStyle = marker.kind === "hook" ? "#c5fa52" : "#f8f8f0";
-        ctx.beginPath();
-        ctx.roundRect(cx - 18, marker.y - 8, 36, 16, 8);
-        ctx.fill();
-      }
-
-      // Draw catcher bar
-      const catcherX = catcherLaneRef.current * laneWidth + laneWidth / 2;
-      ctx.fillStyle = "#c5fa52";
-      ctx.beginPath();
-      ctx.roundRect(catcherX - 30, h - 28, 60, 12, 6);
-      ctx.fill();
-    };
-
-    drawFrame();
-
-    if (!started || completed) {
+  const startLoop = useCallback(() => {
+    if (rafIdRef.current !== null || completedRef.current || typeof window === "undefined") {
       return;
     }
-
-    let rafId = 0;
     let lastTs = performance.now();
-    let spawnAccumulator = 0;
-
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      rafIdRef.current = null;
+      const sim = getSimulation();
+      if (completedRef.current || sim.phase !== "playing") {
+        drawCurrent();
+        return;
+      }
+      const dt = (now - lastTs) / 1000;
       lastTs = now;
-      spawnAccumulator += dt;
-
-      if (spawnAccumulator >= 0.75) {
-        spawnAccumulator = 0;
-        const nextId = nextIdRef.current++;
-        markersRef.current.push({
-          id: nextId,
-          lane: (nextId * 7) % 3,
-          y: 10,
-          speed: 92,
-          kind: nextId % 3 === 0 ? "hook" : "beat"
-        });
+      sim.step(dt);
+      syncDiscreteState(sim);
+      drawCurrent();
+      if (sim.phase === "playing" && !completedRef.current) {
+        rafIdRef.current = window.requestAnimationFrame(tick);
       }
-
-      const h = canvas.height;
-      const survivors: BeatMarker[] = [];
-      let caughtPoints = 0;
-      let missed = false;
-
-      for (const marker of markersRef.current) {
-        const nextY = marker.y + marker.speed * dt;
-        if (nextY >= h - 34 && nextY <= h - 10 && marker.lane === catcherLaneRef.current) {
-          caughtPoints += marker.kind === "hook" ? 25 : 10;
-          if (soundEnabledRef.current) {
-            playCatchChime();
-          }
-          continue;
-        }
-        if (nextY > h + 12) {
-          missed = true;
-          continue;
-        }
-        survivors.push({ ...marker, y: nextY });
-      }
-
-      markersRef.current = survivors;
-      if (caughtPoints > 0) {
-        setScore((prev) => prev + caughtPoints);
-        setStreak((prev) => prev + 1);
-      } else if (missed) {
-        setStreak(0);
-      }
-
-      drawFrame();
-      rafId = window.requestAnimationFrame(tick);
     };
+    rafIdRef.current = window.requestAnimationFrame(tick);
+  }, [drawCurrent, getSimulation, syncDiscreteState]);
 
-    rafId = window.requestAnimationFrame(tick);
+  const handleFlap = useCallback(() => {
+    if (completedRef.current) {
+      return;
+    }
+    const sim = getSimulation();
+    if (sim.phase === "game-over") {
+      return;
+    }
+    onGameInteractRef.current();
+    if (sim.flap()) {
+      syncDiscreteState(sim);
+      drawCurrent();
+      startLoop();
+    }
+  }, [drawCurrent, getSimulation, startLoop, syncDiscreteState]);
+
+  const handlePlayAgain = useCallback(() => {
+    if (completedRef.current) {
+      return;
+    }
+    stopLoop();
+    const sim = getSimulation();
+    sim.reset();
+    syncDiscreteState(sim);
+    drawCurrent();
+    canvasRef.current?.focus({ preventScroll: true });
+  }, [drawCurrent, getSimulation, stopLoop, syncDiscreteState]);
+
+  // Initial draw & pause/cleanup on completion or unmount
+  useEffect(() => {
+    drawCurrent();
+    if (completed) {
+      stopLoop();
+    }
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopLoop();
     };
-  }, [completed, started, catcherLane]);
+  }, [completed, drawCurrent, stopLoop]);
+
+  // Global keyboard controls: Space / ArrowUp without page scrolling
+  useEffect(() => {
+    if (completed) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const isSpace = event.code === "Space" || event.key === " ";
+      const isArrowUp = event.code === "ArrowUp" || event.key === "ArrowUp";
+      if (!isSpace && !isArrowUp) {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const tagName = target?.tagName;
+      if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+        return;
+      }
+
+      if (isSpace) {
+        const testId = target?.getAttribute?.("data-testid") ?? "";
+        if (
+          (tagName === "BUTTON" || tagName === "A") &&
+          testId !== "waiting-game-start" &&
+          testId !== "waiting-game-flap-btn"
+        ) {
+          return;
+        }
+      }
+
+      const sim = getSimulation();
+      if (sim.phase === "game-over") {
+        return;
+      }
+
+      event.preventDefault();
+      if (!event.repeat) {
+        handleFlap();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [completed, getSimulation, handleFlap]);
+
+  const handleCanvasKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    if (event.code === "Space" || event.key === " " || event.code === "ArrowUp" || event.key === "ArrowUp") {
+      event.preventDefault();
+    }
+  };
 
   return (
     <section className="card stack-md waiting-game-card" data-testid="waiting-game-card">
       <div className="row-between">
         <div className="stack-sm" style={{ gap: "2px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
-              Hook Catcher (Optional Wait Mini-Game)
+              Flappy Virality (Optional Wait Mini-Game)
             </h2>
             <span className="badge">Original · Client-only</span>
           </div>
           <span className="muted" style={{ fontSize: "0.8125rem" }}>
-            Shown only for longer waits (&gt;1 min). Catch lime hook markers while your video processes.
+            Shown only for longer waits (&gt;1 min). Flap through lime pipes while your video processes.
           </span>
         </div>
 
@@ -271,10 +497,16 @@ export function WaitingGame({
       <div className="waiting-game-stage">
         <canvas
           ref={canvasRef}
-          width={420}
-          height={180}
+          tabIndex={0}
+          aria-label="Flappy Virality waiting game stage"
           className="waiting-game-canvas"
           data-testid="waiting-game-canvas"
+          onKeyDown={handleCanvasKeyDown}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            canvasRef.current?.focus({ preventScroll: true });
+            handleFlap();
+          }}
         />
 
         {completed ? (
@@ -296,41 +528,78 @@ export function WaitingGame({
               View clips
             </Link>
           </div>
-        ) : !started ? (
-          <div className="ready-interruption-overlay">
+        ) : phase === "ready" ? (
+          <div
+            className="ready-interruption-overlay"
+            data-testid="waiting-game-ready-overlay"
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) {
+                event.preventDefault();
+                canvasRef.current?.focus({ preventScroll: true });
+                handleFlap();
+              }
+            }}
+          >
+            <span className="badge badge-lime">Ready to fly</span>
             <button
               type="button"
               className="btn btn-primary"
               data-testid="waiting-game-start"
-              onClick={handleStart}
+              onClick={() => {
+                canvasRef.current?.focus({ preventScroll: true });
+                handleFlap();
+              }}
             >
-              Start Hook Catcher
+              Start Flappy Bird
             </button>
             <span className="muted" style={{ fontSize: "0.8125rem" }}>
-              Use Left / Right arrow keys or lane buttons below.
+              Press Space, Up Arrow, or tap to flap before gravity begins.
             </span>
+          </div>
+        ) : phase === "game-over" ? (
+          <div
+            className="ready-interruption-overlay"
+            role="status"
+            data-testid="waiting-game-gameover-overlay"
+          >
+            <span className="badge">Game Over</span>
+            <div style={{ display: "flex", gap: "16px", fontSize: "0.9375rem", fontWeight: 600 }}>
+              <span data-testid="waiting-game-gameover-score">Score: {score}</span>
+              <span className="muted" data-testid="waiting-game-gameover-best">
+                Best: {bestScore}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="waiting-game-play-again"
+              onClick={handlePlayAgain}
+            >
+              Play Again
+            </button>
           </div>
         ) : null}
       </div>
 
       <div className="row-between">
-        <div style={{ display: "flex", gap: "8px" }}>
-          {[0, 1, 2].map((lane) => (
-            <button
-              key={lane}
-              type="button"
-              className={`btn btn-sm${catcherLane === lane ? " btn-primary" : ""}`}
-              data-testid={`game-lane-${lane}`}
-              disabled={completed}
-              onClick={() => moveLane(lane)}
-            >
-              Lane {lane + 1}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: "flex", gap: "12px", fontSize: "0.875rem" }}>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          data-testid="waiting-game-flap-btn"
+          disabled={completed || phase === "game-over"}
+          onClick={() => {
+            canvasRef.current?.focus({ preventScroll: true });
+            handleFlap();
+          }}
+        >
+          Flap (Space / ↑)
+        </button>
+
+        <div style={{ display: "flex", gap: "12px", fontSize: "0.875rem", alignItems: "center" }}>
           <span data-testid="waiting-game-score">Score: {score}</span>
-          <span className="muted">Streak: {streak}</span>
+          <span className="muted" data-testid="waiting-game-best">
+            Best: {bestScore}
+          </span>
         </div>
       </div>
     </section>
