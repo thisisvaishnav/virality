@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { SessionActorDto } from "../../../shared/types.js";
+import { Link } from "../../lib/router.js";
+import { Icon, type MaterialIconName } from "../ui/index.js";
+
+export interface PublicIdentityMenuDestination {
+  label: string;
+  to: string;
+  icon: MaterialIconName;
+}
+
+export interface PublicIdentityMenuProps {
+  actor: SessionActorDto;
+  onSignOut: () => Promise<void> | void;
+  defaultOpen?: boolean;
+  onBeforeOpen?: () => void;
+}
+
+/**
+ * Returns the authenticated Workspace destinations for the public header Identity menu.
+ * Billing is strictly gated to the Account Owner (`actor.isOwner`).
+ */
+export function getPublicIdentityDestinations(
+  actor: SessionActorDto
+): readonly PublicIdentityMenuDestination[] {
+  const destinations: PublicIdentityMenuDestination[] = [
+    { label: "Dashboard", to: "/app", icon: "movie" },
+    { label: "Workspaces", to: "/app/workspaces", icon: "workspaces" },
+    { label: "Approval Board", to: "/app/board", icon: "check_circle" }
+  ];
+  if (actor.isOwner) {
+    destinations.push({ label: "Billing", to: "/app/billing", icon: "credit_card" });
+  }
+  return destinations;
+}
+
+/**
+ * Compact circular Identity menu trigger and dark skeuomorphic dropdown for public headers.
+ */
+export function PublicIdentityMenu({
+  actor,
+  onSignOut,
+  defaultOpen = false,
+  onBeforeOpen
+}: PublicIdentityMenuProps) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+  const menuId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const closeMenu = useCallback(() => setIsOpen(false), []);
+
+  const toggleMenu = useCallback(() => {
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        onBeforeOpen?.();
+      }
+      return next;
+    });
+  }, [onBeforeOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && !containerRef.current?.contains(target)) {
+        setIsOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
+
+  const destinations = getPublicIdentityDestinations(actor);
+
+  const handleSignOutClick = () => {
+    setIsOpen(false);
+    void onSignOut();
+  };
+
+  return (
+    <div ref={containerRef} className="sv-identity-menu-wrap">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`skeuo-pill-tab sv-identity-trigger ${isOpen ? "skeuo-pill-tab-active" : ""}`}
+        data-testid="public-identity-trigger"
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? menuId : undefined}
+        aria-label="Identity menu"
+        onClick={toggleMenu}
+      >
+        <Icon name="person" size={18} />
+      </button>
+
+      {isOpen ? (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label="Identity menu"
+          className="skeuo-chassis sv-identity-dropdown"
+          data-testid="public-identity-dropdown"
+        >
+          <div className="sv-identity-header" title={actor.email}>
+            <Icon name="person" size={16} className="sv-identity-header-icon" />
+            <span className="sv-identity-email">{actor.email}</span>
+          </div>
+
+          <div className="sv-identity-menu-list">
+            {destinations.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                role="menuitem"
+                className="sv-identity-menu-item"
+                onClick={closeMenu}
+              >
+                <Icon name={item.icon} size={16} className="sv-identity-item-icon" />
+                <span>{item.label}</span>
+              </Link>
+            ))}
+          </div>
+
+          <div className="sv-identity-divider" role="separator" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className="sv-identity-menu-item sv-identity-signout"
+            onClick={handleSignOutClick}
+          >
+            <Icon name="logout" size={16} className="sv-identity-item-icon" />
+            <span>Sign out</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
