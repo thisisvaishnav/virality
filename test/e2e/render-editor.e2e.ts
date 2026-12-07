@@ -123,6 +123,70 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       await editBtn.click();
       await page.getByTestId("clip-editor-panel").waitFor({ state: "visible" });
 
+      // Skeuomorphic editor chassis, screws, recessed wells, :focus-visible, and zero overflow on desktop + 375px mobile
+      const editorHardware = await page.evaluate(() => {
+        const panel = document.querySelector('[data-testid="clip-editor-panel"]');
+        return {
+          isChassis: Boolean(panel?.classList.contains("skeuo-chassis")),
+          screwCount: panel?.querySelectorAll(":scope > .skeuo-screw").length ?? 0,
+          wellCount: panel?.querySelectorAll(".skeuo-well").length ?? 0
+        };
+      });
+      assert.equal(editorHardware.isChassis, true, "ClipEditorPanel must use .skeuo-chassis");
+      assert.equal(editorHardware.screwCount, 4, "ClipEditorPanel must render 4 corner screws");
+      assert.ok(editorHardware.wellCount >= 4, "ClipEditorPanel must use .skeuo-well surfaces");
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const desktopEditorOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        desktopEditorOverflow.scrollWidth <= desktopEditorOverflow.innerWidth,
+        `Desktop ClipEditorPanel horizontal overflow: ${JSON.stringify(desktopEditorOverflow)}`
+      );
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const mobileEditorOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        mobileEditorOverflow.scrollWidth <= mobileEditorOverflow.innerWidth,
+        `Mobile 375px ClipEditorPanel horizontal overflow: ${JSON.stringify(mobileEditorOverflow)}`
+      );
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      const trimStartInput = page.getByLabel("Trim start (sec)");
+      await trimStartInput.focus();
+      const trimStartFocus = await trimStartInput.evaluate((el) => ({
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(trimStartFocus.matchesFocusVisible, true);
+      assert.notEqual(
+        trimStartFocus.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on Trim start input"
+      );
+
+      const saveEditorBtn = page.getByTestId("save-clip-edits-btn");
+      await saveEditorBtn.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      const saveEditorFocus = await saveEditorBtn.evaluate((el) => ({
+        isActiveElement: document.activeElement === el,
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(saveEditorFocus.isActiveElement, true);
+      assert.equal(saveEditorFocus.matchesFocusVisible, true);
+      assert.notEqual(
+        saveEditorFocus.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on Save clip edits button"
+      );
+
       // Confirm no multitrack timeline NLE terminology exists
       const editorText = (await page.getByTestId("clip-editor-panel").textContent()) ?? "";
       assert.doesNotMatch(editorText, /multitrack|audio track|layer 2/i);

@@ -43,7 +43,6 @@ export function HeroSection() {
             </Typography>
 
             <YouTubeLinkForm
-              variant="skeuo"
               inputId="hero-youtube-url"
               placeholder="Paste a YouTube link..."
               submitLabel="Create my clips"

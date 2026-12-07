@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "../lib/router.js";
+import {
+  HardwareChassis,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
 interface BeatMarker {
   id: number;
@@ -128,11 +135,11 @@ export function WaitingGame({
     const drawFrame = () => {
       const w = canvas.width;
       const h = canvas.height;
-      ctx.fillStyle = "#0b0d0a";
+      ctx.fillStyle = "#070707";
       ctx.fillRect(0, 0, w, h);
 
       const laneWidth = w / 3;
-      ctx.strokeStyle = "#282d24";
+      ctx.strokeStyle = "#303030";
       ctx.lineWidth = 1;
       for (let i = 1; i < 3; i++) {
         ctx.beginPath();
@@ -142,7 +149,7 @@ export function WaitingGame({
       }
 
       // Draw waveform baseline bars (purely procedural original canvas art)
-      ctx.fillStyle = "rgba(197, 250, 82, 0.14)";
+      ctx.fillStyle = "rgba(184, 248, 66, 0.14)";
       for (let i = 0; i < 24; i++) {
         const barH = 6 + ((i * 11) % 16);
         ctx.fillRect(i * (w / 24) + 3, h - barH - 6, w / 24 - 6, barH);
@@ -151,7 +158,7 @@ export function WaitingGame({
       // Draw falling beat markers
       for (const marker of markersRef.current) {
         const cx = marker.lane * laneWidth + laneWidth / 2;
-        ctx.fillStyle = marker.kind === "hook" ? "#c5fa52" : "#f8f8f0";
+        ctx.fillStyle = marker.kind === "hook" ? "#b8f842" : "#f1f1f1";
         ctx.beginPath();
         ctx.roundRect(cx - 18, marker.y - 8, 36, 16, 8);
         ctx.fill();
@@ -159,7 +166,7 @@ export function WaitingGame({
 
       // Draw catcher bar
       const catcherX = catcherLaneRef.current * laneWidth + laneWidth / 2;
-      ctx.fillStyle = "#c5fa52";
+      ctx.fillStyle = "#b8f842";
       ctx.beginPath();
       ctx.roundRect(catcherX - 30, h - 28, 60, 12, 6);
       ctx.fill();
@@ -232,107 +239,126 @@ export function WaitingGame({
   }, [completed, started, catcherLane]);
 
   return (
-    <section className="card stack-md waiting-game-card" data-testid="waiting-game-card">
-      <div className="row-between">
-        <div className="stack-sm" style={{ gap: "2px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
+    <HardwareChassis
+      as="section"
+      showScrews
+      screwSize="sm"
+      className="sv-card-pad sv-stack-md"
+      data-testid="waiting-game-card"
+    >
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-stack-xs sv-min-0">
+          <div className="sv-cluster sv-gap-sm">
+            <Typography as="h2" variant="title-md" tone="default">
               Hook Catcher (Optional Wait Mini-Game)
-            </h2>
-            <span className="badge">Original · Client-only</span>
+            </Typography>
+            <SkeuoBadge variant="neutral" size="sm">
+              Original · Client-only
+            </SkeuoBadge>
           </div>
-          <span className="muted" style={{ fontSize: "0.8125rem" }}>
-            Shown only for longer waits (&gt;1 min). Catch lime hook markers while your video processes.
-          </span>
+          <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
+            Shown only for longer waits (&gt;1 min). Catch lime hook markers while your video
+            processes.
+          </Typography>
         </div>
 
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-sm"
+        <div className="sv-cluster sv-gap-sm">
+          <SkeuoButton
+            variant={soundEnabled ? "tab-active" : "tab"}
+            size="sm"
             data-testid="waiting-game-sound-toggle"
             aria-pressed={soundEnabled}
             onClick={() => setSoundEnabled((prev) => !prev)}
           >
             Sound: {soundEnabled ? "On" : "Off"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
+          </SkeuoButton>
+          <SkeuoButton
+            variant="tab"
+            size="sm"
             data-testid="hide-waiting-game-btn"
             disabled={hiding}
             onClick={() => void onHidePermanently()}
           >
             {hiding ? "Hiding..." : "Hide game permanently"}
-          </button>
+          </SkeuoButton>
         </div>
       </div>
 
-      <div className="waiting-game-stage">
+      <RecessedWell className="sv-waiting-game-stage">
         <canvas
           ref={canvasRef}
           width={420}
           height={180}
-          className="waiting-game-canvas"
+          className="sv-waiting-game-canvas"
           data-testid="waiting-game-canvas"
         />
 
         {completed ? (
           <div
-            className="ready-interruption-overlay"
+            className="sv-waiting-game-overlay"
             role="status"
             data-testid="waiting-game-ready-interruption"
           >
-            <span className="badge badge-lime">Processing complete</span>
-            <h3 style={{ margin: 0, fontSize: "1.25rem" }}>Your clips are ready</h3>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <SkeuoBadge variant="lime" size="sm">
+              <StatusLed size={7} tone="lime" />
+              <span>Processing complete</span>
+            </SkeuoBadge>
+            <Typography as="h3" variant="title-lg" tone="default">
+              Your clips are ready
+            </Typography>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               Game paused automatically so you don&apos;t miss your ranked moments.
-            </p>
-            <Link
+            </Typography>
+            <SkeuoButton
               to={`/app/projects/${projectId}`}
-              className="btn btn-primary"
+              variant="lime"
+              size="md"
               data-testid="waiting-game-view-clips-btn"
             >
               View clips
-            </Link>
+            </SkeuoButton>
           </div>
         ) : !started ? (
-          <div className="ready-interruption-overlay">
-            <button
-              type="button"
-              className="btn btn-primary"
+          <div className="sv-waiting-game-overlay">
+            <SkeuoButton
+              variant="lime"
+              size="md"
               data-testid="waiting-game-start"
               onClick={handleStart}
             >
               Start Hook Catcher
-            </button>
-            <span className="muted" style={{ fontSize: "0.8125rem" }}>
+            </SkeuoButton>
+            <Typography variant="label-sm" tone="muted">
               Use Left / Right arrow keys or lane buttons below.
-            </span>
+            </Typography>
           </div>
         ) : null}
-      </div>
+      </RecessedWell>
 
-      <div className="row-between">
-        <div style={{ display: "flex", gap: "8px" }}>
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-cluster sv-gap-sm">
           {[0, 1, 2].map((lane) => (
-            <button
+            <SkeuoButton
               key={lane}
-              type="button"
-              className={`btn btn-sm${catcherLane === lane ? " btn-primary" : ""}`}
+              variant={catcherLane === lane ? "lime" : "tab"}
+              size="sm"
               data-testid={`game-lane-${lane}`}
               disabled={completed}
               onClick={() => moveLane(lane)}
             >
               Lane {lane + 1}
-            </button>
+            </SkeuoButton>
           ))}
         </div>
-        <div style={{ display: "flex", gap: "12px", fontSize: "0.875rem" }}>
-          <span data-testid="waiting-game-score">Score: {score}</span>
-          <span className="muted">Streak: {streak}</span>
+        <div className="sv-cluster sv-gap-md">
+          <Typography variant="label-md" tone="default" tabularNums>
+            <span data-testid="waiting-game-score">Score: {score}</span>
+          </Typography>
+          <Typography variant="label-md" tone="muted" tabularNums>
+            Streak: {streak}
+          </Typography>
         </div>
       </div>
-    </section>
+    </HardwareChassis>
   );
 }

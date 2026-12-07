@@ -1,6 +1,18 @@
 import { useEffect, useState } from "react";
 import type { VerifyEmailResultDto } from "../../shared/types.js";
 import { PublicHeader } from "../components/PublicHeader.js";
+import { SuspendedSeatScreen } from "../components/SuspendedSeatScreen.js";
+import {
+  Banner,
+  DitheredCanvas,
+  HardwareChassis,
+  LoadingChassis,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography,
+  heroPixelGradient
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { parseAuthCallbackParams, resolvePostAuthRedirect } from "../lib/auth-helpers.js";
@@ -8,7 +20,7 @@ import {
   readPendingAuthIntent,
   readStoredPendingSource
 } from "../lib/pending-source.js";
-import { Link, navigate, useLocation } from "../lib/router.js";
+import { navigate, useLocation } from "../lib/router.js";
 import { getSupabaseClient, resolveCallbackSession } from "../lib/supabase.js";
 
 const inFlightCallbacks = new Map<string, Promise<CallbackOutcome>>();
@@ -128,68 +140,77 @@ export function AuthCallbackPage() {
   }, [search, hash, setSession]);
 
   return (
-    <div>
+    <div className="sv-root">
       <PublicHeader />
-      <main className="auth-page">
-        <div className="card auth-card stack-md">
-          {status === "verifying" ? (
-            <div className="stack-sm">
-              <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Completing sign-in...</h1>
-              <p className="muted" style={{ margin: 0 }}>
-                Provisioning your workspace and restoring any pending video.
-              </p>
-            </div>
-          ) : null}
+      <main className="sv-auth-wrap sv-auth-main">
+        <DitheredCanvas
+          pixelSize={6}
+          gap={1}
+          gradient={heroPixelGradient}
+          className="sv-atmospheric-canvas sv-auth-canvas"
+        />
 
-          {status === "verified" && result ? (
-            <div className="stack-md">
-              <span className="badge badge-lime">Signed in</span>
-              <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Your workspace is ready</h1>
-              <p className="muted" style={{ margin: 0 }}>
-                Workspace <strong>{result.activeWorkspace.name}</strong> is ready.
-              </p>
-              <Link to={result.redirectTo} className="btn btn-primary">
-                Continue to Virality
-              </Link>
-            </div>
-          ) : null}
+        {status === "verifying" ? (
+          <div className="sv-auth-stage-sm">
+            <LoadingChassis
+              label="Completing sign-in..."
+              detail="Provisioning your Workspace and restoring any pending video."
+            />
+          </div>
+        ) : null}
 
-          {status === "suspended" ? (
-            <div className="stack-md" data-testid="seat-suspended-screen">
-              <span className="badge badge-warn">Seat suspended</span>
-              <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Team seat suspended</h1>
-              <div className="error-banner" role="alert">
-                {errorMessage ??
-                  "Your team seat is currently suspended. Ask the account owner to reactivate Agency seats."}
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  void logout().then(() => navigate("/login", { replace: true }));
-                }}
-              >
-                Sign out
-              </button>
-            </div>
-          ) : null}
+        {status === "suspended" ? (
+          <SuspendedSeatScreen
+            description={errorMessage}
+            onSignOut={() => {
+              void logout().then(() => navigate("/login", { replace: true }));
+            }}
+          />
+        ) : null}
 
-          {status === "error" ? (
-            <div className="stack-md">
-              <div className="error-banner" role="alert">
-                {errorMessage ?? "Authentication link is invalid or expired."}
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <Link to="/login" className="btn btn-primary">
-                  Go to sign in
-                </Link>
-                <Link to="/signup" className="btn">
-                  Back to signup
-                </Link>
-              </div>
+        {status === "verified" && result ? (
+          <HardwareChassis
+            showScrews
+            screwSize="md"
+            className="sv-auth-card sv-stack-md sv-auth-layer"
+          >
+            <div className="sv-cluster sv-gap-sm">
+              <StatusLed size={8} tone="success" />
+              <SkeuoBadge variant="lime">Signed in</SkeuoBadge>
             </div>
-          ) : null}
-        </div>
+            <Typography as="h1" variant="headline-md" tone="default">
+              Your Workspace is ready
+            </Typography>
+            <Typography as="p" variant="body-md" tone="muted">
+              Workspace{" "}
+              <strong className="sv-tone-default">{result.activeWorkspace.name}</strong> is
+              ready.
+            </Typography>
+            <SkeuoButton variant="lime" size="lg" to={result.redirectTo}>
+              Continue to Virality
+            </SkeuoButton>
+          </HardwareChassis>
+        ) : null}
+
+        {status === "error" ? (
+          <HardwareChassis
+            showScrews
+            screwSize="md"
+            className="sv-auth-card sv-stack-md sv-auth-layer"
+          >
+            <Banner tone="danger" role="alert" title="Verification error">
+              {errorMessage ?? "Authentication link is invalid or expired."}
+            </Banner>
+            <div className="sv-cluster">
+              <SkeuoButton variant="lime" to="/login">
+                Go to sign in
+              </SkeuoButton>
+              <SkeuoButton variant="tab" to="/signup">
+                Back to signup
+              </SkeuoButton>
+            </div>
+          </HardwareChassis>
+        ) : null}
       </main>
     </div>
   );

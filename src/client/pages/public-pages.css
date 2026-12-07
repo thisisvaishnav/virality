@@ -1,0 +1,51 @@
+/* Route-scoped layout helpers for secondary public marketing pages (#38) */
+
+.sv-public-hero {
+  position: relative;
+  z-index: 10;
+  padding-block: 28px 44px;
+}
+
+@media (min-width: 1024px) {
+  .sv-public-hero {
+    padding-block: 40px 56px;
+  }
+}
+
+.sv-public-hero-header {
+  margin-bottom: 0;
+}
+
+.sv-public-main {
+  padding-block: 48px 72px;
+}
+
+.sv-topup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: var(--sv-radius-md);
+  padding: 14px 16px;
+}
+
+.sv-retention-stat-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 640px) {
+  .sv-retention-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sv-retention-stat {
+  border-radius: var(--sv-radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

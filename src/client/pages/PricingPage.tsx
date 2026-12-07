@@ -5,14 +5,29 @@ import type { BillingInterval } from "../../shared/types.js";
 import { PricingCards } from "../components/PricingCards.js";
 import { PublicFooter } from "../components/PublicFooter.js";
 import { PublicHeader } from "../components/PublicHeader.js";
-import { Link } from "../lib/router.js";
+import { AtmosphericSection, PageHeader } from "../components/layout/index.js";
+import {
+  DataTable,
+  HardwareChassis,
+  Icon,
+  RecessedWell,
+  SegmentedTabs,
+  SkeuoBadge,
+  SkeuoButton,
+  Typography,
+  heroPixelGradient,
+  type DataTableColumn
+} from "../components/ui/index.js";
+import "./public-pages.css";
 
-const COMPARISON_ROWS: ReadonlyArray<{
+interface ComparisonRow {
   feature: string;
   free: string;
   pro: string;
   agency: string;
-}> = [
+}
+
+const COMPARISON_ROWS: readonly ComparisonRow[] = [
   {
     feature: "Processing minutes",
     free: "10 min one-time source cap",
@@ -26,7 +41,7 @@ const COMPARISON_ROWS: ReadonlyArray<{
     agency: "Up to 10 workspaces"
   },
   {
-    feature: "Included team seats",
+    feature: "Included Seats",
     free: "1 seat",
     pro: "1 seat",
     agency: "3 seats (+ $29/mo extra seat)"
@@ -63,135 +78,209 @@ const COMPARISON_ROWS: ReadonlyArray<{
   }
 ];
 
+const COMPARISON_COLUMNS: readonly DataTableColumn<ComparisonRow>[] = [
+  {
+    key: "feature",
+    header: "Capability",
+    cell: (row) => (
+      <Typography variant="label-lg" tone="default">
+        {row.feature}
+      </Typography>
+    )
+  },
+  {
+    key: "free",
+    header: "Free Trial",
+    numeric: true,
+    cell: (row) => (
+      <Typography variant="body-md" tone="muted" tabularNums>
+        {row.free}
+      </Typography>
+    )
+  },
+  {
+    key: "pro",
+    header: "Pro · Best for Clippers",
+    numeric: true,
+    cell: (row) => (
+      <Typography variant="body-md" tone="default" tabularNums>
+        {row.pro}
+      </Typography>
+    )
+  },
+  {
+    key: "agency",
+    header: "Agency",
+    numeric: true,
+    cell: (row) => (
+      <Typography variant="body-md" tone="default" tabularNums>
+        {row.agency}
+      </Typography>
+    )
+  }
+];
+
 export function PricingPage() {
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const extraSeatCents = PLANS.agency.extraSeatMonthlyCents ?? 2900;
 
   return (
-    <div className="marketing-page">
-      <PublicHeader />
+    <div className="sv-root">
+      <AtmosphericSection
+        canvasId="pricing-header-pixel-gradient"
+        pixelSize={6}
+        gap={1}
+        canvasOpacity={0.85}
+        gradient={heroPixelGradient}
+      >
+        <PublicHeader />
+        <section className="sv-container sv-public-hero">
+          <PageHeader
+            className="sv-public-hero-header"
+            eyebrow="PRICING & CAPACITY"
+            title="Simple minute-based plans for creators and agencies"
+            description="Metered by source processing minutes, never per clip. Annual billing saves 20% while keeping monthly minute resets predictable."
+            actions={
+              <SegmentedTabs
+                ariaLabel="Billing interval"
+                size="sm"
+                value={interval}
+                onChange={setInterval}
+                items={[
+                  { value: "monthly", label: "Monthly" },
+                  { value: "annual", label: "Annual (20% off)" }
+                ]}
+              />
+            }
+          />
+        </section>
+      </AtmosphericSection>
 
-      <main className="container stack-lg" style={{ paddingBlock: "48px 72px" }}>
-        <section className="stack-md">
-          <div className="row-between">
-            <div className="stack-sm">
-              <span className="eyebrow">Pricing &amp; capacity</span>
-              <h1 style={{ margin: 0, fontSize: "clamp(2rem, 4vw, 2.75rem)" }}>
-                Simple minute-based plans for clippers and teams
-              </h1>
-              <p className="muted" style={{ margin: 0, maxWidth: "60ch" }}>
-                Metered by source processing minutes, never per clip. Annual billing saves
-                20% while keeping monthly minute resets predictable.
-              </p>
-            </div>
-
-            <div className="billing-toggle" role="group" aria-label="Billing interval">
-              <button
-                type="button"
-                className={`btn btn-sm ${interval === "monthly" ? "btn-primary" : ""}`}
-                aria-pressed={interval === "monthly"}
-                onClick={() => setInterval("monthly")}
-              >
-                Monthly
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${interval === "annual" ? "btn-primary" : ""}`}
-                aria-pressed={interval === "annual"}
-                onClick={() => setInterval("annual")}
-              >
-                Annual (20% off)
-              </button>
-            </div>
-          </div>
-
+      <main className="sv-main sv-container sv-public-main sv-stack-xl">
+        <section aria-label="Plan tiers">
           <PricingCards billingInterval={interval} />
         </section>
 
-        <section className="card stack-md" aria-labelledby="comparison-heading">
-          <h2 id="comparison-heading" style={{ margin: 0, fontSize: "1.375rem" }}>
-            Full plan comparison
-          </h2>
-          <div className="table-scroll">
-            <table className="comparison-table">
-              <thead>
-                <tr>
-                  <th>Capability</th>
-                  <th>Free Trial</th>
-                  <th>Pro · Best for Clippers</th>
-                  <th>Agency</th>
-                </tr>
-              </thead>
-              <tbody>
-                {COMPARISON_ROWS.map((row) => (
-                  <tr key={row.feature}>
-                    <td>{row.feature}</td>
-                    <td className="muted">{row.free}</td>
-                    <td>{row.pro}</td>
-                    <td>{row.agency}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <HardwareChassis
+          as="section"
+          className="sv-card-pad sv-stack-md"
+          aria-labelledby="comparison-heading"
+        >
+          <div className="sv-public-row">
+            <h2
+              id="comparison-heading"
+              className="sv-type-title-lg sv-tone-default"
+              data-design-text-token="title-lg"
+            >
+              Full plan comparison
+            </h2>
+            <SkeuoBadge variant="neutral">Tabular capacities</SkeuoBadge>
           </div>
-        </section>
+          <DataTable
+            columns={COMPARISON_COLUMNS}
+            rows={COMPARISON_ROWS}
+            getRowKey={(row) => row.feature}
+            caption="Full plan capability comparison"
+          />
+        </HardwareChassis>
 
-        <section className="grid-2">
-          <div className="card stack-md" aria-labelledby="topups-heading">
-            <div className="stack-sm">
-              <h2 id="topups-heading" style={{ margin: 0, fontSize: "1.25rem" }}>
+        <section className="sv-grid-2">
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-md"
+            aria-labelledby="topups-heading"
+          >
+            <div className="sv-stack-xs">
+              <h2
+                id="topups-heading"
+                className="sv-type-title-lg sv-tone-default"
+                data-design-text-token="title-lg"
+              >
                 Optional top-up packs
               </h2>
-              <p className="muted" style={{ margin: 0, fontSize: "0.9375rem" }}>
+              <Typography as="p" variant="body-md" tone="muted">
                 Add capacity without changing your plan. Top-up minutes remain valid for 12
                 months, with lower per-minute pricing on larger packs.
-              </p>
+              </Typography>
             </div>
-            <div className="stack-sm">
+            <div className="sv-stack-sm">
               {TOPUP_PACKS.map((pack) => {
                 const perMinCents = Math.round(pack.priceCents / pack.minutes);
                 return (
-                  <div key={pack.code} className="kv-item row-between">
-                    <div>
-                      <strong>{pack.label}</strong>
-                      <div className="muted" style={{ fontSize: "0.8125rem" }}>
+                  <RecessedWell key={pack.code} className="sv-topup-row">
+                    <div className="sv-stack-xs">
+                      <Typography variant="title-md" tone="default" tabularNums>
+                        {pack.label}
+                      </Typography>
+                      <Typography variant="label-sm" tone="muted" tabularNums>
                         {perMinCents}¢ / min · valid {pack.validMonths} months
-                      </div>
+                      </Typography>
                     </div>
-                    <span className="badge badge-lime">
+                    <SkeuoBadge variant="lime" size="md" className="sv-tabular">
                       {formatPriceFromCents(pack.priceCents)}
-                    </span>
-                  </div>
+                    </SkeuoBadge>
+                  </RecessedWell>
                 );
               })}
             </div>
-          </div>
+          </HardwareChassis>
 
-          <div className="card stack-md" aria-labelledby="addons-heading">
-            <div className="stack-sm">
-              <h2 id="addons-heading" style={{ margin: 0, fontSize: "1.25rem" }}>
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-md"
+            aria-labelledby="addons-heading"
+          >
+            <div className="sv-stack-xs">
+              <h2
+                id="addons-heading"
+                className="sv-type-title-lg sv-tone-default"
+                data-design-text-token="title-lg"
+              >
                 Extra seats &amp; billing rules
               </h2>
-              <p className="muted" style={{ margin: 0, fontSize: "0.9375rem" }}>
-                Agency includes {PLANS.agency.includedSeats} team seats. Add extra seats
-                at {formatPriceFromCents(extraSeatCents)}/month per seat as your clipping
+              <Typography as="p" variant="body-md" tone="muted" tabularNums>
+                Agency includes {PLANS.agency.includedSeats} Seats. Add extra Seats at{" "}
+                {formatPriceFromCents(extraSeatCents)}/month per seat as your clipping
                 operation grows.
-              </p>
+              </Typography>
             </div>
-            <ul className="pricing-specs">
-              <li>Monthly processing minutes reset each cycle and do not roll over.</li>
-              <li>Zero surprise overages—you choose to trim, top up, or upgrade.</li>
-              <li>
-                Cached transcripts reuse prior work at minimal or zero extra minute cost.
-              </li>
-              <li>
-                Failed jobs caused by Virality automatically refund reserved minutes.
-              </li>
-            </ul>
-            <Link to="/faq" className="text-link-lime">
-              Read all billing &amp; minute questions →
-            </Link>
-          </div>
+
+            <RecessedWell className="sv-well-pad">
+              <ul className="sv-spec-list">
+                <li className="sv-spec-item">
+                  <Icon name="check" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Monthly processing minutes reset each cycle and do not roll over.
+                  </Typography>
+                </li>
+                <li className="sv-spec-item">
+                  <Icon name="check" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Zero surprise overages—you choose to trim, top up, or upgrade.
+                  </Typography>
+                </li>
+                <li className="sv-spec-item">
+                  <Icon name="check" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Cached transcripts reuse prior work at minimal or zero extra minute cost.
+                  </Typography>
+                </li>
+                <li className="sv-spec-item">
+                  <Icon name="check" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Failed jobs caused by Virality automatically refund reserved minutes.
+                  </Typography>
+                </li>
+              </ul>
+            </RecessedWell>
+
+            <div>
+              <SkeuoButton variant="tab" size="sm" to="/faq">
+                <span>Read all billing &amp; minute questions</span>
+                <Icon name="arrow_forward" size={16} />
+              </SkeuoButton>
+            </div>
+          </HardwareChassis>
         </section>
       </main>
 

@@ -1,0 +1,209 @@
+/* Route-scoped Skeuomorphic Studio styles for Configure & JobWait pages */
+
+.sv-configure-layout .sv-banner,
+.sv-wait-layout .sv-banner {
+  flex-wrap: wrap;
+}
+
+.sv-configure-layout .sv-banner-content,
+.sv-wait-layout .sv-banner-content {
+  flex: 1 1 200px;
+}
+
+.sv-configure-layout .sv-banner-actions,
+.sv-wait-layout .sv-banner-actions {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sv-configure-prominent {
+  border-color: rgba(184, 248, 66, 0.45);
+}
+
+.sv-configure-url-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.sv-configure-url-field {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.sv-configure-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.sv-configure-preset-select-col {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.sv-configure-preset-input-col {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.sv-configure-kv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 768px) {
+  .sv-configure-kv-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.sv-configure-toggles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 768px) {
+  .sv-configure-toggles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.sv-configure-timeframe-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sv-configure-loaded-card {
+  border-color: rgba(184, 248, 66, 0.45);
+}
+
+.sv-configure-loaded-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sv-configure-thumb {
+  width: 120px;
+  height: 68px;
+  object-fit: cover;
+  border-radius: var(--sv-radius-sm);
+  border: 1px solid var(--sv-dark-outline-variant);
+  flex-shrink: 0;
+}
+
+.sv-configure-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sv-file-input {
+  max-width: 100%;
+  min-width: 0;
+  color: var(--sv-dark-on-surface-variant);
+  font-family: var(--sv-font-body);
+  font-size: 13px;
+  border-radius: var(--sv-radius-full);
+}
+
+.sv-file-input::file-selector-button {
+  margin-right: 10px;
+  padding: 7px 14px;
+  border-radius: var(--sv-radius-full);
+  background: var(--sv-pill-tab-bg);
+  box-shadow: var(--sv-pill-tab-shadow);
+  border: 1px solid var(--sv-dark-outline-variant);
+  color: var(--sv-dark-on-surface);
+  font-family: var(--sv-font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sv-file-input:focus-visible {
+  box-shadow: var(--sv-focus-ring);
+}
+
+.sv-configure-look-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .sv-configure-look-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.sv-configure-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+/* Job Wait */
+
+.sv-wait-layout {
+  max-width: 960px;
+  margin-inline: auto;
+}
+
+.sv-wait-complete-card {
+  border-color: rgba(184, 248, 66, 0.48);
+}
+
+.sv-wait-stage-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.sv-wait-stage-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--sv-radius-default);
+  color: var(--sv-dark-on-surface-variant);
+  font-family: var(--sv-font-body);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.sv-wait-stage-item.is-done {
+  color: var(--sv-dark-on-surface);
+  border-color: rgba(155, 232, 106, 0.42);
+}
+
+.sv-wait-stage-item.is-current {
+  color: var(--sv-acid-lime);
+  border-color: var(--sv-acid-lime);
+  box-shadow:
+    var(--sv-well-shadow),
+    0 0 12px rgba(184, 248, 66, 0.18);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv-wait-stage-item,
+  .sv-file-input::file-selector-button {
+    transition: none;
+  }
+}

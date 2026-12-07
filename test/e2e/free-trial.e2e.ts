@@ -22,6 +22,52 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await planBanner.waitFor({ state: "visible" });
     assert.match((await planBanner.textContent()) ?? "", /24h trial expiry/i);
 
+    // Skeuomorphic Workspace shell, header minutes readout, and desktop/mobile layout checks
+    await page.getByTestId("app-header").waitFor({ state: "visible" });
+    const minutesBadge = page.getByTestId("header-minutes-badge");
+    await minutesBadge.waitFor({ state: "visible" });
+    assert.match((await minutesBadge.textContent()) ?? "", /\b10\s*min\b/i);
+
+    await page.getByTestId("dashboard-intake-panel").waitFor({ state: "visible" });
+
+    const desktopShellCheck = await page.evaluate(() => {
+      const root = document.querySelector(".sv-root");
+      const font = root ? getComputedStyle(root).fontFamily : "";
+      const queue = document.querySelector('[data-testid="dashboard-processing-queue"]');
+      return {
+        hasSvRoot: Boolean(root),
+        font,
+        queueIsChassis: Boolean(queue?.classList.contains("skeuo-chassis")),
+        overflowX: document.documentElement.scrollWidth - window.innerWidth
+      };
+    });
+    assert.equal(desktopShellCheck.hasSvRoot, true);
+    assert.equal(desktopShellCheck.queueIsChassis, true);
+    assert.match(desktopShellCheck.font, /Geist|Space Grotesk/i);
+    assert.ok(
+      desktopShellCheck.overflowX <= 0,
+      `Expected no horizontal overflow on desktop, got ${desktopShellCheck.overflowX}`
+    );
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobileMenuBtn = page.getByTestId("app-mobile-menu-btn");
+    await mobileMenuBtn.waitFor({ state: "visible" });
+    await mobileMenuBtn.click();
+    const mobileDrawer = page.getByTestId("app-mobile-drawer");
+    await mobileDrawer.waitFor({ state: "visible" });
+    assert.match((await mobileDrawer.textContent()) ?? "", /Configure/);
+    assert.match((await mobileDrawer.textContent()) ?? "", /Billing/);
+    const mobileOverflowX = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    );
+    assert.ok(
+      mobileOverflowX <= 0,
+      `Expected no horizontal overflow on mobile 375px, got ${mobileOverflowX}`
+    );
+    await mobileMenuBtn.click();
+    await mobileDrawer.waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     await page.getByRole("link", { name: "Add video & configure" }).click();
     await page.waitForURL("**/app/configure");
 

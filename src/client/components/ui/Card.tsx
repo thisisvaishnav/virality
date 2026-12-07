@@ -1,7 +1,9 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 
-export interface HardwareChassisProps {
-  as?: "div" | "article";
+export type StatusLedTone = "lime" | "success" | "warning" | "danger" | "info" | "muted";
+
+export interface HardwareChassisProps extends Omit<HTMLAttributes<HTMLElement>, "children"> {
+  as?: "div" | "article" | "section";
   id?: string;
   screwSize?: "sm" | "md";
   showScrews?: boolean;
@@ -17,7 +19,8 @@ export function HardwareChassis({
   showScrews = false,
   className,
   style,
-  children
+  children,
+  ...rest
 }: HardwareChassisProps) {
   const screwDim = screwSize === "md" ? 10 : 8;
   const screwOffset = screwSize === "md" ? 14 : 10;
@@ -27,6 +30,7 @@ export function HardwareChassis({
       id={id}
       className={["skeuo-chassis", className ?? ""].filter(Boolean).join(" ")}
       style={style}
+      {...rest}
     >
       {showScrews ? (
         <>
@@ -60,8 +64,9 @@ export function HardwareChassis({
 export function RecessedWell({
   className,
   style,
-  children
-}: {
+  children,
+  ...rest
+}: HTMLAttributes<HTMLDivElement> & {
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -70,6 +75,7 @@ export function RecessedWell({
     <div
       className={["skeuo-well", className ?? ""].filter(Boolean).join(" ")}
       style={style}
+      {...rest}
     >
       {children}
     </div>
@@ -80,10 +86,23 @@ export function GlassSheen() {
   return <div className="skeuo-glass-sheen" aria-hidden="true" />;
 }
 
-export function StatusLed({ size = 10 }: { size?: number }) {
+export function StatusLed({
+  size = 10,
+  tone = "lime",
+  pulse = false,
+  className
+}: {
+  size?: number;
+  tone?: StatusLedTone;
+  pulse?: boolean;
+  className?: string;
+}) {
+  const toneClass = tone === "lime" ? "" : `skeuo-led-${tone}`;
+  const pulseClass = pulse ? "skeuo-led-pulse" : "";
+
   return (
     <span
-      className="skeuo-led"
+      className={["skeuo-led", toneClass, pulseClass, className ?? ""].filter(Boolean).join(" ")}
       aria-hidden="true"
       style={{ width: size, height: size }}
     />

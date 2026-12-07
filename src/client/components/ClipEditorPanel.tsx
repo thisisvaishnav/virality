@@ -9,43 +9,58 @@ import {
 } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-
-function formatSec(totalSec: number): string {
-  const clamped = Math.max(0, Math.floor(totalSec));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
+import { formatDuration } from "../lib/format.js";
+import {
+  Banner,
+  Field,
+  HardwareChassis,
+  Icon,
+  Input,
+  RangeSlider,
+  RecessedWell,
+  Select,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Textarea,
+  Typography
+} from "./ui/index.js";
 
 export interface ClipEditorPanelProps {
   clip: ClipDto;
   aspectRatio: AspectRatio;
   sourceDurationSec: number;
-  isTrialUser?: boolean;
+  isFreeTrialPlan?: boolean;
   isExpired?: boolean;
   onRequestPaywall?: (feature: PaywallFeature) => void;
   onUpdated: (updated: ClipDto) => void;
   onClose: () => void;
 }
 
+const CROP_PAN_PRESETS: ReadonlyArray<{ offset: number; label: string }> = [
+  { offset: -30, label: "Pan left (-30%)" },
+  { offset: 0, label: "Center (0%)" },
+  { offset: 30, label: "Pan right (+30%)" }
+];
+
 /**
  * Focused post-render lightweight editor: trim boundaries, edit caption text,
  * adjust horizontal crop/reframing, and tweak lightweight appearance controls.
- * Trial users can preview & save basic trim and caption edits while advanced
+ * Free trial Accounts can preview & save basic trim and caption edits while advanced
  * crop/appearance controls trigger a contextual paywall.
  */
 export function ClipEditorPanel({
   clip,
   aspectRatio,
   sourceDurationSec,
-  isTrialUser: isTrialProp,
+  isFreeTrialPlan: isFreeTrialProp,
   isExpired: isExpiredProp,
   onRequestPaywall,
   onUpdated,
   onClose
 }: ClipEditorPanelProps) {
   const { session } = useAuth();
-  const isTrialUser = isTrialProp ?? session?.user.plan === "free_trial";
+  const isFreeTrialPlan = isFreeTrialProp ?? session?.user.plan === "free_trial";
   const isExpired = isExpiredProp ?? Boolean(session?.trial.isExpired);
   const [startSec, setStartSec] = useState<number>(clip.startSec);
   const [endSec, setEndSec] = useState<number>(clip.endSec);
@@ -79,6 +94,14 @@ export function ClipEditorPanel({
     );
   };
 
+  const handleSelectCropOffset = (nextOffset: number) => {
+    if (isFreeTrialPlan) {
+      onRequestPaywall?.(isExpired ? "expired" : "edit");
+      return;
+    }
+    setCropOffsetX(nextOffset);
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isExpired) {
@@ -89,7 +112,7 @@ export function ClipEditorPanel({
     setSaveError(null);
     setSaveNotice(null);
     try {
-      const payload = isTrialUser
+      const payload = isFreeTrialPlan
         ? {
             startSec,
             endSec,
@@ -110,7 +133,7 @@ export function ClipEditorPanel({
       const res = await api.updateClip(clip.id, payload);
       onUpdated(res.clip);
       setSaveNotice(
-        isTrialUser
+        isFreeTrialPlan
           ? "Basic trim & caption edits saved (720p watermarked)."
           : "Clip edits saved and re-rendered."
       );
@@ -133,79 +156,92 @@ export function ClipEditorPanel({
   const previewCaptionText = cues[0]?.text ?? clip.title;
   const captionBg =
     captionStyle === "boxed_word" || captionStyle === "high_contrast"
-      ? "rgba(11, 13, 10, 0.85)"
+      ? "rgba(7, 7, 7, 0.9)"
       : "transparent";
 
   return (
-    <section
-      className="card stack-md clip-editor-panel"
+    <HardwareChassis
+      as="section"
+      showScrews
+      screwSize="sm"
+      className="sv-card-pad sv-stack-md sv-editor-panel"
       data-testid="clip-editor-panel"
       aria-label={`Lightweight clip editor for ${clip.title}`}
     >
-      <div className="row-between">
-        <div className="stack-sm">
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <span className="badge badge-lime">Lightweight clip editor</span>
-            <span className="badge">
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-stack-xs sv-min-0">
+          <div className="sv-cluster sv-gap-sm">
+            <SkeuoBadge variant="lime" size="sm">
+              <StatusLed size={7} tone="lime" />
+              <span>Lightweight clip editor</span>
+            </SkeuoBadge>
+            <SkeuoBadge variant="well" size="sm">
               {clip.resolution} · {clip.watermarked ? "Watermarked" : "Clean export"}
-            </span>
-            <span className="badge">{aspectRatio}</span>
+            </SkeuoBadge>
+            <SkeuoBadge variant="neutral" size="sm">
+              {aspectRatio}
+            </SkeuoBadge>
           </div>
-          <h2 style={{ margin: 0, fontSize: "1.2rem" }}>{clip.title}</h2>
-          <p className="muted" style={{ margin: 0, fontSize: "0.8125rem" }}>
+          <Typography as="h2" variant="title-lg" tone="default">
+            {clip.title}
+          </Typography>
+          <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
             Focused controls only—trim timing, fix captions, adjust crop framing, and style text.
-          </p>
+          </Typography>
         </div>
 
-        <button type="button" className="btn btn-sm" onClick={onClose}>
-          Close editor
-        </button>
+        <SkeuoButton variant="tab" size="sm" onClick={onClose}>
+          <Icon name="close" size={15} />
+          <span>Close editor</span>
+        </SkeuoButton>
       </div>
 
       {saveError ? (
-        <div className="error-banner" role="alert">
+        <Banner tone="danger" role="alert">
           {saveError}
-        </div>
+        </Banner>
       ) : null}
 
       {saveNotice ? (
-        <div className="pending-source-banner" data-testid="clip-editor-saved-banner">
-          <strong>{saveNotice}</strong>
-        </div>
+        <Banner tone="lime" testId="clip-editor-saved-banner">
+          {saveNotice}
+        </Banner>
       ) : null}
 
-      <div className="clip-editor-grid">
+      <div className="sv-editor-grid">
         {/* Live Preview Frame */}
-        <div className="stack-sm">
-          <div
-            className="clip-editor-preview"
+        <div className="sv-stack-sm">
+          <RecessedWell
+            className="sv-editor-preview"
             data-testid="clip-editor-preview"
             style={{ fontFamily }}
           >
-            <div className="row-between" style={{ width: "100%" }}>
-              <span className="badge">
+            <div className="sv-row-between sv-w-full">
+              <SkeuoBadge variant="tab" size="sm">
                 {clip.watermarked ? "Virality Trial · 720p" : "1080p Clean"}
-              </span>
-              <span className="ranked-meta">
+              </SkeuoBadge>
+              <Typography variant="label-sm" tone="muted" tabularNums>
                 Crop X: {cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`}
-              </span>
+              </Typography>
             </div>
 
             <div
-              className="clip-editor-subject-box"
+              className="sv-editor-subject-box"
               style={{
                 transform: `translateX(${cropOffsetX * 0.45}%)`
               }}
             >
-              <span className="ranked-meta">Subject frame ({aspectRatio})</span>
-              <span className="muted" style={{ fontSize: "0.75rem" }}>
-                {formatSec(startSec)} – {formatSec(endSec)} (
+              <Typography variant="label-md" tone="lime">
+                Subject frame ({aspectRatio})
+              </Typography>
+              <Typography variant="label-sm" tone="muted" tabularNums>
+                {formatDuration(startSec)} – {formatDuration(endSec)} (
                 {Math.max(0, Math.round(endSec - startSec))}s)
-              </span>
+              </Typography>
             </div>
 
             <p
-              className="clip-editor-caption-overlay"
+              className="sv-editor-caption-overlay"
               data-testid="clip-editor-caption-preview"
               style={{
                 color: primaryColor,
@@ -213,26 +249,30 @@ export function ClipEditorPanel({
                 borderColor: accentColor
               }}
             >
-              <span style={{ color: accentColor, fontWeight: 700 }}>● </span>
+              <span className="sv-weight-bold" style={{ color: accentColor }}>● </span>
               {previewCaptionText}
             </p>
-          </div>
+          </RecessedWell>
 
           {clip.mediaUrl ? (
             isExpired ? (
-              <button
-                type="button"
-                className="btn"
+              <SkeuoButton
+                variant="tab"
+                size="md"
+                fullWidth
                 data-testid="editor-download-locked-btn"
                 onClick={() => onRequestPaywall?.("expired")}
               >
-                Download locked (24h trial expired)
-              </button>
+                <Icon name="lock" size={16} />
+                <span>Download locked (24h trial expired)</span>
+              </SkeuoButton>
             ) : (
-              <a
+              <SkeuoButton
                 href={clip.mediaUrl}
                 download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
-                className="btn btn-primary"
+                variant="lime"
+                size="md"
+                fullWidth
                 data-testid="editor-download-clip-btn"
                 onClick={(event) => {
                   event.preventDefault();
@@ -242,265 +282,245 @@ export function ClipEditorPanel({
                   );
                 }}
               >
-                Download {clip.resolution} {clip.watermarked ? "(Watermarked)" : "(Clean)"}
-              </a>
+                <Icon name="download" size={16} />
+                <span>
+                  Download {clip.resolution} {clip.watermarked ? "(Watermarked)" : "(Clean)"}
+                </span>
+              </SkeuoButton>
             )
           ) : null}
 
-          {isTrialUser ? (
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="btn btn-sm"
+          {isFreeTrialPlan ? (
+            <div className="sv-cluster sv-gap-sm">
+              <SkeuoButton
+                variant="tab"
+                size="sm"
                 data-testid="editor-1080p-btn"
                 onClick={() => onRequestPaywall?.(isExpired ? "expired" : "resolution_1080p")}
               >
                 Export 1080p (Pro)
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
+              </SkeuoButton>
+              <SkeuoButton
+                variant="tab"
+                size="sm"
                 data-testid="editor-clean-export-btn"
                 onClick={() => onRequestPaywall?.(isExpired ? "expired" : "clean_export")}
               >
                 Clean export (Pro)
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
+              </SkeuoButton>
+              <SkeuoButton
+                variant="tab"
+                size="sm"
                 data-testid="editor-post-btn"
                 onClick={() => onRequestPaywall?.(isExpired ? "expired" : "post")}
               >
                 Post to Shorts / Reels (Pro)
-              </button>
+              </SkeuoButton>
             </div>
           ) : null}
         </div>
 
         {/* Focused Controls Form */}
-        <form className="form-stack" onSubmit={handleSubmit}>
+        <form className="sv-stack-md" onSubmit={handleSubmit}>
           {/* 1. Trim */}
-          <fieldset className="card-subtle stack-sm">
-            <legend className="editor-legend">1. Trim boundaries</legend>
-            <div className="timeframe-row">
-              <div className="field" style={{ flex: 1 }}>
-                <label htmlFor="clip-trim-start">Trim start (sec)</label>
-                <input
+          <fieldset className="skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset">
+            <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
+              1. Trim boundaries
+            </legend>
+            <div className="sv-timeframe-row">
+              <Field htmlFor="clip-trim-start" label="Trim start (sec)">
+                <Input
                   id="clip-trim-start"
                   type="number"
                   min={0}
                   max={Math.max(0, endSec - 1)}
-                  className="input"
                   value={startSec}
                   onChange={(e) =>
                     setStartSec(Math.max(0, Number(e.target.value) || 0))
                   }
                 />
-              </div>
-              <div className="field" style={{ flex: 1 }}>
-                <label htmlFor="clip-trim-end">Trim end (sec)</label>
-                <input
+              </Field>
+              <Field htmlFor="clip-trim-end" label="Trim end (sec)">
+                <Input
                   id="clip-trim-end"
                   type="number"
                   min={1}
                   max={maxDuration}
-                  className="input"
                   value={endSec}
                   onChange={(e) =>
                     setEndSec(Math.max(1, Number(e.target.value) || 1))
                   }
                 />
-              </div>
+              </Field>
             </div>
           </fieldset>
 
           {/* 2. Caption Text */}
-          <fieldset className="card-subtle stack-sm">
-            <legend className="editor-legend">2. Caption text</legend>
+          <fieldset className="skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset">
+            <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
+              2. Caption text
+            </legend>
             {cues.map((cue, idx) => (
-              <div key={`${cue.startSec}-${idx}`} className="field">
-                <label htmlFor={`clip-caption-cue-${idx}`}>
-                  Caption line {idx + 1} ({formatSec(cue.startSec)} –{" "}
-                  {formatSec(cue.endSec)})
-                </label>
-                <textarea
+              <Field
+                key={`${cue.startSec}-${idx}`}
+                htmlFor={`clip-caption-cue-${idx}`}
+                label={`Caption line ${idx + 1} (${formatDuration(cue.startSec)} – ${formatDuration(cue.endSec)})`}
+              >
+                <Textarea
                   id={`clip-caption-cue-${idx}`}
                   rows={2}
-                  className="input"
                   value={cue.text}
                   onChange={(e) => handleCueTextChange(idx, e.target.value)}
                 />
-              </div>
+              </Field>
             ))}
           </fieldset>
 
           {/* 3. Crop / Reframing */}
           <fieldset
-            className={`card-subtle stack-sm ${isTrialUser ? "editor-section-locked" : ""}`}
+            className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
+              isFreeTrialPlan ? "sv-editor-section-locked" : ""
+            }`}
             data-testid="editor-advanced-crop-section"
           >
-            <div className="row-between">
-              <legend className="editor-legend">3. Crop / reframing</legend>
-              {isTrialUser ? (
-                <button
-                  type="button"
-                  className="badge badge-amber"
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
+              <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
+                3. Crop / reframing
+              </legend>
+              {isFreeTrialPlan ? (
+                <SkeuoButton
+                  variant="tab"
+                  size="sm"
                   data-testid="unlock-advanced-crop-btn"
                   onClick={() => onRequestPaywall?.(isExpired ? "expired" : "edit")}
                 >
-                  Pro · Unlock crop
-                </button>
+                  <Icon name="lock" size={14} />
+                  <span>Pro · Unlock crop</span>
+                </SkeuoButton>
               ) : null}
             </div>
-            <div className="field">
-              <label htmlFor="clip-crop-offset">
-                Crop offset X ({cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`})
-              </label>
-              <input
-                id="clip-crop-offset"
-                type="range"
-                min={-50}
-                max={50}
-                step={5}
-                value={cropOffsetX}
-                disabled={isTrialUser}
-                onChange={(e) => setCropOffsetX(Number(e.target.value))}
-              />
-            </div>
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  isTrialUser
-                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
-                    : setCropOffsetX(-30)
-                }
-              >
-                Pan left (-30%)
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  isTrialUser
-                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
-                    : setCropOffsetX(0)
-                }
-              >
-                Center (0%)
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  isTrialUser
-                    ? onRequestPaywall?.(isExpired ? "expired" : "edit")
-                    : setCropOffsetX(30)
-                }
-              >
-                Pan right (+30%)
-              </button>
+
+            <RangeSlider
+              id="clip-crop-offset"
+              label={`Crop offset X (${cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`})`}
+              valueLabel={cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`}
+              min={-50}
+              max={50}
+              step={5}
+              value={cropOffsetX}
+              disabled={isFreeTrialPlan}
+              onChange={(e) => setCropOffsetX(Number(e.target.value))}
+            />
+
+            <div className="sv-cluster sv-gap-sm">
+              {CROP_PAN_PRESETS.map((preset) => (
+                <SkeuoButton
+                  key={preset.offset}
+                  variant={cropOffsetX === preset.offset ? "tab-active" : "tab"}
+                  size="sm"
+                  onClick={() => handleSelectCropOffset(preset.offset)}
+                >
+                  {preset.label}
+                </SkeuoButton>
+              ))}
             </div>
           </fieldset>
 
           {/* 4. Lightweight Appearance */}
           <fieldset
-            className={`card-subtle stack-sm ${isTrialUser ? "editor-section-locked" : ""}`}
+            className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
+              isFreeTrialPlan ? "sv-editor-section-locked" : ""
+            }`}
             data-testid="editor-advanced-appearance-section"
           >
-            <div className="row-between">
-              <legend className="editor-legend">4. Lightweight appearance</legend>
-              {isTrialUser ? (
-                <button
-                  type="button"
-                  className="badge badge-amber"
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
+              <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
+                4. Lightweight appearance
+              </legend>
+              {isFreeTrialPlan ? (
+                <SkeuoButton
+                  variant="tab"
+                  size="sm"
                   data-testid="unlock-advanced-appearance-btn"
                   onClick={() => onRequestPaywall?.(isExpired ? "expired" : "edit")}
                 >
-                  Pro · Unlock styling
-                </button>
+                  <Icon name="lock" size={14} />
+                  <span>Pro · Unlock styling</span>
+                </SkeuoButton>
               ) : null}
             </div>
-            <div className="timeframe-row">
-              <div className="field" style={{ flex: 1 }}>
-                <label htmlFor="clip-appearance-style">Caption style</label>
-                <select
+
+            <div className="sv-timeframe-row">
+              <Field htmlFor="clip-appearance-style" label="Caption style">
+                <Select
                   id="clip-appearance-style"
-                  className="input"
                   value={captionStyle}
-                  disabled={isTrialUser}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setCaptionStyle(e.target.value)}
-                >
-                  {CAPTION_STYLES.map((style) => (
-                    <option key={style.id} value={style.id}>
-                      {style.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field" style={{ flex: 1 }}>
-                <label htmlFor="clip-appearance-font">Font</label>
-                <select
+                  options={CAPTION_STYLES.map((style) => ({
+                    value: style.id,
+                    label: style.label
+                  }))}
+                />
+              </Field>
+              <Field htmlFor="clip-appearance-font" label="Font">
+                <Select
                   id="clip-appearance-font"
-                  className="input"
                   value={fontFamily}
-                  disabled={isTrialUser}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setFontFamily(e.target.value)}
-                >
-                  {EDITOR_FONT_FAMILIES.map((font) => (
-                    <option key={font} value={font}>
-                      {font}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  options={EDITOR_FONT_FAMILIES.map((font) => ({
+                    value: font,
+                    label: font
+                  }))}
+                />
+              </Field>
             </div>
 
-            <div className="timeframe-row">
-              <div className="field" style={{ flex: 1 }}>
-                <label htmlFor="clip-appearance-accent">Accent color</label>
-                <input
+            <div className="sv-timeframe-row">
+              <Field htmlFor="clip-appearance-accent" label="Accent color">
+                <Input
                   id="clip-appearance-accent"
                   type="text"
-                  className="input"
                   value={accentColor}
-                  disabled={isTrialUser}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setAccentColor(e.target.value)}
                 />
-              </div>
-              <div className="field" style={{ flex: 1 }}>
-                <label htmlFor="clip-appearance-primary">Text color</label>
-                <input
+              </Field>
+              <Field htmlFor="clip-appearance-primary" label="Text color">
+                <Input
                   id="clip-appearance-primary"
                   type="text"
-                  className="input"
                   value={primaryColor}
-                  disabled={isTrialUser}
+                  disabled={isFreeTrialPlan}
                   onChange={(e) => setPrimaryColor(e.target.value)}
                 />
-              </div>
+              </Field>
             </div>
           </fieldset>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-            <button
+          <div className="sv-justify-end">
+            <SkeuoButton
               type="submit"
-              className="btn btn-primary"
+              variant="lime"
+              size="md"
               data-testid="save-clip-edits-btn"
               disabled={saving}
             >
-              {isExpired
-                ? "Unlock to save edits"
-                : saving
-                ? "Saving & re-rendering..."
-                : isTrialUser
-                ? "Save trim & caption preview"
-                : "Save & re-render clip"}
-            </button>
+              <Icon name="check" size={16} />
+              <span>
+                {isExpired
+                  ? "Unlock to save edits"
+                  : saving
+                  ? "Saving & re-rendering..."
+                  : isFreeTrialPlan
+                  ? "Save trim & caption preview"
+                  : "Save & re-render clip"}
+              </span>
+            </SkeuoButton>
           </div>
         </form>
       </div>
-    </section>
+    </HardwareChassis>
   );
 }
