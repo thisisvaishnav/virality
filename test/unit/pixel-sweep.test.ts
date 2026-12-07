@@ -285,7 +285,7 @@ describe("pixel sweep progression", () => {
     stop();
   });
 
-  it("opts in hero-pixel-gradient and studio-pixel-accent on LandingPage while leaving other routes and canvases static", () => {
+  it("opts in LandingPage sweep triggers while leaving other routes static", () => {
     const defaultCanvasHtml = renderToStaticMarkup(
       h(DitheredCanvas, { id: "static-test", gradient: heroPixelGradient })
     );
@@ -305,8 +305,8 @@ describe("pixel sweep progression", () => {
     const landingHtml = renderToStaticMarkup(h(LandingPage));
     expect(landingHtml).toMatch(/id="hero-pixel-gradient"[^>]*data-reveal-trigger="immediate"/);
     expect(landingHtml).toMatch(/id="studio-pixel-accent"[^>]*data-reveal-trigger="immediate"/);
-    expect(landingHtml).toMatch(/id="cta-pixel-gradient"[^>]*data-reveal-trigger="static"/);
-    expect(landingHtml).toMatch(/id="bottom-pixel-gradient"[^>]*data-reveal-trigger="static"/);
+    expect(landingHtml).toMatch(/id="cta-pixel-gradient"[^>]*data-reveal-trigger="in-view"/);
+    expect(landingHtml).toMatch(/id="bottom-pixel-gradient"[^>]*data-reveal-trigger="in-view"/);
 
     for (const staticElement of [
       h(PricingPage),
@@ -316,6 +316,7 @@ describe("pixel sweep progression", () => {
     ]) {
       const html = renderToStaticMarkup(staticElement);
       expect(html).not.toContain('data-reveal-trigger="immediate"');
+      expect(html).not.toContain('data-reveal-trigger="in-view"');
     }
   });
 });
