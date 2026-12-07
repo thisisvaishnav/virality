@@ -1,0 +1,446 @@
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_DARK_RAMP,
+  REDUCED_MOTION_MEDIA_QUERY,
+  bottomPixelGradient,
+  ctaPixelGradient,
+  heroPixelGradient,
+  mountDitheredCanvas,
+  prefersReducedMotion,
+  renderDitheredGrid,
+  studioAccentGradient
+} from "../../src/client/components/ui/index.js";
+import { LandingPage } from "../../src/client/pages/LandingPage.js";
+
+interface DrawnPixel {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+}
+
+function createFakeCanvasEnv(options?: {
+  width?: number;
+  height?: number;
+  reducedMotion?: boolean;
+}) {
+  let width = options?.width ?? 300;
+  let height = options?.height ?? 120;
+  let reducedMotion = options?.reducedMotion ?? false;
+  let nextRafId = 1;
+
+  const pixels: DrawnPixel[] = [];
+  let fillStyle = "";
+  const clearRect = vi.fn(() => {
+    pixels.length = 0;
+  });
+  const fillRect = vi.fn((x: number, y: number, w: number, h: number) => {
+    pixels.push({ x, y, w, h, color: fillStyle });
+  });
+
+  const ctx = {
+    get fillStyle() {
+      return fillStyle;
+    },
+    set fillStyle(value: string) {
+      fillStyle = value;
+    },
+    clearRect,
+    fillRect
+  } as unknown as CanvasRenderingContext2D;
+
+  const canvas = {
+    width: 0,
+    height: 0,
+    getBoundingClientRect: () => ({ width, height }),
+    getContext: (type: "2d") => (type === "2d" ? ctx : null)
+  };
+
+  const rafQueue = new Map<number, (ts: number) => void>();
+  const canceledRafIds: number[] = [];
+  const resizeObserverCallbacks = new Set<() => void>();
+  const windowResizeListeners = new Set<() => void>();
+  const mediaChangeListeners = new Set<(event: { matches: boolean }) => void>();
+
+  const requestAnimationFrame = vi.fn((cb: (ts: number) => void) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  });
+
+  const cancelAnimationFrame = vi.fn((id: number) => {
+    canceledRafIds.push(id);
+    rafQueue.delete(id);
+  });
+
+  const env = {
+    matchMedia: vi.fn((query: string) => {
+      expect(query).toBe(REDUCED_MOTION_MEDIA_QUERY);
+      return {
+        get matches() {
+          return reducedMotion;
+        },
+        addEventListener: (_type: "change", listener: (event: { matches: boolean }) => void) => {
+          mediaChangeListeners.add(listener);
+        },
+        removeEventListener: (_type: "change", listener: (event: { matches: boolean }) => void) => {
+          mediaChangeListeners.delete(listener);
+        }
+      };
+    }),
+    requestAnimationFrame,
+    cancelAnimationFrame,
+    observeElementResize: vi.fn((_target: unknown, onResize: () => void) => {
+      resizeObserverCallbacks.add(onResize);
+      return () => {
+        resizeObserverCallbacks.delete(onResize);
+      };
+    }),
+    addWindowResizeListener: vi.fn((listener: () => void) => {
+      windowResizeListeners.add(listener);
+    }),
+    removeWindowResizeListener: vi.fn((listener: () => void) => {
+      windowResizeListeners.delete(listener);
+    })
+  };
+
+  return {
+    canvas,
+    env,
+    pixels,
+    clearRect,
+    fillRect,
+    requestAnimationFrame,
+    cancelAnimationFrame,
+    canceledRafIds,
+    flushFrame(ts: number) {
+      const next = rafQueue.entries().next();
+      if (next.done) {
+        return false;
+      }
+      const [id, cb] = next.value;
+      rafQueue.delete(id);
+      cb(ts);
+      return true;
+    },
+    resizeContainer(nextWidth: number, nextHeight: number) {
+      width = nextWidth;
+      height = nextHeight;
+      for (const cb of resizeObserverCallbacks) {
+        cb();
+      }
+    },
+    resizeWindow(nextWidth: number, nextHeight: number) {
+      width = nextWidth;
+      height = nextHeight;
+      for (const listener of windowResizeListeners) {
+        listener();
+      }
+    },
+    setReducedMotion(next: boolean) {
+      reducedMotion = next;
+      for (const listener of mediaChangeListeners) {
+        listener({ matches: next });
+      }
+    },
+    get pendingRafCount() {
+      return rafQueue.size;
+    },
+    get resizeObserverCount() {
+      return resizeObserverCallbacks.size;
+    },
+    get windowResizeListenerCount() {
+      return windowResizeListeners.size;
+    },
+    get mediaChangeListenerCount() {
+      return mediaChangeListeners.size;
+    }
+  };
+}
+
+function renderExpectedRestingPixels(
+  gradient: typeof heroPixelGradient,
+  width: number,
+  height: number,
+  pixelSize = 6,
+  gap = 1
+): DrawnPixel[] {
+  const expected: DrawnPixel[] = [];
+  let fillStyle = "";
+  const ctx = {
+    get fillStyle() {
+      return fillStyle;
+    },
+    set fillStyle(value: string) {
+      fillStyle = value;
+    },
+    clearRect: () => {
+      expected.length = 0;
+    },
+    fillRect: (x: number, y: number, w: number, h: number) => {
+      expected.push({ x, y, w, h, color: fillStyle });
+    }
+  } as unknown as CanvasRenderingContext2D;
+
+  renderDitheredGrid(ctx, {
+    width,
+    height,
+    pixelSize,
+    gap,
+    ramp: DEFAULT_DARK_RAMP,
+    gradient,
+    sweepProgress: 1
+  });
+  return expected;
+}
+
+describe("pixel sweep reduced motion and resize stability", () => {
+  it("detects prefers-reduced-motion safely across matchMedia variants and missing window", () => {
+    expect(REDUCED_MOTION_MEDIA_QUERY).toBe("(prefers-reduced-motion: reduce)");
+    expect(prefersReducedMotion(undefined)).toBe(false);
+    expect(prefersReducedMotion(() => null)).toBe(false);
+    expect(
+      prefersReducedMotion((query) => ({
+        matches: query === REDUCED_MOTION_MEDIA_QUERY
+      }))
+    ).toBe(true);
+    expect(prefersReducedMotion(() => ({ matches: false }))).toBe(false);
+  });
+
+  it("bypasses RAF sweep and renders the final resting frame immediately for all landing gradients when prefers-reduced-motion: reduce matches", () => {
+    for (const [gradient, pixelSize, width, height] of [
+      [heroPixelGradient, 6, 300, 120],
+      [studioAccentGradient, 5, 256, 96],
+      [ctaPixelGradient, 6, 420, 180],
+      [bottomPixelGradient, 6, 480, 200]
+    ] as const) {
+      const fake = createFakeCanvasEnv({ width, height, reducedMotion: true });
+      const completedState = { current: false };
+
+      const cleanup = mountDitheredCanvas({
+        canvas: fake.canvas,
+        pixelSize,
+        gap: 1,
+        ramp: DEFAULT_DARK_RAMP,
+        gradient,
+        revealTrigger: "immediate",
+        completedState,
+        env: fake.env
+      });
+
+      expect(fake.requestAnimationFrame).not.toHaveBeenCalled();
+      expect(fake.pendingRafCount).toBe(0);
+      expect(completedState.current).toBe(true);
+      expect(fake.pixels).toEqual(
+        renderExpectedRestingPixels(gradient, width, height, pixelSize, 1)
+      );
+
+      // Resizing while reduced motion is active redraws resting gradient at updated dimensions without RAF
+      fake.resizeContainer(width + 120, height + 60);
+      expect(fake.canvas.width).toBe(width + 120);
+      expect(fake.canvas.height).toBe(height + 60);
+      expect(fake.requestAnimationFrame).not.toHaveBeenCalled();
+      expect(fake.pixels).toEqual(
+        renderExpectedRestingPixels(gradient, width + 120, height + 60, pixelSize, 1)
+      );
+
+      cleanup();
+    }
+  });
+
+  it("preserves completed state and redraws static resting gradient on container/window resize and remount without replaying sweep", () => {
+    const fake = createFakeCanvasEnv({ width: 300, height: 120, reducedMotion: false });
+    const completedState = { current: false };
+
+    const cleanup = mountDitheredCanvas({
+      canvas: fake.canvas,
+      pixelSize: 6,
+      gap: 1,
+      ramp: DEFAULT_DARK_RAMP,
+      gradient: heroPixelGradient,
+      revealTrigger: "immediate",
+      revealDurationMs: 2400,
+      completedState,
+      env: fake.env
+    });
+
+    // Complete the one-shot sweep
+    expect(fake.flushFrame(1000)).toBe(true);
+    expect(fake.flushFrame(3400)).toBe(true);
+    expect(completedState.current).toBe(true);
+    expect(fake.pendingRafCount).toBe(0);
+    const rafCallsAfterComplete = fake.requestAnimationFrame.mock.calls.length;
+
+    // Container ResizeObserver resize after completion redraws static resting frame at new size
+    fake.resizeContainer(480, 180);
+    expect(fake.canvas.width).toBe(480);
+    expect(fake.canvas.height).toBe(180);
+    expect(fake.requestAnimationFrame.mock.calls.length).toBe(rafCallsAfterComplete);
+    expect(fake.pendingRafCount).toBe(0);
+    expect(fake.pixels).toEqual(
+      renderExpectedRestingPixels(heroPixelGradient, 480, 180, 6, 1)
+    );
+
+    // Window resize event after completion redraws static resting frame at new size without replay
+    fake.resizeWindow(640, 240);
+    expect(fake.canvas.width).toBe(640);
+    expect(fake.canvas.height).toBe(240);
+    expect(fake.requestAnimationFrame.mock.calls.length).toBe(rafCallsAfterComplete);
+    expect(fake.pixels).toEqual(
+      renderExpectedRestingPixels(heroPixelGradient, 640, 240, 6, 1)
+    );
+
+    cleanup();
+
+    // If effect re-runs after completion (e.g. parent re-render on resize), sweep does NOT replay
+    const remountCleanup = mountDitheredCanvas({
+      canvas: fake.canvas,
+      pixelSize: 6,
+      gap: 1,
+      ramp: DEFAULT_DARK_RAMP,
+      gradient: heroPixelGradient,
+      revealTrigger: "immediate",
+      revealDurationMs: 2400,
+      completedState,
+      env: fake.env
+    });
+    expect(fake.requestAnimationFrame.mock.calls.length).toBe(rafCallsAfterComplete);
+    expect(fake.pendingRafCount).toBe(0);
+    expect(fake.pixels).toEqual(
+      renderExpectedRestingPixels(heroPixelGradient, 640, 240, 6, 1)
+    );
+    remountCleanup();
+  });
+
+  it("adapts dimensions cleanly during an in-progress sweep without crashing or leaking frames/observers", () => {
+    const fake = createFakeCanvasEnv({ width: 300, height: 120, reducedMotion: false });
+    const completedState = { current: false };
+
+    const cleanup = mountDitheredCanvas({
+      canvas: fake.canvas,
+      pixelSize: 6,
+      gap: 1,
+      ramp: DEFAULT_DARK_RAMP,
+      gradient: heroPixelGradient,
+      revealTrigger: "immediate",
+      revealDurationMs: 2400,
+      completedState,
+      env: fake.env
+    });
+
+    expect(fake.resizeObserverCount).toBe(1);
+    expect(fake.windowResizeListenerCount).toBe(1);
+    expect(fake.mediaChangeListenerCount).toBe(1);
+    expect(fake.pendingRafCount).toBe(1);
+
+    // Advance partway through the sweep (1200ms -> easeOutCubic(0.5) = 0.875)
+    expect(fake.flushFrame(1000)).toBe(true);
+    expect(fake.flushFrame(2200)).toBe(true);
+    expect(completedState.current).toBe(false);
+    expect(fake.pendingRafCount).toBe(1);
+    const rafCountBeforeResize = fake.requestAnimationFrame.mock.calls.length;
+
+    // Resize while sweep is in progress -> updates dimensions at current progress without starting a second RAF loop
+    fake.resizeContainer(420, 160);
+    expect(fake.canvas.width).toBe(420);
+    expect(fake.canvas.height).toBe(160);
+    expect(fake.requestAnimationFrame.mock.calls.length).toBe(rafCountBeforeResize);
+    expect(fake.pendingRafCount).toBe(1);
+
+    // Degenerate zero or non-finite dimensions do not crash
+    fake.resizeWindow(0, Number.NaN);
+    expect(fake.canvas.width).toBe(1);
+    expect(fake.canvas.height).toBe(1);
+    expect(fake.pendingRafCount).toBe(1);
+
+    // Recover to normal size and finish sweep cleanly
+    fake.resizeContainer(360, 140);
+    expect(fake.flushFrame(3400)).toBe(true);
+    expect(completedState.current).toBe(true);
+    expect(fake.pendingRafCount).toBe(0);
+    expect(fake.pixels).toEqual(
+      renderExpectedRestingPixels(heroPixelGradient, 360, 140, 6, 1)
+    );
+
+    // Cleanup removes all observers and listeners
+    cleanup();
+    expect(fake.resizeObserverCount).toBe(0);
+    expect(fake.windowResizeListenerCount).toBe(0);
+    expect(fake.mediaChangeListenerCount).toBe(0);
+    expect(fake.pendingRafCount).toBe(0);
+  });
+
+  it("cancels an active sweep on unmount or dynamic reduced-motion toggle and ignores late callbacks", () => {
+    const fake = createFakeCanvasEnv({ width: 300, height: 120, reducedMotion: false });
+    const completedState = { current: false };
+
+    const cleanupDynamic = mountDitheredCanvas({
+      canvas: fake.canvas,
+      pixelSize: 6,
+      gap: 1,
+      ramp: DEFAULT_DARK_RAMP,
+      gradient: studioAccentGradient,
+      revealTrigger: "immediate",
+      revealDurationMs: 2400,
+      completedState,
+      env: fake.env
+    });
+
+    expect(fake.flushFrame(1000)).toBe(true);
+    expect(fake.pendingRafCount).toBe(1);
+
+    // Toggling reduced-motion ON mid-sweep cancels RAF immediately and draws resting frame
+    fake.setReducedMotion(true);
+    expect(fake.pendingRafCount).toBe(0);
+    expect(fake.canceledRafIds).toHaveLength(1);
+    expect(completedState.current).toBe(true);
+    expect(fake.pixels).toEqual(
+      renderExpectedRestingPixels(studioAccentGradient, 300, 120, 6, 1)
+    );
+    cleanupDynamic();
+
+    // Unmounting mid-sweep cancels pending RAF and ignores late resize or null-context draws
+    const midUnmount = createFakeCanvasEnv({ width: 240, height: 100, reducedMotion: false });
+    const cleanupMid = mountDitheredCanvas({
+      canvas: midUnmount.canvas,
+      pixelSize: 6,
+      gap: 1,
+      ramp: DEFAULT_DARK_RAMP,
+      gradient: heroPixelGradient,
+      revealTrigger: "immediate",
+      env: midUnmount.env
+    });
+    expect(midUnmount.pendingRafCount).toBe(1);
+    cleanupMid();
+    expect(midUnmount.pendingRafCount).toBe(0);
+    expect(midUnmount.canceledRafIds).toHaveLength(1);
+    expect(midUnmount.resizeObserverCount).toBe(0);
+    expect(midUnmount.windowResizeListenerCount).toBe(0);
+    expect(midUnmount.mediaChangeListenerCount).toBe(0);
+
+    // Null 2D context does not throw on mount or resize
+    const nullCtxCleanup = mountDitheredCanvas({
+      canvas: {
+        width: 0,
+        height: 0,
+        getBoundingClientRect: () => ({ width: 200, height: 100 }),
+        getContext: () => null
+      },
+      gradient: heroPixelGradient,
+      revealTrigger: "immediate",
+      env: midUnmount.env
+    });
+    expect(() => midUnmount.resizeContainer(300, 150)).not.toThrow();
+    nullCtxCleanup();
+
+    // SSR / Node render of LandingPage with all 4 canvases does not crash without window
+    const landingHtml = renderToStaticMarkup(h(LandingPage));
+    expect(landingHtml).toContain('id="hero-pixel-gradient"');
+    expect(landingHtml).toContain('id="studio-pixel-accent"');
+    expect(landingHtml).toContain('id="cta-pixel-gradient"');
+    expect(landingHtml).toContain('id="bottom-pixel-gradient"');
+  });
+});
