@@ -159,6 +159,44 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await memberPage.getByTestId("app-mobile-menu-btn").click();
     await memberPage.setViewportSize({ width: 1280, height: 720 });
 
+    // Active Member visiting / and /pricing sees Identity dropdown without Billing
+    await memberPage.goto(server.baseUrl, { waitUntil: "networkidle" });
+    const activeMemberHeader = memberPage.locator("header");
+    assert.equal(
+      await activeMemberHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+      "/app"
+    );
+    assert.equal(await activeMemberHeader.getByRole("link", { name: "Sign in" }).count(), 0);
+    assert.equal(await activeMemberHeader.getByRole("link", { name: /Generate video/i }).count(), 0);
+    await activeMemberHeader.getByTestId("public-identity-trigger").click();
+    const activeMemberMenu = activeMemberHeader.getByRole("menu", { name: "Identity menu" });
+    await activeMemberMenu.waitFor({ state: "visible" });
+    await activeMemberMenu.locator(`[title="${memberEmail}"]`).waitFor({ state: "visible" });
+    assert.equal(
+      await activeMemberMenu.getByRole("menuitem", { name: "Dashboard" }).getAttribute("href"),
+      "/app"
+    );
+    assert.equal(
+      await activeMemberMenu.getByRole("menuitem", { name: "Workspaces" }).getAttribute("href"),
+      "/app/workspaces"
+    );
+    assert.equal(
+      await activeMemberMenu.getByRole("menuitem", { name: "Approval Board" }).getAttribute("href"),
+      "/app/board"
+    );
+    assert.equal(await activeMemberMenu.getByRole("menuitem", { name: "Billing" }).count(), 0);
+    await activeMemberMenu.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
+
+    await memberPage.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
+    await memberPage.locator("header").getByTestId("public-identity-trigger").click();
+    const pricingMemberMenu = memberPage
+      .locator("header")
+      .getByRole("menu", { name: "Identity menu" });
+    await pricingMemberMenu.waitFor({ state: "visible" });
+    assert.equal(await pricingMemberMenu.getByRole("menuitem", { name: "Billing" }).count(), 0);
+    await pricingMemberMenu.getByRole("menuitem", { name: "Dashboard" }).click();
+    await memberPage.waitForURL((url) => url.pathname === "/app");
+
     // Owner reloads Workspaces and sees Active status badge for teammate
     await ownerPage.reload({ waitUntil: "networkidle" });
     const updatedSeatPanel =
@@ -299,7 +337,87 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     const suspendedScreen = memberPage.getByTestId("seat-suspended-screen");
     await suspendedScreen.waitFor({ state: "visible" });
     await assertSkeuoAndMobileNoOverflow("seat-suspended-screen");
-    await suspendedScreen.getByRole("button", { name: "Sign out" }).click();
+
+    // Suspended Member visiting / sees Go to app + Identity dropdown with identityEmail, View seat status, Sign out
+    await memberPage.goto(server.baseUrl, { waitUntil: "networkidle" });
+    const suspendedHeader = memberPage.locator("header");
+    assert.equal(
+      await suspendedHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+      "/app"
+    );
+    assert.equal(await suspendedHeader.getByRole("link", { name: "Sign in" }).count(), 0);
+    assert.equal(await suspendedHeader.getByRole("link", { name: /Generate video/i }).count(), 0);
+
+    // Mobile drawer also omits Sign in when suspended
+    await memberPage.setViewportSize({ width: 375, height: 812 });
+    const suspendedMobileToggle = suspendedHeader.getByRole("button", {
+      name: /Open navigation menu/i
+    });
+    await suspendedMobileToggle.click();
+    const suspendedMobileNav = memberPage.getByRole("navigation", { name: "Mobile navigation" });
+    await suspendedMobileNav.waitFor({ state: "visible" });
+    assert.equal(await suspendedMobileNav.getByRole("link", { name: "Sign in" }).count(), 0);
+    await suspendedHeader.getByRole("button", { name: /Close navigation menu/i }).click();
+    await memberPage.setViewportSize({ width: 1280, height: 720 });
+
+    const suspendedTrigger = suspendedHeader.getByTestId("public-identity-trigger");
+    await suspendedTrigger.waitFor({ state: "visible" });
+    await suspendedTrigger.click();
+    const suspendedMenu = suspendedHeader.getByRole("menu", { name: "Identity menu" });
+    await suspendedMenu.waitFor({ state: "visible" });
+    await suspendedMenu.locator(`[title="${memberEmail}"]`).waitFor({ state: "visible" });
+    assert.ok((await suspendedMenu.textContent())?.includes(memberEmail));
+    assert.equal(
+      await suspendedMenu.getByRole("menuitem", { name: "View seat status" }).getAttribute("href"),
+      "/app"
+    );
+    assert.equal(await suspendedMenu.getByRole("separator").count(), 1);
+    await suspendedMenu.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
+    assert.equal(await suspendedMenu.getByRole("menuitem", { name: "Dashboard" }).count(), 0);
+    assert.equal(await suspendedMenu.getByRole("menuitem", { name: "Workspaces" }).count(), 0);
+    assert.equal(await suspendedMenu.getByRole("menuitem", { name: "Approval Board" }).count(), 0);
+    assert.equal(await suspendedMenu.getByRole("menuitem", { name: "Billing" }).count(), 0);
+
+    // Clicking View seat status navigates to /app and shows suspended screen
+    await suspendedMenu.getByRole("menuitem", { name: "View seat status" }).click();
+    await memberPage.waitForURL((url) => url.pathname === "/app");
+    await memberPage.getByTestId("seat-suspended-screen").waitFor({ state: "visible" });
+
+    // Returning to / and clicking Sign out clears Supabase session, stays on /, and restores signed-out header
+    await memberPage.goto(server.baseUrl, { waitUntil: "networkidle" });
+    await memberPage.locator("header").getByTestId("public-identity-trigger").click();
+    await memberPage
+      .locator("header")
+      .getByRole("menu", { name: "Identity menu" })
+      .getByRole("menuitem", { name: "Sign out" })
+      .click();
+    await memberPage.locator("header").getByRole("link", { name: "Sign in" }).waitFor({
+      state: "visible"
+    });
+    assert.equal(new URL(memberPage.url()).pathname, "/");
+    assert.equal(
+      await memberPage.locator("header").getByRole("link", { name: "Sign in" }).getAttribute("href"),
+      "/login"
+    );
+    assert.equal(
+      await memberPage
+        .locator("header")
+        .getByRole("link", { name: /Generate video/i })
+        .getAttribute("href"),
+      "/signup"
+    );
+    assert.equal(await memberPage.locator("header").getByTestId("public-identity-trigger").count(), 0);
+    const hasAccessTokenAfterSignOut = await memberPage.evaluate(() => {
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith("sb-") && key.endsWith("-auth-token")) {
+          return true;
+        }
+      }
+      return false;
+    });
+    assert.equal(hasAccessTokenAfterSignOut, false);
+    await memberPage.goto(`${server.baseUrl}/app/workspaces`, { waitUntil: "networkidle" });
     await memberPage.waitForURL((url) => url.pathname === "/login");
 
     // Owner sees Suspended seat on Workspaces

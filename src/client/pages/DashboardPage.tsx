@@ -664,6 +664,9 @@ export function DashboardPage() {
         onClose={() => setDeleteTarget(null)}
         onDeleted={({ target, preservedPublishedPostsCount }) => {
           setDeleteTarget(null);
+          if (target.kind === "project") {
+            setProjects((prev) => prev.filter((proj) => proj.id !== target.id));
+          }
           setActionNotice(
             preservedPublishedPostsCount > 0
               ? `Deleted project "${target.title}" from Virality. ${preservedPublishedPostsCount} already-published social post(s) remain untouched.`
