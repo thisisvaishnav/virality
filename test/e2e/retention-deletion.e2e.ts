@@ -217,6 +217,9 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
       await page.getByTestId("confirm-delete-btn").click();
       await page.getByTestId("delete-confirmation-modal").waitFor({ state: "detached" });
       await page.getByTestId("dashboard-action-notice").waitFor({ state: "visible" });
+      await page.getByTestId(`dashboard-recent-project-${projectId}`).waitFor({
+        state: "detached"
+      });
 
       assert.equal(await page.getByTestId(`dashboard-recent-project-${projectId}`).count(), 0);
 
