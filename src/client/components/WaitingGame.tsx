@@ -5,6 +5,8 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent
 } from "react";
+import { createFlappyAudio, type FlappyAudio } from "../lib/flappy-audio.js";
+import { createFlappyLoop, type FlappyLoop } from "../lib/flappy-loop.js";
 import {
   FLAPPY_WORLD_HEIGHT,
   FLAPPY_WORLD_WIDTH,
@@ -16,6 +18,19 @@ import { Link } from "../lib/router.js";
 
 const MAX_DPR = 2;
 const WAVEFORM_BAR_COUNT = 32;
+
+function clearCanvas(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) {
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  if (ctx && canvas.width > 0 && canvas.height > 0) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  canvas.width = 0;
+  canvas.height = 0;
+}
 
 function drawPipeSegment(
   ctx: CanvasRenderingContext2D,
@@ -201,7 +216,7 @@ function drawFlappyFrame(
   ctx.fill();
 
   // Animated wing
-  const wingOffsetY = Math.sin(sim.wingPhase) * 3.2;
+  const wingOffsetY = reducedMotion ? 0 : Math.sin(sim.wingPhase) * 3.2;
   ctx.fillStyle = "#f8f8f0";
   ctx.strokeStyle = "#0b0d0a";
   ctx.lineWidth = 1.25;
@@ -268,7 +283,8 @@ export function WaitingGame({
 }: WaitingGameProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<FlappySimulation | null>(null);
-  const rafIdRef = useRef<number | null>(null);
+  const audioRef = useRef<FlappyAudio | null>(null);
+  const loopRef = useRef<FlappyLoop | null>(null);
   const completedRef = useRef<boolean>(completed);
   const onGameInteractRef = useRef(onGameInteract);
   const soundEnabledRef = useRef<boolean>(false);
@@ -284,41 +300,55 @@ export function WaitingGame({
   completedRef.current = completed;
   onGameInteractRef.current = onGameInteract;
 
-  useEffect(() => {
-    soundEnabledRef.current = soundEnabled;
-  }, [soundEnabled]);
+  const getAudio = useCallback((): FlappyAudio => {
+    if (!audioRef.current) {
+      audioRef.current = createFlappyAudio();
+    }
+    return audioRef.current;
+  }, []);
 
   const getSimulation = useCallback((): FlappySimulation => {
     if (!simRef.current) {
-      simRef.current = createFlappySimulation();
+      simRef.current = createFlappySimulation({
+        callbacks: {
+          onFlap: () => audioRef.current?.playFlap(),
+          onScore: () => audioRef.current?.playPoint(),
+          onCrash: () => audioRef.current?.playCrash()
+        }
+      });
     }
     return simRef.current;
   }, []);
 
-  const drawCurrent = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return;
-    }
-    const sim = getSimulation();
-    const dpr =
-      typeof window !== "undefined" ? Math.min(MAX_DPR, window.devicePixelRatio || 1) : 1;
-    const targetW = Math.round(FLAPPY_WORLD_WIDTH * dpr);
-    const targetH = Math.round(FLAPPY_WORLD_HEIGHT * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    drawFlappyFrame(ctx, sim, dpr, reducedMotion);
-  }, [getSimulation]);
+  const drawCurrent = useCallback(
+    (reducedMotionOverride?: boolean) => {
+      const canvas = canvasRef.current;
+      if (!canvas || completedRef.current) {
+        return;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        return;
+      }
+      const sim = getSimulation();
+      const dpr =
+        typeof window !== "undefined" ? Math.min(MAX_DPR, window.devicePixelRatio || 1) : 1;
+      const targetW = Math.round(FLAPPY_WORLD_WIDTH * dpr);
+      const targetH = Math.round(FLAPPY_WORLD_HEIGHT * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      const reducedMotion =
+        reducedMotionOverride ??
+        loopRef.current?.isReducedMotion() ??
+        (typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      drawFlappyFrame(ctx, sim, dpr, reducedMotion);
+    },
+    [getSimulation]
+  );
 
   const syncDiscreteState = useCallback((sim: FlappySimulation) => {
     if (sim.score !== lastScoreRef.current) {
@@ -335,39 +365,36 @@ export function WaitingGame({
     }
   }, []);
 
-  const stopLoop = useCallback(() => {
-    if (rafIdRef.current !== null && typeof window !== "undefined") {
-      window.cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-  }, []);
-
-  const startLoop = useCallback(() => {
-    if (rafIdRef.current !== null || completedRef.current || typeof window === "undefined") {
+  const handleSoundToggle = useCallback(() => {
+    if (completedRef.current) {
       return;
     }
-    let lastTs = performance.now();
-    const tick = (now: number) => {
-      rafIdRef.current = null;
-      const sim = getSimulation();
-      if (completedRef.current || sim.phase !== "playing") {
-        drawCurrent();
-        return;
-      }
-      const dt = (now - lastTs) / 1000;
-      lastTs = now;
-      sim.step(dt);
-      syncDiscreteState(sim);
-      drawCurrent();
-      if (sim.phase === "playing" && !completedRef.current) {
-        rafIdRef.current = window.requestAnimationFrame(tick);
-      }
-    };
-    rafIdRef.current = window.requestAnimationFrame(tick);
-  }, [drawCurrent, getSimulation, syncDiscreteState]);
+    const audio = getAudio();
+    const next = !soundEnabledRef.current;
+    soundEnabledRef.current = next;
+    setSoundEnabled(next);
+    audio.setEnabled(next);
+  }, [getAudio]);
+
+  const teardownResources = useCallback((resetUiSound: boolean) => {
+    loopRef.current?.dispose();
+    loopRef.current = null;
+    audioRef.current?.close();
+    audioRef.current = null;
+    soundEnabledRef.current = false;
+    if (resetUiSound) {
+      setSoundEnabled(false);
+    }
+    clearCanvas(canvasRef.current);
+  }, []);
+
+  const handleHideClick = useCallback(() => {
+    teardownResources(true);
+    void onHidePermanently();
+  }, [onHidePermanently, teardownResources]);
 
   const handleFlap = useCallback(() => {
-    if (completedRef.current) {
+    if (completedRef.current || loopRef.current?.isHidden()) {
       return;
     }
     const sim = getSimulation();
@@ -378,32 +405,61 @@ export function WaitingGame({
     if (sim.flap()) {
       syncDiscreteState(sim);
       drawCurrent();
-      startLoop();
+      loopRef.current?.start();
     }
-  }, [drawCurrent, getSimulation, startLoop, syncDiscreteState]);
+  }, [drawCurrent, getSimulation, syncDiscreteState]);
 
   const handlePlayAgain = useCallback(() => {
     if (completedRef.current) {
       return;
     }
-    stopLoop();
+    loopRef.current?.stop();
     const sim = getSimulation();
     sim.reset();
     syncDiscreteState(sim);
     drawCurrent();
     canvasRef.current?.focus({ preventScroll: true });
-  }, [drawCurrent, getSimulation, stopLoop, syncDiscreteState]);
+  }, [drawCurrent, getSimulation, syncDiscreteState]);
 
-  // Initial draw & pause/cleanup on completion or unmount
+  // Animation loop, visibility pause/resume, reduced-motion listener, and full teardown
   useEffect(() => {
-    drawCurrent();
     if (completed) {
-      stopLoop();
+      teardownResources(true);
+      return;
     }
+
+    const loop = createFlappyLoop({
+      canResume: () => !completedRef.current && getSimulation().phase === "playing",
+      onFrame: (dt, reducedMotion) => {
+        const sim = getSimulation();
+        if (completedRef.current || sim.phase !== "playing") {
+          drawCurrent(reducedMotion);
+          return false;
+        }
+        sim.step(dt);
+        syncDiscreteState(sim);
+        drawCurrent(reducedMotion);
+        return sim.phase === "playing" && !completedRef.current;
+      },
+      onReducedMotionChange: (reducedMotion) => {
+        drawCurrent(reducedMotion);
+      }
+    });
+
+    loopRef.current = loop;
+    drawCurrent(loop.isReducedMotion());
+    if (getSimulation().phase === "playing") {
+      loop.start();
+    }
+
     return () => {
-      stopLoop();
+      loop.dispose();
+      if (loopRef.current === loop) {
+        loopRef.current = null;
+      }
+      teardownResources(false);
     };
-  }, [completed, drawCurrent, stopLoop]);
+  }, [completed, drawCurrent, getSimulation, syncDiscreteState, teardownResources]);
 
   // Global keyboard controls: Space / ArrowUp without page scrolling
   useEffect(() => {
@@ -411,6 +467,9 @@ export function WaitingGame({
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (loopRef.current?.isHidden()) {
+        return;
+      }
       const isSpace = event.code === "Space" || event.key === " ";
       const isArrowUp = event.code === "ArrowUp" || event.key === "ArrowUp";
       if (!isSpace && !isArrowUp) {
@@ -478,7 +537,8 @@ export function WaitingGame({
             className="btn btn-sm"
             data-testid="waiting-game-sound-toggle"
             aria-pressed={soundEnabled}
-            onClick={() => setSoundEnabled((prev) => !prev)}
+            disabled={completed}
+            onClick={handleSoundToggle}
           >
             Sound: {soundEnabled ? "On" : "Off"}
           </button>
@@ -487,7 +547,7 @@ export function WaitingGame({
             className="btn btn-sm"
             data-testid="hide-waiting-game-btn"
             disabled={hiding}
-            onClick={() => void onHidePermanently()}
+            onClick={handleHideClick}
           >
             {hiding ? "Hiding..." : "Hide game permanently"}
           </button>
