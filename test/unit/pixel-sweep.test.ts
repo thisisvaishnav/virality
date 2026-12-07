@@ -1,19 +1,21 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicFooter } from "../../src/client/components/PublicFooter.js";
 import { AtmosphericSection } from "../../src/client/components/layout/index.js";
 import {
   DEFAULT_DARK_RAMP,
-  DEFAULT_PIXEL_SWEEP_DURATION_MS,
   DitheredCanvas,
-  computeSweepProgress,
-  easeOutCubic,
   heroPixelGradient,
-  renderDitheredGrid,
-  startPixelSweep,
   studioAccentGradient
 } from "../../src/client/components/ui/index.js";
+import {
+  DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  computeSweepProgress,
+  easeOutCubic,
+  renderDitheredGrid,
+  startPixelSweep
+} from "../../src/client/components/ui/pixelSweep.js";
 import { FaqPage } from "../../src/client/pages/FaqPage.js";
 import { LandingPage } from "../../src/client/pages/LandingPage.js";
 import { PricingPage } from "../../src/client/pages/PricingPage.js";
@@ -49,7 +51,41 @@ function createRecordingCanvasContext() {
   };
 }
 
+function installFakeRaf() {
+  let nextId = 1;
+  const queue = new Map<number, (ts: number) => void>();
+  const canceled: number[] = [];
+
+  vi.stubGlobal("requestAnimationFrame", (cb: (ts: number) => void) => {
+    const id = nextId++;
+    queue.set(id, cb);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    canceled.push(id);
+    queue.delete(id);
+  });
+
+  return {
+    queue,
+    canceled,
+    flushFrame(ts: number) {
+      const entry = queue.entries().next();
+      if (entry.done) {
+        return false;
+      }
+      const [id, cb] = entry.value;
+      queue.delete(id);
+      cb(ts);
+      return true;
+    }
+  };
+}
+
 describe("pixel sweep progression", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
   it("uses a 2400ms default duration and cubic ease-out deceleration clamped to [0, 1]", () => {
     expect(DEFAULT_PIXEL_SWEEP_DURATION_MS).toBe(2400);
 
@@ -217,71 +253,40 @@ describe("pixel sweep progression", () => {
   });
 
   it("drives a one-shot RAF sweep from 0 to 1 without looping and cancels cleanly on cleanup", () => {
-    let nextId = 1;
-    const rafQueue = new Map<number, (ts: number) => void>();
-    const canceled: number[] = [];
+    const raf = installFakeRaf();
     const frames: number[] = [];
     const onComplete = vi.fn();
 
     const stop = startPixelSweep({
       durationMs: 2400,
       onFrame: (progress) => frames.push(progress),
-      onComplete,
-      requestFrame: (cb) => {
-        const id = nextId++;
-        rafQueue.set(id, cb);
-        return id;
-      },
-      cancelFrame: (id) => {
-        canceled.push(id);
-        rafQueue.delete(id);
-      }
+      onComplete
     });
 
     // Starts immediately at 0 before the first RAF callback
     expect(frames).toEqual([0]);
-    expect(rafQueue.size).toBe(1);
+    expect(raf.queue.size).toBe(1);
 
-    const flushFrame = (ts: number) => {
-      const entry = rafQueue.entries().next();
-      if (entry.done) {
-        return false;
-      }
-      const [id, cb] = entry.value;
-      rafQueue.delete(id);
-      cb(ts);
-      return true;
-    };
-
-    expect(flushFrame(1000)).toBe(true);
-    expect(flushFrame(2200)).toBe(true); // elapsed 1200ms -> easeOutCubic(0.5) = 0.875
+    expect(raf.flushFrame(1000)).toBe(true);
+    expect(raf.flushFrame(2200)).toBe(true); // elapsed 1200ms -> easeOutCubic(0.5) = 0.875
     expect(frames[frames.length - 1]).toBeCloseTo(0.875, 6);
     expect(onComplete).not.toHaveBeenCalled();
 
-    expect(flushFrame(3400)).toBe(true); // elapsed 2400ms -> 1
+    expect(raf.flushFrame(3400)).toBe(true); // elapsed 2400ms -> 1
     expect(frames[frames.length - 1]).toBe(1);
     expect(onComplete).toHaveBeenCalledTimes(1);
-    expect(rafQueue.size).toBe(0); // no looping after completion
+    expect(raf.queue.size).toBe(0); // no looping after completion
 
     // Cleanup while active cancels pending RAF
     const activeFrames: number[] = [];
     const stopEarly = startPixelSweep({
       durationMs: 2400,
-      onFrame: (progress) => activeFrames.push(progress),
-      requestFrame: (cb) => {
-        const id = nextId++;
-        rafQueue.set(id, cb);
-        return id;
-      },
-      cancelFrame: (id) => {
-        canceled.push(id);
-        rafQueue.delete(id);
-      }
+      onFrame: (progress) => activeFrames.push(progress)
     });
-    expect(rafQueue.size).toBe(1);
+    expect(raf.queue.size).toBe(1);
     stopEarly();
-    expect(rafQueue.size).toBe(0);
-    expect(canceled).toHaveLength(1);
+    expect(raf.queue.size).toBe(0);
+    expect(raf.canceled).toHaveLength(1);
     stop();
   });
 
