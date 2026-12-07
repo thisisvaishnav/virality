@@ -1,4 +1,9 @@
 import { useEffect, type ReactNode } from "react";
+import {
+  LoadingChassis,
+  SkeuoButton,
+  SuspendedState
+} from "./components/ui/index.js";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
@@ -31,32 +36,40 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
   if (loading) {
     return (
-      <main className="auth-page">
-        <p className="muted">Loading workspace...</p>
-      </main>
+      <div className="sv-root">
+        <main className="sv-auth-wrap">
+          <div style={{ width: "100%", maxWidth: 480 }}>
+            <LoadingChassis label="Loading Workspace..." />
+          </div>
+        </main>
+      </div>
     );
   }
 
   if (suspendedError) {
     return (
-      <main className="auth-page">
-        <div className="card auth-card stack-md" data-testid="seat-suspended-screen">
-          <span className="badge badge-warn">Seat suspended</span>
-          <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Team seat suspended</h1>
-          <div className="error-banner" role="alert">
-            {suspendedError}
+      <div className="sv-root">
+        <main className="sv-auth-wrap">
+          <div style={{ width: "100%", maxWidth: 520 }}>
+            <SuspendedState
+              testId="seat-suspended-screen"
+              badge="Seat suspended"
+              title="Team Seat suspended"
+              message={suspendedError}
+              action={
+                <SkeuoButton
+                  variant="lime"
+                  onClick={() => {
+                    void logout().then(() => navigate("/login", { replace: true }));
+                  }}
+                >
+                  Sign out
+                </SkeuoButton>
+              }
+            />
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              void logout().then(() => navigate("/login", { replace: true }));
-            }}
-          >
-            Sign out
-          </button>
-        </div>
-      </main>
+        </main>
+      </div>
     );
   }
 

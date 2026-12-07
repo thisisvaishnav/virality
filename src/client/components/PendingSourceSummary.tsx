@@ -1,7 +1,14 @@
 import { formatDuration } from "../../shared/marketing.js";
 import type { PendingSource } from "../../shared/types.js";
+import {
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
-interface PendingSourceSummaryProps {
+export interface PendingSourceSummaryProps {
   pendingSource: PendingSource;
   heading: string;
   testId: string;
@@ -17,45 +24,80 @@ export function PendingSourceSummary({
   const meta = pendingSource.meta;
 
   return (
-    <div className="pending-source-banner" data-testid={testId}>
-      <div className="row-between">
-        <strong>{heading}</strong>
+    <RecessedWell
+      data-testid={testId}
+      className="sv-well-pad sv-stack-sm"
+      style={{ borderColor: "rgba(184, 248, 66, 0.38)" }}
+    >
+      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div className="sv-cluster" style={{ gap: 8 }}>
+          <StatusLed size={8} tone="lime" />
+          <Typography variant="label-md" tone="lime">
+            {heading}
+          </Typography>
+        </div>
         {onClear ? (
-          <button type="button" className="btn btn-sm" onClick={onClear}>
+          <SkeuoButton type="button" variant="tab" size="sm" onClick={onClear}>
             Clear
-          </button>
+          </SkeuoButton>
         ) : null}
       </div>
 
       {meta?.thumbnailUrl || meta?.title ? (
-        <div className="pending-source-meta-row">
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 12,
+            alignItems: "flex-start"
+          }}
+        >
           {meta.thumbnailUrl ? (
             <img
               src={meta.thumbnailUrl}
               alt={meta.title ?? "YouTube video thumbnail"}
-              className="pending-source-thumb"
               width={112}
               height={63}
+              style={{
+                borderRadius: "var(--sv-radius-sm)",
+                objectFit: "cover",
+                flexShrink: 0,
+                border: "1px solid var(--sv-dark-outline-variant)"
+              }}
             />
           ) : null}
-          <div className="stack-sm" style={{ gap: "4px", minWidth: 0 }}>
+          <div className="sv-stack-xs" style={{ minWidth: 0, flex: "1 1 180px" }}>
             {meta.title ? (
-              <span style={{ fontWeight: 600, fontSize: "0.9375rem" }}>{meta.title}</span>
+              <Typography variant="title-md" tone="default" style={{ overflowWrap: "anywhere" }}>
+                {meta.title}
+              </Typography>
             ) : null}
-            <div className="metadata-preview-badges">
+            <div className="sv-cluster" style={{ gap: 6 }}>
               {typeof meta.durationSec === "number" ? (
-                <span className="badge">{formatDuration(meta.durationSec)}</span>
+                <SkeuoBadge variant="neutral" size="sm">
+                  {formatDuration(meta.durationSec)}
+                </SkeuoBadge>
               ) : null}
               {typeof meta.requiredMinutes === "number" ? (
-                <span className="badge">{meta.requiredMinutes} processing min</span>
+                <SkeuoBadge variant="lime" size="sm">
+                  {meta.requiredMinutes} processing min
+                </SkeuoBadge>
               ) : null}
             </div>
-            <span className="pending-source-url">{pendingSource.url}</span>
+            <Typography
+              variant="label-sm"
+              tone="muted"
+              style={{ wordBreak: "break-all" }}
+            >
+              {pendingSource.url}
+            </Typography>
           </div>
         </div>
       ) : (
-        <span className="pending-source-url">{pendingSource.url}</span>
+        <Typography variant="label-sm" tone="muted" style={{ wordBreak: "break-all" }}>
+          {pendingSource.url}
+        </Typography>
       )}
-    </div>
+    </RecessedWell>
   );
 }

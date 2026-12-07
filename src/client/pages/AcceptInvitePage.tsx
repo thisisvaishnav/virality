@@ -1,10 +1,24 @@
 import type { Session } from "@supabase/supabase-js";
 import { useEffect, useState, type FormEvent } from "react";
 import { PublicHeader } from "../components/PublicHeader.js";
+import {
+  Banner,
+  DitheredCanvas,
+  Field,
+  HardwareChassis,
+  Input,
+  LoadingChassis,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  SuspendedState,
+  Typography,
+  heroPixelGradient
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { parseAuthCallbackParams } from "../lib/auth-helpers.js";
-import { Link, navigate, useLocation } from "../lib/router.js";
+import { navigate, useLocation } from "../lib/router.js";
 import { getSupabaseClient, resolveCallbackSession } from "../lib/supabase.js";
 
 const inFlightOtpExchanges = new Map<string, Promise<void>>();
@@ -224,160 +238,198 @@ export function AcceptInvitePage() {
   };
 
   return (
-    <div>
+    <div className="sv-root">
       <PublicHeader />
-      <main className="auth-page">
-        <div className="card auth-card stack-md">
-          {status === "loading" ? (
-            <div className="stack-sm">
-              <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Checking your invite...</h1>
-              <p className="muted" style={{ margin: 0 }}>
-                Validating your team seat invitation.
-              </p>
-            </div>
-          ) : null}
+      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+        <DitheredCanvas
+          pixelSize={6}
+          gap={1}
+          gradient={heroPixelGradient}
+          className="sv-atmospheric-canvas"
+          style={{ opacity: 0.4 }}
+        />
 
-          {status === "needs_auth" ? (
-            <div className="stack-md">
-              <div className="stack-sm">
-                <span className="badge badge-lime">Agency team invite</span>
-                <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Join Virality workspace</h1>
-                <p className="muted" style={{ margin: 0 }}>
-                  Open the invitation link from your email to create a password, or sign in
-                  with the Google account that received the invite.
-                </p>
+        {status === "loading" ? (
+          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 480 }}>
+            <LoadingChassis
+              label="Checking your invite..."
+              detail="Validating your team Seat invitation."
+            />
+          </div>
+        ) : null}
+
+        {status === "suspended" ? (
+          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 520 }}>
+            <SuspendedState
+              testId="seat-suspended-screen"
+              badge="Seat suspended"
+              title="Team Seat suspended"
+              message={
+                pageError ??
+                "Your team Seat is currently suspended. Ask the Account Owner to reactivate Agency seats."
+              }
+              action={
+                <SkeuoButton variant="lime" onClick={() => void handleSignOutRetry()}>
+                  Sign out
+                </SkeuoButton>
+              }
+            />
+          </div>
+        ) : null}
+
+        {status === "needs_auth" ? (
+          <HardwareChassis
+            showScrews
+            screwSize="md"
+            className="sv-auth-card sv-stack-md"
+            style={{ position: "relative", zIndex: 10 }}
+          >
+            <div className="sv-stack-xs">
+              <div className="sv-cluster" style={{ gap: 8 }}>
+                <StatusLed size={8} tone="lime" />
+                <SkeuoBadge variant="lime">Agency team invite</SkeuoBadge>
               </div>
-              {submitError ? (
-                <div className="error-banner" role="alert">
-                  {submitError}
-                </div>
+              <Typography as="h1" variant="headline-md" tone="default">
+                Join Virality Workspace
+              </Typography>
+              <Typography as="p" variant="body-md" tone="muted">
+                Open the invitation link from your email to create a password, or sign in
+                with the Google Identity that received the invite.
+              </Typography>
+            </div>
+            {submitError ? (
+              <Banner tone="danger" role="alert">
+                {submitError}
+              </Banner>
+            ) : null}
+            <SkeuoButton
+              type="button"
+              variant="lime"
+              size="lg"
+              fullWidth
+              data-testid="accept-invite-google-btn"
+              disabled={oauthBusy}
+              onClick={() => void handleGoogleAccept()}
+            >
+              {oauthBusy ? "Redirecting to Google..." : "Continue with Google"}
+            </SkeuoButton>
+            <SkeuoButton variant="tab" size="md" fullWidth to="/login">
+              Back to sign in
+            </SkeuoButton>
+          </HardwareChassis>
+        ) : null}
+
+        {status === "error" ? (
+          <HardwareChassis
+            showScrews
+            screwSize="md"
+            className="sv-auth-card sv-stack-md"
+            style={{ position: "relative", zIndex: 10 }}
+          >
+            <Typography as="h1" variant="headline-md" tone="default">
+              Invite unavailable
+            </Typography>
+            <Banner tone="danger" role="alert">
+              {pageError ?? "Invite link is invalid or has expired."}
+            </Banner>
+            <div className="sv-cluster">
+              {supabaseSession ? (
+                <SkeuoButton variant="lime" onClick={() => void handleSignOutRetry()}>
+                  Try a different account
+                </SkeuoButton>
               ) : null}
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="accept-invite-google-btn"
-                disabled={oauthBusy}
-                onClick={() => void handleGoogleAccept()}
-              >
-                {oauthBusy ? "Redirecting to Google..." : "Continue with Google"}
-              </button>
-              <Link to="/login" className="btn">
-                Back to sign in
-              </Link>
+              <SkeuoButton variant="tab" to="/login">
+                Go to sign in
+              </SkeuoButton>
             </div>
-          ) : null}
+          </HardwareChassis>
+        ) : null}
 
-          {status === "suspended" ? (
-            <div className="stack-md" data-testid="seat-suspended-screen">
-              <span className="badge badge-warn">Seat suspended</span>
-              <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Team seat suspended</h1>
-              <div className="error-banner" role="alert">
-                {pageError ??
-                  "Your team seat is currently suspended. Ask the account owner to reactivate Agency seats."}
+        {status === "ready" && supabaseSession ? (
+          <HardwareChassis
+            showScrews
+            screwSize="md"
+            className="sv-auth-card sv-stack-md"
+            style={{ position: "relative", zIndex: 10 }}
+          >
+            <div className="sv-stack-xs">
+              <div className="sv-cluster" style={{ gap: 8 }}>
+                <StatusLed size={8} tone="lime" />
+                <SkeuoBadge variant="lime">Agency team invite</SkeuoBadge>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleSignOutRetry()}
-              >
-                Sign out
-              </button>
+              <Typography as="h1" variant="headline-md" tone="default">
+                Join Virality Workspace
+              </Typography>
+              <Typography as="p" variant="body-md" tone="muted">
+                Signed in as{" "}
+                <strong className="sv-tone-default">{supabaseSession.user.email}</strong>.
+                Create a password to activate your Seat.
+              </Typography>
             </div>
-          ) : null}
 
-          {status === "error" ? (
-            <div className="stack-md">
-              <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Invite unavailable</h1>
-              <div className="error-banner" role="alert">
-                {pageError ?? "Invite link is invalid or has expired."}
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                {supabaseSession ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void handleSignOutRetry()}
-                  >
-                    Try a different account
-                  </button>
-                ) : null}
-                <Link to="/login" className="btn">
-                  Go to sign in
-                </Link>
-              </div>
-            </div>
-          ) : null}
+            {submitError ? (
+              <Banner tone="danger" role="alert">
+                {submitError}
+              </Banner>
+            ) : null}
 
-          {status === "ready" && supabaseSession ? (
-            <div className="stack-md">
-              <div className="stack-sm">
-                <span className="badge badge-lime">Agency team invite</span>
-                <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Join Virality workspace</h1>
-                <p className="muted" style={{ margin: 0 }}>
-                  Signed in as <strong>{supabaseSession.user.email}</strong>. Create a
-                  password to activate your seat.
-                </p>
-              </div>
+            <form
+              className="sv-stack-md"
+              data-testid="accept-invite-form"
+              onSubmit={(e) => void handlePasswordAccept(e)}
+            >
+              <Field htmlFor="invite-email" label="Invited email">
+                <Input
+                  id="invite-email"
+                  type="email"
+                  readOnly
+                  value={supabaseSession.user.email ?? ""}
+                />
+              </Field>
 
-              {submitError ? (
-                <div className="error-banner" role="alert">
-                  {submitError}
-                </div>
-              ) : null}
-
-              <form
-                className="form-stack"
-                data-testid="accept-invite-form"
-                onSubmit={(e) => void handlePasswordAccept(e)}
+              <Field
+                htmlFor="invite-password"
+                label="Create password"
+                required
+                hint="At least 8 characters"
               >
-                <div className="field">
-                  <label htmlFor="invite-email">Invited email</label>
-                  <input
-                    id="invite-email"
-                    type="email"
-                    readOnly
-                    className="input"
-                    value={supabaseSession.user.email ?? ""}
-                  />
-                </div>
+                <Input
+                  id="invite-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </Field>
 
-                <div className="field">
-                  <label htmlFor="invite-password">Create password</label>
-                  <input
-                    id="invite-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    autoComplete="new-password"
-                    className="input"
-                    placeholder="At least 8 characters"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  data-testid="accept-invite-submit"
-                  disabled={submitting || oauthBusy}
-                >
-                  {submitting ? "Activating seat..." : "Accept invite & continue"}
-                </button>
-              </form>
-
-              <button
-                type="button"
-                className="btn"
-                data-testid="accept-invite-google-btn"
+              <SkeuoButton
+                type="submit"
+                variant="lime"
+                size="lg"
+                fullWidth
+                data-testid="accept-invite-submit"
                 disabled={submitting || oauthBusy}
-                onClick={() => void handleGoogleAccept()}
               >
-                {oauthBusy ? "Redirecting to Google..." : "Or continue with Google"}
-              </button>
-            </div>
-          ) : null}
-        </div>
+                {submitting ? "Activating Seat..." : "Accept invite & continue"}
+              </SkeuoButton>
+            </form>
+
+            <SkeuoButton
+              type="button"
+              variant="tab"
+              size="md"
+              fullWidth
+              data-testid="accept-invite-google-btn"
+              disabled={submitting || oauthBusy}
+              onClick={() => void handleGoogleAccept()}
+            >
+              {oauthBusy ? "Redirecting to Google..." : "Or continue with Google"}
+            </SkeuoButton>
+          </HardwareChassis>
+        ) : null}
       </main>
     </div>
   );
