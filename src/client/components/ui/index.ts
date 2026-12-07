@@ -24,33 +24,14 @@ export {
 } from "./DataTable.js";
 export {
   DEFAULT_DARK_RAMP,
-  DEFAULT_PIXEL_SWEEP_DURATION_MS,
   DitheredCanvas,
-  REDUCED_MOTION_MEDIA_QUERY,
   bottomPixelGradient,
-  computeSweepProgress,
   ctaPixelGradient,
-  easeOutCubic,
   heroPixelGradient,
-  mountDitheredCanvas,
-  prefersReducedMotion,
-  renderDitheredGrid,
-  scheduleDitherReveal,
-  startPixelSweep,
   studioAccentGradient,
   type DitherGradientFn,
   type DitherRevealTrigger,
-  type DitheredCanvasElement,
-  type DitheredCanvasEnv,
-  type DitheredCanvasProps,
-  type MatchMediaFn,
-  type MediaQueryListLike,
-  type MountDitheredCanvasOptions,
-  type ObserveViewportFn,
-  type RenderDitheredGridOptions,
-  type ScheduleDitherRevealOptions,
-  type StartPixelSweepOptions,
-  type ViewportObserverHandle
+  type DitheredCanvasProps
 } from "./DitheredCanvas.js";
 export {
   Checkbox,

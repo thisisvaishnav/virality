@@ -1,17 +1,19 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mountDitheredCanvas } from "../../src/client/components/ui/DitheredCanvas.js";
 import {
   DEFAULT_DARK_RAMP,
-  REDUCED_MOTION_MEDIA_QUERY,
   bottomPixelGradient,
   ctaPixelGradient,
   heroPixelGradient,
-  mountDitheredCanvas,
-  prefersReducedMotion,
-  renderDitheredGrid,
   studioAccentGradient
 } from "../../src/client/components/ui/index.js";
+import {
+  REDUCED_MOTION_MEDIA_QUERY,
+  prefersReducedMotion,
+  renderDitheredGrid
+} from "../../src/client/components/ui/pixelSweep.js";
 import { LandingPage } from "../../src/client/pages/LandingPage.js";
 
 interface DrawnPixel {
@@ -22,16 +24,7 @@ interface DrawnPixel {
   color: string;
 }
 
-function createFakeCanvasEnv(options?: {
-  width?: number;
-  height?: number;
-  reducedMotion?: boolean;
-}) {
-  let width = options?.width ?? 300;
-  let height = options?.height ?? 120;
-  let reducedMotion = options?.reducedMotion ?? false;
-  let nextRafId = 1;
-
+function createRecordingCanvasContext() {
   const pixels: DrawnPixel[] = [];
   let fillStyle = "";
   const clearRect = vi.fn(() => {
@@ -52,6 +45,20 @@ function createFakeCanvasEnv(options?: {
     fillRect
   } as unknown as CanvasRenderingContext2D;
 
+  return { ctx, pixels, clearRect, fillRect };
+}
+
+function createFakeCanvasEnvironment(options?: {
+  width?: number;
+  height?: number;
+  reducedMotion?: boolean;
+}) {
+  let width = options?.width ?? 300;
+  let height = options?.height ?? 120;
+  let reducedMotion = options?.reducedMotion ?? false;
+  let nextRafId = 1;
+
+  const { ctx, pixels, clearRect, fillRect } = createRecordingCanvasContext();
   const canvas = {
     width: 0,
     height: 0,
@@ -70,14 +77,16 @@ function createFakeCanvasEnv(options?: {
     rafQueue.set(id, cb);
     return id;
   });
-
   const cancelAnimationFrame = vi.fn((id: number) => {
     canceledRafIds.push(id);
     rafQueue.delete(id);
   });
 
-  const env = {
-    matchMedia: vi.fn((query: string) => {
+  vi.stubGlobal("requestAnimationFrame", requestAnimationFrame);
+  vi.stubGlobal("cancelAnimationFrame", cancelAnimationFrame);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => {
       expect(query).toBe(REDUCED_MOTION_MEDIA_QUERY);
       return {
         get matches() {
@@ -86,30 +95,49 @@ function createFakeCanvasEnv(options?: {
         addEventListener: (_type: "change", listener: (event: { matches: boolean }) => void) => {
           mediaChangeListeners.add(listener);
         },
-        removeEventListener: (_type: "change", listener: (event: { matches: boolean }) => void) => {
+        removeEventListener: (
+          _type: "change",
+          listener: (event: { matches: boolean }) => void
+        ) => {
           mediaChangeListeners.delete(listener);
         }
       };
-    }),
-    requestAnimationFrame,
-    cancelAnimationFrame,
-    observeElementResize: vi.fn((_target: unknown, onResize: () => void) => {
-      resizeObserverCallbacks.add(onResize);
-      return () => {
-        resizeObserverCallbacks.delete(onResize);
-      };
-    }),
-    addWindowResizeListener: vi.fn((listener: () => void) => {
-      windowResizeListeners.add(listener);
-    }),
-    removeWindowResizeListener: vi.fn((listener: () => void) => {
-      windowResizeListeners.delete(listener);
     })
-  };
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe() {
+        resizeObserverCallbacks.add(this.cb);
+      }
+      disconnect() {
+        resizeObserverCallbacks.delete(this.cb);
+      }
+    }
+  );
+  vi.stubGlobal(
+    "addEventListener",
+    vi.fn((event: string, listener: () => void) => {
+      if (event === "resize") {
+        windowResizeListeners.add(listener);
+      }
+    })
+  );
+  vi.stubGlobal(
+    "removeEventListener",
+    vi.fn((event: string, listener: () => void) => {
+      if (event === "resize") {
+        windowResizeListeners.delete(listener);
+      }
+    })
+  );
 
   return {
     canvas,
-    env,
     pixels,
     clearRect,
     fillRect,
@@ -161,6 +189,40 @@ function createFakeCanvasEnv(options?: {
   };
 }
 
+function installFakeIntersectionObserver() {
+  let activeCallback: IntersectionObserverCallback | null = null;
+  let observeCount = 0;
+  const disconnect = vi.fn();
+
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class FakeIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        activeCallback = cb;
+      }
+      observe() {
+        observeCount++;
+      }
+      disconnect() {
+        disconnect();
+      }
+    }
+  );
+
+  return {
+    disconnect,
+    get observeCount() {
+      return observeCount;
+    },
+    triggerEntry() {
+      activeCallback?.(
+        [{ isIntersecting: true, intersectionRatio: 1 } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver
+      );
+    }
+  };
+}
+
 function renderExpectedRestingPixels(
   gradient: typeof heroPixelGradient,
   width: number,
@@ -168,23 +230,7 @@ function renderExpectedRestingPixels(
   pixelSize = 6,
   gap = 1
 ): DrawnPixel[] {
-  const expected: DrawnPixel[] = [];
-  let fillStyle = "";
-  const ctx = {
-    get fillStyle() {
-      return fillStyle;
-    },
-    set fillStyle(value: string) {
-      fillStyle = value;
-    },
-    clearRect: () => {
-      expected.length = 0;
-    },
-    fillRect: (x: number, y: number, w: number, h: number) => {
-      expected.push({ x, y, w, h, color: fillStyle });
-    }
-  } as unknown as CanvasRenderingContext2D;
-
+  const { ctx, pixels } = createRecordingCanvasContext();
   renderDitheredGrid(ctx, {
     width,
     height,
@@ -194,20 +240,30 @@ function renderExpectedRestingPixels(
     gradient,
     sweepProgress: 1
   });
-  return expected;
+  return pixels;
 }
 
 describe("pixel sweep reduced motion and resize stability", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("detects prefers-reduced-motion safely across matchMedia variants and missing window", () => {
     expect(REDUCED_MOTION_MEDIA_QUERY).toBe("(prefers-reduced-motion: reduce)");
-    expect(prefersReducedMotion(undefined)).toBe(false);
-    expect(prefersReducedMotion(() => null)).toBe(false);
-    expect(
-      prefersReducedMotion((query) => ({
-        matches: query === REDUCED_MOTION_MEDIA_QUERY
-      }))
-    ).toBe(true);
-    expect(prefersReducedMotion(() => ({ matches: false }))).toBe(false);
+
+    vi.stubGlobal("matchMedia", undefined);
+    expect(prefersReducedMotion()).toBe(false);
+
+    vi.stubGlobal("matchMedia", () => null);
+    expect(prefersReducedMotion()).toBe(false);
+
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === REDUCED_MOTION_MEDIA_QUERY
+    }));
+    expect(prefersReducedMotion()).toBe(true);
+
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    expect(prefersReducedMotion()).toBe(false);
   });
 
   it("bypasses RAF sweep and renders the final resting frame immediately for all landing gradients when prefers-reduced-motion: reduce matches", () => {
@@ -217,8 +273,8 @@ describe("pixel sweep reduced motion and resize stability", () => {
       [ctaPixelGradient, 6, 420, 180],
       [bottomPixelGradient, 6, 480, 200]
     ] as const) {
-      const fake = createFakeCanvasEnv({ width, height, reducedMotion: true });
-      const completedState = { current: false };
+      const fake = createFakeCanvasEnvironment({ width, height, reducedMotion: true });
+      const sweepCompletedRef = { current: false };
 
       const cleanup = mountDitheredCanvas({
         canvas: fake.canvas,
@@ -227,13 +283,12 @@ describe("pixel sweep reduced motion and resize stability", () => {
         ramp: DEFAULT_DARK_RAMP,
         gradient,
         revealTrigger: "immediate",
-        completedState,
-        env: fake.env
+        sweepCompletedRef
       });
 
       expect(fake.requestAnimationFrame).not.toHaveBeenCalled();
       expect(fake.pendingRafCount).toBe(0);
-      expect(completedState.current).toBe(true);
+      expect(sweepCompletedRef.current).toBe(true);
       expect(fake.pixels).toEqual(
         renderExpectedRestingPixels(gradient, width, height, pixelSize, 1)
       );
@@ -252,8 +307,8 @@ describe("pixel sweep reduced motion and resize stability", () => {
   });
 
   it("preserves completed state and redraws static resting gradient on container/window resize and remount without replaying sweep", () => {
-    const fake = createFakeCanvasEnv({ width: 300, height: 120, reducedMotion: false });
-    const completedState = { current: false };
+    const fake = createFakeCanvasEnvironment({ width: 300, height: 120, reducedMotion: false });
+    const sweepCompletedRef = { current: false };
 
     const cleanup = mountDitheredCanvas({
       canvas: fake.canvas,
@@ -263,14 +318,13 @@ describe("pixel sweep reduced motion and resize stability", () => {
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
       revealDurationMs: 2400,
-      completedState,
-      env: fake.env
+      sweepCompletedRef
     });
 
     // Complete the one-shot sweep
     expect(fake.flushFrame(1000)).toBe(true);
     expect(fake.flushFrame(3400)).toBe(true);
-    expect(completedState.current).toBe(true);
+    expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pendingRafCount).toBe(0);
     const rafCallsAfterComplete = fake.requestAnimationFrame.mock.calls.length;
 
@@ -304,8 +358,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
       revealDurationMs: 2400,
-      completedState,
-      env: fake.env
+      sweepCompletedRef
     });
     expect(fake.requestAnimationFrame.mock.calls.length).toBe(rafCallsAfterComplete);
     expect(fake.pendingRafCount).toBe(0);
@@ -316,8 +369,8 @@ describe("pixel sweep reduced motion and resize stability", () => {
   });
 
   it("adapts dimensions cleanly during an in-progress sweep without crashing or leaking frames/observers", () => {
-    const fake = createFakeCanvasEnv({ width: 300, height: 120, reducedMotion: false });
-    const completedState = { current: false };
+    const fake = createFakeCanvasEnvironment({ width: 300, height: 120, reducedMotion: false });
+    const sweepCompletedRef = { current: false };
 
     const cleanup = mountDitheredCanvas({
       canvas: fake.canvas,
@@ -327,8 +380,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
       revealDurationMs: 2400,
-      completedState,
-      env: fake.env
+      sweepCompletedRef
     });
 
     expect(fake.resizeObserverCount).toBe(1);
@@ -339,7 +391,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
     // Advance partway through the sweep (1200ms -> easeOutCubic(0.5) = 0.875)
     expect(fake.flushFrame(1000)).toBe(true);
     expect(fake.flushFrame(2200)).toBe(true);
-    expect(completedState.current).toBe(false);
+    expect(sweepCompletedRef.current).toBe(false);
     expect(fake.pendingRafCount).toBe(1);
     const rafCountBeforeResize = fake.requestAnimationFrame.mock.calls.length;
 
@@ -359,7 +411,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
     // Recover to normal size and finish sweep cleanly
     fake.resizeContainer(360, 140);
     expect(fake.flushFrame(3400)).toBe(true);
-    expect(completedState.current).toBe(true);
+    expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pendingRafCount).toBe(0);
     expect(fake.pixels).toEqual(
       renderExpectedRestingPixels(heroPixelGradient, 360, 140, 6, 1)
@@ -374,8 +426,8 @@ describe("pixel sweep reduced motion and resize stability", () => {
   });
 
   it("cancels an active sweep on unmount or dynamic reduced-motion toggle and ignores late callbacks", () => {
-    const fake = createFakeCanvasEnv({ width: 300, height: 120, reducedMotion: false });
-    const completedState = { current: false };
+    const fake = createFakeCanvasEnvironment({ width: 300, height: 120, reducedMotion: false });
+    const sweepCompletedRef = { current: false };
 
     const cleanupDynamic = mountDitheredCanvas({
       canvas: fake.canvas,
@@ -385,8 +437,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
       gradient: studioAccentGradient,
       revealTrigger: "immediate",
       revealDurationMs: 2400,
-      completedState,
-      env: fake.env
+      sweepCompletedRef
     });
 
     expect(fake.flushFrame(1000)).toBe(true);
@@ -396,22 +447,21 @@ describe("pixel sweep reduced motion and resize stability", () => {
     fake.setReducedMotion(true);
     expect(fake.pendingRafCount).toBe(0);
     expect(fake.canceledRafIds).toHaveLength(1);
-    expect(completedState.current).toBe(true);
+    expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pixels).toEqual(
       renderExpectedRestingPixels(studioAccentGradient, 300, 120, 6, 1)
     );
     cleanupDynamic();
 
     // Unmounting mid-sweep cancels pending RAF and ignores late resize or null-context draws
-    const midUnmount = createFakeCanvasEnv({ width: 240, height: 100, reducedMotion: false });
+    const midUnmount = createFakeCanvasEnvironment({ width: 240, height: 100, reducedMotion: false });
     const cleanupMid = mountDitheredCanvas({
       canvas: midUnmount.canvas,
       pixelSize: 6,
       gap: 1,
       ramp: DEFAULT_DARK_RAMP,
       gradient: heroPixelGradient,
-      revealTrigger: "immediate",
-      env: midUnmount.env
+      revealTrigger: "immediate"
     });
     expect(midUnmount.pendingRafCount).toBe(1);
     cleanupMid();
@@ -430,13 +480,13 @@ describe("pixel sweep reduced motion and resize stability", () => {
         getContext: () => null
       },
       gradient: heroPixelGradient,
-      revealTrigger: "immediate",
-      env: midUnmount.env
+      revealTrigger: "immediate"
     });
     expect(() => midUnmount.resizeContainer(300, 150)).not.toThrow();
     nullCtxCleanup();
 
     // SSR / Node render of LandingPage with all 4 canvases does not crash without window
+    vi.unstubAllGlobals();
     const landingHtml = renderToStaticMarkup(h(LandingPage));
     expect(landingHtml).toContain('id="hero-pixel-gradient"');
     expect(landingHtml).toContain('id="studio-pixel-accent"');
@@ -446,9 +496,9 @@ describe("pixel sweep reduced motion and resize stability", () => {
 
   it("integrates in-view IntersectionObserver scheduling with reduced-motion bypass, resize stability, and cleanup", () => {
     // Reduced-motion active bypasses viewport observer and RAF for in-view canvases
-    const reducedFake = createFakeCanvasEnv({ width: 420, height: 180, reducedMotion: true });
+    const reducedFake = createFakeCanvasEnvironment({ width: 420, height: 180, reducedMotion: true });
+    const reducedObserver = installFakeIntersectionObserver();
     const reducedCompleted = { current: false };
-    const observeReducedViewport = vi.fn(() => ({ disconnect: vi.fn() }));
     const stopReduced = mountDitheredCanvas({
       canvas: reducedFake.canvas,
       pixelSize: 6,
@@ -456,13 +506,9 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: ctaPixelGradient,
       revealTrigger: "in-view",
-      completedState: reducedCompleted,
-      env: {
-        ...reducedFake.env,
-        observeViewport: observeReducedViewport
-      }
+      sweepCompletedRef: reducedCompleted
     });
-    expect(observeReducedViewport).not.toHaveBeenCalled();
+    expect(reducedObserver.observeCount).toBe(0);
     expect(reducedFake.requestAnimationFrame).not.toHaveBeenCalled();
     expect(reducedCompleted.current).toBe(true);
     expect(reducedFake.pixels).toEqual(
@@ -475,14 +521,9 @@ describe("pixel sweep reduced motion and resize stability", () => {
     stopReduced();
 
     // Normal motion: stays empty across resizes until viewport entry, completes once, and does not re-observe on remount
-    const fake = createFakeCanvasEnv({ width: 420, height: 180, reducedMotion: false });
-    const completedState = { current: false };
-    const disconnect = vi.fn();
-    let triggerViewportEntry: (() => void) | null = null;
-    const observeViewport = vi.fn((_target: unknown, onEnter: () => void) => {
-      triggerViewportEntry = onEnter;
-      return { disconnect };
-    });
+    const fake = createFakeCanvasEnvironment({ width: 420, height: 180, reducedMotion: false });
+    const observer = installFakeIntersectionObserver();
+    const sweepCompletedRef = { current: false };
 
     const stopInView = mountDitheredCanvas({
       canvas: fake.canvas,
@@ -492,14 +533,10 @@ describe("pixel sweep reduced motion and resize stability", () => {
       gradient: ctaPixelGradient,
       revealTrigger: "in-view",
       revealDurationMs: 2400,
-      completedState,
-      env: {
-        ...fake.env,
-        observeViewport
-      }
+      sweepCompletedRef
     });
 
-    expect(observeViewport).toHaveBeenCalledTimes(1);
+    expect(observer.observeCount).toBe(1);
     expect(fake.pendingRafCount).toBe(0);
     expect(fake.pixels).toHaveLength(0);
 
@@ -511,12 +548,12 @@ describe("pixel sweep reduced motion and resize stability", () => {
     expect(fake.pendingRafCount).toBe(0);
 
     // Entering viewport disconnects observer and runs one-shot sweep
-    triggerViewportEntry!();
-    expect(disconnect).toHaveBeenCalledTimes(1);
+    observer.triggerEntry();
+    expect(observer.disconnect).toHaveBeenCalledTimes(1);
     expect(fake.pendingRafCount).toBe(1);
     expect(fake.flushFrame(1000)).toBe(true);
     expect(fake.flushFrame(3400)).toBe(true);
-    expect(completedState.current).toBe(true);
+    expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pixels).toEqual(
       renderExpectedRestingPixels(ctaPixelGradient, 480, 200, 6, 1)
     );
@@ -535,13 +572,9 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: bottomPixelGradient,
       revealTrigger: "in-view",
-      completedState,
-      env: {
-        ...fake.env,
-        observeViewport
-      }
+      sweepCompletedRef
     });
-    expect(observeViewport).toHaveBeenCalledTimes(1);
+    expect(observer.observeCount).toBe(1);
     expect(fake.pendingRafCount).toBe(0);
     expect(fake.pixels).toEqual(
       renderExpectedRestingPixels(bottomPixelGradient, 540, 220, 6, 1)
@@ -549,9 +582,9 @@ describe("pixel sweep reduced motion and resize stability", () => {
     remountStop();
 
     // Toggling reduced-motion ON while still waiting out-of-view disconnects observer and draws resting frame
-    const waitingFake = createFakeCanvasEnv({ width: 320, height: 140, reducedMotion: false });
+    const waitingFake = createFakeCanvasEnvironment({ width: 320, height: 140, reducedMotion: false });
+    const waitingObserver = installFakeIntersectionObserver();
     const waitingCompleted = { current: false };
-    const waitingDisconnect = vi.fn();
     const stopWaiting = mountDitheredCanvas({
       canvas: waitingFake.canvas,
       pixelSize: 6,
@@ -559,15 +592,11 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: bottomPixelGradient,
       revealTrigger: "in-view",
-      completedState: waitingCompleted,
-      env: {
-        ...waitingFake.env,
-        observeViewport: () => ({ disconnect: waitingDisconnect })
-      }
+      sweepCompletedRef: waitingCompleted
     });
     expect(waitingFake.pixels).toHaveLength(0);
     waitingFake.setReducedMotion(true);
-    expect(waitingDisconnect).toHaveBeenCalledTimes(1);
+    expect(waitingObserver.disconnect).toHaveBeenCalledTimes(1);
     expect(waitingCompleted.current).toBe(true);
     expect(waitingFake.pixels).toEqual(
       renderExpectedRestingPixels(bottomPixelGradient, 320, 140, 6, 1)
