@@ -108,17 +108,16 @@ export function ResetPasswordPage() {
   return (
     <div className="sv-root">
       <PublicHeader />
-      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+      <main className="sv-auth-wrap sv-auth-main">
         <DitheredCanvas
           pixelSize={6}
           gap={1}
           gradient={heroPixelGradient}
-          className="sv-atmospheric-canvas"
-          style={{ opacity: 0.4 }}
+          className="sv-atmospheric-canvas sv-auth-canvas"
         />
 
         {checking ? (
-          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 480 }}>
+          <div className="sv-auth-stage-sm">
             <LoadingChassis
               label="Verifying recovery link..."
               detail="Checking your Identity recovery session."
@@ -128,11 +127,10 @@ export function ResetPasswordPage() {
           <HardwareChassis
             showScrews
             screwSize="md"
-            className="sv-auth-card sv-stack-md"
-            style={{ position: "relative", zIndex: 10 }}
+            className="sv-auth-card sv-stack-md sv-auth-layer"
           >
             <div className="sv-stack-xs">
-              <div className="sv-cluster" style={{ gap: 8 }}>
+              <div className="sv-cluster sv-gap-sm">
                 <StatusLed size={8} tone={success ? "success" : "lime"} />
                 <Typography variant="label-md" tone="lime">
                   IDENTITY RECOVERY

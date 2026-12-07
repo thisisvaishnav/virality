@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
-import { formatPriceFromCents } from "../../shared/marketing.js";
 import { PLANS, TOPUP_PACKS } from "../../shared/plans.js";
 import type {
   BillingInterval,
   BillingSummaryDto,
   DowngradePreviewDto,
-  MinuteLedgerEntryDto,
-  PlanTier
+  MinuteLedgerEntryDto
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { PageHeader } from "../components/layout/index.js";
@@ -28,23 +26,8 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { formatPlanName, formatPriceFromCents, formatUtcDate } from "../lib/format.js";
 import "./workspaces-billing.css";
-
-function formatDateUtc(isoDate: string | null): string {
-  if (!isoDate) return "—";
-  const d = new Date(isoDate);
-  if (Number.isNaN(d.getTime())) return isoDate;
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC"
-  });
-}
-
-function formatPlanLabel(plan: PlanTier): string {
-  return PLANS[plan].name;
-}
 
 const ENTRY_TYPE_LABELS: Record<string, string> = {
   monthly_grant: "Monthly grant",
@@ -109,7 +92,7 @@ const LEDGER_COLUMNS: readonly DataTableColumn<MinuteLedgerEntryDto>[] = [
     numeric: true,
     cell: (entry) => (
       <Typography variant="label-sm" tone="muted" tabularNums>
-        {formatDateUtc(entry.createdAt)}
+        {formatUtcDate(entry.createdAt)}
       </Typography>
     )
   }
@@ -216,7 +199,7 @@ export function BillingPage() {
       const res = await api.purchaseTopup(packCode);
       setSummary(res.summary);
       setNotice(
-        `Added ${res.pack.label} top-up pack (valid through ${formatDateUtc(res.pack.expiresAt)}).`
+        `Added ${res.pack.label} top-up pack (valid through ${formatUtcDate(res.pack.expiresAt)}).`
       );
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Top-up purchase failed.");
@@ -234,7 +217,7 @@ export function BillingPage() {
       setSummary(res.summary);
       await refreshSession();
       setNotice(
-        `Added ${seatsToAdd} extra team seat${seatsToAdd === 1 ? "" : "s"} (${res.totalSeats} total).`
+        `Added ${seatsToAdd} extra Seat${seatsToAdd === 1 ? "" : "s"} (${res.totalSeats} total).`
       );
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Could not add extra seats.");
@@ -329,7 +312,7 @@ export function BillingPage() {
             >
               <StatusLed size={8} tone="lime" />
               <span>
-                {formatPlanLabel(summary.user.plan)}
+                {formatPlanName(summary.user.plan)}
                 {summary.user.billingInterval
                   ? ` · ${summary.user.billingInterval === "annual" ? "Annual (20% off)" : "Monthly"}`
                   : ""}
@@ -358,7 +341,7 @@ export function BillingPage() {
           className="sv-card-pad sv-stack-md"
           data-testid="billing-balance-card"
         >
-          <div className="sv-wb-row-between">
+          <div className="sv-row-between-wrap">
             <Typography as="h2" variant="title-lg" tone="default">
               Current minute balance
             </Typography>
@@ -368,7 +351,7 @@ export function BillingPage() {
                 className="sv-tone-default sv-tabular"
                 data-testid="billing-reset-date"
               >
-                {formatDateUtc(summary.balance.resetDate)}
+                {formatUtcDate(summary.balance.resetDate)}
               </strong>
             </Typography>
           </div>
@@ -413,7 +396,7 @@ export function BillingPage() {
 
             <RecessedWell className="sv-well-pad sv-stack-xs">
               <Typography variant="label-sm" tone="muted">
-                Team seats
+                Account Seats
               </Typography>
               <span
                 className="sv-type-title-lg sv-tone-default sv-tabular"
@@ -435,8 +418,8 @@ export function BillingPage() {
           className="sv-card-pad sv-stack-md"
           data-testid="billing-plans-section"
         >
-          <div className="sv-wb-row-between">
-            <div className="sv-stack-xs" style={{ minWidth: 0, flex: "1 1 280px" }}>
+          <div className="sv-row-between-wrap">
+            <div className="sv-stack-xs sv-flex-wide">
               <Typography as="h2" variant="title-lg" tone="default">
                 Plans &amp; annual billing
               </Typography>
@@ -446,7 +429,7 @@ export function BillingPage() {
               </Typography>
             </div>
             <RecessedWell
-              className="sv-wb-billing-toggle"
+              className="sv-billing-toggle"
               role="group"
               aria-label="Billing interval"
             >
@@ -475,15 +458,15 @@ export function BillingPage() {
             {/* Pro Plan */}
             <RecessedWell
               className={[
-                "sv-wb-plan-card",
-                summary.user.plan === "pro" ? "sv-wb-plan-card-active" : ""
+                "sv-pricing-card",
+                summary.user.plan === "pro" ? "sv-pricing-card-featured" : ""
               ]
                 .filter(Boolean)
                 .join(" ")}
               data-testid="billing-plan-pro"
             >
               <div className="sv-stack-md">
-                <div className="sv-wb-row-between">
+                <div className="sv-row-between-wrap">
                   <Typography as="h3" variant="title-lg" tone="default">
                     Pro
                   </Typography>
@@ -493,7 +476,7 @@ export function BillingPage() {
                   </SkeuoBadge>
                 </div>
 
-                <div className="sv-wb-price-row">
+                <div className="sv-pricing-price-row">
                   <span
                     className="sv-type-headline-lg sv-tone-lime sv-tabular"
                     data-testid="billing-pro-price"
@@ -505,9 +488,9 @@ export function BillingPage() {
                   </Typography>
                 </div>
 
-                <ul className="sv-wb-spec-list">
-                  <li className="sv-wb-spec-item">
-                    <Icon name="check" size={16} className="sv-wb-spec-icon" />
+                <ul className="sv-spec-list">
+                  <li className="sv-spec-item">
+                    <Icon name="check" size={16} className="sv-spec-icon" />
                     <Typography variant="body-md" tone="muted" tabularNums>
                       <strong className="sv-tone-default">
                         {PLANS.pro.monthlyMinutes.toLocaleString()} processing minutes
@@ -515,14 +498,14 @@ export function BillingPage() {
                       / month (resets monthly)
                     </Typography>
                   </li>
-                  <li className="sv-wb-spec-item">
-                    <Icon name="check" size={16} className="sv-wb-spec-icon" />
+                  <li className="sv-spec-item">
+                    <Icon name="check" size={16} className="sv-spec-icon" />
                     <Typography variant="body-md" tone="muted">
                       {PLANS.pro.maxWorkspaces} client workspaces · 1 seat
                     </Typography>
                   </li>
-                  <li className="sv-wb-spec-item">
-                    <Icon name="check" size={16} className="sv-wb-spec-icon" />
+                  <li className="sv-spec-item">
+                    <Icon name="check" size={16} className="sv-spec-icon" />
                     <Typography variant="body-md" tone="muted">
                       1080p clean exports · No watermark · Direct YT &amp; IG publishing
                     </Typography>
@@ -551,24 +534,24 @@ export function BillingPage() {
             {/* Agency Plan */}
             <RecessedWell
               className={[
-                "sv-wb-plan-card",
-                summary.user.plan === "agency" ? "sv-wb-plan-card-active" : ""
+                "sv-pricing-card",
+                summary.user.plan === "agency" ? "sv-pricing-card-featured" : ""
               ]
                 .filter(Boolean)
                 .join(" ")}
               data-testid="billing-plan-agency"
             >
               <div className="sv-stack-md">
-                <div className="sv-wb-row-between">
+                <div className="sv-row-between-wrap">
                   <Typography as="h3" variant="title-lg" tone="default">
                     Agency
                   </Typography>
                   <SkeuoBadge variant="neutral" size="sm">
-                    Team scale
+                    Multi-seat scale
                   </SkeuoBadge>
                 </div>
 
-                <div className="sv-wb-price-row">
+                <div className="sv-pricing-price-row">
                   <span
                     className="sv-type-headline-lg sv-tone-default sv-tabular"
                     data-testid="billing-agency-price"
@@ -580,9 +563,9 @@ export function BillingPage() {
                   </Typography>
                 </div>
 
-                <ul className="sv-wb-spec-list">
-                  <li className="sv-wb-spec-item">
-                    <Icon name="check" size={16} className="sv-wb-spec-icon" />
+                <ul className="sv-spec-list">
+                  <li className="sv-spec-item">
+                    <Icon name="check" size={16} className="sv-spec-icon" />
                     <Typography variant="body-md" tone="muted" tabularNums>
                       <strong className="sv-tone-default">
                         {PLANS.agency.monthlyMinutes.toLocaleString()} processing minutes
@@ -590,15 +573,15 @@ export function BillingPage() {
                       / month (resets monthly)
                     </Typography>
                   </li>
-                  <li className="sv-wb-spec-item">
-                    <Icon name="check" size={16} className="sv-wb-spec-icon" />
+                  <li className="sv-spec-item">
+                    <Icon name="check" size={16} className="sv-spec-icon" />
                     <Typography variant="body-md" tone="muted" tabularNums>
                       {PLANS.agency.maxWorkspaces} client workspaces ·{" "}
                       {PLANS.agency.includedSeats} seats included (+ $29/mo extra seats)
                     </Typography>
                   </li>
-                  <li className="sv-wb-spec-item">
-                    <Icon name="check" size={16} className="sv-wb-spec-icon" />
+                  <li className="sv-spec-item">
+                    <Icon name="check" size={16} className="sv-spec-icon" />
                     <Typography variant="body-md" tone="muted">
                       1080p clean exports · Highest congestion priority
                     </Typography>
@@ -649,7 +632,7 @@ export function BillingPage() {
                 const perMinCents = Math.round(pack.priceCents / pack.minutes);
                 return (
                   <RecessedWell key={pack.code} className="sv-wb-list-item">
-                    <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                    <div className="sv-stack-xs sv-min-0">
                       <Typography variant="title-md" tone="default" tabularNums>
                         {pack.label}
                       </Typography>
@@ -687,7 +670,7 @@ export function BillingPage() {
                       min left
                     </Typography>
                     <Typography variant="label-sm" tone="muted" tabularNums>
-                      Expires {formatDateUtc(pack.expiresAt)}
+                      Expires {formatUtcDate(pack.expiresAt)}
                     </Typography>
                   </RecessedWell>
                 ))}
@@ -704,7 +687,7 @@ export function BillingPage() {
           >
             <div className="sv-stack-xs">
               <Typography as="h2" variant="title-lg" tone="default">
-                Agency team seats
+                Agency Seats
               </Typography>
               <Typography as="p" variant="body-md" tone="muted" tabularNums>
                 Agency includes {PLANS.agency.includedSeats} seats. Add extra seats at{" "}
@@ -765,7 +748,7 @@ export function BillingPage() {
           className="sv-card-pad sv-stack-md"
           data-testid="billing-ledger-section"
         >
-          <div className="sv-wb-row-between">
+          <div className="sv-row-between-wrap">
             <Typography as="h2" variant="title-lg" tone="default">
               Minute ledger history
             </Typography>
@@ -827,7 +810,7 @@ export function BillingPage() {
               {pendingDowngrade.preview.message}
             </Typography>
             <Typography as="p" variant="body-md" tone="muted">
-              Teammate seats are suspended rather than deleted—your Workspaces, brand kits,
+              Member Seats are suspended rather than deleted—your Workspaces, brand kits,
               and clips stay intact, and suspended Seats are restored automatically in order
               if you return to Agency.
               {pendingDowngrade.preview.extraSeatsToReset > 0

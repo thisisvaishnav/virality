@@ -256,9 +256,9 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
   return (
     <AppShell>
       <div className="sv-stack-lg sv-wait-layout" data-testid="job-wait-page">
-        <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 16 }}>
-          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-            <div className="sv-cluster" style={{ gap: 8 }}>
+        <div className="sv-row-between sv-row-wrap sv-gap-lg">
+          <div className="sv-stack-xs sv-min-0">
+            <div className="sv-cluster sv-gap-sm">
               <SkeuoBadge variant="lime" size="sm" data-testid="job-tier-badge">
                 <StatusLed size={7} tone="lime" pulse={!isCompleted && !isFailed} />
                 <span>{formatTierLabel(job.queueTier)}</span>
@@ -267,12 +267,12 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
                 {source.kind === "youtube" ? "YouTube" : "Uploaded file"}
               </SkeuoBadge>
             </div>
-            <Typography as="h1" variant="headline-md" tone="default" style={{ overflowWrap: "anywhere" }}>
+            <Typography as="h1" variant="headline-md" tone="default" className="sv-wrap-anywhere">
               {project.title}
             </Typography>
           </div>
 
-          <div className="sv-cluster" style={{ gap: 8 }}>
+          <div className="sv-cluster sv-gap-sm">
             <SkeuoButton
               variant="tab"
               size="sm"
@@ -302,12 +302,11 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
             as="section"
             showScrews
             screwSize="sm"
-            className="sv-card-pad sv-row-between sv-wait-complete-card"
-            style={{ flexWrap: "wrap", gap: 16 }}
+            className="sv-card-pad sv-row-between sv-row-wrap sv-gap-lg sv-wait-complete-card"
             role="status"
             data-testid="job-complete-banner"
           >
-            <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+            <div className="sv-stack-xs sv-min-0">
               <div>
                 <SkeuoBadge variant="lime" size="sm">
                   <StatusLed size={7} tone="lime" />
@@ -317,7 +316,7 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
               <Typography as="h2" variant="title-lg" tone="default">
                 Your clips are ready
               </Typography>
-              <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
+              <Typography as="p" variant="body-md" tone="muted" className="sv-text-md">
                 Ranked moments and score breakdowns are ready for review.
               </Typography>
             </div>
@@ -366,8 +365,8 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
           className="sv-card-pad sv-stack-md"
           data-testid="job-stage-card"
         >
-          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 12 }}>
-            <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+          <div className="sv-row-between sv-row-wrap sv-gap-md">
+            <div className="sv-stack-xs sv-min-0">
               <Typography variant="label-sm" tone="muted">
                 CURRENT PIPELINE STAGE
               </Typography>
@@ -377,8 +376,7 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
             </div>
 
             <div
-              className="sv-stack-xs"
-              style={{ alignItems: "flex-end", textAlign: "right" }}
+              className="sv-stack-xs sv-metrics-end"
               data-testid="job-queue-metrics"
             >
               <Typography variant="title-lg" tone="lime" tabularNums>
@@ -452,21 +450,14 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
 
             {showTechDetails ? (
               <RecessedWell className="sv-well-pad sv-stack-xs" data-testid="job-technical-details">
-                <code
-                  style={{
-                    fontFamily: "var(--sv-font-label)",
-                    fontSize: "12px",
-                    color: "var(--sv-acid-lime)",
-                    overflowWrap: "anywhere"
-                  }}
-                >
+                <code className="sv-tech-code">
                   {job.technicalDetail ?? `Stage=${job.status}`}
                 </code>
                 <Typography
                   variant="label-sm"
                   tone="muted"
                   tabularNums
-                  style={{ overflowWrap: "anywhere" }}
+                  className="sv-wrap-anywhere"
                 >
                   Job ID: {job.id} · Status: {job.status} · Queue tier: {job.queueTier} ·
                   Timeframe: {job.timeframeStartSec}s–{job.timeframeEndSec}s · Billed:{" "}
@@ -483,13 +474,13 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
             className="sv-card-pad sv-stack-sm"
             data-testid="safe-to-leave-notice"
           >
-            <div className="sv-cluster" style={{ gap: 8 }}>
+            <div className="sv-cluster sv-gap-sm">
               <Icon name="schedule" size={18} className="sv-tone-lime" />
               <Typography as="h2" variant="title-md" tone="default">
                 Leave page safely
               </Typography>
             </div>
-            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-md">
               You can leave this page safely — processing continues in the background and
               we&apos;ll email you a direct link to your clips as soon as analysis finishes.
             </Typography>
@@ -500,7 +491,7 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
             className="sv-card-pad sv-stack-sm"
             data-testid="waiting-tips-card"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-sm">
               <SkeuoBadge variant="neutral" size="sm">
                 Workflow tip
               </SkeuoBadge>
@@ -516,7 +507,7 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
             <Typography as="strong" variant="title-md" tone="default">
               <span data-testid="waiting-tip-title">{currentTip.title}</span>
             </Typography>
-            <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-md">
               {currentTip.body}
             </Typography>
           </HardwareChassis>

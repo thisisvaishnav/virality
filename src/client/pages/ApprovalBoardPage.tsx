@@ -119,7 +119,7 @@ export function ApprovalBoardPage() {
     return null;
   }
 
-  const isTrialUser = session.user.plan === "free_trial";
+  const isTrialWorkspace = session.user.plan === "free_trial";
 
   const handleStatusChange = async (clip: BoardClipDto, nextStatus: ApprovalStatus) => {
     setError(null);
@@ -150,7 +150,7 @@ export function ApprovalBoardPage() {
 
   const handleOpenPublish = (clip: BoardClipDto) => {
     if (clip.isExpired) {
-      if (isTrialUser) {
+      if (isTrialWorkspace) {
         setPaywallState({ feature: "expired", projectId: clip.projectId });
       } else {
         setError(
@@ -159,7 +159,7 @@ export function ApprovalBoardPage() {
       }
       return;
     }
-    if (isTrialUser) {
+    if (isTrialWorkspace) {
       setPaywallState({ feature: "post", projectId: clip.projectId });
       return;
     }
@@ -205,11 +205,11 @@ export function ApprovalBoardPage() {
           className="sv-card-pad sv-board-destination-banner"
           data-testid="board-destinations-banner"
         >
-          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+          <div className="sv-stack-xs sv-min-0">
             <Typography variant="label-md" tone="muted">
               Active Workspace Publishing Destinations
             </Typography>
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+            <div className="sv-cluster sv-gap-sm">
               <Typography as="strong" variant="title-md" tone="default">
                 {ws.name}
               </Typography>
@@ -221,7 +221,7 @@ export function ApprovalBoardPage() {
             </div>
           </div>
 
-          <div className="sv-cluster" style={{ gap: "10px" }}>
+          <div className="sv-cluster sv-gap-10">
             <SkeuoBadge
               variant={ytConn ? "lime" : "neutral"}
               size="sm"
@@ -323,8 +323,8 @@ export function ApprovalBoardPage() {
                       className="sv-card-pad sv-stack-sm"
                       data-testid={`board-group-${status}`}
                     >
-                      <div className="sv-row-between" style={{ gap: "12px" }}>
-                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                      <div className="sv-row-between sv-gap-md">
+                        <div className="sv-cluster sv-gap-sm">
                           <StatusLed size={8} tone={statusLedTone(status)} />
                           <Typography as="h2" variant="title-md" tone="default">
                             {STATUS_LABELS[status]}
@@ -340,7 +340,7 @@ export function ApprovalBoardPage() {
                           as="p"
                           variant="body-md"
                           tone="muted"
-                          style={{ fontSize: "14px", lineHeight: "20px" }}
+                          className="sv-text-md"
                         >
                           No clips in {STATUS_LABELS[status]}.
                         </Typography>
@@ -353,12 +353,12 @@ export function ApprovalBoardPage() {
                               data-testid={`board-clip-${clip.id}`}
                             >
                               <div className="sv-stack-sm">
-                                <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+                                <div className="sv-row-between sv-row-wrap sv-gap-sm">
                                   <SkeuoBadge variant={statusBadgeVariant(status)} size="sm">
                                     <StatusLed size={7} tone={statusLedTone(status)} />
                                     <span>{STATUS_LABELS[clip.approvalStatus]}</span>
                                   </SkeuoBadge>
-                                  <div className="sv-cluster" style={{ gap: "6px" }}>
+                                  <div className="sv-cluster sv-gap-xs">
                                     {clip.retentionExpiresAt || clip.isExpired ? (
                                       <SkeuoBadge
                                         variant={clip.isExpired ? "warning" : "neutral"}
@@ -371,7 +371,7 @@ export function ApprovalBoardPage() {
                                               isExpired: clip.isExpired,
                                               remainingDays: clip.remainingDays,
                                               remainingHours: clip.remainingHours,
-                                              isTrial: isTrialUser
+                                              isTrial: isTrialWorkspace
                                             })}`}
                                       </SkeuoBadge>
                                     ) : null}
@@ -389,7 +389,7 @@ export function ApprovalBoardPage() {
                                   <Typography
                                     variant="body-md"
                                     tone="muted"
-                                    style={{ fontSize: "13px", lineHeight: "18px" }}
+                                    className="sv-text-sm"
                                   >
                                     Project: {clip.projectTitle}
                                   </Typography>
@@ -400,13 +400,7 @@ export function ApprovalBoardPage() {
                                     {clip.publishJobs.map((pj) => (
                                       <HardwareChassis
                                         key={pj.id}
-                                        className="sv-row-between"
-                                        style={{
-                                          padding: "6px 10px",
-                                          borderRadius: "var(--sv-radius-sm)",
-                                          flexWrap: "wrap",
-                                          gap: "6px"
-                                        }}
+                                        className="sv-row-between sv-board-publish-job"
                                       >
                                         <Typography variant="label-sm" tone="default">
                                           {pj.platform === "youtube"
@@ -426,8 +420,7 @@ export function ApprovalBoardPage() {
                               </div>
 
                               <div
-                                className="sv-row-between"
-                                style={{ flexWrap: "wrap", gap: "10px", marginTop: "auto" }}
+                                className="sv-row-between-wrap sv-mt-auto"
                               >
                                 <label className="sv-board-status-label">
                                   <Typography variant="label-sm" tone="muted">
@@ -451,7 +444,7 @@ export function ApprovalBoardPage() {
                                   />
                                 </label>
 
-                                <div className="sv-cluster" style={{ gap: "6px" }}>
+                                <div className="sv-cluster sv-gap-xs">
                                   <SkeuoButton
                                     to={`/app/projects/${clip.projectId}`}
                                     variant="tab"
@@ -463,10 +456,10 @@ export function ApprovalBoardPage() {
                                     variant="lime"
                                     size="sm"
                                     data-testid={`board-publish-btn-${clip.id}`}
-                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isTrialUser)}
+                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isTrialWorkspace)}
                                     onClick={() => handleOpenPublish(clip)}
                                   >
-                                    {clip.isExpired && !isTrialUser ? "Expired" : "Publish"}
+                                    {clip.isExpired && !isTrialWorkspace ? "Expired" : "Publish"}
                                   </SkeuoButton>
                                   <SkeuoButton
                                     variant="danger"

@@ -17,6 +17,8 @@ export interface ModalProps {
   closeOnEsc?: boolean;
   closeDisabled?: boolean;
   closeButtonLabel?: string;
+  closeButtonAriaLabel?: string;
+  closeButtonTestId?: string;
   showCloseButton?: boolean;
   showScrews?: boolean;
   testId?: string;
@@ -37,6 +39,8 @@ export function Modal({
   closeOnEsc = true,
   closeDisabled = false,
   closeButtonLabel = "Close",
+  closeButtonAriaLabel,
+  closeButtonTestId,
   showCloseButton = true,
   showScrews = true,
   testId,
@@ -110,7 +114,8 @@ export function Modal({
               <button
                 type="button"
                 className="skeuo-pill-tab sv-modal-close"
-                aria-label={closeButtonLabel}
+                aria-label={closeButtonAriaLabel ?? closeButtonLabel}
+                data-testid={closeButtonTestId}
                 disabled={closeDisabled}
                 onClick={onClose}
               >

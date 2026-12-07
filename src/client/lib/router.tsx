@@ -6,6 +6,9 @@ export interface RouteLocation {
 }
 
 function readLocation(): RouteLocation {
+  if (typeof window === "undefined") {
+    return { pathname: "/", search: "" };
+  }
   return {
     pathname: window.location.pathname || "/",
     search: window.location.search || ""

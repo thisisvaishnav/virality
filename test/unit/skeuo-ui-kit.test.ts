@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MarketingNav, PageHeader } from "../../src/client/components/layout/index.js";
+import { PublicStubPage } from "../../src/client/pages/PlaceholderPages.js";
 import {
   Banner,
   Checkbox,
@@ -190,6 +191,8 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
         onClose: () => {},
         eyebrow: "Confirm deletion",
         title: "Delete clip?",
+        closeButtonTestId: "custom-close-btn",
+        closeButtonLabel: "Dismiss",
         testId: "test-modal",
         footer: h(SkeuoButton, { variant: "danger", children: "Confirm" }),
         children: "Published social posts remain untouched."
@@ -199,6 +202,8 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(openHtml).toContain('role="dialog"');
     expect(openHtml).toContain('aria-modal="true"');
     expect(openHtml).toContain('data-testid="test-modal"');
+    expect(openHtml).toContain('data-testid="custom-close-btn"');
+    expect(openHtml).toContain("Dismiss");
     expect(openHtml).toContain("skeuo-screw");
     expect(openHtml).toContain("Delete clip?");
     expect(openHtml).toContain("Published social posts remain untouched.");
@@ -341,5 +346,30 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     );
     expect(youtubeForm).not.toContain("youtube-entry-block");
     expect(youtubeForm).not.toContain("hero-form");
+  });
+
+  it("consolidates shared component CSS in skeuo-ui.css without upward component->page CSS imports", () => {
+    const skeuoCss = readFileSync(resolve(REPO_ROOT, "src/client/styles/skeuo-ui.css"), "utf8");
+    expect(skeuoCss).toMatch(/\.sv-modal-title\s*\{/);
+    expect(skeuoCss).toMatch(/\.look-split-pane/);
+    expect(skeuoCss).toMatch(/\.sv-pricing-card\s*\{/);
+    expect(skeuoCss).toMatch(/\.sv-billing-toggle\s*\{/);
+    expect(skeuoCss).toMatch(/\.sv-not-found-card/);
+
+    const componentsDir = resolve(REPO_ROOT, "src/client/components");
+    const componentFiles = readdirSync(componentsDir).filter((f) => f.endsWith(".tsx"));
+    for (const file of componentFiles) {
+      const src = readFileSync(resolve(componentsDir, file), "utf8");
+      expect(src, `${file} must not import ../pages/*.css`).not.toMatch(/\.\.\/pages\/.*\.css/);
+    }
+
+    const notFoundHtml = renderToStaticMarkup(
+      h(PublicStubPage, {
+        title: "Page not found",
+        description: "The requested route does not exist."
+      })
+    );
+    expect(notFoundHtml).toContain("sv-not-found-card");
+    expect(notFoundHtml).not.toContain("sv-suspended-card");
   });
 });

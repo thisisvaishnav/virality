@@ -18,7 +18,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <div className={["sv-page-header", className ?? ""].filter(Boolean).join(" ")}>
-      <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+      <div className="sv-stack-xs sv-min-0">
         {eyebrow ? (
           <Typography variant="label-md" tone="lime">
             {eyebrow}

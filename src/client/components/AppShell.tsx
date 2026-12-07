@@ -1,9 +1,10 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PLANS } from "../../shared/plans.js";
 import type { BalanceSummaryDto } from "../../shared/types.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link, navigate, useLocation } from "../lib/router.js";
+import { useMobileDrawer } from "../lib/use-mobile-drawer.js";
 import { PlanBanner } from "./PlanBanner.js";
 import {
   Icon,
@@ -26,26 +27,8 @@ const APP_NAV_ITEMS = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { session, logout } = useAuth();
   const { pathname } = useLocation();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer(pathname);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
-  const drawerId = useId();
-
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
-    if (!mobileMenuOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!session) {
@@ -91,22 +74,21 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link
             to="/app"
             className="sv-brand-link"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={close}
           >
             <ViralityPixelLogo size={24} />
             <Typography
               variant="title-lg"
               tone="default"
-              style={{ letterSpacing: "-0.025em" }}
+              className="sv-brand-wordmark"
             >
               Virality
             </Typography>
           </Link>
 
           <nav
-            className="sv-nav"
+            className="sv-nav sv-app-nav-gap"
             aria-label="Workspace navigation"
-            style={{ gap: "6px" }}
           >
             {visibleNavItems.map((item) => (
               <Link
@@ -120,10 +102,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
 
-          <div
-            className="sv-app-controls"
-            style={{ maxWidth: "100%", minWidth: 0 }}
-          >
+          <div className="sv-app-controls">
             <SkeuoBadge
               variant={isOwner ? "lime" : "neutral"}
               size="sm"
@@ -170,7 +149,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-label={
                 mobileMenuOpen ? "Close workspace menu" : "Open workspace menu"
               }
-              onClick={() => setMobileMenuOpen((open) => !open)}
+              onClick={toggle}
             >
               <Icon name={mobileMenuOpen ? "close" : "menu"} size={18} />
             </button>
@@ -191,7 +170,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     to={item.to}
                     className="sv-mobile-nav-link"
                     aria-current={pathname === item.to ? "page" : undefined}
-                    onClick={() => setMobileMenuOpen(false)}
+                    onClick={close}
                   >
                     <Typography
                       variant="label-lg"

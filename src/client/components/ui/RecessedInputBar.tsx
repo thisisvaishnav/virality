@@ -66,8 +66,7 @@ export function RecessedInputBar({
           data-component-id="button-primary"
           data-component-type="button"
           data-component-variant="primary"
-          className="skeuo-btn-lime sv-btn sv-btn-md sv-btn-tight"
-          style={{ flexShrink: 0 }}
+          className="skeuo-btn-lime sv-btn sv-btn-md sv-btn-tight sv-shrink-0"
         >
           <Typography variant="label-lg" tone="inverse">
             {loading && submitLoadingLabel ? submitLoadingLabel : submitLabel}

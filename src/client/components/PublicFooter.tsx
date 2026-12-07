@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import {
   AtmosphericSection,
   MarketingFooter,
@@ -14,11 +13,7 @@ const PUBLIC_FOOTER_LINKS: readonly MarketingNavLinkItem[] = [
   { label: "Sign in", href: "/login" }
 ];
 
-export interface PublicFooterProps {
-  children?: ReactNode;
-}
-
-export function PublicFooter({ children }: PublicFooterProps = {}) {
+export function PublicFooter() {
   return (
     <AtmosphericSection
       canvasId="public-footer-pixel-gradient"
@@ -27,7 +22,6 @@ export function PublicFooter({ children }: PublicFooterProps = {}) {
       canvasOpacity={0.85}
       gradient={bottomPixelGradient}
     >
-      {children}
       <MarketingFooter brandLabel="Virality" links={PUBLIC_FOOTER_LINKS} />
     </AtmosphericSection>
   );

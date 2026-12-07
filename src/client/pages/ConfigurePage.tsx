@@ -46,6 +46,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
 import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
 import { navigate, useLocation } from "../lib/router.js";
 import "./configure-wait.css";
@@ -63,32 +64,6 @@ function isClipType(value: string): value is ClipType {
 
 function isAspectRatio(value: string): value is AspectRatio {
   return (ASPECT_RATIOS as readonly string[]).includes(value);
-}
-
-function formatSeconds(totalSec: number): string {
-  const clamped = Math.max(0, Math.floor(totalSec));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
-
-function formatResetDate(isoDate: string): string {
-  const d = new Date(isoDate);
-  if (Number.isNaN(d.getTime())) {
-    return isoDate;
-  }
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC"
-  });
-}
-
-function formatPlanName(plan: BalanceSummaryDto["plan"]): string {
-  if (plan === "pro") return "Pro";
-  if (plan === "agency") return "Agency";
-  return "Free Trial";
 }
 
 export function ConfigurePage() {
@@ -687,8 +662,8 @@ export function ConfigurePage() {
           className="sv-card-pad sv-stack-md"
           data-testid="source-ingestion-panel"
         >
-          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div className="sv-cluster" style={{ gap: 8 }}>
+          <div className="sv-row-between-wrap">
+            <div className="sv-cluster sv-gap-sm">
               <Icon name="movie" size={18} className="sv-tone-lime" />
               <Typography as="h2" variant="title-lg" tone="default">
                 Add source video
@@ -745,14 +720,14 @@ export function ConfigurePage() {
             data-testid="manual-upload-panel"
           >
             <div className="sv-configure-upload-row">
-              <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+              <div className="sv-stack-xs sv-min-0">
                 <label
                   htmlFor="configure-manual-upload"
                   className="sv-field-label"
                 >
                   Upload video file
                 </label>
-                <Typography variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "18px" }}>
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
                   MP4, MOV, or WebM for client footage or restricted YouTube videos.
                 </Typography>
               </div>
@@ -784,7 +759,7 @@ export function ConfigurePage() {
               data-testid="loaded-source-card"
             >
               <div className="sv-configure-loaded-inner">
-                <div className="sv-stack-xs" style={{ minWidth: 0, flex: "1 1 200px" }}>
+                <div className="sv-stack-xs sv-flex-1">
                   <div>
                     <SkeuoBadge variant="lime" size="sm">
                       <StatusLed size={7} tone="lime" />
@@ -794,11 +769,11 @@ export function ConfigurePage() {
                       </span>
                     </SkeuoBadge>
                   </div>
-                  <Typography as="strong" variant="title-md" tone="default" style={{ overflowWrap: "anywhere" }}>
+                  <Typography as="strong" variant="title-md" tone="default" className="sv-wrap-anywhere">
                     {loadedSource.title}
                   </Typography>
-                  <Typography variant="body-md" tone="muted" tabularNums style={{ fontSize: 13, lineHeight: "18px" }}>
-                    Duration: {formatSeconds(loadedSource.durationSec)} ({loadedSource.durationSec}s)
+                  <Typography variant="body-md" tone="muted" tabularNums className="sv-text-sm">
+                    Duration: {formatDuration(loadedSource.durationSec)} ({loadedSource.durationSec}s)
                   </Typography>
                 </div>
                 {loadedSource.thumbnailUrl ? (
@@ -819,7 +794,7 @@ export function ConfigurePage() {
           className="sv-card-pad sv-stack-md"
           data-testid="configure-cost-summary"
         >
-          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="sv-row-between-wrap">
             <Typography as="h2" variant="title-md" tone="default">
               Processing minute estimate &amp; balance
             </Typography>
@@ -866,7 +841,7 @@ export function ConfigurePage() {
               </Typography>
               <Typography variant="title-md" tone="default" tabularNums>
                 <span data-testid="cost-reset-date">
-                  {balance ? formatResetDate(balance.resetDate) : "Loading..."}
+                  {balance ? formatUtcDate(balance.resetDate) : "Loading..."}
                 </span>
               </Typography>
             </RecessedWell>
@@ -947,12 +922,12 @@ export function ConfigurePage() {
             className="sv-card-pad sv-stack-sm"
             data-testid="configure-preset-bar"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 10 }}>
-              <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+            <div className="sv-row-between-wrap">
+              <div className="sv-stack-xs sv-min-0">
                 <label htmlFor="configure-preset-select" className="sv-field-label">
                   Named Configure preset ({ws.name})
                 </label>
-                <Typography variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "18px" }}>
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
                   Switch between saved client setups or save these overrides as a reusable preset.
                 </Typography>
               </div>
@@ -1006,7 +981,7 @@ export function ConfigurePage() {
             className="sv-card-pad sv-stack-md sv-configure-prominent"
             data-testid="configure-section-clip-type"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 10 }}>
+            <div className="sv-row-between-wrap">
               <Typography as="h2" variant="title-lg" tone="default">
                 1. Clip Type
               </Typography>
@@ -1168,8 +1143,8 @@ export function ConfigurePage() {
 
               <div className="sv-stack-sm">
                 <Typography variant="label-lg" tone="default" tabularNums>
-                  Processing timeframe ({formatSeconds(timeframeStartSec)} –{" "}
-                  {formatSeconds(timeframeEndSec)})
+                  Processing timeframe ({formatDuration(timeframeStartSec)} –{" "}
+                  {formatDuration(timeframeEndSec)})
                 </Typography>
                 <div className="sv-configure-timeframe-row">
                   <Field htmlFor="configure-timeframe-start" label="Start (sec)">
@@ -1207,7 +1182,7 @@ export function ConfigurePage() {
                     min={Math.min(maxSourceDuration, timeframeStartSec + 1)}
                     max={maxSourceDuration}
                     value={Math.min(maxSourceDuration, Math.max(timeframeStartSec + 1, timeframeEndSec))}
-                    valueLabel={`${formatSeconds(timeframeStartSec)} – ${formatSeconds(timeframeEndSec)}`}
+                    valueLabel={`${formatDuration(timeframeStartSec)} – ${formatDuration(timeframeEndSec)}`}
                     onChange={(event) =>
                       setTimeframeEndSec(Number(event.target.value) || maxSourceDuration)
                     }
@@ -1266,7 +1241,7 @@ export function ConfigurePage() {
             </Typography>
 
             <div className="sv-configure-look-layout">
-              <div className="sv-stack-md" style={{ minWidth: 0 }}>
+              <div className="sv-stack-md sv-min-0">
                 <Field htmlFor="configure-caption-style" label="Caption style">
                   <Select
                     id="configure-caption-style"
@@ -1321,7 +1296,7 @@ export function ConfigurePage() {
                     </Field>
                   </RecessedWell>
                 ) : (
-                  <Typography variant="body-md" tone="muted" style={{ fontSize: 13, lineHeight: "18px" }}>
+                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
                     Background / split-screen presets are opt-in to keep client footage original.
                   </Typography>
                 )}
@@ -1356,17 +1331,17 @@ export function ConfigurePage() {
               <span className="sv-tabular">
                 Clip Type: {CLIP_TYPE_LABELS[clipType]} · Duration: {resolvedMinSec}s–
                 {resolvedMaxSec}s · Aspect Ratio: {aspectRatio} · Timeframe:{" "}
-                {formatSeconds(timeframeStartSec)}–{formatSeconds(timeframeEndSec)} (
+                {formatDuration(timeframeStartSec)}–{formatDuration(timeframeEndSec)} (
                 {costPreview?.billedMinutes ?? 0} min)
               </span>
             </Banner>
           ) : null}
 
           <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
-            <Typography variant="body-md" tone="muted" style={{ fontSize: 14, lineHeight: "20px" }}>
+            <Typography variant="body-md" tone="muted" className="sv-text-md">
               Cost is confirmed before clip analysis runs.
             </Typography>
-            <div className="sv-cluster" style={{ gap: 10 }}>
+            <div className="sv-cluster sv-gap-10">
               <SkeuoButton
                 type="submit"
                 variant="tab"
@@ -1398,7 +1373,7 @@ export function ConfigurePage() {
               setTimeframeStartSec(startSec);
               setTimeframeEndSec(endSec);
               setSavedNotice(
-                `Trimmed processing timeframe to ${formatSeconds(startSec)}–${formatSeconds(
+                `Trimmed processing timeframe to ${formatDuration(startSec)}–${formatDuration(
                   endSec
                 )}. Click "Generate clips" to run within your balance.`
               );

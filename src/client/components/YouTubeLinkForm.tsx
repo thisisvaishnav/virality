@@ -149,19 +149,15 @@ export function YouTubeLinkForm({
   const feedbackNode = (
     <>
       {errorMessage ? (
-        <HardwareChassis
-          className="sv-dynamic-feedback sv-dynamic-error"
-          style={{ borderColor: "rgba(255, 180, 171, 0.45)" }}
-        >
-          <div role="alert" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <Typography variant="body-md" style={{ color: "var(--sv-dark-error)" }}>
+        <HardwareChassis className="sv-dynamic-feedback sv-dynamic-error sv-border-danger">
+          <div role="alert" className="sv-flex-col-sm">
+            <Typography variant="body-md" className="sv-error-copy">
               {errorMessage}
             </Typography>
             {showUploadFallback ? (
               <Link
                 to="/signup?mode=upload"
-                className="sv-upload-fallback-link"
-                style={{ color: "var(--sv-acid-lime)", fontWeight: 600 }}
+                className="sv-upload-fallback-link sv-upload-fallback-accent"
               >
                 Upload video file directly instead →
               </Link>
@@ -184,18 +180,18 @@ export function YouTubeLinkForm({
               <div className="sv-metadata-badges">
                 <SkeuoBadge
                   variant="tab-active"
-                  style={{ padding: "2px 8px" }}
+                  className="sv-badge-compact"
                 >
                   <Typography variant="label-sm" tone="lime">
                     Metadata preview
                   </Typography>
                 </SkeuoBadge>
-                <SkeuoBadge variant="well" style={{ padding: "2px 8px" }}>
+                <SkeuoBadge variant="well" className="sv-badge-compact">
                   <Typography variant="label-sm" tone="muted" tabularNums>
                     {formatDuration(preview.durationSec)}
                   </Typography>
                 </SkeuoBadge>
-                <SkeuoBadge variant="well" style={{ padding: "2px 8px" }}>
+                <SkeuoBadge variant="well" className="sv-badge-compact">
                   <Typography variant="label-sm" tone="muted" tabularNums>
                     {preview.requiredMinutes} processing min
                   </Typography>
@@ -204,11 +200,7 @@ export function YouTubeLinkForm({
               <Typography
                 variant="title-md"
                 tone="default"
-                style={{
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap"
-                }}
+                className="sv-truncate"
               >
                 {preview.title}
               </Typography>

@@ -16,6 +16,8 @@ const PUBLIC_AND_AUTH_ROUTES = [
   "/signup",
   "/login",
   "/verify-email",
+  "/auth/callback",
+  "/accept-invite",
   "/reset-password"
 ] as const;
 

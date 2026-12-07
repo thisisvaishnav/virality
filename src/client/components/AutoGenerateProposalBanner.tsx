@@ -49,9 +49,9 @@ export function AutoGenerateProposalBanner({
         className="sv-well-pad sv-stack-sm"
         data-testid="auto-generate-active-badge"
       >
-        <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
-          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+        <div className="sv-row-between sv-row-wrap sv-gap-md">
+          <div className="sv-stack-xs sv-min-0">
+            <div className="sv-cluster sv-gap-sm">
               <SkeuoBadge variant="lime" size="sm">
                 <StatusLed size={7} tone="lime" />
                 <span>Auto-generate active</span>
@@ -60,11 +60,7 @@ export function AutoGenerateProposalBanner({
                 {workspace.name}
               </Typography>
             </div>
-            <Typography
-              variant="body-md"
-              tone="muted"
-              style={{ fontSize: "13px", lineHeight: "18px" }}
-            >
+            <Typography variant="body-md" tone="muted" className="sv-text-sm">
               New analyses automatically queue clip renders for your Approval Board.
             </Typography>
           </div>
@@ -97,8 +93,7 @@ export function AutoGenerateProposalBanner({
       as="section"
       showScrews
       screwSize="sm"
-      className="sv-card-pad sv-stack-md"
-      style={{ borderColor: "rgba(184, 248, 66, 0.45)" }}
+      className="sv-card-pad sv-stack-md sv-border-lime"
       data-testid="auto-generate-proposal-banner"
     >
       <div className="sv-stack-xs">
@@ -125,7 +120,7 @@ export function AutoGenerateProposalBanner({
         </Banner>
       ) : null}
 
-      <div className="sv-cluster" style={{ gap: "10px" }}>
+      <div className="sv-cluster sv-gap-10">
         <SkeuoButton
           variant="lime"
           size="sm"

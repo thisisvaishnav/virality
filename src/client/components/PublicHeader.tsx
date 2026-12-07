@@ -7,11 +7,7 @@ const PUBLIC_NAV_LINKS: readonly MarketingNavLinkItem[] = [
   { label: "Privacy", href: "/privacy" }
 ];
 
-export interface PublicHeaderProps {
-  activeHref?: string;
-}
-
-export function PublicHeader({ activeHref }: PublicHeaderProps = {}) {
+export function PublicHeader() {
   const { pathname } = useLocation();
 
   return (
@@ -21,7 +17,7 @@ export function PublicHeader({ activeHref }: PublicHeaderProps = {}) {
       links={PUBLIC_NAV_LINKS}
       signInLink={{ label: "Sign in", href: "/login" }}
       primaryCta={{ label: "Generate video", href: "/signup" }}
-      activeHref={activeHref ?? pathname}
+      activeHref={pathname}
     />
   );
 }

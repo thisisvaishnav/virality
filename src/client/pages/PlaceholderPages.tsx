@@ -37,7 +37,7 @@ export function PublicStubPage({
           as="section"
           showScrews
           screwSize="md"
-          className="sv-suspended-card sv-stack-md"
+          className="sv-not-found-card sv-stack-md"
           data-testid="not-found-card"
         >
           <div>

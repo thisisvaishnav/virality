@@ -130,7 +130,7 @@ export function AcceptInvitePage() {
             setPageError(
               err instanceof ApiClientError
                 ? err.message
-                : "Could not accept team seat invitation with this Google account."
+                : "Could not accept Seat invitation with this Google Identity."
             );
             setStatus("error");
             return;
@@ -189,7 +189,7 @@ export function AcceptInvitePage() {
         setStatus("suspended");
       } else {
         setSubmitError(
-          err instanceof Error ? err.message : "Could not activate your team seat."
+          err instanceof Error ? err.message : "Could not activate your Seat."
         );
       }
     } finally {
@@ -240,33 +240,32 @@ export function AcceptInvitePage() {
   return (
     <div className="sv-root">
       <PublicHeader />
-      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+      <main className="sv-auth-wrap sv-auth-main">
         <DitheredCanvas
           pixelSize={6}
           gap={1}
           gradient={heroPixelGradient}
-          className="sv-atmospheric-canvas"
-          style={{ opacity: 0.4 }}
+          className="sv-atmospheric-canvas sv-auth-canvas"
         />
 
         {status === "loading" ? (
-          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 480 }}>
+          <div className="sv-auth-stage-sm">
             <LoadingChassis
               label="Checking your invite..."
-              detail="Validating your team Seat invitation."
+              detail="Validating your Member Seat invitation."
             />
           </div>
         ) : null}
 
         {status === "suspended" ? (
-          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 520 }}>
+          <div className="sv-auth-stage-md">
             <SuspendedState
               testId="seat-suspended-screen"
               badge="Seat suspended"
-              title="Team Seat suspended"
+              title="Member Seat suspended"
               message={
                 pageError ??
-                "Your team Seat is currently suspended. Ask the Account Owner to reactivate Agency seats."
+                "Your Member Seat is currently suspended. Ask the Account Owner to reactivate Agency Seats."
               }
               action={
                 <SkeuoButton variant="lime" onClick={() => void handleSignOutRetry()}>
@@ -281,13 +280,12 @@ export function AcceptInvitePage() {
           <HardwareChassis
             showScrews
             screwSize="md"
-            className="sv-auth-card sv-stack-md"
-            style={{ position: "relative", zIndex: 10 }}
+            className="sv-auth-card sv-stack-md sv-auth-layer"
           >
             <div className="sv-stack-xs">
-              <div className="sv-cluster" style={{ gap: 8 }}>
+              <div className="sv-cluster sv-gap-sm">
                 <StatusLed size={8} tone="lime" />
-                <SkeuoBadge variant="lime">Agency team invite</SkeuoBadge>
+                <SkeuoBadge variant="lime">Agency Seat invite</SkeuoBadge>
               </div>
               <Typography as="h1" variant="headline-md" tone="default">
                 Join Virality Workspace
@@ -323,8 +321,7 @@ export function AcceptInvitePage() {
           <HardwareChassis
             showScrews
             screwSize="md"
-            className="sv-auth-card sv-stack-md"
-            style={{ position: "relative", zIndex: 10 }}
+            className="sv-auth-card sv-stack-md sv-auth-layer"
           >
             <Typography as="h1" variant="headline-md" tone="default">
               Invite unavailable
@@ -349,13 +346,12 @@ export function AcceptInvitePage() {
           <HardwareChassis
             showScrews
             screwSize="md"
-            className="sv-auth-card sv-stack-md"
-            style={{ position: "relative", zIndex: 10 }}
+            className="sv-auth-card sv-stack-md sv-auth-layer"
           >
             <div className="sv-stack-xs">
-              <div className="sv-cluster" style={{ gap: 8 }}>
+              <div className="sv-cluster sv-gap-sm">
                 <StatusLed size={8} tone="lime" />
-                <SkeuoBadge variant="lime">Agency team invite</SkeuoBadge>
+                <SkeuoBadge variant="lime">Agency Seat invite</SkeuoBadge>
               </div>
               <Typography as="h1" variant="headline-md" tone="default">
                 Join Virality Workspace

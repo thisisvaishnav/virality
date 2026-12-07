@@ -8,7 +8,6 @@ import type {
 } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import "../pages/review-board.css";
 import {
   Banner,
   Checkbox,
@@ -296,37 +295,21 @@ export function PublishClipModal({
       closeDisabled={submitting || connectingOauth}
       size="lg"
       showScrews
-      showCloseButton={false}
+      closeButtonTestId="publish-close-btn"
       testId="publish-modal"
       titleId="publish-modal-title"
       className="sv-publish-modal"
       eyebrow={
-        <>
-          <SkeuoBadge variant="lime" size="sm">
-            <StatusLed size={7} tone="lime" />
-            <span>Unified Publishing · YouTube Shorts &amp; Instagram Reels</span>
-          </SkeuoBadge>
-          <button
-            type="button"
-            className="skeuo-pill-tab sv-modal-close"
-            data-testid="publish-close-btn"
-            disabled={submitting || connectingOauth}
-            onClick={onClose}
-          >
-            <Icon name="close" size={16} />
-            <span>Close</span>
-          </button>
-        </>
+        <SkeuoBadge variant="lime" size="sm">
+          <StatusLed size={7} tone="lime" />
+          <span>Unified Publishing · YouTube Shorts &amp; Instagram Reels</span>
+        </SkeuoBadge>
       }
       title={prep ? `Publish "${prep.clip.title}"` : "Prepare publishing"}
       footer={
         prep ? (
           <>
-            <Typography
-              variant="body-md"
-              tone="muted"
-              style={{ fontSize: "13px", lineHeight: "18px" }}
-            >
+            <Typography variant="body-md" tone="muted" className="sv-text-sm">
               TikTok publishing is not included at launch.
             </Typography>
             <SkeuoButton
@@ -356,7 +339,7 @@ export function PublishClipModal({
             className="sv-well-pad sv-publish-destination-banner"
             data-testid="publish-destination-summary"
           >
-            <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+            <div className="sv-stack-xs sv-min-0">
               <Typography variant="label-md" tone="muted">
                 Target Workspace Destination
               </Typography>
@@ -365,7 +348,7 @@ export function PublishClipModal({
                 {prep.workspace.creatorName ? ` (${prep.workspace.creatorName})` : ""}
               </Typography>
             </div>
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+            <div className="sv-cluster sv-gap-sm">
               <SkeuoBadge variant={ytConn ? "lime" : "neutral"} size="sm">
                 <StatusLed size={7} tone={ytConn ? "lime" : "muted"} />
                 <span>
@@ -387,7 +370,7 @@ export function PublishClipModal({
               className="sv-publish-platform-col"
               data-testid="publish-panel-youtube"
             >
-              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+              <div className="sv-row-between sv-row-wrap sv-gap-sm">
                 <Checkbox
                   label="YouTube Shorts"
                   checked={includeYouTube}
@@ -436,7 +419,7 @@ export function PublishClipModal({
               className="sv-publish-platform-col"
               data-testid="publish-panel-instagram"
             >
-              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "8px" }}>
+              <div className="sv-row-between sv-row-wrap sv-gap-sm">
                 <Checkbox
                   label="Instagram Reels"
                   checked={includeInstagram}
@@ -487,24 +470,16 @@ export function PublishClipModal({
             className="sv-well-pad sv-stack-sm"
             data-testid="advisory-posting-times"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
-              <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-md">
+              <div className="sv-stack-xs sv-min-0">
                 <Typography variant="title-md" tone="default">
                   Timing &amp; Scheduling
                 </Typography>
-                <Typography
-                  variant="body-md"
-                  tone="muted"
-                  style={{ fontSize: "13px", lineHeight: "18px" }}
-                >
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
                   {prep.advisoryPostingTimes.advisoryNote}
                 </Typography>
                 {prep.workspace.postingSchedule ? (
-                  <Typography
-                    variant="body-md"
-                    tone="muted"
-                    style={{ fontSize: "13px", lineHeight: "18px" }}
-                  >
+                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
                     Workspace rule ({prep.workspace.postingSchedule.timezone}):{" "}
                     {prep.workspace.postingSchedule.preferredDays.join(", ") || "Daily"} ·{" "}
                     {prep.workspace.postingSchedule.preferredTimes.join(", ") || "Flexible"}{" "}
@@ -515,7 +490,7 @@ export function PublishClipModal({
                 ) : null}
               </div>
 
-              <div className="sv-cluster" style={{ gap: "8px" }}>
+              <div className="sv-cluster sv-gap-sm">
                 <SkeuoButton
                   variant={publishMode === "publish" ? "tab-active" : "tab"}
                   size="sm"
@@ -537,7 +512,7 @@ export function PublishClipModal({
             </div>
 
             {advisoryTimes.length > 0 ? (
-              <div className="sv-cluster" style={{ gap: "8px" }}>
+              <div className="sv-cluster sv-gap-sm">
                 <Typography variant="label-md" tone="muted">
                   Advisory times:
                 </Typography>
@@ -593,17 +568,13 @@ export function PublishClipModal({
                   .join(" & ")}{" "}
                 to {prep.workspace.name}
               </Typography>
-              <Typography
-                variant="body-md"
-                tone="muted"
-                style={{ fontSize: "13px", lineHeight: "19px" }}
-              >
+              <Typography variant="body-md" tone="muted" className="sv-text-sm-relaxed">
                 Social accounts are connected on demand per client workspace so you never
                 post to the wrong creator channel. Authorize{" "}
                 <strong>{prep.workspace.creatorName || prep.workspace.name}</strong> to
                 complete publishing.
               </Typography>
-              <div className="sv-cluster" style={{ gap: "8px" }}>
+              <div className="sv-cluster sv-gap-sm">
                 <SkeuoButton
                   variant="lime"
                   size="sm"

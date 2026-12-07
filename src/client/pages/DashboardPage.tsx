@@ -214,8 +214,8 @@ export function DashboardPage() {
           className="sv-card-pad sv-stack-sm"
           data-testid="dashboard-intake-panel"
         >
-          <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "10px" }}>
-            <div className="sv-cluster" style={{ gap: "8px" }}>
+          <div className="sv-row-between-wrap">
+            <div className="sv-cluster sv-gap-sm">
               <StatusLed size={8} tone="lime" />
               <Typography variant="label-md" tone="lime">
                 NEW VIDEO INTAKE
@@ -252,7 +252,7 @@ export function DashboardPage() {
             }
             feedback={
               intakeError ? (
-                <div style={{ marginTop: "12px" }}>
+                <div className="sv-mt-sm">
                   <Banner
                     tone="danger"
                     role="alert"
@@ -286,7 +286,7 @@ export function DashboardPage() {
             <Typography
               variant="label-sm"
               tone="default"
-              style={{ wordBreak: "break-all" }}
+              className="sv-break-all"
             >
               {session.pendingSource.url}
             </Typography>
@@ -313,7 +313,7 @@ export function DashboardPage() {
             className="sv-card-pad sv-stack-md"
             data-testid="dashboard-processing-queue"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "10px" }}>
+            <div className="sv-row-between-wrap">
               <Typography as="h2" variant="title-lg" tone="default">
                 Processing Queue
               </Typography>
@@ -339,11 +339,8 @@ export function DashboardPage() {
                         : "lime";
                   return (
                     <RecessedWell key={job.id} className="sv-well-pad sv-stack-sm">
-                      <div
-                        className="sv-row-between"
-                        style={{ flexWrap: "wrap", gap: "10px" }}
-                      >
-                        <div className="sv-cluster" style={{ gap: "8px", minWidth: 0 }}>
+                      <div className="sv-row-between-wrap">
+                        <div className="sv-cluster sv-gap-sm sv-min-0">
                           <StatusLed size={8} tone={ledTone} pulse={isActive} />
                           <Typography variant="title-md" tone="default">
                             {job.friendlyStage}
@@ -402,7 +399,7 @@ export function DashboardPage() {
             className="sv-card-pad sv-stack-md"
             data-testid="dashboard-projects-section"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "10px" }}>
+            <div className="sv-row-between-wrap">
               <Typography as="h2" variant="title-lg" tone="default">
                 Needs Approval
               </Typography>
@@ -420,12 +417,9 @@ export function DashboardPage() {
                       className="sv-well-pad"
                       data-testid={`dashboard-project-${proj.id}`}
                     >
-                      <div
-                        className="sv-row-between"
-                        style={{ flexWrap: "wrap", gap: "12px" }}
-                      >
-                        <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-                          <div className="sv-cluster" style={{ gap: "8px" }}>
+                      <div className="sv-row-between sv-row-wrap sv-gap-md">
+                        <div className="sv-stack-xs sv-min-0">
+                          <div className="sv-cluster sv-gap-sm sv-min-0">
                             <Typography variant="title-md" tone="default">
                               {proj.title}
                             </Typography>
@@ -486,12 +480,12 @@ export function DashboardPage() {
             className="sv-card-pad sv-stack-md"
             data-testid="dashboard-recent-history"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "12px" }}>
+            <div className="sv-row-between sv-row-wrap sv-gap-md">
               <Typography as="h2" variant="title-lg" tone="default">
                 Recent Projects &amp; Publishing Summary
               </Typography>
               {board ? (
-                <div className="sv-cluster" style={{ gap: "6px" }}>
+                <div className="sv-cluster sv-gap-xs">
                   <SkeuoBadge variant="neutral" size="sm">
                     Ready: {board.counts.ready}
                   </SkeuoBadge>
@@ -518,12 +512,9 @@ export function DashboardPage() {
                       className="sv-well-pad"
                       data-testid={`dashboard-recent-project-${proj.id}`}
                     >
-                      <div
-                        className="sv-row-between"
-                        style={{ flexWrap: "wrap", gap: "12px" }}
-                      >
-                        <div className="sv-stack-xs" style={{ minWidth: 0 }}>
-                          <div className="sv-cluster" style={{ gap: "8px" }}>
+                      <div className="sv-row-between sv-row-wrap sv-gap-md">
+                        <div className="sv-stack-xs sv-min-0">
+                          <div className="sv-cluster sv-gap-sm sv-min-0">
                             <Typography variant="title-md" tone="default">
                               {proj.title}
                             </Typography>
@@ -548,7 +539,7 @@ export function DashboardPage() {
                           </Typography>
                         </div>
 
-                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                        <div className="sv-cluster sv-gap-sm">
                           <SkeuoButton
                             to={
                               proj.status === "configuring" && !expired
@@ -600,7 +591,7 @@ export function DashboardPage() {
             className="sv-card-pad sv-stack-md"
             data-testid="default-workspace-summary"
           >
-            <div className="sv-row-between" style={{ flexWrap: "wrap", gap: "10px" }}>
+            <div className="sv-row-between-wrap">
               <Typography as="h2" variant="title-lg" tone="default">
                 Workspace Defaults — {ws.name}
               </Typography>
