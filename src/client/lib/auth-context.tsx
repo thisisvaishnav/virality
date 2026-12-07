@@ -13,7 +13,7 @@ import { saveActiveWorkspacePreference } from "./auth-helpers.js";
 import { readStoredPendingSource } from "./pending-source.js";
 import { getSupabaseClient } from "./supabase.js";
 
-interface AuthContextValue {
+export interface AuthContextValue {
   session: AuthSessionDto | null;
   actor: SessionActorDto | null;
   identityEmail: string | null;
@@ -49,6 +49,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [suspendedError, setSuspendedError] = useState<string | null>(null);
   const generationRef = useRef(0);
 
+  const clearAuthState = useCallback(() => {
+    setSessionState(null);
+    setIdentityEmail(null);
+    setSuspendedError(null);
+  }, []);
+
   const setSession = useCallback((next: AuthSessionDto | null) => {
     generationRef.current += 1;
     if (next) {
@@ -57,12 +63,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIdentityEmail(next.actor.email);
       setSuspendedError(null);
     } else {
-      setSessionState(null);
-      setIdentityEmail(null);
-      setSuspendedError(null);
+      clearAuthState();
     }
     setLoading(false);
-  }, []);
+  }, [clearAuthState]);
 
   const refreshSession = useCallback(async () => {
     const startGen = generationRef.current;
@@ -72,9 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data } = await supabase.auth.getSession();
       if (!data.session?.access_token) {
         if (generationRef.current === startGen) {
-          setSessionState(null);
-          setIdentityEmail(null);
-          setSuspendedError(null);
+          clearAuthState();
         }
         return null;
       }
@@ -103,13 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return enriched;
     } catch (err: unknown) {
       if (generationRef.current === startGen) {
-        setSessionState(null);
         if (err instanceof ApiClientError && err.code === "SEAT_SUSPENDED") {
+          setSessionState(null);
           setIdentityEmail(supabaseEmail);
           setSuspendedError(err.message);
         } else {
-          setIdentityEmail(null);
-          setSuspendedError(null);
+          clearAuthState();
         }
       }
       return null;
@@ -118,7 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [clearAuthState]);
 
   useEffect(() => {
     const unsubscribeSuspended = subscribeSeatSuspended((message) => {
@@ -152,9 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data } = supabase.auth.onAuthStateChange((event) => {
           if (event === "SIGNED_OUT") {
             generationRef.current += 1;
-            setSessionState(null);
-            setIdentityEmail(null);
-            setSuspendedError(null);
+            clearAuthState();
             setLoading(false);
             return;
           }
@@ -181,7 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribeSuspended();
       subscription?.unsubscribe();
     };
-  }, [refreshSession]);
+  }, [clearAuthState, refreshSession]);
 
   const switchWorkspace = useCallback(async (workspaceId: string) => {
     const startGen = generationRef.current;
@@ -202,10 +201,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Ignore Supabase client signOut errors
     }
     generationRef.current += 1;
-    setSessionState(null);
-    setIdentityEmail(null);
-    setSuspendedError(null);
-  }, []);
+    clearAuthState();
+  }, [clearAuthState]);
 
   return (
     <AuthContext.Provider

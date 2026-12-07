@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
 import {
   StubRenderAdapter,
@@ -38,6 +38,17 @@ function assertNoBannedMarketingCopy(text: string, contextLabel: string): void {
     false,
     `${contextLabel} must not show Dropbox as available`
   );
+}
+
+async function assertSignedInPublicHeader(page: Page): Promise<void> {
+  const header = page.locator("header");
+  assert.equal(
+    await header.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+    "/app"
+  );
+  assert.equal(await header.getByRole("link", { name: "Sign in" }).count(), 0);
+  assert.equal(await header.getByRole("link", { name: /Generate video/i }).count(), 0);
+  assert.equal(await header.getByTestId("public-identity-trigger").count(), 1);
 }
 
 export async function runLandingPageE2e(browser: Browser): Promise<void> {
@@ -203,14 +214,8 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       // Signed-in Owner on /: header shows Go to app + Identity dropdown; final CTA & footer stay unchanged
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      await assertSignedInPublicHeader(page);
       const signedInHeader = page.locator("header");
-      assert.equal(
-        await signedInHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-        "/app"
-      );
-      assert.equal(await signedInHeader.getByRole("link", { name: "Sign in" }).count(), 0);
-      assert.equal(await signedInHeader.getByRole("link", { name: /Generate video/i }).count(), 0);
-
       const identityTrigger = signedInHeader.getByTestId("public-identity-trigger");
       await identityTrigger.waitFor({ state: "visible" });
       assert.equal(await identityTrigger.getAttribute("aria-haspopup"), "menu");
@@ -269,11 +274,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       // Dedicated /pricing page: skeuomorphic shell, signed-in header, annual 20% toggle, top-ups, extra seats, comparison
       await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
-      assert.equal(
-        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-        "/app"
-      );
-      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
+      await assertSignedInPublicHeader(page);
       assert.equal(await page.locator(".sv-root").count(), 1, "/pricing must use .sv-root");
       assert.equal(
         await page.getByRole("navigation", { name: "Primary navigation" }).count(),
@@ -337,11 +338,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       // Dedicated /faq page: skeuomorphic shell, signed-in header & grouped interactive accordions
       await page.goto(`${server.baseUrl}/faq`, { waitUntil: "networkidle" });
-      assert.equal(
-        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-        "/app"
-      );
-      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
+      await assertSignedInPublicHeader(page);
       assert.equal(await page.locator(".sv-root").count(), 1, "/faq must use .sv-root");
       assert.equal(
         await page
@@ -371,11 +368,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       // Dedicated /privacy page: hardware chassis cards, signed-in header & LED status badge
       await page.goto(`${server.baseUrl}/privacy`, { waitUntil: "networkidle" });
-      assert.equal(
-        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-        "/app"
-      );
-      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
+      await assertSignedInPublicHeader(page);
       assert.equal(await page.locator(".sv-root").count(), 1, "/privacy must use .sv-root");
       assert.equal(
         await page
@@ -405,11 +398,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       // Dedicated 404 fallback route: skeuomorphic studio frame, signed-in header & tactile return link
       await page.goto(`${server.baseUrl}/does-not-exist`, { waitUntil: "networkidle" });
-      assert.equal(
-        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-        "/app"
-      );
-      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
+      await assertSignedInPublicHeader(page);
       assert.equal(await page.locator(".sv-root").count(), 1, "404 route must use .sv-root");
       assert.equal(
         await page.getByRole("navigation", { name: "Primary navigation" }).count(),
