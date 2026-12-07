@@ -1,6 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import {
   DEFAULT_DARK_RAMP,
+  DEFAULT_PIXEL_SWEEP_DELAY_MS,
   DEFAULT_PIXEL_SWEEP_DURATION_MS,
   bottomPixelGradient,
   ctaPixelGradient,
@@ -35,6 +36,7 @@ export interface ScheduleDitherRevealOptions {
   target: DitheredCanvasElement;
   revealTrigger: DitherRevealTrigger;
   durationMs?: number;
+  delayMs?: number;
   onProgress: (progress: number) => void;
   onComplete?: () => void;
 }
@@ -94,6 +96,7 @@ export function scheduleDitherReveal({
   target,
   revealTrigger,
   durationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  delayMs = revealTrigger === "immediate" ? DEFAULT_PIXEL_SWEEP_DELAY_MS : 0,
   onProgress,
   onComplete
 }: ScheduleDitherRevealOptions): () => void {
@@ -117,6 +120,7 @@ export function scheduleDitherReveal({
     stopObserving = null;
     stopSweep = startPixelSweep({
       durationMs,
+      delayMs,
       onFrame: onProgress,
       onComplete
     });
@@ -200,6 +204,7 @@ export interface MountDitheredCanvasOptions {
   gradient: DitherGradientFn;
   revealTrigger?: DitherRevealTrigger;
   revealDurationMs?: number;
+  revealDelayMs?: number;
   idleBlink?: boolean;
   sweepCompletedRef?: { current: boolean };
 }
@@ -216,6 +221,7 @@ export function mountDitheredCanvas({
   gradient,
   revealTrigger = "static",
   revealDurationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  revealDelayMs = revealTrigger === "immediate" ? DEFAULT_PIXEL_SWEEP_DELAY_MS : 0,
   idleBlink = revealTrigger !== "static",
   sweepCompletedRef
 }: MountDitheredCanvasOptions): () => void {
@@ -286,6 +292,7 @@ export function mountDitheredCanvas({
       target: canvas,
       revealTrigger,
       durationMs: revealDurationMs,
+      delayMs: revealDelayMs,
       onProgress: (progress) => {
         if (disposed) {
           return;
@@ -360,6 +367,7 @@ export interface DitheredCanvasProps {
   gradient: DitherGradientFn;
   revealTrigger?: DitherRevealTrigger;
   revealDurationMs?: number;
+  revealDelayMs?: number;
   idleBlink?: boolean;
   className?: string;
   style?: CSSProperties;
@@ -373,6 +381,7 @@ export function DitheredCanvas({
   gradient,
   revealTrigger = "static",
   revealDurationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  revealDelayMs,
   idleBlink,
   className,
   style
@@ -393,10 +402,11 @@ export function DitheredCanvas({
       gradient,
       revealTrigger,
       revealDurationMs,
+      revealDelayMs,
       idleBlink,
       sweepCompletedRef
     });
-  }, [pixelSize, gap, ramp, gradient, revealTrigger, revealDurationMs, idleBlink]);
+  }, [pixelSize, gap, ramp, gradient, revealTrigger, revealDurationMs, revealDelayMs, idleBlink]);
 
   return (
     <canvas

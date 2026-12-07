@@ -317,13 +317,16 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
-      revealDurationMs: 6000,
+      revealDurationMs: 8000,
       sweepCompletedRef
     });
 
-    // Complete the one-shot sweep -> starts idle blink loop (pendingRafCount === 1)
+    // Holds empty during initial 200ms landing delay, then completes 8000ms sweep -> starts idle blink loop
     expect(fake.flushFrame(1000)).toBe(true);
-    expect(fake.flushFrame(7000)).toBe(true);
+    expect(fake.flushFrame(1100)).toBe(true); // 100ms elapsed < 200ms delay -> stays empty
+    expect(fake.pixels).toHaveLength(0);
+    expect(fake.flushFrame(1200)).toBe(true); // delay ends at 1200ms
+    expect(fake.flushFrame(9200)).toBe(true); // sweep ends at 1200 + 8000ms
     expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pendingRafCount).toBe(1);
     const rafCallsAfterComplete = fake.requestAnimationFrame.mock.calls.length;
@@ -354,7 +357,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
-      revealDurationMs: 6000,
+      revealDurationMs: 8000,
       sweepCompletedRef
     });
     expect(fake.requestAnimationFrame.mock.calls.length).toBe(rafCallsBeforeRemount + 1);
@@ -377,7 +380,8 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
-      revealDurationMs: 6000,
+      revealDurationMs: 8000,
+      revealDelayMs: 0,
       sweepCompletedRef
     });
 
@@ -386,9 +390,9 @@ describe("pixel sweep reduced motion and resize stability", () => {
     expect(fake.mediaChangeListenerCount).toBe(1);
     expect(fake.pendingRafCount).toBe(1);
 
-    // Advance partway through the sweep (3000ms -> easeOutCubic(0.5) = 0.875)
+    // Advance partway through the sweep (4000ms -> easeOutCubic(0.5) = 0.875)
     expect(fake.flushFrame(1000)).toBe(true);
-    expect(fake.flushFrame(4000)).toBe(true);
+    expect(fake.flushFrame(5000)).toBe(true);
     expect(sweepCompletedRef.current).toBe(false);
     expect(fake.pendingRafCount).toBe(1);
     const rafCountBeforeResize = fake.requestAnimationFrame.mock.calls.length;
@@ -408,7 +412,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
 
     // Recover to normal size and finish sweep cleanly
     fake.resizeContainer(360, 140);
-    expect(fake.flushFrame(7000)).toBe(true);
+    expect(fake.flushFrame(9000)).toBe(true);
     expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pendingRafCount).toBe(1);
     expect(fake.pixels).toEqual(
@@ -434,7 +438,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: studioAccentGradient,
       revealTrigger: "immediate",
-      revealDurationMs: 6000,
+      revealDurationMs: 8000,
       sweepCompletedRef
     });
 
@@ -461,13 +465,14 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: heroPixelGradient,
       revealTrigger: "immediate",
-      revealDurationMs: 6000,
+      revealDurationMs: 8000,
+      revealDelayMs: 0,
       sweepCompletedRef: blinkCompletedRef
     });
     expect(blinkFake.flushFrame(1000)).toBe(true);
-    expect(blinkFake.flushFrame(7000)).toBe(true);
+    expect(blinkFake.flushFrame(9000)).toBe(true);
     expect(blinkFake.pendingRafCount).toBe(1);
-    expect(blinkFake.flushFrame(7200)).toBe(true); // tick idle blink
+    expect(blinkFake.flushFrame(9200)).toBe(true); // tick idle blink
     blinkFake.setReducedMotion(true);
     expect(blinkFake.pendingRafCount).toBe(0);
     expect(blinkFake.pixels).toEqual(
@@ -554,7 +559,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
       ramp: DEFAULT_DARK_RAMP,
       gradient: ctaPixelGradient,
       revealTrigger: "in-view",
-      revealDurationMs: 6000,
+      revealDurationMs: 8000,
       sweepCompletedRef
     });
 
@@ -574,7 +579,7 @@ describe("pixel sweep reduced motion and resize stability", () => {
     expect(observer.disconnect).toHaveBeenCalledTimes(1);
     expect(fake.pendingRafCount).toBe(1);
     expect(fake.flushFrame(1000)).toBe(true);
-    expect(fake.flushFrame(7000)).toBe(true);
+    expect(fake.flushFrame(9000)).toBe(true);
     expect(sweepCompletedRef.current).toBe(true);
     expect(fake.pixels).toEqual(
       renderExpectedRestingPixels(ctaPixelGradient, 480, 200, 6, 1)

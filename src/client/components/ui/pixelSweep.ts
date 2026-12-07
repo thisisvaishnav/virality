@@ -18,7 +18,8 @@ export const DEFAULT_DARK_RAMP: readonly string[] = [
   "#B8F842"
 ];
 
-export const DEFAULT_PIXEL_SWEEP_DURATION_MS = 6000;
+export const DEFAULT_PIXEL_SWEEP_DURATION_MS = 8000;
+export const DEFAULT_PIXEL_SWEEP_DELAY_MS = 200;
 export const IDLE_BLINK_INTERVAL_MS = 90;
 export const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
 
@@ -317,18 +318,22 @@ function getAnimationFrameHandlers(): {
 
 export interface StartPixelSweepOptions {
   durationMs?: number;
+  delayMs?: number;
   onFrame: (progress: number) => void;
   onComplete?: () => void;
 }
 
 /**
- * Runs a one-shot requestAnimationFrame pixel sweep from 0 to 1 without looping.
+ * Runs a one-shot requestAnimationFrame pixel sweep from 0 to 1 without looping,
+ * optionally holding empty at progress 0 for `delayMs` before advancing.
  */
 export function startPixelSweep({
   durationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  delayMs = 0,
   onFrame,
   onComplete
 }: StartPixelSweepOptions): () => void {
+  const normalizedDelayMs = Math.max(0, delayMs);
   const raf = getAnimationFrameHandlers();
   if (durationMs <= 0 || !raf) {
     onFrame(1);
@@ -349,11 +354,16 @@ export function startPixelSweep({
     if (startTime === null) {
       startTime = timestamp;
     }
-    const elapsed = Math.max(0, timestamp - startTime);
-    const progress = computeSweepProgress(elapsed, durationMs);
+    const totalElapsed = Math.max(0, timestamp - startTime);
+    if (totalElapsed < normalizedDelayMs) {
+      rafId = raf.requestFrame(step);
+      return;
+    }
+    const sweepElapsed = totalElapsed - normalizedDelayMs;
+    const progress = computeSweepProgress(sweepElapsed, durationMs);
     onFrame(progress);
 
-    if (progress >= 1 || elapsed >= durationMs) {
+    if (progress >= 1 || sweepElapsed >= durationMs) {
       rafId = null;
       stopped = true;
       onComplete?.();

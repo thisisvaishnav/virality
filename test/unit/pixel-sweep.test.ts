@@ -10,6 +10,7 @@ import {
   studioAccentGradient
 } from "../../src/client/components/ui/index.js";
 import {
+  DEFAULT_PIXEL_SWEEP_DELAY_MS,
   DEFAULT_PIXEL_SWEEP_DURATION_MS,
   IDLE_BLINK_INTERVAL_MS,
   computeSweepProgress,
@@ -88,8 +89,9 @@ describe("pixel sweep progression", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-  it("uses a 6000ms default duration and cubic ease-out deceleration clamped to [0, 1]", () => {
-    expect(DEFAULT_PIXEL_SWEEP_DURATION_MS).toBe(6000);
+  it("uses an 8000ms default duration, 200ms landing delay, and cubic ease-out deceleration clamped to [0, 1]", () => {
+    expect(DEFAULT_PIXEL_SWEEP_DURATION_MS).toBe(8000);
+    expect(DEFAULT_PIXEL_SWEEP_DELAY_MS).toBe(200);
 
     expect(easeOutCubic(-0.25)).toBe(0);
     expect(easeOutCubic(0)).toBe(0);
@@ -98,17 +100,17 @@ describe("pixel sweep progression", () => {
     expect(easeOutCubic(1.5)).toBe(1);
 
     // Cubic ease-out covers more distance in the first half than the second half
-    const q1 = computeSweepProgress(1500);
-    const half = computeSweepProgress(3000);
-    const q3 = computeSweepProgress(4500);
+    const q1 = computeSweepProgress(2000);
+    const half = computeSweepProgress(4000);
+    const q3 = computeSweepProgress(6000);
     expect(computeSweepProgress(-100)).toBe(0);
     expect(computeSweepProgress(0)).toBe(0);
     expect(q1).toBeGreaterThan(0.25);
     expect(half).toBeCloseTo(0.875, 6);
     expect(q3).toBeGreaterThan(half);
     expect(q3 - half).toBeLessThan(half - q1);
-    expect(computeSweepProgress(6000)).toBe(1);
-    expect(computeSweepProgress(7500)).toBe(1);
+    expect(computeSweepProgress(8000)).toBe(1);
+    expect(computeSweepProgress(10000)).toBe(1);
   });
 
   it("starts completely empty at progress=0 and converges identically to the static resting layout at progress=1", () => {
@@ -276,12 +278,13 @@ describe("pixel sweep progression", () => {
     expect(heroMid.pixels.some((p) => p.x >= 60 && p.x < 180)).toBe(true);
   });
 
-  it("drives a one-shot RAF sweep from 0 to 1 without looping and cancels cleanly on cleanup", () => {
+  it("drives a one-shot RAF sweep with an initial delay without looping and cancels cleanly on cleanup", () => {
     const raf = installFakeRaf();
     const frames: number[] = [];
     const onComplete = vi.fn();
 
     const stop = startPixelSweep({
+      delayMs: DEFAULT_PIXEL_SWEEP_DELAY_MS,
       onFrame: (progress) => frames.push(progress),
       onComplete
     });
@@ -290,19 +293,26 @@ describe("pixel sweep progression", () => {
     expect(frames).toEqual([0]);
     expect(raf.queue.size).toBe(1);
 
+    // First frame establishes t=0, stays blank at 0 during the 200ms delay
     expect(raf.flushFrame(1000)).toBe(true);
-    expect(raf.flushFrame(4000)).toBe(true); // elapsed 3000ms -> easeOutCubic(0.5) = 0.875
+    expect(raf.flushFrame(1100)).toBe(true); // 100ms < 200ms
+    expect(frames).toEqual([0]);
+    expect(raf.flushFrame(1200)).toBe(true); // delay completes cleanly -> sweepElapsed = 0
+    expect(frames).toEqual([0, 0]);
+
+    expect(raf.flushFrame(5200)).toBe(true); // sweepElapsed 4000ms -> easeOutCubic(0.5) = 0.875
     expect(frames[frames.length - 1]).toBeCloseTo(0.875, 6);
     expect(onComplete).not.toHaveBeenCalled();
 
-    expect(raf.flushFrame(7000)).toBe(true); // elapsed 6000ms -> 1
+    expect(raf.flushFrame(9200)).toBe(true); // sweepElapsed 8000ms -> 1
     expect(frames[frames.length - 1]).toBe(1);
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(raf.queue.size).toBe(0); // no looping after completion
 
-    // Cleanup while active cancels pending RAF
+    // Cleanup while waiting in delay cancels pending RAF cleanly
     const activeFrames: number[] = [];
     const stopEarly = startPixelSweep({
+      delayMs: DEFAULT_PIXEL_SWEEP_DELAY_MS,
       onFrame: (progress) => activeFrames.push(progress)
     });
     expect(raf.queue.size).toBe(1);

@@ -182,16 +182,16 @@ describe("viewport-triggered pixel sweep", () => {
     expect(observer.instances[0]!.disconnect).not.toHaveBeenCalled();
     expect(onComplete).not.toHaveBeenCalled();
 
-    // Entering viewport starts the ~6.0s cubic ease-out sweep and disconnects observer
+    // Entering viewport starts the ~8.0s cubic ease-out sweep immediately and disconnects observer
     observer.deliver(0, [
       { target: target as unknown as Element, isIntersecting: true, intersectionRatio: 0.5 }
     ]);
     expect(observer.instances[0]!.disconnect).toHaveBeenCalledTimes(1);
     expect(raf.queue.size).toBe(1);
 
-    // Advance sweep: first frame establishes t=0, then 3000ms -> 0.875, then 6000ms -> 1
+    // Advance sweep: first frame establishes t=0, then 4000ms -> 0.875, then 8000ms -> 1
     expect(raf.flushNext(500)).toBe(true);
-    expect(raf.flushNext(3500)).toBe(true);
+    expect(raf.flushNext(4500)).toBe(true);
     expect(progressFrames[progressFrames.length - 1]).toBeCloseTo(0.875, 6);
     expect(onComplete).not.toHaveBeenCalled();
 
@@ -201,7 +201,7 @@ describe("viewport-triggered pixel sweep", () => {
     ]);
     expect(raf.queue.size).toBe(1);
 
-    expect(raf.flushNext(6500)).toBe(true);
+    expect(raf.flushNext(8500)).toBe(true);
     expect(progressFrames[progressFrames.length - 1]).toBe(1);
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(raf.queue.size).toBe(0);
@@ -305,7 +305,7 @@ describe("viewport-triggered pixel sweep", () => {
     expect(raf.queue.size).toBe(1);
 
     raf.flushNext(100);
-    raf.flushNext(6100);
+    raf.flushNext(8100);
     expect(frames[frames.length - 1]).toBe(1);
     expect(onComplete).toHaveBeenCalledTimes(1);
 
@@ -391,7 +391,7 @@ describe("viewport-triggered pixel sweep", () => {
     expect(raf.queue.size).toBe(0);
     stopStatic();
 
-    // Immediate: starts RAF at 0 without observer
+    // Immediate: holds empty at 0 for 200ms after landing without observer
     const immediateFrames: number[] = [];
     const stopImmediate = scheduleDitherReveal({
       target,
@@ -401,6 +401,9 @@ describe("viewport-triggered pixel sweep", () => {
     expect(immediateFrames).toEqual([0]);
     expect(observer.instances).toHaveLength(0);
     expect(raf.queue.size).toBe(1);
+    expect(raf.flushNext(1000)).toBe(true);
+    expect(raf.flushNext(1100)).toBe(true); // 100ms < 200ms landing delay -> still empty at 0
+    expect(immediateFrames).toEqual([0]);
     stopImmediate();
     expect(raf.queue.size).toBe(0);
     expect(raf.canceled).toHaveLength(1);
