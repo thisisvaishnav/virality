@@ -5,3 +5,4 @@ export {
   type MarketingNavLinkItem,
   type MarketingNavProps
 } from "./MarketingNav.js";
+export { PageHeader, type PageHeaderProps } from "./PageHeader.js";

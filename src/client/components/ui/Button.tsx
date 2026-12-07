@@ -1,13 +1,14 @@
-import type { ButtonHTMLAttributes, AnchorHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
 import { Link } from "../../lib/router.js";
 
-export type SkeuoButtonVariant = "lime" | "tab" | "tab-active" | "ghost";
-export type SkeuoButtonSize = "md" | "lg";
+export type SkeuoButtonVariant = "lime" | "tab" | "tab-active" | "ghost" | "danger";
+export type SkeuoButtonSize = "sm" | "md" | "lg";
 
 interface BaseProps {
   variant?: SkeuoButtonVariant;
   size?: SkeuoButtonSize;
   tightGap?: boolean;
+  fullWidth?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -29,26 +30,29 @@ export type SkeuoButtonProps =
         to?: undefined;
       });
 
+const VARIANT_CLASSES: Record<SkeuoButtonVariant, string> = {
+  lime: "skeuo-btn-lime",
+  tab: "skeuo-pill-tab sv-tone-muted",
+  "tab-active": "skeuo-pill-tab-active",
+  ghost: "sv-btn-ghost",
+  danger: "sv-btn-danger"
+};
+
 function buildButtonClass(
   variant: SkeuoButtonVariant,
   size: SkeuoButtonSize,
   tightGap: boolean,
+  fullWidth: boolean,
   className?: string
 ): string {
-  const variantClass =
-    variant === "lime"
-      ? "skeuo-btn-lime"
-      : variant === "tab"
-        ? "skeuo-pill-tab sv-tone-muted"
-        : variant === "tab-active"
-          ? "skeuo-pill-tab-active"
-          : "sv-btn-ghost";
+  const sizeClass = variant === "ghost" && size === "md" ? "" : `sv-btn-${size}`;
 
   return [
     "sv-btn",
-    variant === "ghost" ? "" : `sv-btn-${size}`,
+    sizeClass,
     tightGap ? "sv-btn-tight" : "",
-    variantClass,
+    fullWidth ? "sv-btn-full" : "",
+    VARIANT_CLASSES[variant],
     className ?? ""
   ]
     .filter(Boolean)
@@ -60,12 +64,13 @@ export function SkeuoButton(props: SkeuoButtonProps) {
     variant = "lime",
     size = "md",
     tightGap = false,
+    fullWidth = false,
     className,
     children,
     ...rest
   } = props;
 
-  const classes = buildButtonClass(variant, size, tightGap, className);
+  const classes = buildButtonClass(variant, size, tightGap, fullWidth, className);
 
   if ("to" in props && props.to !== undefined) {
     const { to, ...linkRest } = rest as Omit<
