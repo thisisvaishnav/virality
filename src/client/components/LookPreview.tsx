@@ -3,6 +3,15 @@ import {
   SPLIT_SCREEN_PRESETS,
   type AspectRatio
 } from "../../shared/types.js";
+import "../pages/configure-wait.css";
+import {
+  GlassSheen,
+  HardwareChassis,
+  RecessedWell,
+  SkeuoBadge,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
 export interface LookPreviewProps {
   aspectRatio: AspectRatio;
@@ -52,23 +61,31 @@ export function LookPreview({
 
   const frameClass =
     aspectRatio === "16:9"
-      ? "look-frame look-frame-landscape"
+      ? "sv-look-frame sv-look-frame-landscape"
       : aspectRatio === "1:1"
-        ? "look-frame look-frame-square"
-        : "look-frame look-frame-vertical";
+        ? "sv-look-frame sv-look-frame-square"
+        : "sv-look-frame sv-look-frame-vertical";
 
   const primaryPct = getSplitTopPercent(splitRatio);
 
   return (
-    <div className="look-preview-panel" data-testid="configure-look-preview">
-      <div className="row-between" style={{ marginBottom: "12px" }}>
-        <span className="kv-label" style={{ margin: 0 }}>
-          Live Visual Preview ({aspectRatio})
-        </span>
-        <span className="badge">{captionLabel}</span>
+    <HardwareChassis
+      className="sv-look-preview-panel sv-stack-sm"
+      data-testid="configure-look-preview"
+    >
+      <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <div className="sv-cluster" style={{ gap: 8 }}>
+          <StatusLed size={8} tone="lime" />
+          <Typography variant="label-md" tone="muted">
+            Live Visual Preview ({aspectRatio})
+          </Typography>
+        </div>
+        <SkeuoBadge variant="neutral" size="sm">
+          {captionLabel}
+        </SkeuoBadge>
       </div>
 
-      <div className="look-stage">
+      <RecessedWell className="sv-look-stage">
         <div
           className={frameClass}
           data-aspect-ratio={aspectRatio}
@@ -76,34 +93,37 @@ export function LookPreview({
           data-split-screen={splitScreenEnabled ? "on" : "off"}
           style={{ fontFamily }}
         >
+          <GlassSheen />
           <div
-            className="look-primary-pane"
+            className="sv-look-primary-pane"
             style={{
               flexBasis: splitScreenEnabled ? `${primaryPct}%` : "100%"
             }}
           >
-            <div className="look-frame-meta">
-              <span className="badge badge-lime">{workspaceName}</span>
+            <div className="sv-look-frame-meta">
+              <SkeuoBadge variant="lime" size="sm">
+                {workspaceName}
+              </SkeuoBadge>
               {smartReframing ? (
-                <span className="look-reframe-pill">Subject tracked</span>
+                <span className="sv-look-reframe-pill">Subject tracked</span>
               ) : null}
             </div>
 
             {autoHook ? (
               <div
-                className="look-hook-chip"
+                className="sv-look-hook-chip"
                 style={{ borderColor: accentColor, color: accentColor }}
               >
                 HOOK: &ldquo;Stop watching the whole video&hellip;&rdquo;
               </div>
             ) : null}
 
-            <div className="look-subject-box" aria-hidden="true">
+            <div className="sv-look-subject-box" aria-hidden="true">
               <span>{sourceTitle ? sourceTitle.slice(0, 34) : "Speaker frame"}</span>
             </div>
 
             <div
-              className={`look-caption look-caption-${captionStyle}`}
+              className={`sv-look-caption look-caption-${captionStyle}`}
               style={{
                 color: primaryColor,
                 ["--preview-accent" as string]: accentColor
@@ -117,26 +137,32 @@ export function LookPreview({
 
           {splitScreenEnabled ? (
             <div
-              className="look-secondary-pane"
+              className="sv-look-secondary-pane look-split-pane"
               data-testid="look-split-pane"
               style={{ flexBasis: `${100 - primaryPct}%` }}
             >
-              <span className="look-split-label">
+              <span className="sv-look-split-label">
                 Split ({splitRatio}) · {presetLabel}
               </span>
             </div>
           ) : null}
         </div>
-      </div>
+      </RecessedWell>
 
-      <div className="look-preview-summary">
-        <span>Auto Hook: {autoHook ? "On" : "Off"}</span>
-        <span>Smart Reframing: {smartReframing ? "On" : "Off"}</span>
-        <span>AI Music: {aiMusic ? "On" : "Off"}</span>
-        <span>
+      <div className="sv-look-preview-summary">
+        <SkeuoBadge variant="well" size="sm">
+          Auto Hook: {autoHook ? "On" : "Off"}
+        </SkeuoBadge>
+        <SkeuoBadge variant="well" size="sm">
+          Smart Reframing: {smartReframing ? "On" : "Off"}
+        </SkeuoBadge>
+        <SkeuoBadge variant="well" size="sm">
+          AI Music: {aiMusic ? "On" : "Off"}
+        </SkeuoBadge>
+        <SkeuoBadge variant="well" size="sm">
           Split-Screen: {splitScreenEnabled ? `${presetLabel} (${splitRatio})` : "Off"}
-        </span>
+        </SkeuoBadge>
       </div>
-    </div>
+    </HardwareChassis>
   );
 }

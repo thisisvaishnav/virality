@@ -80,6 +80,54 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       assert.ok(clipTypeBox && coreBox);
       assert.ok(clipTypeBox.y < coreBox.y, "Clip Type should sit above Core settings");
 
+      // Verify skeuomorphic hardware chassis surfaces, :focus-visible ring, and zero overflow on desktop & 375px mobile
+      const configureHardware = await page.evaluate(() => {
+        const root = document.querySelector(".sv-root");
+        const font = root ? getComputedStyle(root).fontFamily : "";
+        const requiredChassis = [
+          "source-ingestion-panel",
+          "configure-cost-summary",
+          "configure-section-clip-type",
+          "configure-section-core",
+          "configure-section-enhancements",
+          "configure-section-look",
+          "configure-look-preview"
+        ];
+        const missingChassis = requiredChassis.filter(
+          (id) => !document.querySelector(`[data-testid="${id}"]`)?.classList.contains("skeuo-chassis")
+        );
+        return {
+          hasSvRoot: Boolean(root),
+          font,
+          missingChassis,
+          wellCount: document.querySelectorAll(".sv-root .skeuo-well").length,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth
+        };
+      });
+      assert.equal(configureHardware.hasSvRoot, true);
+      assert.match(configureHardware.font, /Geist|Space Grotesk/i);
+      assert.deepEqual(
+        configureHardware.missingChassis,
+        [],
+        `Expected skeuo-chassis on Configure panels, missing: ${configureHardware.missingChassis.join(", ")}`
+      );
+      assert.ok(configureHardware.wellCount >= 3, "Expected recessed .skeuo-well controls on Configure");
+      assert.ok(
+        configureHardware.overflowX <= 0,
+        `Expected no horizontal overflow on desktop /app/configure, got ${configureHardware.overflowX}`
+      );
+
+      // Keyboard :focus-visible check on primary Generate CTA and Clip Type select
+      await page.locator("#configure-clip-type").focus();
+      await page.keyboard.press("Tab");
+      await page.getByTestId("generate-clips-btn").focus();
+      const generateFocus = await page.getByTestId("generate-clips-btn").evaluate((el) => ({
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(generateFocus.matchesFocusVisible, true);
+      assert.notEqual(generateFocus.boxShadow, "none", "Expected :focus-visible box-shadow on Generate clips button");
+
       // Verify restricted YouTube errors show specific reasons and manual upload fallback
       const restrictedUrls = [
         {
@@ -163,6 +211,17 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       assert.match(savedText, /Topic Clips/);
       assert.match(savedText, /20s–60s/);
       assert.match(savedText, /3 min/);
+
+      // 375px mobile viewport check with LookPreview + split-screen controls active
+      await page.setViewportSize({ width: 375, height: 812 });
+      const mobileOverflowX = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      );
+      assert.ok(
+        mobileOverflowX <= 0,
+        `Expected no horizontal overflow on 375px mobile /app/configure, got ${mobileOverflowX}`
+      );
+      await page.setViewportSize({ width: 1280, height: 720 });
     } finally {
       await context.close();
       await server.close();
@@ -202,6 +261,36 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         (await savedBanner.textContent()) ?? "",
         /Creator Podcast Ep\. 42/
       );
+
+      // Verify OutOfMinutesModal skeuomorphic hardware frame, corner screws, focus ring, and 375px mobile overflow
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_001");
+      await page.getByRole("button", { name: "Load YouTube video" }).click();
+      await page.getByTestId("open-oom-modal-btn").click();
+      const oomModal = page.getByTestId("out-of-minutes-modal");
+      await oomModal.waitFor({ state: "visible" });
+
+      const oomHardware = await oomModal.evaluate((el) => ({
+        hasChassis: Boolean(el.querySelector(".skeuo-chassis")),
+        screwCount: el.querySelectorAll(".skeuo-screw").length,
+        hasSegmentedTabs: Boolean(el.querySelector('[role="tablist"]'))
+      }));
+      assert.equal(oomHardware.hasChassis, true, "Expected skeuo-chassis on OutOfMinutesModal");
+      assert.equal(oomHardware.screwCount, 4, "Expected 4 corner screws on OutOfMinutesModal");
+      assert.equal(oomHardware.hasSegmentedTabs, true, "Expected SegmentedTabs in OutOfMinutesModal");
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const oomMobileOverflowX = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      );
+      assert.ok(
+        oomMobileOverflowX <= 0,
+        `Expected no horizontal overflow in OutOfMinutesModal at 375px, got ${oomMobileOverflowX}`
+      );
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.getByTestId("oom-trim-btn").click();
+      await oomModal.waitFor({ state: "hidden" });
     } finally {
       await context.close();
       await server.close();
