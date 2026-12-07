@@ -5,7 +5,7 @@ import {
   StubRenderAdapter,
   StubTranscriptionScoringAdapter
 } from "../../src/server/adapters/stubs.js";
-import { startE2eServer } from "./harness.js";
+import { signupAndVerifyOwner, startE2eServer } from "./harness.js";
 
 function assertNoBannedMarketingCopy(text: string, contextLabel: string): void {
   assert.equal(
@@ -201,16 +201,79 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       );
       assert.match(configurePendingText, /8\s*processing\s*min/i);
 
-      // Final CTA routes to /signup
+      // Signed-in Owner on /: header shows Go to app + Identity dropdown; final CTA & footer stay unchanged
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      const signedInHeader = page.locator("header");
+      assert.equal(
+        await signedInHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+        "/app"
+      );
+      assert.equal(await signedInHeader.getByRole("link", { name: "Sign in" }).count(), 0);
+      assert.equal(await signedInHeader.getByRole("link", { name: /Generate video/i }).count(), 0);
+
+      const identityTrigger = signedInHeader.getByTestId("public-identity-trigger");
+      await identityTrigger.waitFor({ state: "visible" });
+      assert.equal(await identityTrigger.getAttribute("aria-haspopup"), "menu");
+      assert.equal(await identityTrigger.getAttribute("aria-expanded"), "false");
+
+      // Open Identity dropdown and inspect non-clickable email row + Owner items + Sign out
+      await identityTrigger.click();
+      assert.equal(await identityTrigger.getAttribute("aria-expanded"), "true");
+      const identityMenu = signedInHeader.getByRole("menu", { name: "Identity menu" });
+      await identityMenu.waitFor({ state: "visible" });
+      const emailHeaderRow = identityMenu.locator('[title="pro.clipper@example.com"]');
+      await emailHeaderRow.waitFor({ state: "visible" });
+      assert.equal(await emailHeaderRow.getAttribute("role"), null);
+      assert.equal(await identityMenu.getByRole("menuitem", { name: "Dashboard" }).getAttribute("href"), "/app");
+      assert.equal(
+        await identityMenu.getByRole("menuitem", { name: "Workspaces" }).getAttribute("href"),
+        "/app/workspaces"
+      );
+      assert.equal(
+        await identityMenu.getByRole("menuitem", { name: "Approval Board" }).getAttribute("href"),
+        "/app/board"
+      );
+      assert.equal(
+        await identityMenu.getByRole("menuitem", { name: "Billing" }).getAttribute("href"),
+        "/app/billing"
+      );
+      assert.equal(await identityMenu.getByRole("separator").count(), 1);
+      await identityMenu.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
+
+      // Outside click closes dropdown
+      await page.locator("h1").click();
+      assert.equal(await identityTrigger.getAttribute("aria-expanded"), "false");
+      assert.equal(await identityMenu.count(), 0);
+
+      // Escape closes dropdown
+      await identityTrigger.click();
+      await identityMenu.waitFor({ state: "visible" });
+      await page.keyboard.press("Escape");
+      assert.equal(await identityTrigger.getAttribute("aria-expanded"), "false");
+      assert.equal(await identityMenu.count(), 0);
+
+      // Selecting a navigation item closes dropdown and navigates
+      await identityTrigger.click();
+      await identityMenu.getByRole("menuitem", { name: "Workspaces" }).click();
+      await page.waitForURL("**/app/workspaces");
+
+      // Final CTA & footer remain unchanged while signed in
+      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      const signedInFooter = page.locator("footer");
+      assert.equal(await signedInFooter.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
       const finalCta = page.getByTestId("final-cta-section");
       const finalCtaLink = finalCta.getByRole("link", { name: /Generate video/i });
       assert.equal(await finalCtaLink.getAttribute("href"), "/signup");
       await finalCtaLink.click();
       await page.waitForURL("**/signup");
 
-      // Dedicated /pricing page: skeuomorphic shell, annual 20% toggle, top-ups, extra seats, comparison
+      // Dedicated /pricing page: skeuomorphic shell, signed-in header, annual 20% toggle, top-ups, extra seats, comparison
       await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
+      assert.equal(
+        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+        "/app"
+      );
+      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
       assert.equal(await page.locator(".sv-root").count(), 1, "/pricing must use .sv-root");
       assert.equal(
         await page.getByRole("navigation", { name: "Primary navigation" }).count(),
@@ -272,8 +335,13 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         `Desktop /pricing horizontal overflow: ${JSON.stringify(pricingDesktopOverflow)}`
       );
 
-      // Dedicated /faq page: skeuomorphic shell & grouped interactive accordions
+      // Dedicated /faq page: skeuomorphic shell, signed-in header & grouped interactive accordions
       await page.goto(`${server.baseUrl}/faq`, { waitUntil: "networkidle" });
+      assert.equal(
+        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+        "/app"
+      );
+      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
       assert.equal(await page.locator(".sv-root").count(), 1, "/faq must use .sv-root");
       assert.equal(
         await page
@@ -301,8 +369,13 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const targetAfter = await targetAccordion.getAttribute("open");
       assert.notEqual(targetAfter, targetBefore, "FAQ accordion must toggle open state");
 
-      // Dedicated /privacy page: hardware chassis cards & LED status badge
+      // Dedicated /privacy page: hardware chassis cards, signed-in header & LED status badge
       await page.goto(`${server.baseUrl}/privacy`, { waitUntil: "networkidle" });
+      assert.equal(
+        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+        "/app"
+      );
+      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
       assert.equal(await page.locator(".sv-root").count(), 1, "/privacy must use .sv-root");
       assert.equal(
         await page
@@ -330,8 +403,13 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.match(privacyPageText, /Never used for model training/i);
       assertNoBannedMarketingCopy(privacyPageText, "PrivacyPage");
 
-      // Dedicated 404 fallback route: skeuomorphic studio frame & tactile return link
+      // Dedicated 404 fallback route: skeuomorphic studio frame, signed-in header & tactile return link
       await page.goto(`${server.baseUrl}/does-not-exist`, { waitUntil: "networkidle" });
+      assert.equal(
+        await page.locator("header").getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+        "/app"
+      );
+      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 1);
       assert.equal(await page.locator(".sv-root").count(), 1, "404 route must use .sv-root");
       assert.equal(
         await page.getByRole("navigation", { name: "Primary navigation" }).count(),
@@ -348,6 +426,22 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await backHomeLink.getAttribute("href"), "/");
       await backHomeLink.click();
       await page.waitForURL(`${server.baseUrl}/`);
+
+      // Sign out in place on /pricing reverts header back to Sign in & Generate video without navigating away
+      await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
+      await page.locator("header").getByTestId("public-identity-trigger").click();
+      await page
+        .locator("header")
+        .getByRole("menu", { name: "Identity menu" })
+        .getByRole("menuitem", { name: "Sign out" })
+        .click();
+      await page.locator("header").getByRole("link", { name: "Sign in" }).waitFor({ state: "visible" });
+      assert.equal(new URL(page.url()).pathname, "/pricing");
+      assert.equal(
+        await page.locator("header").getByRole("link", { name: /Generate video/i }).getAttribute("href"),
+        "/signup"
+      );
+      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 0);
     } finally {
       await context.close();
       await server.close();
@@ -500,6 +594,73 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.notEqual(faqFocusStyle.boxShadow, "none");
       await page.keyboard.press("Enter");
       assert.equal(await secondFaqItem.getAttribute("open"), "");
+
+      // Mobile signed-in flow (375px): Identity trigger + Go to app + mobile nav toggle without overflow, drawer omits Sign in, Sign out stays on /
+      await signupAndVerifyOwner(page, server.baseUrl, "mobile.owner@example.com");
+      for (const route of ["/", "/pricing"]) {
+        await page.goto(`${server.baseUrl}${route}`, { waitUntil: "networkidle" });
+        const mobileHeader = page.locator("header");
+        await mobileHeader.getByTestId("public-identity-trigger").waitFor({ state: "visible" });
+        assert.equal(
+          await mobileHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
+          "/app"
+        );
+        await mobileHeader.getByRole("button", { name: /navigation menu/i }).waitFor({ state: "visible" });
+        assert.equal(await mobileHeader.getByRole("link", { name: "Sign in" }).count(), 0);
+
+        const signedInOverflow = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth
+        }));
+        assert.ok(
+          signedInOverflow.scrollWidth <= signedInOverflow.innerWidth,
+          `Mobile signed-in horizontal overflow on ${route}: ${JSON.stringify(signedInOverflow)}`
+        );
+      }
+
+      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      const mobileToggle = page.getByRole("button", { name: /navigation menu/i });
+      await mobileToggle.click();
+      const signedInMobileNav = page.getByRole("navigation", { name: "Mobile navigation" });
+      await signedInMobileNav.waitFor({ state: "visible" });
+      assert.equal(await signedInMobileNav.getByRole("link", { name: "Sign in" }).count(), 0);
+      await page.keyboard.press("Escape");
+
+      const mobileIdentityTrigger = page.locator("header").getByTestId("public-identity-trigger");
+      await mobileIdentityTrigger.click();
+      const mobileIdentityMenu = page.locator("header").getByRole("menu", { name: "Identity menu" });
+      await mobileIdentityMenu.waitFor({ state: "visible" });
+      const menuBox = await mobileIdentityMenu.boundingBox();
+      assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= 375, `Mobile menu out of viewport: ${JSON.stringify(menuBox)}`);
+      const menuOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        menuOverflow.scrollWidth <= menuOverflow.innerWidth,
+        `Mobile dropdown caused horizontal overflow: ${JSON.stringify(menuOverflow)}`
+      );
+
+      // Sign out on / at mobile viewport stays on / and reverts header & mobile drawer
+      await mobileIdentityMenu.getByRole("menuitem", { name: "Sign out" }).click();
+      await page
+        .locator("header")
+        .getByRole("link", { name: /Generate video/i })
+        .waitFor({ state: "visible" });
+      assert.equal(new URL(page.url()).pathname, "/");
+      assert.equal(
+        await page.locator("header").getByRole("link", { name: /Generate video/i }).getAttribute("href"),
+        "/signup"
+      );
+      assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 0);
+      await mobileToggle.click();
+      assert.equal(
+        await page
+          .getByRole("navigation", { name: "Mobile navigation" })
+          .getByRole("link", { name: "Sign in" })
+          .getAttribute("href"),
+        "/login"
+      );
     } finally {
       await context.close();
       await server.close();

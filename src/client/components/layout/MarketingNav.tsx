@@ -1,6 +1,8 @@
+import { useOptionalAuth } from "../../lib/auth-context.js";
 import { Link } from "../../lib/router.js";
 import { useMobileDrawer } from "../../lib/use-mobile-drawer.js";
 import { Icon, SkeuoButton, Typography, ViralityPixelLogo } from "../ui/index.js";
+import { PublicIdentityMenu } from "./PublicIdentityMenu.js";
 
 export interface MarketingNavLinkItem {
   label: string;
@@ -71,6 +73,11 @@ export function MarketingNav({
   activeHref
 }: MarketingNavProps) {
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer();
+  const auth = useOptionalAuth();
+  const signedInActor = auth && !auth.loading ? auth.actor : null;
+  const resolvedPrimaryCta: MarketingNavLinkItem = signedInActor
+    ? { label: "Go to app", href: "/app" }
+    : primaryCta;
 
   return (
     <header className="sv-header">
@@ -94,7 +101,13 @@ export function MarketingNav({
         </nav>
 
         <div className="sv-header-actions">
-          {signInLink ? (
+          {signedInActor && auth ? (
+            <PublicIdentityMenu
+              actor={signedInActor}
+              onSignOut={auth.logout}
+              onBeforeOpen={close}
+            />
+          ) : signInLink ? (
             <Link to={signInLink.href} className="sv-nav-link sv-header-signin">
               <Typography variant="label-lg" tone="muted">
                 {signInLink.label}
@@ -108,12 +121,12 @@ export function MarketingNav({
             data-component-id="button-secondary"
             data-component-type="button"
             data-component-variant="secondary"
-            {...(isHashHref(primaryCta.href)
-              ? { href: primaryCta.href }
-              : { to: primaryCta.href })}
+            {...(isHashHref(resolvedPrimaryCta.href)
+              ? { href: resolvedPrimaryCta.href }
+              : { to: resolvedPrimaryCta.href })}
           >
             <Typography variant="label-lg" tone="inverse">
-              {primaryCta.label}
+              {resolvedPrimaryCta.label}
             </Typography>
             <Icon name="arrow_forward" size={18} />
           </SkeuoButton>
@@ -144,7 +157,7 @@ export function MarketingNav({
                   onNavigate={close}
                 />
               ))}
-              {signInLink ? (
+              {!signedInActor && signInLink ? (
                 <NavItemLink
                   item={signInLink}
                   activeHref={activeHref}

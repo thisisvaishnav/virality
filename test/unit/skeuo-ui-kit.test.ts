@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { MarketingNav, PageHeader } from "../../src/client/components/layout/index.js";
+import {
+  MarketingNav,
+  PageHeader,
+  PublicIdentityMenu
+} from "../../src/client/components/layout/index.js";
 import { MomentReviewCard } from "../../src/client/components/project-review/MomentReviewCard.js";
 import { RENDER_STATUS_META } from "../../src/client/components/project-review/RenderedClipsSection.js";
 import { SuspendedSeatScreen } from "../../src/client/components/SuspendedSeatScreen.js";
@@ -466,5 +470,86 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(momentCardHtml).toContain('data-testid="moment-card-1"');
     expect(momentCardHtml).toContain("Viral Potential 91");
     expect(momentCardHtml).toContain('data-testid="score-breakdown-m1"');
+  });
+
+  it("renders person Icon and PublicIdentityMenu with Owner Billing gating and ARIA menu semantics", () => {
+    const css = readFileSync(resolve(REPO_ROOT, "src/client/styles/skeuo-ui.css"), "utf8");
+    expect(css).toMatch(/\.sv-identity-trigger/);
+    expect(css).toMatch(/\.sv-identity-trigger:focus-visible/);
+    expect(css).toMatch(/\.sv-identity-dropdown/);
+    expect(css).toMatch(/\.sv-identity-menu-item/);
+    expect(css).toMatch(/\.sv-identity-divider/);
+
+    const personIconHtml = renderToStaticMarkup(h(Icon, { name: "person", size: 18 }));
+    expect(personIconHtml).toContain('aria-hidden="true"');
+    expect(personIconHtml).toContain("<path");
+
+    const closedHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        actor: {
+          type: "owner",
+          userId: "u1",
+          seatId: null,
+          email: "owner@example.com",
+          name: "Owner",
+          isOwner: true
+        },
+        defaultOpen: false,
+        onSignOut: async () => {}
+      })
+    );
+    expect(closedHtml).toContain('aria-haspopup="menu"');
+    expect(closedHtml).toContain('aria-expanded="false"');
+    expect(closedHtml).not.toContain('role="menu"');
+
+    const ownerOpenHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        actor: {
+          type: "owner",
+          userId: "u1",
+          seatId: null,
+          email: "very.long.account.owner.email@example.com",
+          name: "Owner",
+          isOwner: true
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(ownerOpenHtml).toContain('aria-expanded="true"');
+    expect(ownerOpenHtml).toContain('role="menu"');
+    expect(ownerOpenHtml).toContain('title="very.long.account.owner.email@example.com"');
+    expect(ownerOpenHtml).toContain('href="/app"');
+    expect(ownerOpenHtml).toContain("Dashboard");
+    expect(ownerOpenHtml).toContain('href="/app/workspaces"');
+    expect(ownerOpenHtml).toContain("Workspaces");
+    expect(ownerOpenHtml).toContain('href="/app/board"');
+    expect(ownerOpenHtml).toContain("Approval Board");
+    expect(ownerOpenHtml).toContain('href="/app/billing"');
+    expect(ownerOpenHtml).toContain("Billing");
+    expect(ownerOpenHtml).toContain('role="separator"');
+    expect(ownerOpenHtml).toContain('role="menuitem"');
+    expect(ownerOpenHtml).toContain("Sign out");
+
+    const memberOpenHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        actor: {
+          type: "member",
+          userId: "u1",
+          seatId: "s1",
+          email: "member@example.com",
+          name: "Member",
+          isOwner: false
+        },
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(memberOpenHtml).toContain("Dashboard");
+    expect(memberOpenHtml).toContain("Workspaces");
+    expect(memberOpenHtml).toContain("Approval Board");
+    expect(memberOpenHtml).toContain("Sign out");
+    expect(memberOpenHtml).not.toContain("Billing");
+    expect(memberOpenHtml).not.toContain("/app/billing");
   });
 });

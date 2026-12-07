@@ -6,3 +6,9 @@ export {
   type MarketingNavProps
 } from "./MarketingNav.js";
 export { PageHeader, type PageHeaderProps } from "./PageHeader.js";
+export {
+  PublicIdentityMenu,
+  getPublicIdentityDestinations,
+  type PublicIdentityMenuDestination,
+  type PublicIdentityMenuProps
+} from "./PublicIdentityMenu.js";
