@@ -71,7 +71,9 @@ function resolveWaitingGameChunkFilename(): string {
   const indexBundle = readFileSync(path.join(assetsDir, indexChunk), "utf8");
 
   assert.match(waitingBundle, /waiting-game-card/);
+  assert.match(waitingBundle, /waiting-game-flap-btn/);
   assert.doesNotMatch(indexBundle, /waiting-game-card/);
+  assert.doesNotMatch(indexBundle, /waiting-game-flap-btn/);
 
   return waitingChunk;
 }
@@ -218,18 +220,56 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await soundBtn.click();
       assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
 
-      // Start and play the original client-side game
-      await page.getByTestId("waiting-game-start").click();
-      await page.getByTestId("game-lane-0").click();
-      await page.getByTestId("game-lane-2").click();
+      // Ready state holds before gravity applies
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+      await page.waitForTimeout(350);
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
 
-      // Complete job while playing -> clear "Your clips are ready" interruption + title update
+      // Start via Start button, then exercise Space, ArrowUp (no scroll), Flap button, and canvas tap
+      await page.getByTestId("waiting-game-start").click();
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
+      });
+
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      const scrollBefore = await page.evaluate(() => window.scrollY);
+      await page.keyboard.press("Space");
+      await page.keyboard.press("ArrowUp");
+      const scrollAfter = await page.evaluate(() => window.scrollY);
+      assert.equal(scrollAfter, scrollBefore);
+
+      await page.getByTestId("waiting-game-flap-btn").click();
+      await page.getByTestId("waiting-game-canvas").click();
+
+      // Stop flapping so gravity triggers collision -> Game Over overlay with score, best, Play Again
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+      assert.match(
+        (await page.getByTestId("waiting-game-gameover-score").textContent()) ?? "",
+        /Score:\s*\d+/
+      );
+      assert.match(
+        (await page.getByTestId("waiting-game-gameover-best").textContent()) ?? "",
+        /Best:\s*\d+/
+      );
+
+      // Instant Play Again returns cleanly to Ready state while job is still gated, then Space starts again
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
+      await page.keyboard.press("Space");
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
+      });
+
+      // Complete job while playing -> clear "Your clips are ready" interruption + paused redirect + title update
       gate.releaseTranscribe();
       await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
       const interruptionText =
         (await page.getByTestId("waiting-game-ready-interruption").textContent()) ?? "";
       assert.match(interruptionText, /Your clips are ready/);
       assert.match(await page.title(), /Your clips are ready/);
+      await page.waitForTimeout(350);
+      assert.match(page.url(), /\/app\/jobs\//);
 
       await page.getByTestId("waiting-game-view-clips-btn").click();
       await page.waitForURL("**/app/projects/**");

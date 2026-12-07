@@ -1981,7 +1981,12 @@
 .waiting-game-canvas {
   display: block;
   width: 100%;
-  max-height: 220px;
+  max-width: 720px;
+  aspect-ratio: 640 / 240;
+  margin-inline: auto;
+  touch-action: manipulation;
+  user-select: none;
+  cursor: pointer;
 }
 
 .ready-interruption-overlay {
