@@ -1,5 +1,50 @@
 /* Reusable Skeuomorphic Studio UI Primitives & Layout Utilities */
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--sv-dark-surface);
+  color: var(--sv-dark-on-surface);
+  font-family: var(--sv-font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sv-acid-lime);
+  outline-offset: 2px;
+}
+
 .sv-root {
   min-height: 1024px;
   display: flex;
@@ -1325,9 +1370,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html,
+  html.sv-smooth {
+    scroll-behavior: auto !important;
+  }
   .sv-root *,
   .sv-root *::before,
   .sv-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
   .skeuo-led-pulse {

@@ -1,6 +1,7 @@
 /* Centralized Skeuomorphic Studio Design Tokens */
 
 :root {
+  color-scheme: dark;
   /* Brand & Accent */
   --sv-acid-lime: #b8f842;
   --sv-lime-soft: #d5ff8d;

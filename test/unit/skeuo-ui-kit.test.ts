@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement as h } from "react";
@@ -308,5 +308,38 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(pageHeaderHtml).toContain("sv-page-header");
     expect(pageHeaderHtml).toContain("Workspace Studio");
     expect(pageHeaderHtml).toContain("Billing &amp; Minutes");
+  });
+
+  it("removes legacy flat stylesheets and dead components while preserving global dark surface and focus rules", () => {
+    expect(existsSync(resolve(REPO_ROOT, "src/client/styles/tokens.css"))).toBe(false);
+    expect(existsSync(resolve(REPO_ROOT, "src/client/styles/app.css"))).toBe(false);
+    expect(existsSync(resolve(REPO_ROOT, "src/client/components/InteractiveDemoSlot.tsx"))).toBe(false);
+    expect(existsSync(resolve(REPO_ROOT, "src/client/components/BrandMark.tsx"))).toBe(false);
+
+    const mainTsx = readFileSync(resolve(REPO_ROOT, "src/client/main.tsx"), "utf8");
+    expect(mainTsx).not.toContain("./styles/tokens.css");
+    expect(mainTsx).not.toContain("./styles/app.css");
+    expect(mainTsx).toContain("skeuo-tokens.css");
+    expect(mainTsx).toContain("skeuo-ui.css");
+
+    const indexHtml = readFileSync(resolve(REPO_ROOT, "index.html"), "utf8");
+    expect(indexHtml).toContain('content="#070707"');
+    expect(indexHtml).not.toContain("#0b0d0a");
+
+    const tokensCss = readFileSync(resolve(REPO_ROOT, "src/client/styles/skeuo-tokens.css"), "utf8");
+    expect(tokensCss).toMatch(/color-scheme:\s*dark/);
+
+    const skeuoCss = readFileSync(resolve(REPO_ROOT, "src/client/styles/skeuo-ui.css"), "utf8");
+    expect(skeuoCss).toMatch(/html,\s*body\s*\{[\s\S]*background-color:\s*var\(--sv-dark-surface\)/);
+    expect(skeuoCss).toMatch(/html,\s*body\s*\{[\s\S]*-webkit-font-smoothing:\s*antialiased/);
+    expect(skeuoCss).toMatch(/(^|\n):focus-visible\s*\{/m);
+    expect(skeuoCss).toMatch(/scroll-behavior:\s*auto\s*!important/);
+
+    const youtubeForm = readFileSync(
+      resolve(REPO_ROOT, "src/client/components/YouTubeLinkForm.tsx"),
+      "utf8"
+    );
+    expect(youtubeForm).not.toContain("youtube-entry-block");
+    expect(youtubeForm).not.toContain("hero-form");
   });
 });
