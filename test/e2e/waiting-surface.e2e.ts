@@ -118,9 +118,52 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
       await page.getByTestId("generate-clips-btn").click();
       await page.waitForURL("**/app/jobs/**");
-
       await gate.waitForTranscribe();
       await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
+
+      // Verify skeuomorphic hardware chassis surfaces, :focus-visible ring, and zero desktop/mobile overflow
+      const waitHardware = await page.evaluate(() => {
+        const root = document.querySelector(".sv-root");
+        const stageCard = document.querySelector('[data-testid="job-stage-card"]');
+        const leaveNotice = document.querySelector('[data-testid="safe-to-leave-notice"]');
+        const tipsCard = document.querySelector('[data-testid="waiting-tips-card"]');
+        return {
+          hasSvRoot: Boolean(root),
+          stageIsChassis: Boolean(stageCard?.classList.contains("skeuo-chassis")),
+          leaveIsChassis: Boolean(leaveNotice?.classList.contains("skeuo-chassis")),
+          tipsIsChassis: Boolean(tipsCard?.classList.contains("skeuo-chassis")),
+          screwCount: stageCard?.querySelectorAll(".skeuo-screw").length ?? 0,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth
+        };
+      });
+      assert.equal(waitHardware.hasSvRoot, true);
+      assert.equal(waitHardware.stageIsChassis, true, "Expected skeuo-chassis on job-stage-card");
+      assert.equal(waitHardware.leaveIsChassis, true, "Expected skeuo-chassis on safe-to-leave-notice");
+      assert.equal(waitHardware.tipsIsChassis, true, "Expected skeuo-chassis on waiting-tips-card");
+      assert.equal(waitHardware.screwCount, 4, "Expected 4 corner screws on job-stage-card");
+      assert.ok(
+        waitHardware.overflowX <= 0,
+        `Expected no horizontal overflow on desktop /app/jobs, got ${waitHardware.overflowX}`
+      );
+
+      await page.keyboard.press("Tab");
+      await page.getByTestId("job-technical-details-toggle").focus();
+      const toggleFocus = await page.getByTestId("job-technical-details-toggle").evaluate((el) => ({
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(toggleFocus.matchesFocusVisible, true);
+      assert.notEqual(toggleFocus.boxShadow, "none", "Expected :focus-visible box-shadow on details toggle");
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const waitMobileOverflowX = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      );
+      assert.ok(
+        waitMobileOverflowX <= 0,
+        `Expected no horizontal overflow on 375px mobile /app/jobs, got ${waitMobileOverflowX}`
+      );
+      await page.setViewportSize({ width: 1280, height: 720 });
 
       // Short wait (<1m): waiting game must NOT appear
       assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
@@ -178,6 +221,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       });
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
     } finally {
+      gate.releaseTranscribe();
       await context.close();
       await server.close();
     }
@@ -210,6 +254,49 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
       await gate.waitForTranscribe();
       await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      // Verify WaitingGame skeuomorphic chassis, palette, focus ring, and 375px mobile zero overflow
+      const gameHardware = await page.evaluate(() => {
+        const card = document.querySelector('[data-testid="waiting-game-card"]');
+        const canvas = document.querySelector('[data-testid="waiting-game-canvas"]') as HTMLCanvasElement | null;
+        const ctx = canvas?.getContext("2d");
+        const pixel = ctx ? Array.from(ctx.getImageData(2, 2, 1, 1).data) : null;
+        return {
+          isChassis: Boolean(card?.classList.contains("skeuo-chassis")),
+          screwCount: card?.querySelectorAll(".skeuo-screw").length ?? 0,
+          canvasWidth: canvas?.width ?? 0,
+          canvasHeight: canvas?.height ?? 0,
+          bgPixelRgb: pixel ? pixel.slice(0, 3) : null
+        };
+      });
+      assert.equal(gameHardware.isChassis, true, "Expected skeuo-chassis on waiting-game-card");
+      assert.equal(gameHardware.screwCount, 4, "Expected 4 corner screws on waiting-game-card");
+      assert.equal(gameHardware.canvasWidth, 640);
+      assert.equal(gameHardware.canvasHeight, 240);
+      assert.deepEqual(
+        gameHardware.bgPixelRgb,
+        [7, 7, 7],
+        `Expected skeuo canvas background #070707 (7,7,7), got ${JSON.stringify(gameHardware.bgPixelRgb)}`
+      );
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const gameMobileOverflowX = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      );
+      assert.ok(
+        gameMobileOverflowX <= 0,
+        `Expected no horizontal overflow on 375px mobile WaitingGame, got ${gameMobileOverflowX}`
+      );
+      await page.setViewportSize({ width: 1280, height: 720 });
+
+      await page.keyboard.press("Tab");
+      await page.getByTestId("waiting-game-start").focus();
+      const gameStartFocus = await page.getByTestId("waiting-game-start").evaluate((el) => ({
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(gameStartFocus.matchesFocusVisible, true);
+      assert.notEqual(gameStartFocus.boxShadow, "none", "Expected :focus-visible box-shadow on waiting-game-start");
 
       // Sound is OFF by default and toggleable
       const soundBtn = page.getByTestId("waiting-game-sound-toggle");

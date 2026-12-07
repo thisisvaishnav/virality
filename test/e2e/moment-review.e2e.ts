@@ -52,6 +52,62 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await page.getByTestId("moment-visual-timeline").waitFor({ state: "visible" });
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
+      // Skeuomorphic surfaces, keyboard focus visibility, and desktop + 375px mobile zero-overflow
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.locator(".sv-root main .skeuo-chassis").first().waitFor({ state: "visible" });
+      assert.ok(
+        (await page.locator(".sv-root main .skeuo-well").count()) >= 2,
+        "ProjectReviewPage must render recessed .skeuo-well surfaces"
+      );
+      const desktopOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        desktopOverflow.scrollWidth <= desktopOverflow.innerWidth,
+        `Desktop ProjectReviewPage horizontal overflow: ${JSON.stringify(desktopOverflow)}`
+      );
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const mobileOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        mobileOverflow.scrollWidth <= mobileOverflow.innerWidth,
+        `Mobile 375px ProjectReviewPage horizontal overflow: ${JSON.stringify(mobileOverflow)}`
+      );
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      const inBoundaryInput = page.getByLabel("In boundary (sec)");
+      await inBoundaryInput.focus();
+      const inputFocus = await inBoundaryInput.evaluate((el) => ({
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(inputFocus.matchesFocusVisible, true);
+      assert.notEqual(
+        inputFocus.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on In boundary input"
+      );
+
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      const saveBoundariesBtn = page.getByRole("button", { name: "Save boundaries" });
+      const saveFocus = await saveBoundariesBtn.evaluate((el) => ({
+        isActiveElement: document.activeElement === el,
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(saveFocus.isActiveElement, true);
+      assert.equal(saveFocus.matchesFocusVisible, true);
+      assert.notEqual(
+        saveFocus.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on Save boundaries button"
+      );
+
       // Top ranked moment under Jokes / Funny Moments is the comedic punchline
       const firstCardText =
         (await page.getByTestId("moment-card-1").textContent()) ?? "";

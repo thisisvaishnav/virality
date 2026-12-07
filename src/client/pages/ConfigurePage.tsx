@@ -27,11 +27,30 @@ import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
+import { PageHeader } from "../components/layout/index.js";
+import {
+  Banner,
+  Field,
+  HardwareChassis,
+  Icon,
+  Input,
+  LoadingChassis,
+  RangeSlider,
+  RecessedWell,
+  Select,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Switch,
+  Typography
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
 import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
-import { Link, navigate, useLocation } from "../lib/router.js";
+import { navigate, useLocation } from "../lib/router.js";
 import { preloadWaitingGame } from "../lib/waiting-game-loader.js";
+import "./configure-wait.css";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
   viral_clips: "Broadly strong short-form moments prioritized across hook, retention, and clarity.",
@@ -46,32 +65,6 @@ function isClipType(value: string): value is ClipType {
 
 function isAspectRatio(value: string): value is AspectRatio {
   return (ASPECT_RATIOS as readonly string[]).includes(value);
-}
-
-function formatSeconds(totalSec: number): string {
-  const clamped = Math.max(0, Math.floor(totalSec));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
-
-function formatResetDate(isoDate: string): string {
-  const d = new Date(isoDate);
-  if (Number.isNaN(d.getTime())) {
-    return isoDate;
-  }
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC"
-  });
-}
-
-function formatPlanName(plan: BalanceSummaryDto["plan"]): string {
-  if (plan === "pro") return "Pro";
-  if (plan === "agency") return "Agency";
-  return "Free Trial";
 }
 
 export function ConfigurePage() {
@@ -303,11 +296,7 @@ export function ConfigurePage() {
   if (loadingProject) {
     return (
       <AppShell>
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            Loading project configuration...
-          </p>
-        </div>
+        <LoadingChassis label="Loading project configuration..." />
       </AppShell>
     );
   }
@@ -635,14 +624,17 @@ export function ConfigurePage() {
 
   return (
     <AppShell>
-      <div className="stack-lg">
-        <div className="stack-sm">
-          <h1 style={{ margin: 0, fontSize: "1.875rem" }}>Configure Clip Run</h1>
-          <p className="muted" style={{ margin: 0 }}>
-            Prefilled from <strong>{ws.name}</strong>. Override only what differs for this
-            video.
-          </p>
-        </div>
+      <div className="sv-stack-lg sv-configure-layout">
+        <PageHeader
+          eyebrow="PRE-RENDER STUDIO"
+          title="Configure Clip Run"
+          description={
+            <>
+              Prefilled from <strong>{ws.name}</strong>. Override only what differs for this
+              video.
+            </>
+          }
+        />
 
         {session.pendingSource ? (
           <PendingSourceSummary
@@ -677,349 +669,412 @@ export function ConfigurePage() {
         ) : null}
 
         {/* Source Ingestion Panel: YouTube Link + Manual Upload Fallback */}
-        <section className="card stack-md" data-testid="source-ingestion-panel">
-          <div className="row-between">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Add source video</h2>
-            <span className="badge">YouTube link or direct upload</span>
+        <HardwareChassis
+          as="section"
+          className="sv-card-pad sv-stack-md"
+          data-testid="source-ingestion-panel"
+        >
+          <div className="sv-row-between-wrap">
+            <div className="sv-cluster sv-gap-sm">
+              <Icon name="movie" size={18} className="sv-tone-lime" />
+              <Typography as="h2" variant="title-lg" tone="default">
+                Add source video
+              </Typography>
+            </div>
+            <SkeuoBadge variant="neutral" size="sm">
+              YouTube link or direct upload
+            </SkeuoBadge>
           </div>
 
-          <form className="source-url-form" onSubmit={handleLoadYouTube}>
-            <div className="field" style={{ flex: "1 1 320px" }}>
-              <label htmlFor="configure-source-url">YouTube source URL</label>
-              <input
+          <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
+            <Field
+              htmlFor="configure-source-url"
+              label="YouTube source URL"
+              className="sv-configure-url-field"
+            >
+              <Input
                 id="configure-source-url"
                 type="url"
-                className="input"
+                leadingIcon={<Icon name="link" size={16} />}
                 placeholder="Paste a YouTube link"
                 value={sourceUrl}
                 onChange={(event) => setSourceUrl(event.target.value)}
               />
-            </div>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={loadingSource}
-              style={{ alignSelf: "flex-end" }}
-            >
+            </Field>
+            <SkeuoButton type="submit" variant="lime" size="md" disabled={loadingSource}>
               {loadingSource ? "Inspecting..." : "Load YouTube video"}
-            </button>
+            </SkeuoButton>
           </form>
 
           {youtubeFailure ? (
-            <div
-              className="error-banner stack-sm"
+            <Banner
+              tone="danger"
               role="alert"
-              data-testid="youtube-error-banner"
-            >
-              <div className="row-between">
-                <strong>YouTube video unavailable ({youtubeFailure.code})</strong>
-                <button
+              testId="youtube-error-banner"
+              title={`YouTube video unavailable (${youtubeFailure.code})`}
+              actions={
+                <SkeuoButton
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  variant="lime"
+                  size="sm"
                   onClick={() => fileInputRef.current?.click()}
                 >
                   Upload video file instead
-                </button>
-              </div>
-              <span>{youtubeFailure.message}</span>
-            </div>
+                </SkeuoButton>
+              }
+            >
+              {youtubeFailure.message}
+            </Banner>
           ) : null}
 
-          <div className="card-subtle stack-sm" data-testid="manual-upload-panel">
-            <div className="row-between">
-              <div className="stack-sm" style={{ gap: "2px" }}>
+          <RecessedWell
+            className="sv-well-pad sv-stack-sm"
+            data-testid="manual-upload-panel"
+          >
+            <div className="sv-configure-upload-row">
+              <div className="sv-stack-xs sv-min-0">
                 <label
                   htmlFor="configure-manual-upload"
-                  style={{ fontWeight: 600, fontSize: "0.9375rem" }}
+                  className="sv-field-label"
                 >
                   Upload video file
                 </label>
-                <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
                   MP4, MOV, or WebM for client footage or restricted YouTube videos.
-                </span>
+                </Typography>
               </div>
               <input
                 ref={fileInputRef}
                 id="configure-manual-upload"
                 type="file"
+                className="sv-file-input"
                 accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
                 onChange={(event) => void handleFileChange(event)}
                 disabled={uploadingFile}
               />
             </div>
             {uploadingFile ? (
-              <span className="muted" style={{ fontSize: "0.875rem" }}>
+              <Typography variant="label-sm" tone="lime">
                 Probing video metadata...
-              </span>
+              </Typography>
             ) : null}
             {uploadError ? (
-              <div className="error-banner" role="alert">
+              <Banner tone="danger" role="alert">
                 {uploadError}
-              </div>
+              </Banner>
             ) : null}
-          </div>
+          </RecessedWell>
 
           {loadedSource && loadedProject ? (
-            <div className="source-loaded-card" data-testid="loaded-source-card">
-              <div className="row-between">
-                <div className="stack-sm" style={{ gap: "4px" }}>
-                  <span className="badge badge-lime">
-                    {loadedSource.kind === "youtube" ? "YouTube source" : "Uploaded file"} ·{" "}
-                    {loadedProject.status}
-                  </span>
-                  <strong>{loadedSource.title}</strong>
-                  <span className="muted" style={{ fontSize: "0.875rem" }}>
-                    Duration: {formatSeconds(loadedSource.durationSec)} ({loadedSource.durationSec}s)
-                  </span>
+            <RecessedWell
+              className="sv-well-pad sv-configure-loaded-card"
+              data-testid="loaded-source-card"
+            >
+              <div className="sv-configure-loaded-inner">
+                <div className="sv-stack-xs sv-flex-1">
+                  <div>
+                    <SkeuoBadge variant="lime" size="sm">
+                      <StatusLed size={7} tone="lime" />
+                      <span>
+                        {loadedSource.kind === "youtube" ? "YouTube source" : "Uploaded file"} ·{" "}
+                        {loadedProject.status}
+                      </span>
+                    </SkeuoBadge>
+                  </div>
+                  <Typography as="strong" variant="title-md" tone="default" className="sv-wrap-anywhere">
+                    {loadedSource.title}
+                  </Typography>
+                  <Typography variant="body-md" tone="muted" tabularNums className="sv-text-sm">
+                    Duration: {formatDuration(loadedSource.durationSec)} ({loadedSource.durationSec}s)
+                  </Typography>
                 </div>
                 {loadedSource.thumbnailUrl ? (
                   <img
                     src={loadedSource.thumbnailUrl}
                     alt={loadedSource.title}
-                    className="source-thumb"
+                    className="sv-configure-thumb"
                   />
                 ) : null}
               </div>
-            </div>
+            </RecessedWell>
           ) : null}
-        </section>
+        </HardwareChassis>
 
         {/* Cost, Balance, & Reset Date Summary */}
-        <section className="card" data-testid="configure-cost-summary">
-          <div className="row-between">
-            <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
+        <HardwareChassis
+          as="section"
+          className="sv-card-pad sv-stack-md"
+          data-testid="configure-cost-summary"
+        >
+          <div className="sv-row-between-wrap">
+            <Typography as="h2" variant="title-md" tone="default">
               Processing minute estimate &amp; balance
-            </h2>
+            </Typography>
             {balance ? (
-              <span className="badge">
+              <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
                 {formatPlanName(balance.plan)} · {balance.monthlyLimitMinutes} min/mo
-              </span>
+              </SkeuoBadge>
             ) : null}
           </div>
 
-          <div className="kv-list">
-            <div className="kv-item">
-              <span className="kv-label">Estimated cost (selected timeframe)</span>
-              <span className="kv-value" data-testid="cost-estimated-minutes">
-                {costPreview?.billedMinutes ?? 0} processing min
-                {costPreview && costPreview.reusedMinutes > 0
-                  ? ` (${costPreview.reusedMinutes} min cached)`
-                  : ""}
-              </span>
-            </div>
+          <div className="sv-configure-kv-grid">
+            <RecessedWell className="sv-well-pad sv-stack-xs">
+              <Typography variant="label-sm" tone="muted">
+                Estimated cost (selected timeframe)
+              </Typography>
+              <Typography variant="title-md" tone="lime" tabularNums>
+                <span data-testid="cost-estimated-minutes">
+                  {costPreview?.billedMinutes ?? 0} processing min
+                  {costPreview && costPreview.reusedMinutes > 0
+                    ? ` (${costPreview.reusedMinutes} min cached)`
+                    : ""}
+                </span>
+              </Typography>
+            </RecessedWell>
 
-            <div className="kv-item">
-              <span className="kv-label">Remaining balance</span>
-              <span className="kv-value" data-testid="cost-remaining-balance">
-                {balance
-                  ? balance.topupRemainingMinutes > 0
-                    ? `${balance.remainingMinutes} min remaining (${balance.monthlyRemainingMinutes} monthly + ${balance.topupRemainingMinutes} top-up)`
-                    : `${balance.remainingMinutes} min remaining`
-                  : "Loading..."}
-              </span>
-            </div>
+            <RecessedWell className="sv-well-pad sv-stack-xs">
+              <Typography variant="label-sm" tone="muted">
+                Remaining balance
+              </Typography>
+              <Typography variant="title-md" tone="default" tabularNums>
+                <span data-testid="cost-remaining-balance">
+                  {balance
+                    ? balance.topupRemainingMinutes > 0
+                      ? `${balance.remainingMinutes} min remaining (${balance.monthlyRemainingMinutes} monthly + ${balance.topupRemainingMinutes} top-up)`
+                      : `${balance.remainingMinutes} min remaining`
+                    : "Loading..."}
+                </span>
+              </Typography>
+            </RecessedWell>
 
-            <div className="kv-item">
-              <span className="kv-label">Monthly reset date</span>
-              <span className="kv-value" data-testid="cost-reset-date">
-                {balance ? formatResetDate(balance.resetDate) : "Loading..."}
-              </span>
-            </div>
+            <RecessedWell className="sv-well-pad sv-stack-xs">
+              <Typography variant="label-sm" tone="muted">
+                Monthly reset date
+              </Typography>
+              <Typography variant="title-md" tone="default" tabularNums>
+                <span data-testid="cost-reset-date">
+                  {balance ? formatUtcDate(balance.resetDate) : "Loading..."}
+                </span>
+              </Typography>
+            </RecessedWell>
           </div>
 
           {costPreview && costPreview.reusedMinutes > 0 ? (
-            <div
-              className="pending-source-banner"
-              style={{ marginTop: "12px" }}
-              data-testid="cost-cache-reuse-note"
+            <Banner
+              tone="lime"
+              testId="cost-cache-reuse-note"
+              title={`Cached transcript reuse: ${costPreview.reusedMinutes} min reused · ${costPreview.billedMinutes} newly billed min`}
             >
-              <strong>
-                Cached transcript reuse: {costPreview.reusedMinutes} min reused ·{" "}
-                {costPreview.billedMinutes} newly billed min
-              </strong>
-              <span style={{ fontSize: "0.875rem" }}>
-                {costPreview.billedMinutes === 0
-                  ? "Rerunning with updated clip type or quality settings reuses your cached transcript at 0 minute cost."
-                  : `Expanding beyond the cached timeframe charges only the ${costPreview.billedMinutes} newly uncovered source minutes.`}
-              </span>
-            </div>
+              {costPreview.billedMinutes === 0
+                ? "Rerunning with updated clip type or quality settings reuses your cached transcript at 0 minute cost."
+                : `Expanding beyond the cached timeframe charges only the ${costPreview.billedMinutes} newly uncovered source minutes.`}
+            </Banner>
           ) : null}
 
           {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
-            <div
-              className="error-banner stack-sm"
-              style={{ marginTop: "12px" }}
+            <Banner
+              tone="warning"
               role="status"
-              data-testid={costPreview.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
+              testId={costPreview.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
+              actions={
+                <>
+                  {costPreview.exceedsTrialCap ? (
+                    <>
+                      <SkeuoButton
+                        type="button"
+                        variant="tab"
+                        size="sm"
+                        data-testid="trim-to-10m-btn"
+                        onClick={() => {
+                          setTimeframeStartSec(0);
+                          setTimeframeEndSec(
+                            maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
+                          );
+                        }}
+                      >
+                        Trim to first 10:00
+                      </SkeuoButton>
+                      <SkeuoButton
+                        type="button"
+                        variant="lime"
+                        size="sm"
+                        data-testid="trial-cap-upgrade-btn"
+                        onClick={() => setPaywallFeature("source_cap")}
+                      >
+                        Upgrade for longer videos
+                      </SkeuoButton>
+                    </>
+                  ) : null}
+                  {costPreview.outOfMinutes ? (
+                    <SkeuoButton
+                      type="button"
+                      variant="tab"
+                      size="sm"
+                      data-testid="open-oom-modal-btn"
+                      onClick={() => setOomOptions(costPreview.outOfMinutes)}
+                    >
+                      Review trim, top-up &amp; upgrade options
+                    </SkeuoButton>
+                  ) : null}
+                </>
+              }
             >
-              <span>
-                {costPreview.exceedsTrialCap
-                  ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
-                  : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
-              </span>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                {costPreview.exceedsTrialCap ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      data-testid="trim-to-10m-btn"
-                      onClick={() => {
-                        setTimeframeStartSec(0);
-                        setTimeframeEndSec(
-                          maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
-                        );
-                      }}
-                    >
-                      Trim to first 10:00
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      data-testid="trial-cap-upgrade-btn"
-                      onClick={() => setPaywallFeature("source_cap")}
-                    >
-                      Upgrade for longer videos
-                    </button>
-                  </>
-                ) : null}
-                {costPreview.outOfMinutes ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="open-oom-modal-btn"
-                    onClick={() => setOomOptions(costPreview.outOfMinutes)}
-                  >
-                    Review trim, top-up &amp; upgrade options
-                  </button>
-                ) : null}
-              </div>
-            </div>
+              {costPreview.exceedsTrialCap
+                ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
+                : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
+            </Banner>
           ) : null}
-        </section>
+        </HardwareChassis>
 
         {/* 4-Section Configure Form */}
-        <form className="stack-lg" onSubmit={handleSaveConfig}>
+        <form className="sv-stack-lg" onSubmit={handleSaveConfig}>
           {/* Named Workspace Preset Selector */}
-          <section className="card stack-sm" data-testid="configure-preset-bar">
-            <div className="row-between">
-              <div className="stack-sm" style={{ gap: "2px" }}>
-                <label
-                  htmlFor="configure-preset-select"
-                  style={{ fontWeight: 600, fontSize: "0.9375rem" }}
-                >
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-sm"
+            data-testid="configure-preset-bar"
+          >
+            <div className="sv-row-between-wrap">
+              <div className="sv-stack-xs sv-min-0">
+                <label htmlFor="configure-preset-select" className="sv-field-label">
                   Named Configure preset ({ws.name})
                 </label>
-                <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
                   Switch between saved client setups or save these overrides as a reusable preset.
-                </span>
+                </Typography>
               </div>
-              <Link to="/app/workspaces" className="badge">
+              <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
                 Manage workspaces &amp; presets
-              </Link>
+              </SkeuoButton>
             </div>
-            <div className="source-url-form">
-              <select
-                id="configure-preset-select"
-                data-testid="configure-preset-select"
-                className="input"
-                style={{ flex: "1 1 220px" }}
-                value={selectedPresetId}
-                onChange={(event) => handleSelectPreset(event.target.value)}
-              >
-                <option value="">Workspace defaults ({ws.name})</option>
-                {presets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                aria-label="New preset name"
-                className="input"
-                style={{ flex: "1 1 180px" }}
-                placeholder="Save current as preset..."
-                value={newPresetName}
-                onChange={(event) => setNewPresetName(event.target.value)}
-              />
-              <button
+            <div className="sv-configure-preset-row">
+              <div className="sv-configure-preset-select-col">
+                <Select
+                  id="configure-preset-select"
+                  data-testid="configure-preset-select"
+                  value={selectedPresetId}
+                  onChange={(event) => handleSelectPreset(event.target.value)}
+                >
+                  <option value="">Workspace defaults ({ws.name})</option>
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="sv-configure-preset-input-col">
+                <Input
+                  type="text"
+                  aria-label="New preset name"
+                  placeholder="Save current as preset..."
+                  value={newPresetName}
+                  onChange={(event) => setNewPresetName(event.target.value)}
+                />
+              </div>
+              <SkeuoButton
                 type="button"
-                className="btn btn-sm"
+                variant="tab"
+                size="sm"
                 data-testid="configure-save-preset-btn"
                 disabled={savingPreset || !newPresetName.trim()}
                 onClick={() => void handleSaveAsPreset()}
               >
                 {savingPreset ? "Saving..." : "Save preset"}
-              </button>
+              </SkeuoButton>
             </div>
-          </section>
+          </HardwareChassis>
 
           {/* 1. Clip Type (prominently first) */}
-          <section className="card card-prominent stack-md" data-testid="configure-section-clip-type">
-            <div className="row-between">
-              <h2 style={{ margin: 0, fontSize: "1.25rem" }}>1. Clip Type</h2>
-              <span className="badge badge-lime">Primary scoring target</span>
-            </div>
-            <div className="field">
-              <label htmlFor="configure-clip-type">1. Clip type</label>
-              <select
-                id="configure-clip-type"
-                className="input"
-                value={clipType}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  if (isClipType(next)) {
-                    setClipType(next);
-                  }
-                }}
-              >
-                {CLIP_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {CLIP_TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </select>
-              <span className="muted" style={{ fontSize: "0.875rem" }}>
-                {CLIP_TYPE_DESCRIPTIONS[clipType]}
-              </span>
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-md sv-configure-prominent"
+            data-testid="configure-section-clip-type"
+          >
+            <div className="sv-row-between-wrap">
+              <Typography as="h2" variant="title-lg" tone="default">
+                1. Clip Type
+              </Typography>
+              <SkeuoBadge variant="lime" size="sm">
+                <StatusLed size={7} tone="lime" />
+                <span>Primary scoring target</span>
+              </SkeuoBadge>
             </div>
 
-            <div className="field">
-              <label htmlFor="configure-quality-mode">Quality control</label>
-              <select
-                id="configure-quality-mode"
-                className="input"
-                value={qualityMode}
-                onChange={(event) => {
-                  const val = event.target.value;
-                  if ((QUALITY_MODES as readonly string[]).includes(val)) {
-                    setQualityMode(val as QualityMode);
-                  }
-                }}
+            <div className="sv-grid-2">
+              <Field
+                htmlFor="configure-clip-type"
+                label="1. Clip type"
+                hint={CLIP_TYPE_DESCRIPTIONS[clipType]}
               >
-                {QUALITY_MODES.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {QUALITY_MODE_LABELS[mode]}
-                  </option>
-                ))}
-              </select>
-              <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                Returns up to 20 quality clips without padding weak segments.
-              </span>
+                <Select
+                  id="configure-clip-type"
+                  value={clipType}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    if (isClipType(next)) {
+                      setClipType(next);
+                    }
+                  }}
+                >
+                  {CLIP_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {CLIP_TYPE_LABELS[type]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field
+                htmlFor="configure-quality-mode"
+                label="Quality control"
+                hint="Returns up to 20 quality clips without padding weak segments."
+              >
+                <Select
+                  id="configure-quality-mode"
+                  value={qualityMode}
+                  onChange={(event) => {
+                    const val = event.target.value;
+                    if ((QUALITY_MODES as readonly string[]).includes(val)) {
+                      setQualityMode(val as QualityMode);
+                    }
+                  }}
+                >
+                  {QUALITY_MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {QUALITY_MODE_LABELS[mode]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             </div>
-          </section>
+          </HardwareChassis>
 
           {/* 2. Core Settings */}
-          <section className="card stack-md" data-testid="configure-section-core">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>2. Core settings</h2>
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-md"
+            data-testid="configure-section-core"
+          >
+            <Typography as="h2" variant="title-md" tone="default">
+              2. Core settings
+            </Typography>
 
-            <div className="grid-2">
-              <div className="field">
-                <label htmlFor="configure-duration-mode">Clip duration</label>
-                <select
+            <div className="sv-grid-2">
+              <Field
+                htmlFor="configure-duration-mode"
+                label="Clip duration"
+                hint={
+                  <span className="sv-tabular" data-testid="resolved-duration-readout">
+                    Target length: {resolvedMinSec}s–{resolvedMaxSec}s
+                    {durationMode === "auto" ? ` (Auto from ${ws.name})` : ""}
+                  </span>
+                }
+              >
+                <Select
                   id="configure-duration-mode"
-                  className="input"
                   value={durationMode}
                   onChange={(event) => {
                     const next = event.target.value === "custom" ? "custom" : "auto";
@@ -1034,23 +1089,13 @@ export function ConfigurePage() {
                     Auto ({ws.durationMinSec}s–{ws.durationMaxSec}s workspace range)
                   </option>
                   <option value="custom">Custom duration range</option>
-                </select>
-                <span
-                  className="muted"
-                  style={{ fontSize: "0.8125rem" }}
-                  data-testid="resolved-duration-readout"
-                >
-                  Target length: {resolvedMinSec}s–{resolvedMaxSec}s
-                  {durationMode === "auto" ? ` (Auto from ${ws.name})` : ""}
-                </span>
-              </div>
+                </Select>
+              </Field>
 
-              <div className="field">
-                <label htmlFor="configure-aspect-ratio">Aspect ratio</label>
-                <select
+              <Field htmlFor="configure-aspect-ratio" label="Aspect ratio">
+                <Select
                   id="configure-aspect-ratio"
                   aria-label="2. Aspect ratio"
-                  className="input"
                   value={aspectRatio}
                   onChange={(event) => {
                     const next = event.target.value;
@@ -1064,45 +1109,39 @@ export function ConfigurePage() {
                       {ratio}
                     </option>
                   ))}
-                </select>
-              </div>
+                </Select>
+              </Field>
             </div>
 
             {durationMode === "custom" ? (
-              <div className="grid-2">
-                <div className="field">
-                  <label htmlFor="configure-duration-min">Min clip duration (sec)</label>
-                  <input
+              <div className="sv-grid-2">
+                <Field htmlFor="configure-duration-min" label="Min clip duration (sec)">
+                  <Input
                     id="configure-duration-min"
                     type="number"
                     min={5}
                     max={180}
-                    className="input"
                     value={durationMinSec}
                     onChange={(event) => setDurationMinSec(Number(event.target.value) || 5)}
                   />
-                </div>
-                <div className="field">
-                  <label htmlFor="configure-duration-max">Max clip duration (sec)</label>
-                  <input
+                </Field>
+                <Field htmlFor="configure-duration-max" label="Max clip duration (sec)">
+                  <Input
                     id="configure-duration-max"
                     type="number"
                     min={5}
                     max={180}
-                    className="input"
                     value={durationMaxSec}
                     onChange={(event) => setDurationMaxSec(Number(event.target.value) || 60)}
                   />
-                </div>
+                </Field>
               </div>
             ) : null}
 
-            <div className="grid-2">
-              <div className="field">
-                <label htmlFor="configure-language">Language</label>
-                <select
+            <div className="sv-grid-2">
+              <Field htmlFor="configure-language" label="Language">
+                <Select
                   id="configure-language"
-                  className="input"
                   value={language}
                   onChange={(event) => setLanguage(event.target.value)}
                 >
@@ -1111,37 +1150,33 @@ export function ConfigurePage() {
                       {lang.label}
                     </option>
                   ))}
-                </select>
-              </div>
+                </Select>
+              </Field>
 
-              <div className="field">
-                <span style={{ fontWeight: 500, fontSize: "0.875rem" }}>
-                  Processing timeframe ({formatSeconds(timeframeStartSec)} –{" "}
-                  {formatSeconds(timeframeEndSec)})
-                </span>
-                <div className="timeframe-row">
-                  <div className="field" style={{ flex: 1 }}>
-                    <label htmlFor="configure-timeframe-start">Start (sec)</label>
-                    <input
+              <div className="sv-stack-sm">
+                <Typography variant="label-lg" tone="default" tabularNums>
+                  Processing timeframe ({formatDuration(timeframeStartSec)} –{" "}
+                  {formatDuration(timeframeEndSec)})
+                </Typography>
+                <div className="sv-configure-timeframe-row">
+                  <Field htmlFor="configure-timeframe-start" label="Start (sec)">
+                    <Input
                       id="configure-timeframe-start"
                       type="number"
                       min={0}
                       max={Math.max(0, timeframeEndSec - 1)}
-                      className="input"
                       value={timeframeStartSec}
                       onChange={(event) =>
                         setTimeframeStartSec(Math.max(0, Number(event.target.value) || 0))
                       }
                     />
-                  </div>
-                  <div className="field" style={{ flex: 1 }}>
-                    <label htmlFor="configure-timeframe-end">End (sec)</label>
-                    <input
+                  </Field>
+                  <Field htmlFor="configure-timeframe-end" label="End (sec)">
+                    <Input
                       id="configure-timeframe-end"
                       type="number"
                       min={1}
                       max={maxSourceDuration > 0 ? maxSourceDuration : undefined}
-                      className="input"
                       value={timeframeEndSec}
                       onChange={(event) => {
                         const val = Math.max(0, Number(event.target.value) || 0);
@@ -1150,62 +1185,78 @@ export function ConfigurePage() {
                         );
                       }}
                     />
-                  </div>
+                  </Field>
                 </div>
+                {maxSourceDuration > 1 ? (
+                  <RangeSlider
+                    id="configure-timeframe-slider"
+                    label="Timeframe end window"
+                    min={Math.min(maxSourceDuration, timeframeStartSec + 1)}
+                    max={maxSourceDuration}
+                    value={Math.min(maxSourceDuration, Math.max(timeframeStartSec + 1, timeframeEndSec))}
+                    valueLabel={`${formatDuration(timeframeStartSec)} – ${formatDuration(timeframeEndSec)}`}
+                    onChange={(event) =>
+                      setTimeframeEndSec(Number(event.target.value) || maxSourceDuration)
+                    }
+                  />
+                ) : null}
               </div>
             </div>
-          </section>
+          </HardwareChassis>
 
           {/* 3. Enhancements */}
-          <section className="card stack-md" data-testid="configure-section-enhancements">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>3. Enhancements</h2>
-            <div className="kv-list" style={{ marginTop: 0 }}>
-              <label className="kv-item toggle-item">
-                <input
-                  type="checkbox"
-                  checked={autoHook}
-                  onChange={(event) => setAutoHook(event.target.checked)}
-                />
-                <span>Auto Hook ({autoHook ? "On" : "Off"})</span>
-              </label>
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-md"
+            data-testid="configure-section-enhancements"
+          >
+            <Typography as="h2" variant="title-md" tone="default">
+              3. Enhancements
+            </Typography>
+            <div className="sv-configure-toggles">
+              <Switch
+                label={`Auto Hook (${autoHook ? "On" : "Off"})`}
+                checked={autoHook}
+                onChange={(event) => setAutoHook(event.target.checked)}
+              />
 
-              <label className="kv-item toggle-item">
-                <input
-                  type="checkbox"
-                  checked={smartReframing}
-                  onChange={(event) => setSmartReframing(event.target.checked)}
-                />
-                <span>Smart Reframing ({smartReframing ? "On" : "Off"})</span>
-              </label>
+              <Switch
+                label={`Smart Reframing (${smartReframing ? "On" : "Off"})`}
+                checked={smartReframing}
+                onChange={(event) => setSmartReframing(event.target.checked)}
+              />
 
-              <label className="kv-item toggle-item">
-                <input
-                  type="checkbox"
-                  checked={aiMusic}
-                  data-testid="configure-ai-music-toggle"
-                  onChange={(event) => setAiMusic(event.target.checked)}
-                />
-                <span>
-                  AI Music ({aiMusic ? "On" : "Off"})
-                  {session.trial.isTrialUser && !session.trial.capabilities.canUseAiMusic
-                    ? " · Pro / Agency"
-                    : ""}
-                </span>
-              </label>
+              <Switch
+                label={
+                  <>
+                    AI Music ({aiMusic ? "On" : "Off"})
+                    {session.trial.isTrialUser && !session.trial.capabilities.canUseAiMusic
+                      ? " · Pro / Agency"
+                      : ""}
+                  </>
+                }
+                checked={aiMusic}
+                data-testid="configure-ai-music-toggle"
+                onChange={(event) => setAiMusic(event.target.checked)}
+              />
             </div>
-          </section>
+          </HardwareChassis>
 
           {/* 4. Look + Live Visual Preview */}
-          <section className="card stack-md" data-testid="configure-section-look">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>4. Look</h2>
+          <HardwareChassis
+            as="section"
+            className="sv-card-pad sv-stack-md"
+            data-testid="configure-section-look"
+          >
+            <Typography as="h2" variant="title-md" tone="default">
+              4. Look
+            </Typography>
 
-            <div className="look-layout">
-              <div className="stack-md">
-                <div className="field">
-                  <label htmlFor="configure-caption-style">Caption style</label>
-                  <select
+            <div className="sv-configure-look-layout">
+              <div className="sv-stack-md sv-min-0">
+                <Field htmlFor="configure-caption-style" label="Caption style">
+                  <Select
                     id="configure-caption-style"
-                    className="input"
                     value={captionStyle}
                     onChange={(event) => setCaptionStyle(event.target.value)}
                   >
@@ -1214,27 +1265,23 @@ export function ConfigurePage() {
                         {style.label}
                       </option>
                     ))}
-                  </select>
-                </div>
+                  </Select>
+                </Field>
 
-                <label className="kv-item toggle-item">
-                  <input
-                    type="checkbox"
-                    checked={splitScreenEnabled}
-                    onChange={(event) => setSplitScreenEnabled(event.target.checked)}
-                  />
-                  <span>
-                    Background / Split-screen video ({splitScreenEnabled ? "On" : "Off"})
-                  </span>
-                </label>
+                <Switch
+                  label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
+                  checked={splitScreenEnabled}
+                  onChange={(event) => setSplitScreenEnabled(event.target.checked)}
+                />
 
                 {splitScreenEnabled ? (
-                  <div className="card-subtle stack-md" data-testid="split-screen-preset-controls">
-                    <div className="field">
-                      <label htmlFor="configure-split-preset">Split-screen preset</label>
-                      <select
+                  <RecessedWell
+                    className="sv-well-pad sv-stack-md"
+                    data-testid="split-screen-preset-controls"
+                  >
+                    <Field htmlFor="configure-split-preset" label="Split-screen preset">
+                      <Select
                         id="configure-split-preset"
-                        className="input"
                         value={splitScreenPreset}
                         onChange={(event) => setSplitScreenPreset(event.target.value)}
                       >
@@ -1243,14 +1290,12 @@ export function ConfigurePage() {
                             {preset.label}
                           </option>
                         ))}
-                      </select>
-                    </div>
+                      </Select>
+                    </Field>
 
-                    <div className="field">
-                      <label htmlFor="configure-split-ratio">Split ratio</label>
-                      <select
+                    <Field htmlFor="configure-split-ratio" label="Split ratio">
+                      <Select
                         id="configure-split-ratio"
-                        className="input"
                         value={splitRatio}
                         onChange={(event) => setSplitRatio(event.target.value)}
                       >
@@ -1259,13 +1304,13 @@ export function ConfigurePage() {
                             {ratio}
                           </option>
                         ))}
-                      </select>
-                    </div>
-                  </div>
+                      </Select>
+                    </Field>
+                  </RecessedWell>
                 ) : (
-                  <p className="muted" style={{ margin: 0, fontSize: "0.8125rem" }}>
+                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
                     Background / split-screen presets are opt-in to keep client footage original.
-                  </p>
+                  </Typography>
                 )}
               </div>
 
@@ -1285,49 +1330,51 @@ export function ConfigurePage() {
                 sourceTitle={loadedSource?.title ?? pendingInspectionTitle}
               />
             </div>
-          </section>
+          </HardwareChassis>
 
           {saveError ? (
-            <div className="error-banner" role="alert">
+            <Banner tone="danger" role="alert">
               {saveError}
-            </div>
+            </Banner>
           ) : null}
 
           {savedNotice ? (
-            <div className="pending-source-banner" data-testid="configure-saved-banner">
-              <strong>{savedNotice}</strong>
-              <span style={{ fontSize: "0.875rem" }}>
+            <Banner tone="lime" testId="configure-saved-banner" title={savedNotice}>
+              <span className="sv-tabular">
                 Clip Type: {CLIP_TYPE_LABELS[clipType]} · Duration: {resolvedMinSec}s–
                 {resolvedMaxSec}s · Aspect Ratio: {aspectRatio} · Timeframe:{" "}
-                {formatSeconds(timeframeStartSec)}–{formatSeconds(timeframeEndSec)} (
+                {formatDuration(timeframeStartSec)}–{formatDuration(timeframeEndSec)} (
                 {costPreview?.billedMinutes ?? 0} min)
               </span>
-            </div>
+            </Banner>
           ) : null}
 
-          <div className="row-between">
-            <span className="muted" style={{ fontSize: "0.875rem" }}>
+          <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
+            <Typography variant="body-md" tone="muted" className="sv-text-md">
               Cost is confirmed before clip analysis runs.
-            </span>
-            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-              <button
+            </Typography>
+            <div className="sv-cluster sv-gap-10">
+              <SkeuoButton
                 type="submit"
-                className="btn"
+                variant="tab"
+                size="md"
                 disabled={savingConfig || generatingClips}
               >
                 {savingConfig ? "Saving..." : "Save configuration & continue"}
-              </button>
-              <button
+              </SkeuoButton>
+              <SkeuoButton
                 type="button"
-                className="btn btn-primary"
+                variant="lime"
+                size="md"
                 data-testid="generate-clips-btn"
                 disabled={savingConfig || generatingClips}
                 onClick={() => void handleGenerateClips()}
               >
-                {generatingClips ? "Finding moments..." : "Generate clips"}
-              </button>
+                <span>{generatingClips ? "Finding moments..." : "Generate clips"}</span>
+                <Icon name="auto_awesome" size={16} />
+              </SkeuoButton>
             </div>
-          </div>
+          </HardwareChassis>
         </form>
 
         {oomOptions ? (
@@ -1338,7 +1385,7 @@ export function ConfigurePage() {
               setTimeframeStartSec(startSec);
               setTimeframeEndSec(endSec);
               setSavedNotice(
-                `Trimmed processing timeframe to ${formatSeconds(startSec)}–${formatSeconds(
+                `Trimmed processing timeframe to ${formatDuration(startSec)}–${formatDuration(
                   endSec
                 )}. Click "Generate clips" to run within your balance.`
               );

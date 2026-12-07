@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
-import { startE2eServer } from "./harness.js";
+import { getBearerHeaders, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -57,6 +57,8 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     await page.getByTestId("oom-option-trim").waitFor({ state: "visible" });
     await page.getByTestId("oom-option-topup").waitFor({ state: "visible" });
     await page.getByTestId("oom-option-upgrade").waitFor({ state: "visible" });
+    assert.equal(await page.getByTestId("oom-member-notice").count(), 0);
+    assert.equal(await page.getByTestId("oom-upgrade-btn").isDisabled(), false);
     const trimCardText = (await page.getByTestId("oom-option-trim").textContent()) ?? "";
     assert.match(trimCardText, /Least-expensive option/i);
 
@@ -136,6 +138,111 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     assert.match(ledgerText, /Monthly grant/);
     assert.match(ledgerText, /Top-up pack/);
 
+    // Skeuomorphic studio surface, tabular numerals/ledger, :focus-visible, and desktop + 375px mobile layout checks
+    const billingSkeuoCheck = await page.evaluate(() => {
+      const root = document.querySelector(".sv-root");
+      const chassisIds = [
+        "billing-balance-card",
+        "billing-plans-section",
+        "billing-topups-section",
+        "billing-seats-section",
+        "billing-ledger-section"
+      ];
+      const missingChassis = chassisIds.filter((id) => {
+        const el = document.querySelector(`[data-testid="${id}"]`);
+        return !el || !el.classList.contains("skeuo-chassis");
+      });
+      const wellCount = document.querySelectorAll(".sv-root .skeuo-well").length;
+      const ledgerTable = document.querySelector('[data-testid="minute-ledger-table"]');
+      const ledgerIsSkeuoTable = Boolean(
+        ledgerTable?.closest(".sv-table-wrap.skeuo-well") &&
+          ledgerTable.classList.contains("sv-table")
+      );
+      const tabularSelectors = [
+        '[data-testid="billing-total-remaining"]',
+        '[data-testid="billing-pro-price"]',
+        '[data-testid="billing-agency-price"]',
+        '[data-testid="minute-ledger-table"] tbody td:nth-child(3)'
+      ];
+      const nonTabular = tabularSelectors.filter((sel) => {
+        const el = document.querySelector(sel);
+        return !el || !getComputedStyle(el).fontVariantNumeric.includes("tabular-nums");
+      });
+      return {
+        hasSvRoot: Boolean(root),
+        missingChassis,
+        wellCount,
+        ledgerIsSkeuoTable,
+        nonTabular,
+        desktopScrollWidth: document.documentElement.scrollWidth,
+        desktopInnerWidth: window.innerWidth
+      };
+    });
+    assert.equal(billingSkeuoCheck.hasSvRoot, true);
+    assert.deepEqual(
+      billingSkeuoCheck.missingChassis,
+      [],
+      `Expected skeuo-chassis on all billing sections: ${billingSkeuoCheck.missingChassis.join(", ")}`
+    );
+    assert.ok(
+      billingSkeuoCheck.wellCount >= 5,
+      `Expected recessed .skeuo-well surfaces on /app/billing, got ${billingSkeuoCheck.wellCount}`
+    );
+    assert.equal(
+      billingSkeuoCheck.ledgerIsSkeuoTable,
+      true,
+      "Expected minute-ledger-table to render inside .sv-table-wrap.skeuo-well with .sv-table"
+    );
+    assert.deepEqual(
+      billingSkeuoCheck.nonTabular,
+      [],
+      `Expected tabular-nums on billing readouts and ledger delta: ${billingSkeuoCheck.nonTabular.join(", ")}`
+    );
+    assert.ok(
+      billingSkeuoCheck.desktopScrollWidth <= billingSkeuoCheck.desktopInnerWidth,
+      `Desktop overflow on /app/billing: ${billingSkeuoCheck.desktopScrollWidth} > ${billingSkeuoCheck.desktopInnerWidth}`
+    );
+
+    const addSeatsInput = page.getByLabel("Add seats");
+    await addSeatsInput.focus();
+    const seatsInputFocus = await addSeatsInput.evaluate((el) => ({
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(seatsInputFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      seatsInputFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on Add seats input"
+    );
+
+    await page.keyboard.press("Tab");
+    const addSeatsBtn = page.getByTestId("add-extra-seats-btn");
+    const addSeatsBtnFocus = await addSeatsBtn.evaluate((el) => ({
+      isActiveElement: document.activeElement === el,
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(addSeatsBtnFocus.isActiveElement, true);
+    assert.equal(addSeatsBtnFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      addSeatsBtnFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on add-extra-seats-btn"
+    );
+
+    const originalViewport = page.viewportSize() ?? { width: 1280, height: 720 };
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobileOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    await page.setViewportSize(originalViewport);
+    assert.ok(
+      mobileOverflow.scrollWidth <= mobileOverflow.innerWidth,
+      `375px mobile overflow on /app/billing: ${JSON.stringify(mobileOverflow)}`
+    );
+
     // 3. Expand timeframe on existing project to 0..900s (15 min) -> charges ONLY 5 newly uncovered minutes
     await page.goto(`${server.baseUrl}/app/configure?projectId=${projectId}`, {
       waitUntil: "networkidle"
@@ -155,6 +262,82 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
       (await page.getByTestId("billing-total-remaining").textContent()) ?? "",
       /3,055 min/
     );
+
+    // 4. Invited Member sees OutOfMinutesModal with Owner-only billing controls strictly disabled
+    const memberEmail = "member.oom.e2e@example.com";
+    const ownerHeaders = await getBearerHeaders(page);
+    const inviteRes = await page.request.post(`${server.baseUrl}/api/workspaces/seats`, {
+      headers: ownerHeaders,
+      data: { email: memberEmail, name: "Taylor Member" }
+    });
+    assert.equal(inviteRes.status(), 201);
+
+    const inviteOutboxRes = await page.request.get(
+      `${server.baseUrl}/api/dev/outbox?to=${encodeURIComponent(memberEmail)}`
+    );
+    const inviteOutbox = (await inviteOutboxRes.json()) as { emails: SentEmail[] };
+    const inviteEmail = [...inviteOutbox.emails]
+      .reverse()
+      .find((m) => m.kind === "team_invite");
+    assert.equal(inviteEmail?.kind, "team_invite");
+    if (inviteEmail?.kind !== "team_invite") {
+      throw new Error("Expected team_invite email");
+    }
+
+    const memberContext = await browser.newContext();
+    const memberPage = await memberContext.newPage();
+    try {
+      await memberPage.goto(`${server.baseUrl}${inviteEmail.inviteUrl}`, {
+        waitUntil: "networkidle"
+      });
+      await memberPage.getByLabel("Create password").fill("member-password-123");
+      await memberPage.getByTestId("accept-invite-submit").click();
+      await memberPage.waitForURL((url) => url.pathname === "/app");
+
+      const memberHeaders = await getBearerHeaders(memberPage);
+      const uploadRes = await memberPage.request.post(`${server.baseUrl}/api/sources/upload`, {
+        headers: memberHeaders,
+        data: {
+          fileName: "agency-long-stream.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 102400,
+          durationHintSec: 210000
+        }
+      });
+      assert.equal(uploadRes.status(), 201);
+      const uploadJson = (await uploadRes.json()) as { project: { id: string } };
+
+      await memberPage.goto(
+        `${server.baseUrl}/app/configure?projectId=${uploadJson.project.id}`,
+        { waitUntil: "networkidle" }
+      );
+      await memberPage.getByTestId("generate-clips-btn").click();
+      const memberModal = memberPage.getByTestId("out-of-minutes-modal");
+      await memberModal.waitFor({ state: "visible" });
+
+      await memberModal.getByTestId("oom-member-notice").waitFor({ state: "visible" });
+      await memberModal.getByTestId("oom-option-topup").waitFor({ state: "visible" });
+      await memberModal.getByTestId("oom-option-upgrade").waitFor({ state: "visible" });
+
+      assert.equal(await memberModal.getByTestId("oom-trim-btn").isDisabled(), false);
+      assert.equal(await memberModal.getByTestId("oom-topup-btn").isDisabled(), true);
+      assert.equal(await memberModal.getByTestId("oom-upgrade-btn").isDisabled(), true);
+      assert.match(
+        (await memberModal.getByTestId("oom-topup-btn").textContent()) ?? "",
+        /Account Owner required/
+      );
+      assert.match(
+        (await memberModal.getByTestId("oom-upgrade-btn").textContent()) ?? "",
+        /Account Owner required/
+      );
+      assert.equal(await memberModal.locator('[role="tablist"]').count(), 0);
+
+      // Member can still apply $0 trim timeframe
+      await memberModal.getByTestId("oom-trim-btn").click();
+      await memberModal.waitFor({ state: "hidden" });
+    } finally {
+      await memberContext.close();
+    }
   } finally {
     await context.close();
     await server.close();

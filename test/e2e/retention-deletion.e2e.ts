@@ -180,6 +180,32 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
       await page.getByTestId(`dashboard-delete-project-${projectId}`).click();
       await page.getByTestId("delete-confirmation-modal").waitFor({ state: "visible" });
 
+      // Verify skeuomorphic modal chassis, corner screws, and zero mobile overflow
+      const modalHardware = await page.evaluate(() => {
+        const modal = document.querySelector('[data-testid="delete-confirmation-modal"]');
+        return {
+          hasChassis: Boolean(modal?.querySelector(".skeuo-chassis")),
+          screwCount: modal?.querySelectorAll(".skeuo-screw").length ?? 0
+        };
+      });
+      assert.equal(modalHardware.hasChassis, true);
+      assert.equal(modalHardware.screwCount, 4);
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const mobileModalOverflowX = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      );
+      assert.ok(
+        mobileModalOverflowX <= 0,
+        `Expected no horizontal overflow in delete modal on mobile, got ${mobileModalOverflowX}`
+      );
+      await page.getByTestId("cancel-delete-btn").click();
+      await page.getByTestId("delete-confirmation-modal").waitFor({ state: "detached" });
+      await page.setViewportSize({ width: 1280, height: 720 });
+
+      await page.getByTestId(`dashboard-delete-project-${projectId}`).click();
+      await page.getByTestId("delete-confirmation-modal").waitFor({ state: "visible" });
+
       const projImpact =
         (await page.getByTestId("delete-impact-summary").textContent()) ?? "";
       const projGuarantee =

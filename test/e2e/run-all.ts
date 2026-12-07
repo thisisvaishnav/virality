@@ -3,7 +3,6 @@ import { launchBrowser } from "./harness.js";
 import { runAuthOnboardingE2e } from "./auth-onboarding.e2e.js";
 import { runBillingMinutesE2e } from "./billing-minutes.e2e.js";
 import { runFreeTrialE2e } from "./free-trial.e2e.js";
-import { runLandingDemoE2e } from "./landing-demo.e2e.js";
 import { runLandingPageE2e } from "./landing-page.e2e.js";
 import { runMomentReviewE2e } from "./moment-review.e2e.js";
 import { runPublishingBoardE2e } from "./publishing-board.e2e.js";
@@ -14,6 +13,7 @@ import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
 import { runWorkspacesE2e } from "./workspaces.e2e.js";
 import { runSeatAuthE2e } from "./seat-auth.e2e.js";
 import { runAnalyticsBenchmarkE2e } from "./analytics-benchmark.e2e.js";
+import { runDesignSystemAuditE2e } from "./design-system-audit.e2e.js";
 
 async function main(): Promise<void> {
   execSync("pnpm vite build", { stdio: "inherit" });
@@ -24,10 +24,6 @@ async function main(): Promise<void> {
       {
         name: "auth-onboarding",
         run: () => runAuthOnboardingE2e(browser)
-      },
-      {
-        name: "landing-demo",
-        run: () => runLandingDemoE2e(browser)
       },
       {
         name: "landing-page",
@@ -76,6 +72,10 @@ async function main(): Promise<void> {
       {
         name: "analytics-benchmark",
         run: () => runAnalyticsBenchmarkE2e(browser)
+      },
+      {
+        name: "design-system-audit",
+        run: () => runDesignSystemAuditE2e(browser)
       }
     ];
 

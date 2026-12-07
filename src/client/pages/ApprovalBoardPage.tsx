@@ -15,9 +15,23 @@ import {
   type DeleteTarget
 } from "../components/DeleteConfirmationModal.js";
 import { PublishClipModal } from "../components/PublishClipModal.js";
+import { PageHeader } from "../components/layout/index.js";
+import {
+  Banner,
+  EmptyState,
+  HardwareChassis,
+  Icon,
+  LoadingChassis,
+  RecessedWell,
+  Select,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { Link } from "../lib/router.js";
+import "./review-board.css";
 
 const STATUS_LABELS: Record<ApprovalStatus, string> = {
   ready: "Ready",
@@ -25,6 +39,17 @@ const STATUS_LABELS: Record<ApprovalStatus, string> = {
   approved: "Approved",
   scheduled: "Scheduled",
   published: "Published"
+};
+
+const APPROVAL_STATUS_META: Record<
+  ApprovalStatus,
+  { badgeVariant: "lime" | "info" | "neutral"; ledTone: "lime" | "info" | "muted" }
+> = {
+  ready: { badgeVariant: "neutral", ledTone: "muted" },
+  needs_review: { badgeVariant: "neutral", ledTone: "muted" },
+  approved: { badgeVariant: "lime", ledTone: "lime" },
+  scheduled: { badgeVariant: "info", ledTone: "info" },
+  published: { badgeVariant: "lime", ledTone: "lime" }
 };
 
 function countForStatus(board: BoardResponseDto, status: ApprovalStatus): number {
@@ -85,7 +110,7 @@ export function ApprovalBoardPage() {
     return null;
   }
 
-  const isTrialUser = session.user.plan === "free_trial";
+  const isFreeTrialPlan = session.user.plan === "free_trial";
 
   const handleStatusChange = async (clip: BoardClipDto, nextStatus: ApprovalStatus) => {
     setError(null);
@@ -116,7 +141,7 @@ export function ApprovalBoardPage() {
 
   const handleOpenPublish = (clip: BoardClipDto) => {
     if (clip.isExpired) {
-      if (isTrialUser) {
+      if (isFreeTrialPlan) {
         setPaywallState({ feature: "expired", projectId: clip.projectId });
       } else {
         setError(
@@ -125,7 +150,7 @@ export function ApprovalBoardPage() {
       }
       return;
     }
-    if (isTrialUser) {
+    if (isFreeTrialPlan) {
       setPaywallState({ feature: "post", projectId: clip.projectId });
       return;
     }
@@ -139,59 +164,83 @@ export function ApprovalBoardPage() {
 
   return (
     <AppShell>
-      <div className="stack-lg">
-        <div className="row-between">
-          <div className="stack-sm">
-            <h1 style={{ margin: 0, fontSize: "1.875rem" }}>Operations Approval Board</h1>
-            <p className="muted" style={{ margin: 0 }}>
+      <div className="sv-stack-lg sv-board-page">
+        <PageHeader
+          eyebrow="Publishing Pipeline"
+          title="Operations Approval Board"
+          description={
+            <>
               Manage clips across Ready, Needs Review, Approved, Scheduled, and Published for{" "}
               <strong>{ws.name}</strong>.
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <Link to="/app/workspaces" className="btn btn-sm">
-              Manage destinations
-            </Link>
-            <Link to="/app/configure" className="btn btn-primary btn-sm">
-              Add video &amp; configure
-            </Link>
-          </div>
-        </div>
+            </>
+          }
+          actions={
+            <>
+              <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
+                <Icon name="workspaces" size={15} />
+                <span>Manage destinations</span>
+              </SkeuoButton>
+              <SkeuoButton to="/app/configure" variant="lime" size="sm">
+                <Icon name="add" size={15} />
+                <span>Add video &amp; configure</span>
+              </SkeuoButton>
+            </>
+          }
+        />
 
         {/* Active Workspace Social Destination Labels */}
-        <section
-          className="card destination-banner"
+        <HardwareChassis
+          as="section"
+          showScrews
+          screwSize="sm"
+          className="sv-card-pad sv-board-destination-banner"
           data-testid="board-destinations-banner"
         >
-          <div className="stack-sm" style={{ gap: "2px" }}>
-            <span className="kv-label">Active Workspace Publishing Destinations</span>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <strong>{ws.name}</strong>
-              {ws.creatorName ? <span className="badge">{ws.creatorName}</span> : null}
+          <div className="sv-stack-xs sv-min-0">
+            <Typography variant="label-md" tone="muted">
+              Active Workspace Publishing Destinations
+            </Typography>
+            <div className="sv-cluster sv-gap-sm">
+              <Typography as="strong" variant="title-md" tone="default">
+                {ws.name}
+              </Typography>
+              {ws.creatorName ? (
+                <SkeuoBadge variant="well" size="sm">
+                  {ws.creatorName}
+                </SkeuoBadge>
+              ) : null}
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
-            <span
-              className={`badge ${ytConn ? "badge-lime" : ""}`}
+          <div className="sv-cluster sv-gap-10">
+            <SkeuoBadge
+              variant={ytConn ? "lime" : "neutral"}
+              size="sm"
               data-testid="board-dest-youtube"
             >
-              YouTube Shorts:{" "}
-              {ytConn
-                ? `${ytConn.accountLabel} (${ytConn.handle})`
-                : "Not connected (connects on Publish)"}
-            </span>
-            <span
-              className={`badge ${igConn ? "badge-lime" : ""}`}
+              <StatusLed size={7} tone={ytConn ? "lime" : "muted"} />
+              <span>
+                YouTube Shorts:{" "}
+                {ytConn
+                  ? `${ytConn.accountLabel} (${ytConn.handle})`
+                  : "Not connected (connects on Publish)"}
+              </span>
+            </SkeuoBadge>
+            <SkeuoBadge
+              variant={igConn ? "lime" : "neutral"}
+              size="sm"
               data-testid="board-dest-instagram"
             >
-              Instagram Reels:{" "}
-              {igConn
-                ? `${igConn.accountLabel} (${igConn.handle})`
-                : "Not connected (connects on Publish)"}
-            </span>
+              <StatusLed size={7} tone={igConn ? "lime" : "muted"} />
+              <span>
+                Instagram Reels:{" "}
+                {igConn
+                  ? `${igConn.accountLabel} (${igConn.handle})`
+                  : "Not connected (connects on Publish)"}
+              </span>
+            </SkeuoBadge>
           </div>
-        </section>
+        </HardwareChassis>
 
         {board ? (
           <AutoGenerateProposalBanner
@@ -201,163 +250,176 @@ export function ApprovalBoardPage() {
         ) : null}
 
         {error ? (
-          <p className="error-text" style={{ margin: 0 }}>
+          <Banner tone="danger" role="alert">
             {error}
-          </p>
+          </Banner>
         ) : null}
 
         {actionNotice ? (
-          <div className="card-subtle" style={{ borderColor: "rgba(197, 250, 82, 0.4)" }}>
-            <span style={{ fontSize: "0.875rem", color: "var(--lime)" }}>{actionNotice}</span>
-          </div>
+          <Banner tone="lime">{actionNotice}</Banner>
         ) : null}
 
         {loading && !board ? (
-          <p className="muted">Loading Approval Board...</p>
+          <LoadingChassis label="Loading Approval Board..." />
         ) : board ? (
           <>
             {/* Status Filter Bar */}
-            <div className="board-filter-bar" data-testid="board-status-filters">
-              <button
-                type="button"
-                className={`btn btn-sm ${statusFilter === "all" ? "btn-primary" : ""}`}
+            <RecessedWell
+              className="sv-board-filter-bar"
+              data-testid="board-status-filters"
+            >
+              <SkeuoButton
+                variant={statusFilter === "all" ? "tab-active" : "tab"}
+                size="sm"
                 data-testid="board-filter-all"
                 onClick={() => setStatusFilter("all")}
               >
                 All ({board.counts.totalClips})
-              </button>
+              </SkeuoButton>
               {APPROVAL_STATUSES.map((status) => (
-                <button
+                <SkeuoButton
                   key={status}
-                  type="button"
-                  className={`btn btn-sm ${statusFilter === status ? "btn-primary" : ""}`}
+                  variant={statusFilter === status ? "tab-active" : "tab"}
+                  size="sm"
                   data-testid={`board-filter-${status}`}
                   onClick={() => setStatusFilter(status)}
                 >
                   {STATUS_LABELS[status]} ({countForStatus(board, status)})
-                </button>
+                </SkeuoButton>
               ))}
-            </div>
+            </RecessedWell>
 
             {board.clips.length === 0 ? (
-              <section className="card stack-sm" data-testid="board-empty-state">
-                <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
-                  No clips in {ws.name} yet
-                </h2>
-                <p className="muted" style={{ margin: 0 }}>
-                  Add a video, run moment discovery, and render clips to track approvals and
-                  publish to YouTube Shorts &amp; Instagram Reels.
-                </p>
-                <Link
-                  to="/app/configure"
-                  className="btn btn-primary btn-sm"
-                  style={{ alignSelf: "flex-start" }}
-                >
-                  Add video &amp; configure
-                </Link>
-              </section>
+              <EmptyState
+                icon="movie"
+                testId="board-empty-state"
+                title={`No clips in ${ws.name} yet`}
+                description="Add a video, run moment discovery, and render clips to track approvals and publish to YouTube Shorts & Instagram Reels."
+                action={
+                  <SkeuoButton to="/app/configure" variant="lime" size="sm">
+                    Add video &amp; configure
+                  </SkeuoButton>
+                }
+              />
             ) : (
-              <div className="board-groups-stack">
+              <div className="sv-stack-md">
                 {visibleStatuses.map((status) => {
                   const groupClips = board.clips.filter(
                     (clip) => clip.approvalStatus === status
                   );
                   return (
-                    <section
+                    <HardwareChassis
+                      as="section"
                       key={status}
-                      className="card stack-sm"
+                      className="sv-card-pad sv-stack-sm"
                       data-testid={`board-group-${status}`}
                     >
-                      <div className="row-between">
-                        <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
-                          {STATUS_LABELS[status]}
-                        </h2>
-                        <span className="badge">{groupClips.length}</span>
+                      <div className="sv-row-between sv-gap-md">
+                        <div className="sv-cluster sv-gap-sm">
+                          <StatusLed size={8} tone={APPROVAL_STATUS_META[status].ledTone} />
+                          <Typography as="h2" variant="title-md" tone="default">
+                            {STATUS_LABELS[status]}
+                          </Typography>
+                        </div>
+                        <SkeuoBadge variant="well" size="sm">
+                          {groupClips.length}
+                        </SkeuoBadge>
                       </div>
 
                       {groupClips.length === 0 ? (
-                        <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                        <Typography
+                          as="p"
+                          variant="body-md"
+                          tone="muted"
+                          className="sv-text-md"
+                        >
                           No clips in {STATUS_LABELS[status]}.
-                        </p>
+                        </Typography>
                       ) : (
-                        <div className="board-clips-grid">
+                        <div className="sv-board-clips-grid">
                           {groupClips.map((clip) => (
                             <article
                               key={clip.id}
-                              className="card-subtle stack-sm"
+                              className="skeuo-well sv-well-pad sv-stack-sm sv-board-clip-card"
                               data-testid={`board-clip-${clip.id}`}
                             >
-                              <div className="row-between">
-                                <span
-                                  className={`badge ${
-                                    status === "published" || status === "approved"
-                                      ? "badge-lime"
-                                      : ""
-                                  }`}
-                                >
-                                  {STATUS_LABELS[clip.approvalStatus]}
-                                </span>
-                                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                                  {(clip.retentionExpiresAt || clip.isExpired) ? (
-                                    <span
-                                      className={`badge ${clip.isExpired ? "badge-warn" : ""}`}
-                                      data-testid={`board-clip-retention-${clip.id}`}
-                                    >
-                                      {clip.isExpired
-                                        ? "Expired"
-                                        : `Clips: ${formatRetentionRemaining({
-                                            isExpired: clip.isExpired,
-                                            remainingDays: clip.remainingDays,
-                                            remainingHours: clip.remainingHours,
-                                            isTrial: isTrialUser
-                                          })}`}
-                                    </span>
-                                  ) : null}
-                                  <span className="badge">
-                                    {clip.durationSec}s · {clip.resolution}
-                                    {clip.watermarked ? " · Watermarked" : ""}
-                                  </span>
+                              <div className="sv-stack-sm">
+                                <div className="sv-row-between sv-row-wrap sv-gap-sm">
+                                  <SkeuoBadge variant={APPROVAL_STATUS_META[status].badgeVariant} size="sm">
+                                    <StatusLed size={7} tone={APPROVAL_STATUS_META[status].ledTone} />
+                                    <span>{STATUS_LABELS[clip.approvalStatus]}</span>
+                                  </SkeuoBadge>
+                                  <div className="sv-cluster sv-gap-xs">
+                                    {clip.retentionExpiresAt || clip.isExpired ? (
+                                      <SkeuoBadge
+                                        variant={clip.isExpired ? "warning" : "neutral"}
+                                        size="sm"
+                                        data-testid={`board-clip-retention-${clip.id}`}
+                                      >
+                                        {clip.isExpired
+                                          ? "Expired"
+                                          : `Clips: ${formatRetentionRemaining({
+                                              isExpired: clip.isExpired,
+                                              remainingDays: clip.remainingDays,
+                                              remainingHours: clip.remainingHours,
+                                              isTrial: isFreeTrialPlan
+                                            })}`}
+                                      </SkeuoBadge>
+                                    ) : null}
+                                    <SkeuoBadge variant="chassis" size="sm">
+                                      {clip.durationSec}s · {clip.resolution}
+                                      {clip.watermarked ? " · Watermarked" : ""}
+                                    </SkeuoBadge>
+                                  </div>
                                 </div>
+
+                                <div className="sv-stack-xs">
+                                  <Typography as="strong" variant="title-md" tone="default">
+                                    {clip.title}
+                                  </Typography>
+                                  <Typography
+                                    variant="body-md"
+                                    tone="muted"
+                                    className="sv-text-sm"
+                                  >
+                                    Project: {clip.projectTitle}
+                                  </Typography>
+                                </div>
+
+                                {clip.publishJobs.length > 0 ? (
+                                  <div className="sv-stack-xs">
+                                    {clip.publishJobs.map((pj) => (
+                                      <HardwareChassis
+                                        key={pj.id}
+                                        className="sv-row-between sv-board-publish-job"
+                                      >
+                                        <Typography variant="label-sm" tone="default">
+                                          {pj.platform === "youtube"
+                                            ? "YouTube Shorts"
+                                            : "Instagram Reels"}{" "}
+                                          ({pj.destinationLabel})
+                                        </Typography>
+                                        <Typography variant="label-sm" tone="lime" tabularNums>
+                                          {pj.status === "scheduled" && pj.scheduledFor
+                                            ? `Scheduled · ${pj.scheduledFor.slice(0, 16).replace("T", " ")} UTC`
+                                            : `Published · ${pj.externalPostId ?? ""}`}
+                                        </Typography>
+                                      </HardwareChassis>
+                                    ))}
+                                  </div>
+                                ) : null}
                               </div>
 
-                              <div className="stack-sm" style={{ gap: "2px" }}>
-                                <strong>{clip.title}</strong>
-                                <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                                  Project: {clip.projectTitle}
-                                </span>
-                              </div>
-
-                              {clip.publishJobs.length > 0 ? (
-                                <div className="stack-sm" style={{ gap: "4px" }}>
-                                  {clip.publishJobs.map((pj) => (
-                                    <div
-                                      key={pj.id}
-                                      className="badge"
-                                      style={{ justifyContent: "space-between" }}
-                                    >
-                                      <span>
-                                        {pj.platform === "youtube"
-                                          ? "YouTube Shorts"
-                                          : "Instagram Reels"}{" "}
-                                        ({pj.destinationLabel})
-                                      </span>
-                                      <span>
-                                        {pj.status === "scheduled" && pj.scheduledFor
-                                          ? `Scheduled · ${pj.scheduledFor.slice(0, 16).replace("T", " ")} UTC`
-                                          : `Published · ${pj.externalPostId ?? ""}`}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : null}
-
-                              <div className="row-between" style={{ marginTop: "auto" }}>
-                                <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.8125rem" }}>
-                                  <span className="muted">Status</span>
-                                  <select
+                              <div
+                                className="sv-row-between-wrap sv-mt-auto"
+                              >
+                                <label className="sv-board-status-label">
+                                  <Typography variant="label-sm" tone="muted">
+                                    Status
+                                  </Typography>
+                                  <Select
                                     aria-label={`Status for ${clip.title}`}
-                                    className="input"
-                                    style={{ padding: "4px 8px", width: "auto" }}
+                                    className="sv-board-status-select"
                                     data-testid={`board-status-select-${clip.id}`}
                                     value={clip.approvalStatus}
                                     onChange={(event) =>
@@ -366,34 +428,33 @@ export function ApprovalBoardPage() {
                                         event.target.value as ApprovalStatus
                                       )
                                     }
-                                  >
-                                    {APPROVAL_STATUSES.map((opt) => (
-                                      <option key={opt} value={opt}>
-                                        {STATUS_LABELS[opt]}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    options={APPROVAL_STATUSES.map((opt) => ({
+                                      value: opt,
+                                      label: STATUS_LABELS[opt]
+                                    }))}
+                                  />
                                 </label>
 
-                                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                                  <Link
+                                <div className="sv-cluster sv-gap-xs">
+                                  <SkeuoButton
                                     to={`/app/projects/${clip.projectId}`}
-                                    className="btn btn-sm"
+                                    variant="tab"
+                                    size="sm"
                                   >
                                     Review
-                                  </Link>
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
+                                  </SkeuoButton>
+                                  <SkeuoButton
+                                    variant="lime"
+                                    size="sm"
                                     data-testid={`board-publish-btn-${clip.id}`}
-                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isTrialUser)}
+                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isFreeTrialPlan)}
                                     onClick={() => handleOpenPublish(clip)}
                                   >
-                                    {clip.isExpired && !isTrialUser ? "Expired" : "Publish"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
+                                    {clip.isExpired && !isFreeTrialPlan ? "Expired" : "Publish"}
+                                  </SkeuoButton>
+                                  <SkeuoButton
+                                    variant="danger"
+                                    size="sm"
                                     data-testid={`board-delete-clip-btn-${clip.id}`}
                                     onClick={() =>
                                       setDeleteTarget({
@@ -404,14 +465,14 @@ export function ApprovalBoardPage() {
                                     }
                                   >
                                     Delete
-                                  </button>
+                                  </SkeuoButton>
                                 </div>
                               </div>
                             </article>
                           ))}
                         </div>
                       )}
-                    </section>
+                    </HardwareChassis>
                   );
                 })}
               </div>

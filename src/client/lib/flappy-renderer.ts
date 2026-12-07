@@ -10,26 +10,26 @@ const PIPE_CAP_RADIUS = 5;
 const GROUND_STRIPE_SPACING = 24;
 
 const PALETTE = {
-  skyBackdrop: "#0b0d0a",
-  skyTint: "rgba(197, 250, 82, 0.03)",
-  gridStroke: "rgba(197, 250, 82, 0.05)",
-  waveformFill: "rgba(197, 250, 82, 0.11)",
+  skyBackdrop: "#070707",
+  skyTint: "rgba(184, 248, 66, 0.03)",
+  gridStroke: "rgba(184, 248, 66, 0.05)",
+  waveformFill: "rgba(184, 248, 66, 0.12)",
   pipeShaftFill: "#1f3208",
-  pipeShaftHighlight: "rgba(197, 250, 82, 0.18)",
+  pipeShaftHighlight: "rgba(184, 248, 66, 0.18)",
   pipeShaftStroke: "#467500",
   pipeCapFill: "#2d4a09",
-  pipeCapStroke: "#c5fa52",
-  groundFill: "#131611",
-  groundStripeStroke: "#282d24",
-  groundTopLine: "rgba(197, 250, 82, 0.7)",
-  birdAura: "rgba(197, 250, 82, 0.14)",
+  pipeCapStroke: "#b8f842",
+  groundFill: "#111111",
+  groundStripeStroke: "#303030",
+  groundTopLine: "rgba(184, 248, 66, 0.7)",
+  birdAura: "rgba(184, 248, 66, 0.14)",
   birdTail: "#467500",
-  birdBody: "#c5fa52",
-  birdOutline: "#0b0d0a",
-  birdBelly: "rgba(248, 248, 240, 0.32)",
-  birdAccent: "#f8f8f0",
-  scoreShadow: "rgba(11, 13, 10, 0.75)",
-  scoreFill: "#f8f8f0"
+  birdBody: "#b8f842",
+  birdOutline: "#070707",
+  birdBelly: "rgba(241, 241, 241, 0.32)",
+  birdAccent: "#f1f1f1",
+  scoreShadow: "rgba(7, 7, 7, 0.78)",
+  scoreFill: "#f1f1f1"
 } as const;
 
 /**

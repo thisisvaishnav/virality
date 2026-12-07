@@ -19,7 +19,14 @@ import {
   type FlappyPhase,
   type FlappySimulation
 } from "../lib/flappy-simulation.js";
-import { Link } from "../lib/router.js";
+import {
+  HardwareChassis,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
 export interface WaitingGameProps {
   completed: boolean;
@@ -315,49 +322,58 @@ export function WaitingGame({
   };
 
   return (
-    <section className="card stack-md waiting-game-card" data-testid="waiting-game-card">
-      <div className="row-between">
-        <div className="stack-sm" style={{ gap: "2px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
+    <HardwareChassis
+      as="section"
+      showScrews
+      screwSize="sm"
+      className="sv-card-pad sv-stack-md"
+      data-testid="waiting-game-card"
+    >
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <div className="sv-stack-xs sv-min-0">
+          <div className="sv-cluster sv-gap-sm">
+            <Typography as="h2" variant="title-md" tone="default">
               Flappy Virality (Optional Wait Mini-Game)
-            </h2>
-            <span className="badge">Original · Client-only</span>
+            </Typography>
+            <SkeuoBadge variant="neutral" size="sm">
+              Original · Client-only
+            </SkeuoBadge>
           </div>
-          <span className="muted" style={{ fontSize: "0.8125rem" }}>
-            Shown only for longer waits (&gt;1 min). Flap through lime pipes while your video processes.
-          </span>
+          <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
+            Shown only for longer waits (&gt;1 min). Flap through lime pipes while your video
+            processes.
+          </Typography>
         </div>
 
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-sm"
+        <div className="sv-cluster sv-gap-sm">
+          <SkeuoButton
+            variant={soundEnabled ? "tab-active" : "tab"}
+            size="sm"
             data-testid="waiting-game-sound-toggle"
             aria-pressed={soundEnabled}
             disabled={completed}
             onClick={handleSoundToggle}
           >
             Sound: {soundEnabled ? "On" : "Off"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
+          </SkeuoButton>
+          <SkeuoButton
+            variant="tab"
+            size="sm"
             data-testid="hide-waiting-game-btn"
             disabled={hiding}
             onClick={() => void handleHideClick()}
           >
             {hiding ? "Hiding..." : "Hide game permanently"}
-          </button>
+          </SkeuoButton>
         </div>
       </div>
 
-      <div className="waiting-game-stage">
+      <RecessedWell className="sv-waiting-game-stage">
         <canvas
           ref={canvasRef}
           tabIndex={0}
           aria-label="Flappy Virality waiting game stage"
-          className="waiting-game-canvas"
+          className="sv-waiting-game-canvas"
           data-testid="waiting-game-canvas"
           onKeyDown={handleCanvasKeyDown}
           onPointerDown={(event) => {
@@ -368,90 +384,106 @@ export function WaitingGame({
 
         {completed ? (
           <div
-            className="ready-interruption-overlay"
+            className="sv-waiting-game-overlay"
             role="status"
             data-testid="waiting-game-ready-interruption"
           >
-            <span className="badge badge-lime">Processing complete</span>
-            <h3 style={{ margin: 0, fontSize: "1.25rem" }}>Your clips are ready</h3>
-            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+            <SkeuoBadge variant="lime" size="sm">
+              <StatusLed size={7} tone="lime" />
+              <span>Processing complete</span>
+            </SkeuoBadge>
+            <Typography as="h3" variant="title-lg" tone="default">
+              Your clips are ready
+            </Typography>
+            <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               Game paused automatically so you don&apos;t miss your ranked moments.
-            </p>
-            <Link
+            </Typography>
+            <SkeuoButton
               to={`/app/projects/${projectId}`}
-              className="btn btn-primary"
+              variant="lime"
+              size="md"
               data-testid="waiting-game-view-clips-btn"
             >
               View clips
-            </Link>
+            </SkeuoButton>
           </div>
         ) : phase === "ready" ? (
           <div
-            className="ready-interruption-overlay"
+            className="sv-waiting-game-overlay"
             data-testid="waiting-game-ready-overlay"
             onPointerDown={(event) => {
-              if (event.target === event.currentTarget) {
-                event.preventDefault();
-                focusAndFlap();
+              if ((event.target as HTMLElement | null)?.closest("button")) {
+                return;
               }
+              event.preventDefault();
+              focusAndFlap();
             }}
           >
-            <span className="badge badge-lime">Ready to fly</span>
-            <button
-              type="button"
-              className="btn btn-primary"
+            <SkeuoBadge variant="lime" size="sm">
+              <StatusLed size={7} tone="lime" />
+              <span>Ready to fly</span>
+            </SkeuoBadge>
+            <SkeuoButton
+              variant="lime"
+              size="md"
               data-testid="waiting-game-start"
               onClick={focusAndFlap}
             >
               Start Flappy Bird
-            </button>
-            <span className="muted" style={{ fontSize: "0.8125rem" }}>
+            </SkeuoButton>
+            <Typography variant="label-sm" tone="muted">
               Press Space, Up Arrow, or tap to flap before gravity begins.
-            </span>
+            </Typography>
           </div>
         ) : phase === "game-over" ? (
           <div
-            className="ready-interruption-overlay"
+            className="sv-waiting-game-overlay"
             role="status"
             data-testid="waiting-game-gameover-overlay"
           >
-            <span className="badge">Game Over</span>
-            <div style={{ display: "flex", gap: "16px", fontSize: "0.9375rem", fontWeight: 600 }}>
-              <span data-testid="waiting-game-gameover-score">Score: {score}</span>
-              <span className="muted" data-testid="waiting-game-gameover-best">
-                Best: {bestScore}
-              </span>
+            <SkeuoBadge variant="neutral" size="sm">
+              Game Over
+            </SkeuoBadge>
+            <div className="sv-cluster sv-gap-md">
+              <Typography variant="label-md" tone="default" tabularNums>
+                <span data-testid="waiting-game-gameover-score">Score: {score}</span>
+              </Typography>
+              <Typography variant="label-md" tone="muted" tabularNums>
+                <span data-testid="waiting-game-gameover-best">Best: {bestScore}</span>
+              </Typography>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
+            <SkeuoButton
+              variant="lime"
+              size="md"
               data-testid="waiting-game-play-again"
               onClick={handlePlayAgain}
             >
               Play Again
-            </button>
+            </SkeuoButton>
           </div>
         ) : null}
-      </div>
+      </RecessedWell>
 
-      <div className="row-between">
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
+      <div className="sv-row-between sv-row-wrap sv-gap-md">
+        <SkeuoButton
+          variant="lime"
+          size="sm"
           data-testid="waiting-game-flap-btn"
           disabled={completed || phase === "game-over"}
           onClick={focusAndFlap}
         >
           Flap (Space / ↑)
-        </button>
+        </SkeuoButton>
 
-        <div style={{ display: "flex", gap: "12px", fontSize: "0.875rem", alignItems: "center" }}>
-          <span data-testid="waiting-game-score">Score: {score}</span>
-          <span className="muted" data-testid="waiting-game-best">
-            Best: {bestScore}
-          </span>
+        <div className="sv-cluster sv-gap-md">
+          <Typography variant="label-md" tone="default" tabularNums>
+            <span data-testid="waiting-game-score">Score: {score}</span>
+          </Typography>
+          <Typography variant="label-md" tone="muted" tabularNums>
+            <span data-testid="waiting-game-best">Best: {bestScore}</span>
+          </Typography>
         </div>
       </div>
-    </section>
+    </HardwareChassis>
   );
 }

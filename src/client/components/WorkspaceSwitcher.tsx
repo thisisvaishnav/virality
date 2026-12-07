@@ -1,5 +1,6 @@
 import { CLIP_TYPE_LABELS } from "../../shared/types.js";
 import { useAuth } from "../lib/auth-context.js";
+import { Icon, SkeuoBadge, StatusLed } from "./ui/index.js";
 
 export function WorkspaceSwitcher() {
   const { session, switchWorkspace } = useAuth();
@@ -12,45 +13,72 @@ export function WorkspaceSwitcher() {
   const igConn = activeWorkspaceConnections.find((c) => c.platform === "instagram");
 
   return (
-    <div className="workspace-switcher" data-testid="workspace-switcher">
-      <label htmlFor="active-workspace-select">Workspace</label>
-      <select
-        id="active-workspace-select"
-        aria-label="Active workspace"
-        className="workspace-select"
-        value={activeWorkspace.id}
-        onChange={(event) => {
-          void switchWorkspace(event.target.value);
-        }}
-      >
-        {workspaces.map((ws) => (
-          <option key={ws.id} value={ws.id}>
-            {ws.creatorName ? `${ws.name} (${ws.creatorName})` : ws.name}
-          </option>
-        ))}
-      </select>
+    <div
+      className="skeuo-well sv-ws-switcher"
+      data-testid="workspace-switcher"
+    >
+      <div className="sv-ws-switcher-group">
+        <Icon name="workspaces" size={14} className="sv-tone-lime" />
+        <label
+          htmlFor="active-workspace-select"
+          className="sv-type-label-sm sv-tone-muted sv-ws-switcher-label"
+        >
+          Workspace
+        </label>
+        <div className="sv-select-wrap sv-ws-switcher-select-wrap">
+          <select
+            id="active-workspace-select"
+            aria-label="Active workspace"
+            className="sv-select sv-ws-switcher-select"
+            data-testid="workspace-switcher-btn"
+            value={activeWorkspace.id}
+            onChange={(event) => {
+              void switchWorkspace(event.target.value);
+            }}
+          >
+            {workspaces.map((ws) => (
+              <option key={ws.id} value={ws.id}>
+                {ws.creatorName ? `${ws.name} (${ws.creatorName})` : ws.name}
+              </option>
+            ))}
+          </select>
+          <Icon
+            name="expand_more"
+            size={14}
+            className="sv-select-chevron sv-ws-switcher-chevron"
+          />
+        </div>
+      </div>
+
       {activeWorkspace.creatorName ? (
-        <span className="badge" data-testid="workspace-switcher-creator">
+        <SkeuoBadge variant="neutral" size="sm" data-testid="workspace-switcher-creator">
           {activeWorkspace.creatorName}
-        </span>
+        </SkeuoBadge>
       ) : null}
-      <span className="badge badge-lime">
+
+      <SkeuoBadge variant="lime" size="sm">
         {CLIP_TYPE_LABELS[activeWorkspace.defaultClipType]}
-      </span>
-      <span
-        className="workspace-destinations-pill"
+      </SkeuoBadge>
+
+      <SkeuoBadge
+        variant={ytConn || igConn ? "success" : "neutral"}
+        size="sm"
         data-testid="workspace-switcher-destinations"
         title="Connected publishing destinations for active workspace"
+        className="sv-ws-switcher-dest"
       >
-        {ytConn || igConn
-          ? [
-              ytConn ? `YT: ${ytConn.handle}` : null,
-              igConn ? `IG: ${igConn.handle}` : null
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : "Destinations disconnected"}
-      </span>
+        <StatusLed size={7} tone={ytConn || igConn ? "success" : "muted"} />
+        <span>
+          {ytConn || igConn
+            ? [
+                ytConn ? `YT: ${ytConn.handle}` : null,
+                igConn ? `IG: ${igConn.handle}` : null
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : "Destinations disconnected"}
+        </span>
+      </SkeuoBadge>
     </div>
   );
 }

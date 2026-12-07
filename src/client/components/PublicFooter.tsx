@@ -1,28 +1,28 @@
-import { Link } from "../lib/router.js";
-import { BrandMark } from "./BrandMark.js";
+import {
+  AtmosphericSection,
+  MarketingFooter,
+  type MarketingNavLinkItem
+} from "./layout/index.js";
+import { bottomPixelGradient } from "./ui/index.js";
+
+const PUBLIC_FOOTER_LINKS: readonly MarketingNavLinkItem[] = [
+  { label: "Pricing", href: "/pricing" },
+  { label: "FAQ", href: "/faq" },
+  { label: "Privacy & Retention", href: "/privacy" },
+  { label: "Start free trial", href: "/signup" },
+  { label: "Sign in", href: "/login" }
+];
 
 export function PublicFooter() {
   return (
-    <footer className="site-footer">
-      <div className="container site-footer-inner">
-        <div className="stack-sm">
-          <Link to="/" className="brand-link">
-            <BrandMark />
-            <span>Virality</span>
-          </Link>
-          <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
-            One long video in. Ready-to-approve clips out.
-          </p>
-        </div>
-
-        <nav className="footer-links" aria-label="Footer">
-          <Link to="/pricing">Pricing</Link>
-          <Link to="/faq">FAQ</Link>
-          <Link to="/privacy">Privacy &amp; Retention</Link>
-          <Link to="/signup">Start free trial</Link>
-          <Link to="/login">Sign in</Link>
-        </nav>
-      </div>
-    </footer>
+    <AtmosphericSection
+      canvasId="public-footer-pixel-gradient"
+      pixelSize={6}
+      gap={1}
+      canvasOpacity={0.85}
+      gradient={bottomPixelGradient}
+    >
+      <MarketingFooter brandLabel="Virality" links={PUBLIC_FOOTER_LINKS} />
+    </AtmosphericSection>
   );
 }

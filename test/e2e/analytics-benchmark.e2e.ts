@@ -25,7 +25,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     // 1. Landing page -> paste YouTube URL -> landing_video_pasted
     await page.goto(server.baseUrl, { waitUntil: "networkidle" });
     await page.getByPlaceholder("Paste a YouTube link").first().fill(targetUrl);
-    await page.getByRole("button", { name: "Find clips in my video" }).first().click();
+    await page.getByRole("button", { name: "Create my clips" }).first().click();
     await page.waitForURL("**/signup**");
 
     // 2. Signup -> email verification -> email_verified + default workspace_created

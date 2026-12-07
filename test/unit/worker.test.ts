@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import worker, { createWorkerHandler } from "../../src/server/worker.js";
+import worker, {
+  createWorkerHandler,
+  createWorkerPgClient
+} from "../../src/server/worker.js";
 import type { PgSql } from "../../src/server/db/pg-client.js";
 
 function createTestCtx() {
@@ -88,9 +91,9 @@ describe("Cloudflare Worker fetch entry", () => {
     expect(assetRequests).toEqual(["https://virality.example/pricing"]);
   });
 
-  it("prefers HYPERDRIVE over DATABASE_URL and closes Postgres inside ctx.waitUntil", async () => {
+  it("prefers HYPERDRIVE over DATABASE_URL, marks isHyperdrive=true, and closes Postgres inside ctx.waitUntil", async () => {
     const { ctx, pending } = createTestCtx();
-    const seenUrls: string[] = [];
+    const seenCalls: Array<{ url: string; options?: { isHyperdrive?: boolean } }> = [];
     let endCalls = 0;
 
     const fakePg = Object.assign(
@@ -103,8 +106,8 @@ describe("Cloudflare Worker fetch entry", () => {
     ) as unknown as PgSql;
 
     const handler = createWorkerHandler({
-      createPg: (url) => {
-        seenUrls.push(url);
+      createPg: (url, options) => {
+        seenCalls.push({ url, options });
         return fakePg;
       }
     });
@@ -112,6 +115,7 @@ describe("Cloudflare Worker fetch entry", () => {
     const res = await handler.fetch(
       new Request("https://virality.example/api/health"),
       {
+        NODE_ENV: "production",
         HYPERDRIVE: {
           connectionString: "postgresql://hd:pass@abc.hyperdrive.local:5432/postgres"
         },
@@ -121,10 +125,104 @@ describe("Cloudflare Worker fetch entry", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(seenUrls).toEqual(["postgresql://hd:pass@abc.hyperdrive.local:5432/postgres"]);
+    expect(seenCalls).toEqual([
+      {
+        url: "postgresql://hd:pass@abc.hyperdrive.local:5432/postgres",
+        options: { isHyperdrive: true }
+      }
+    ]);
     expect(pending.length).toBeGreaterThan(0);
 
     await Promise.all(pending);
     expect(endCalls).toBe(1);
+  });
+
+  it("refuses to silently fall back to DATABASE_URL in production when HYPERDRIVE is missing", async () => {
+    const { ctx } = createTestCtx();
+    const seenUrls: string[] = [];
+
+    const handler = createWorkerHandler({
+      createPg: (url) => {
+        seenUrls.push(url);
+        return (async () => []) as unknown as PgSql;
+      }
+    });
+
+    await expect(
+      handler.fetch(
+        new Request("https://virality.example/api/health"),
+        {
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://direct:pass@db.example.supabase.co:5432/postgres"
+        },
+        ctx
+      )
+    ).rejects.toThrow("HYPERDRIVE binding is required in production");
+    expect(seenUrls).toEqual([]);
+  });
+
+  it("allows DATABASE_URL in non-production local dev with isHyperdrive=false", async () => {
+    const { ctx, pending } = createTestCtx();
+    const seenCalls: Array<{ url: string; options?: { isHyperdrive?: boolean } }> = [];
+
+    const fakePg = Object.assign(
+      async () => [],
+      {
+        end: async () => {}
+      }
+    ) as unknown as PgSql;
+
+    const handler = createWorkerHandler({
+      createPg: (url, options) => {
+        seenCalls.push({ url, options });
+        return fakePg;
+      }
+    });
+
+    const res = await handler.fetch(
+      new Request("https://virality.example/api/health"),
+      {
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/virality"
+      },
+      ctx
+    );
+    await Promise.all(pending);
+
+    expect(res.status).toBe(200);
+    expect(seenCalls).toEqual([
+      {
+        url: "postgresql://postgres:postgres@127.0.0.1:5432/virality",
+        options: { isHyperdrive: false }
+      }
+    ]);
+  });
+
+  it("wires default Worker Postgres client with Hyperdrive SSL disabled, fetch_types disabled, and prepare enabled", async () => {
+    const { ctx, pending } = createTestCtx();
+    const hyperdriveUrl = "postgresql://hd:pass@abc.hyperdrive.local:5432/postgres?sslmode=require";
+    const sql = createWorkerPgClient(hyperdriveUrl, { isHyperdrive: true });
+    try {
+      expect(sql.options.ssl).toBe(false);
+      expect(sql.options.fetch_types).toBe(false);
+      expect(sql.options.prepare).toBe(true);
+      expect(sql.options.max).toBe(3);
+    } finally {
+      await sql.end();
+    }
+
+    const res = await worker.fetch(
+      new Request("https://virality.example/api/health"),
+      {
+        NODE_ENV: "production",
+        HYPERDRIVE: {
+          connectionString: hyperdriveUrl
+        }
+      },
+      ctx
+    );
+    await Promise.all(pending);
+
+    expect(res.status).toBe(200);
   });
 });

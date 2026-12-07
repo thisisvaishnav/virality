@@ -2,6 +2,14 @@ import { useState } from "react";
 import type { WorkspaceDto } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import {
+  Banner,
+  HardwareChassis,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography
+} from "./ui/index.js";
 
 export interface AutoGenerateProposalBannerProps {
   workspace: WorkspaceDto;
@@ -36,26 +44,43 @@ export function AutoGenerateProposalBanner({
 
   if (workspace.autoGenerateEnabled) {
     return (
-      <div className="card-subtle row-between" data-testid="auto-generate-active-badge">
-        <div className="stack-sm" style={{ gap: "2px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <span className="badge badge-lime">Auto-generate active</span>
-            <strong>{workspace.name}</strong>
+      <HardwareChassis
+        as="section"
+        className="sv-well-pad sv-stack-sm"
+        data-testid="auto-generate-active-badge"
+      >
+        <div className="sv-row-between sv-row-wrap sv-gap-md">
+          <div className="sv-stack-xs sv-min-0">
+            <div className="sv-cluster sv-gap-sm">
+              <SkeuoBadge variant="lime" size="sm">
+                <StatusLed size={7} tone="lime" />
+                <span>Auto-generate active</span>
+              </SkeuoBadge>
+              <Typography variant="title-md" tone="default">
+                {workspace.name}
+              </Typography>
+            </div>
+            <Typography variant="body-md" tone="muted" className="sv-text-sm">
+              New analyses automatically queue clip renders for your Approval Board.
+            </Typography>
           </div>
-          <span className="muted" style={{ fontSize: "0.8125rem" }}>
-            New analyses automatically queue clip renders for your Approval Board.
-          </span>
+          <SkeuoButton
+            variant="tab"
+            size="sm"
+            data-testid="disable-auto-generate-btn"
+            disabled={submitting}
+            onClick={() => void handleDecision("disable")}
+          >
+            Disable auto-generate
+          </SkeuoButton>
         </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          data-testid="disable-auto-generate-btn"
-          disabled={submitting}
-          onClick={() => void handleDecision("disable")}
-        >
-          Disable auto-generate
-        </button>
-      </div>
+
+        {error ? (
+          <Banner tone="danger" role="alert">
+            {error}
+          </Banner>
+        ) : null}
+      </HardwareChassis>
     );
   }
 
@@ -64,54 +89,57 @@ export function AutoGenerateProposalBanner({
   }
 
   return (
-    <section
-      className="card stack-sm"
-      style={{ borderColor: "rgba(197, 250, 82, 0.45)" }}
+    <HardwareChassis
+      as="section"
+      showScrews
+      screwSize="sm"
+      className="sv-card-pad sv-stack-md sv-border-lime"
       data-testid="auto-generate-proposal-banner"
     >
-      <div className="row-between">
-        <div className="stack-sm" style={{ gap: "4px" }}>
-          <span className="badge badge-lime" style={{ alignSelf: "flex-start" }}>
-            Workspace suggestion · Requires your approval
-          </span>
-          <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
-            Enable auto-generate mode for {workspace.name}?
-          </h2>
-          <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
-            You ran {workspace.unchangedRunsCount} consecutive workflows in{" "}
-            <strong>{workspace.name}</strong> without altering generated moments or
-            configuration. Auto-generate will automatically start rendering top clips after
-            discovery while keeping publishing under your control.
-          </p>
+      <div className="sv-stack-xs">
+        <div>
+          <SkeuoBadge variant="lime" size="sm">
+            <StatusLed size={7} tone="lime" pulse />
+            <span>Workspace suggestion · Requires your approval</span>
+          </SkeuoBadge>
         </div>
+        <Typography as="h2" variant="title-md" tone="default">
+          Enable auto-generate mode for {workspace.name}?
+        </Typography>
+        <Typography as="p" variant="body-md" tone="muted">
+          You ran {workspace.unchangedRunsCount} consecutive workflows in{" "}
+          <strong>{workspace.name}</strong> without altering generated moments or
+          configuration. Auto-generate will automatically start rendering top clips after
+          discovery while keeping publishing under your control.
+        </Typography>
       </div>
 
       {error ? (
-        <p className="error-text" style={{ margin: 0 }}>
+        <Banner tone="danger" role="alert">
           {error}
-        </p>
+        </Banner>
       ) : null}
 
-      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
+      <div className="sv-cluster sv-gap-10">
+        <SkeuoButton
+          variant="lime"
+          size="sm"
           data-testid="approve-auto-generate-btn"
           disabled={submitting}
           onClick={() => void handleDecision("approve")}
         >
           {submitting ? "Updating..." : "Approve & enable auto-generate"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm"
+        </SkeuoButton>
+        <SkeuoButton
+          variant="tab"
+          size="sm"
           data-testid="decline-auto-generate-btn"
           disabled={submitting}
           onClick={() => void handleDecision("decline")}
         >
           Keep manual moment review
-        </button>
+        </SkeuoButton>
       </div>
-    </section>
+    </HardwareChassis>
   );
 }
