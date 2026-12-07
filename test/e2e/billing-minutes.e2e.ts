@@ -136,6 +136,111 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     assert.match(ledgerText, /Monthly grant/);
     assert.match(ledgerText, /Top-up pack/);
 
+    // Skeuomorphic studio surface, tabular numerals/ledger, :focus-visible, and desktop + 375px mobile layout checks
+    const billingSkeuoCheck = await page.evaluate(() => {
+      const root = document.querySelector(".sv-root");
+      const chassisIds = [
+        "billing-balance-card",
+        "billing-plans-section",
+        "billing-topups-section",
+        "billing-seats-section",
+        "billing-ledger-section"
+      ];
+      const missingChassis = chassisIds.filter((id) => {
+        const el = document.querySelector(`[data-testid="${id}"]`);
+        return !el || !el.classList.contains("skeuo-chassis");
+      });
+      const wellCount = document.querySelectorAll(".sv-root .skeuo-well").length;
+      const ledgerTable = document.querySelector('[data-testid="minute-ledger-table"]');
+      const ledgerIsSkeuoTable = Boolean(
+        ledgerTable?.closest(".sv-table-wrap.skeuo-well") &&
+          ledgerTable.classList.contains("sv-table")
+      );
+      const tabularSelectors = [
+        '[data-testid="billing-total-remaining"]',
+        '[data-testid="billing-pro-price"]',
+        '[data-testid="billing-agency-price"]',
+        '[data-testid="minute-ledger-table"] tbody td:nth-child(3)'
+      ];
+      const nonTabular = tabularSelectors.filter((sel) => {
+        const el = document.querySelector(sel);
+        return !el || !getComputedStyle(el).fontVariantNumeric.includes("tabular-nums");
+      });
+      return {
+        hasSvRoot: Boolean(root),
+        missingChassis,
+        wellCount,
+        ledgerIsSkeuoTable,
+        nonTabular,
+        desktopScrollWidth: document.documentElement.scrollWidth,
+        desktopInnerWidth: window.innerWidth
+      };
+    });
+    assert.equal(billingSkeuoCheck.hasSvRoot, true);
+    assert.deepEqual(
+      billingSkeuoCheck.missingChassis,
+      [],
+      `Expected skeuo-chassis on all billing sections: ${billingSkeuoCheck.missingChassis.join(", ")}`
+    );
+    assert.ok(
+      billingSkeuoCheck.wellCount >= 5,
+      `Expected recessed .skeuo-well surfaces on /app/billing, got ${billingSkeuoCheck.wellCount}`
+    );
+    assert.equal(
+      billingSkeuoCheck.ledgerIsSkeuoTable,
+      true,
+      "Expected minute-ledger-table to render inside .sv-table-wrap.skeuo-well with .sv-table"
+    );
+    assert.deepEqual(
+      billingSkeuoCheck.nonTabular,
+      [],
+      `Expected tabular-nums on billing readouts and ledger delta: ${billingSkeuoCheck.nonTabular.join(", ")}`
+    );
+    assert.ok(
+      billingSkeuoCheck.desktopScrollWidth <= billingSkeuoCheck.desktopInnerWidth,
+      `Desktop overflow on /app/billing: ${billingSkeuoCheck.desktopScrollWidth} > ${billingSkeuoCheck.desktopInnerWidth}`
+    );
+
+    const addSeatsInput = page.getByLabel("Add seats");
+    await addSeatsInput.focus();
+    const seatsInputFocus = await addSeatsInput.evaluate((el) => ({
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(seatsInputFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      seatsInputFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on Add seats input"
+    );
+
+    await page.keyboard.press("Tab");
+    const addSeatsBtn = page.getByTestId("add-extra-seats-btn");
+    const addSeatsBtnFocus = await addSeatsBtn.evaluate((el) => ({
+      isActiveElement: document.activeElement === el,
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(addSeatsBtnFocus.isActiveElement, true);
+    assert.equal(addSeatsBtnFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      addSeatsBtnFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on add-extra-seats-btn"
+    );
+
+    const originalViewport = page.viewportSize() ?? { width: 1280, height: 720 };
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobileOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    await page.setViewportSize(originalViewport);
+    assert.ok(
+      mobileOverflow.scrollWidth <= mobileOverflow.innerWidth,
+      `375px mobile overflow on /app/billing: ${JSON.stringify(mobileOverflow)}`
+    );
+
     // 3. Expand timeframe on existing project to 0..900s (15 min) -> charges ONLY 5 newly uncovered minutes
     await page.goto(`${server.baseUrl}/app/configure?projectId=${projectId}`, {
       waitUntil: "networkidle"
