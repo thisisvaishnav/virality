@@ -209,8 +209,35 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await finalCtaLink.click();
       await page.waitForURL("**/signup");
 
-      // Dedicated /pricing page: annual 20% toggle, top-ups, extra seats, comparison
+      // Dedicated /pricing page: skeuomorphic shell, annual 20% toggle, top-ups, extra seats, comparison
       await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
+      assert.equal(await page.locator(".sv-root").count(), 1, "/pricing must use .sv-root");
+      assert.equal(
+        await page.getByRole("navigation", { name: "Primary navigation" }).count(),
+        1,
+        "/pricing must render MarketingNav"
+      );
+      assert.equal(
+        await page.getByRole("navigation", { name: "Footer navigation" }).count(),
+        1,
+        "/pricing must render MarketingFooter"
+      );
+      assert.ok(
+        (await page.locator("canvas.sv-atmospheric-canvas").count()) >= 2,
+        "/pricing must render atmospheric header & footer canvases"
+      );
+      assert.equal(
+        await page
+          .getByRole("navigation", { name: "Primary navigation" })
+          .getByRole("link", { name: "Pricing" })
+          .getAttribute("aria-current"),
+        "page"
+      );
+
+      await page.getByTestId("pricing-card-free").waitFor({ state: "visible" });
+      await page.getByTestId("pricing-card-pro").waitFor({ state: "visible" });
+      await page.getByTestId("pricing-card-agency").waitFor({ state: "visible" });
+
       const pricingText = (await page.locator("main").textContent()) ?? "";
       assert.match(pricingText, /\$39/);
       assert.match(pricingText, /\$149/);
@@ -221,13 +248,44 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.match(pricingText, /\$29/);
       assertNoBannedMarketingCopy(pricingText, "PricingPage");
 
-      await page.getByRole("button", { name: /Annual.*20% off/i }).click();
+      const monthlyBtn = page.getByRole("button", { name: /^Monthly$/i });
+      const annualBtn = page.getByRole("button", { name: /Annual.*20% off/i });
+      assert.equal(await monthlyBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(await annualBtn.getAttribute("aria-pressed"), "false");
+
+      await annualBtn.click();
+      assert.equal(await annualBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(await monthlyBtn.getAttribute("aria-pressed"), "false");
       const annualText = (await page.locator("main").textContent()) ?? "";
       assert.match(annualText, /\$31\.20/);
       assert.match(annualText, /\$119\.20/);
 
-      // Dedicated /faq page: grouped sections
+      await monthlyBtn.click();
+      assert.match((await page.locator("main").textContent()) ?? "", /\$39/);
+
+      const pricingDesktopOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      assert.ok(
+        pricingDesktopOverflow.scrollWidth <= pricingDesktopOverflow.innerWidth,
+        `Desktop /pricing horizontal overflow: ${JSON.stringify(pricingDesktopOverflow)}`
+      );
+
+      // Dedicated /faq page: skeuomorphic shell & grouped interactive accordions
       await page.goto(`${server.baseUrl}/faq`, { waitUntil: "networkidle" });
+      assert.equal(await page.locator(".sv-root").count(), 1, "/faq must use .sv-root");
+      assert.equal(
+        await page
+          .getByRole("navigation", { name: "Primary navigation" })
+          .getByRole("link", { name: "FAQ" })
+          .getAttribute("aria-current"),
+        "page"
+      );
+      assert.ok(
+        (await page.locator("canvas.sv-atmospheric-canvas").count()) >= 2,
+        "/faq must render atmospheric canvases"
+      );
       const faqPageText = (await page.locator("main").textContent()) ?? "";
       assert.match(faqPageText, /Trial/);
       assert.match(faqPageText, /Minutes/);
@@ -235,14 +293,61 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.match(faqPageText, /Publishing/);
       assertNoBannedMarketingCopy(faqPageText, "FaqPage");
 
-      // Dedicated /privacy page
+      const faqPageAccordions = page.locator("main details.sv-accordion-item");
+      assert.ok((await faqPageAccordions.count()) >= 8, "FAQ page must render accordion items");
+      const targetAccordion = faqPageAccordions.last();
+      const targetBefore = await targetAccordion.getAttribute("open");
+      await targetAccordion.locator("summary").click();
+      const targetAfter = await targetAccordion.getAttribute("open");
+      assert.notEqual(targetAfter, targetBefore, "FAQ accordion must toggle open state");
+
+      // Dedicated /privacy page: hardware chassis cards & LED status badge
       await page.goto(`${server.baseUrl}/privacy`, { waitUntil: "networkidle" });
+      assert.equal(await page.locator(".sv-root").count(), 1, "/privacy must use .sv-root");
+      assert.equal(
+        await page
+          .getByRole("navigation", { name: "Primary navigation" })
+          .getByRole("link", { name: "Privacy" })
+          .getAttribute("aria-current"),
+        "page"
+      );
+      assert.ok(
+        (await page.locator("canvas.sv-atmospheric-canvas").count()) >= 2,
+        "/privacy must render atmospheric canvases"
+      );
+      await page.getByTestId("privacy-retention-section").waitFor({ state: "visible" });
+      await page.getByTestId("privacy-deletion-section").waitFor({ state: "visible" });
+      await page.getByTestId("privacy-workspace-section").waitFor({ state: "visible" });
+      await page.getByTestId("privacy-training-section").waitFor({ state: "visible" });
+      assert.match(
+        (await page.getByTestId("privacy-training-status").textContent()) ?? "",
+        /Vendor-verified: No training/
+      );
       const privacyPageText = (await page.locator("main").textContent()) ?? "";
       assert.match(privacyPageText, /24 hours/);
       assert.match(privacyPageText, /30 days/);
       assert.match(privacyPageText, /90 days/);
       assert.match(privacyPageText, /Never used for model training/i);
       assertNoBannedMarketingCopy(privacyPageText, "PrivacyPage");
+
+      // Dedicated 404 fallback route: skeuomorphic studio frame & tactile return link
+      await page.goto(`${server.baseUrl}/does-not-exist`, { waitUntil: "networkidle" });
+      assert.equal(await page.locator(".sv-root").count(), 1, "404 route must use .sv-root");
+      assert.equal(
+        await page.getByRole("navigation", { name: "Primary navigation" }).count(),
+        1,
+        "404 route must render MarketingNav"
+      );
+      assert.equal(
+        await page.getByRole("navigation", { name: "Footer navigation" }).count(),
+        1,
+        "404 route must render MarketingFooter"
+      );
+      assert.match((await page.locator("main").textContent()) ?? "", /Page not found/);
+      const backHomeLink = page.locator("main").getByRole("link", { name: /Back to home/i });
+      assert.equal(await backHomeLink.getAttribute("href"), "/");
+      await backHomeLink.click();
+      await page.waitForURL(`${server.baseUrl}/`);
     } finally {
       await context.close();
       await server.close();
@@ -353,6 +458,48 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.keyboard.press("Escape");
       assert.equal(await navToggle.getAttribute("aria-expanded"), "false");
       assert.equal(await mobileNav.count(), 0);
+
+      // Secondary public routes on mobile (375px): zero horizontal overflow & keyboard accessibility
+      for (const route of ["/pricing", "/faq", "/privacy", "/does-not-exist"]) {
+        await page.goto(`${server.baseUrl}${route}`, { waitUntil: "networkidle" });
+        const routeOverflow = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth
+        }));
+        assert.ok(
+          routeOverflow.scrollWidth <= routeOverflow.innerWidth,
+          `Mobile horizontal overflow on ${route}: ${JSON.stringify(routeOverflow)}`
+        );
+      }
+
+      // Keyboard toggle on /pricing interval button
+      await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
+      const mobileAnnualBtn = page.getByRole("button", { name: /Annual.*20% off/i });
+      await mobileAnnualBtn.focus();
+      const pricingToggleFocus = await mobileAnnualBtn.evaluate((el) => ({
+        boxShadow: window.getComputedStyle(el).boxShadow,
+        matchesFocusVisible: el.matches(":focus-visible")
+      }));
+      assert.equal(pricingToggleFocus.matchesFocusVisible, true);
+      assert.notEqual(pricingToggleFocus.boxShadow, "none");
+      await page.keyboard.press("Enter");
+      assert.equal(await mobileAnnualBtn.getAttribute("aria-pressed"), "true");
+      assert.match((await page.locator("main").textContent()) ?? "", /\$31\.20/);
+
+      // Keyboard toggle on /faq accordion
+      await page.goto(`${server.baseUrl}/faq`, { waitUntil: "networkidle" });
+      const secondFaqItem = page.locator("main details.sv-accordion-item").nth(1);
+      const secondFaqItemSummary = secondFaqItem.locator("summary");
+      assert.equal(await secondFaqItem.getAttribute("open"), null);
+      await secondFaqItemSummary.focus();
+      const faqFocusStyle = await secondFaqItemSummary.evaluate((el) => ({
+        boxShadow: window.getComputedStyle(el).boxShadow,
+        matchesFocusVisible: el.matches(":focus-visible")
+      }));
+      assert.equal(faqFocusStyle.matchesFocusVisible, true);
+      assert.notEqual(faqFocusStyle.boxShadow, "none");
+      await page.keyboard.press("Enter");
+      assert.equal(await secondFaqItem.getAttribute("open"), "");
     } finally {
       await context.close();
       await server.close();
