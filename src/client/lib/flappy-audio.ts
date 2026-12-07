@@ -1,7 +1,6 @@
 export interface AudioParamLike {
   setValueAtTime(value: number, startTime: number): unknown;
   exponentialRampToValueAtTime(value: number, endTime: number): unknown;
-  linearRampToValueAtTime?(value: number, endTime: number): unknown;
 }
 
 export interface OscillatorNodeLike {
@@ -44,7 +43,6 @@ export interface FlappyAudio {
   playFlap: () => void;
   playPoint: () => void;
   playCrash: () => void;
-  close: () => void;
   dispose: () => void;
 }
 
@@ -103,8 +101,8 @@ const CRASH_TONE: ToneSpec = {
 
 /**
  * Lazily-created, single-reusable Web Audio oscillator synthesizer for Flappy Virality.
- * Creates zero AudioContext instances while muted, reuses at most one AudioContext when
- * enabled, and cleanly closes the context on close()/dispose().
+ * Creates zero AudioContext instances while muted or before a cue plays, reuses at most
+ * one AudioContext once enabled and a cue fires, and closes the context on dispose().
  */
 export function createFlappyAudio(options: FlappyAudioOptions = {}): FlappyAudio {
   const createContext = options.createContext ?? defaultCreateContext;
@@ -167,7 +165,7 @@ export function createFlappyAudio(options: FlappyAudioOptions = {}): FlappyAudio
     osc.stop(end);
   }
 
-  function close(): void {
+  function dispose(): void {
     enabled = false;
     const current = ctx;
     ctx = null;
@@ -186,7 +184,11 @@ export function createFlappyAudio(options: FlappyAudioOptions = {}): FlappyAudio
     setEnabled(next: boolean) {
       enabled = next;
       if (next) {
-        ensureContext();
+        if (ctx && ctx.state === "closed") {
+          ctx = null;
+        } else if (ctx && ctx.state === "suspended") {
+          void ctx.resume().catch(() => {});
+        }
         return;
       }
       if (ctx && ctx.state === "running" && typeof ctx.suspend === "function") {
@@ -202,7 +204,6 @@ export function createFlappyAudio(options: FlappyAudioOptions = {}): FlappyAudio
     playCrash() {
       playTone(CRASH_TONE);
     },
-    close,
-    dispose: close
+    dispose
   };
 }

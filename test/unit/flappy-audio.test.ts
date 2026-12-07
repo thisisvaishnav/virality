@@ -43,8 +43,7 @@ function createFakeAudioContextFactory() {
           type: "sine",
           frequency: {
             setValueAtTime: vi.fn(),
-            exponentialRampToValueAtTime: vi.fn(),
-            linearRampToValueAtTime: vi.fn()
+            exponentialRampToValueAtTime: vi.fn()
           },
           connect: vi.fn(),
           start: vi.fn(),
@@ -59,8 +58,7 @@ function createFakeAudioContextFactory() {
         const gain: GainNodeLike = {
           gain: {
             setValueAtTime: vi.fn(),
-            exponentialRampToValueAtTime: vi.fn(),
-            linearRampToValueAtTime: vi.fn()
+            exponentialRampToValueAtTime: vi.fn()
           },
           connect: vi.fn(),
           disconnect: vi.fn()
@@ -107,12 +105,18 @@ describe("flappy-audio", () => {
     expect(audio.hasContext).toBe(false);
   });
 
-  it("lazily initializes a single AudioContext when enabled and reuses it across cues and toggles", async () => {
+  it("defers AudioContext creation until both enabled and a sound cue plays, then reuses it across cues and toggles", async () => {
     const { createContext, createdContexts } = createFakeAudioContextFactory();
     const audio = createFlappyAudio({ createContext });
 
+    // Toggling sound ON alone must NOT allocate an AudioContext before gameplay interaction
     audio.setEnabled(true);
     expect(audio.isEnabled).toBe(true);
+    expect(audio.hasContext).toBe(false);
+    expect(createContext).not.toHaveBeenCalled();
+
+    // First gameplay cue lazily creates the single AudioContext and resumes it
+    audio.playFlap();
     expect(audio.hasContext).toBe(true);
     expect(createContext).toHaveBeenCalledTimes(1);
     expect(createdContexts[0]!.resumeCalls).toBe(1);
@@ -121,7 +125,6 @@ describe("flappy-audio", () => {
     expect(createdContexts[0]!.state).toBe("running");
 
     // Repeated flap, point, crash cues reuse the single AudioContext without spawning more
-    audio.playFlap();
     audio.playFlap();
     audio.playPoint();
     audio.playCrash();
@@ -154,12 +157,12 @@ describe("flappy-audio", () => {
     expect(createdContexts[0]!.resumeCalls).toBe(2);
   });
 
-  it("closes the AudioContext cleanly on close() and dispose() and skips cues afterwards", () => {
+  it("disposes the AudioContext cleanly on dispose() and skips cues afterwards", () => {
     const { createContext, createdContexts } = createFakeAudioContextFactory();
     const audio = createFlappyAudio({ createContext });
 
-    // Calling close while muted is a safe no-op
-    audio.close();
+    // Calling dispose while muted is a safe no-op
+    audio.dispose();
     expect(createContext).not.toHaveBeenCalled();
 
     audio.setEnabled(true);
@@ -173,8 +176,8 @@ describe("flappy-audio", () => {
     expect(createdContexts[0]!.closeCalls).toBe(1);
     expect(createdContexts[0]!.state).toBe("closed");
 
-    // Subsequent close or muted cue calls do not throw or create contexts
-    audio.close();
+    // Subsequent dispose or muted cue calls do not throw or create contexts
+    audio.dispose();
     audio.playPoint();
     audio.playCrash();
     expect(createContext).toHaveBeenCalledTimes(1);
@@ -188,7 +191,7 @@ describe("flappy-audio", () => {
       missingCtxAudio.playFlap();
       missingCtxAudio.playPoint();
       missingCtxAudio.playCrash();
-      missingCtxAudio.close();
+      missingCtxAudio.dispose();
     }).not.toThrow();
 
     const throwingAudio = createFlappyAudio({

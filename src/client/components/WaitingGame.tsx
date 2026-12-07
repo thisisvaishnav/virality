@@ -8,6 +8,11 @@ import {
 import { createFlappyAudio, type FlappyAudio } from "../lib/flappy-audio.js";
 import { createFlappyLoop, type FlappyLoop } from "../lib/flappy-loop.js";
 import {
+  FLAPPY_MAX_DPR,
+  clearFlappyCanvas,
+  drawFlappyFrame
+} from "../lib/flappy-renderer.js";
+import {
   FLAPPY_WORLD_HEIGHT,
   FLAPPY_WORLD_WIDTH,
   createFlappySimulation,
@@ -15,251 +20,6 @@ import {
   type FlappySimulation
 } from "../lib/flappy-simulation.js";
 import { Link } from "../lib/router.js";
-
-const MAX_DPR = 2;
-const WAVEFORM_BAR_COUNT = 32;
-
-function clearCanvas(canvas: HTMLCanvasElement | null): void {
-  if (!canvas) {
-    return;
-  }
-  const ctx = canvas.getContext("2d");
-  if (ctx && canvas.width > 0 && canvas.height > 0) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }
-  canvas.width = 0;
-  canvas.height = 0;
-}
-
-function drawPipeSegment(
-  ctx: CanvasRenderingContext2D,
-  pipeX: number,
-  pipeWidth: number,
-  shaftY: number,
-  shaftH: number,
-  capY: number,
-  capH: number,
-  capOverhang: number
-): void {
-  if (shaftH > 0) {
-    ctx.fillStyle = "#1f3208";
-    ctx.fillRect(pipeX, shaftY, pipeWidth, shaftH);
-    ctx.fillStyle = "rgba(197, 250, 82, 0.18)";
-    ctx.fillRect(pipeX + 4, shaftY, 6, shaftH);
-    ctx.strokeStyle = "#467500";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(pipeX + 0.75, shaftY, pipeWidth - 1.5, shaftH);
-  }
-
-  ctx.fillStyle = "#2d4a09";
-  ctx.beginPath();
-  ctx.roundRect(pipeX - capOverhang, capY, pipeWidth + capOverhang * 2, capH, 5);
-  ctx.fill();
-  ctx.strokeStyle = "#c5fa52";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-}
-
-function drawFlappyFrame(
-  ctx: CanvasRenderingContext2D,
-  sim: FlappySimulation,
-  dpr: number,
-  reducedMotion: boolean
-): void {
-  const { worldWidth, worldHeight, groundHeight } = sim.config;
-  const groundTopY = worldHeight - groundHeight;
-  const scroll = reducedMotion ? 0 : sim.scrollOffset;
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-  // Dark Virality sky backdrop
-  ctx.fillStyle = "#0b0d0a";
-  ctx.fillRect(0, 0, worldWidth, worldHeight);
-  ctx.fillStyle = "rgba(197, 250, 82, 0.03)";
-  ctx.fillRect(0, groundTopY * 0.5, worldWidth, groundTopY * 0.5);
-
-  // Subtle scrolling grid
-  ctx.strokeStyle = "rgba(197, 250, 82, 0.05)";
-  ctx.lineWidth = 1;
-  const gridSpacing = 40;
-  const gridOffset = (scroll * 0.25) % gridSpacing;
-  ctx.beginPath();
-  for (let x = -gridOffset; x < worldWidth; x += gridSpacing) {
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, groundTopY);
-  }
-  for (let y = gridSpacing; y < groundTopY; y += gridSpacing) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(worldWidth, y);
-  }
-  ctx.stroke();
-
-  // Procedural audio-waveform skyline along the horizon
-  const barStep = worldWidth / WAVEFORM_BAR_COUNT;
-  const waveShift = Math.floor((scroll * 0.35) / barStep);
-  const waveSubOffset = (scroll * 0.35) % barStep;
-  ctx.fillStyle = "rgba(197, 250, 82, 0.11)";
-  for (let i = -1; i <= WAVEFORM_BAR_COUNT; i++) {
-    const sampleIndex = i + waveShift;
-    const barHeight = 8 + ((Math.abs(sampleIndex) * 13 + 5) % 24);
-    const barX = i * barStep - waveSubOffset + 3;
-    ctx.fillRect(barX, groundTopY - barHeight, barStep - 6, barHeight);
-  }
-
-  // Rounded neon-lime pipe obstacles
-  const capHeight = 12;
-  const capOverhang = 3;
-  for (let i = 0; i < sim.pipes.length; i++) {
-    const pipe = sim.pipes[i];
-    if (!pipe || pipe.x + pipe.width < -10 || pipe.x > worldWidth + 10) {
-      continue;
-    }
-
-    const halfGap = pipe.gapHeight * 0.5;
-    const gapTop = pipe.gapCenterY - halfGap;
-    const gapBottom = pipe.gapCenterY + halfGap;
-
-    // Top pipe shaft + lip
-    if (gapTop > 0) {
-      const topCapY = Math.max(0, gapTop - capHeight);
-      const topCapH = Math.min(capHeight, gapTop);
-      drawPipeSegment(
-        ctx,
-        pipe.x,
-        pipe.width,
-        0,
-        Math.max(0, gapTop - capHeight),
-        topCapY,
-        topCapH,
-        capOverhang
-      );
-    }
-
-    // Bottom pipe shaft + lip
-    const bottomH = groundTopY - gapBottom;
-    if (bottomH > 0) {
-      const botCapH = Math.min(capHeight, bottomH);
-      const shaftY = gapBottom + botCapH;
-      drawPipeSegment(
-        ctx,
-        pipe.x,
-        pipe.width,
-        shaftY,
-        Math.max(0, groundTopY - shaftY),
-        gapBottom,
-        botCapH,
-        capOverhang
-      );
-    }
-  }
-
-  // Ground strip
-  ctx.fillStyle = "#131611";
-  ctx.fillRect(0, groundTopY, worldWidth, groundHeight);
-
-  const stripeSpacing = 24;
-  const stripeOffset = scroll % stripeSpacing;
-  ctx.strokeStyle = "#282d24";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (let x = -stripeOffset; x < worldWidth + stripeSpacing; x += stripeSpacing) {
-    ctx.moveTo(x, groundTopY + 3);
-    ctx.lineTo(x - 10, worldHeight);
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = "rgba(197, 250, 82, 0.7)";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(0, groundTopY);
-  ctx.lineTo(worldWidth, groundTopY);
-  ctx.stroke();
-
-  // Virality bird mascot
-  ctx.save();
-  ctx.translate(sim.birdX, sim.birdY);
-  ctx.rotate(sim.birdTilt);
-
-  const r = sim.birdRadius;
-  if (sim.phase === "playing") {
-    ctx.fillStyle = "rgba(197, 250, 82, 0.14)";
-    ctx.beginPath();
-    ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Tail accent
-  ctx.fillStyle = "#467500";
-  ctx.beginPath();
-  ctx.moveTo(-r + 1, -3);
-  ctx.lineTo(-r - 7, -6);
-  ctx.lineTo(-r - 5, 0);
-  ctx.lineTo(-r - 7, 5);
-  ctx.lineTo(-r + 1, 3);
-  ctx.closePath();
-  ctx.fill();
-
-  // Bird body
-  ctx.fillStyle = "#c5fa52";
-  ctx.strokeStyle = "#0b0d0a";
-  ctx.lineWidth = 1.75;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r + 1.5, r, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Belly highlight
-  ctx.fillStyle = "rgba(248, 248, 240, 0.32)";
-  ctx.beginPath();
-  ctx.ellipse(1, r * 0.35, r * 0.65, r * 0.38, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Animated wing
-  const wingOffsetY = reducedMotion ? 0 : Math.sin(sim.wingPhase) * 3.2;
-  ctx.fillStyle = "#f8f8f0";
-  ctx.strokeStyle = "#0b0d0a";
-  ctx.lineWidth = 1.25;
-  ctx.beginPath();
-  ctx.ellipse(-2.5, 1 + wingOffsetY * 0.5, 6, 3.8, -0.2 + wingOffsetY * 0.08, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Eye
-  ctx.fillStyle = "#f8f8f0";
-  ctx.beginPath();
-  ctx.arc(4.5, -3, 3.3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#0b0d0a";
-  ctx.beginPath();
-  ctx.arc(5.5, -3, 1.6, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Beak
-  ctx.fillStyle = "#f8f8f0";
-  ctx.strokeStyle = "#0b0d0a";
-  ctx.lineWidth = 1.25;
-  ctx.beginPath();
-  ctx.moveTo(r - 1, -2);
-  ctx.lineTo(r + 7, 0.5);
-  ctx.lineTo(r - 1, 3.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.restore();
-
-  // In-canvas score counter during active flight
-  if (sim.phase === "playing") {
-    ctx.font = "700 22px Geist, Inter, system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = "rgba(11, 13, 10, 0.75)";
-    ctx.fillText(String(sim.score), worldWidth * 0.5 + 1, 13);
-    ctx.fillStyle = "#f8f8f0";
-    ctx.fillText(String(sim.score), worldWidth * 0.5, 12);
-  }
-}
 
 export interface WaitingGameProps {
   completed: boolean;
@@ -288,6 +48,9 @@ export function WaitingGame({
   const completedRef = useRef<boolean>(completed);
   const onGameInteractRef = useRef(onGameInteract);
   const soundEnabledRef = useRef<boolean>(false);
+  const keydownCleanupRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const hideInFlightRef = useRef<boolean>(false);
   const lastScoreRef = useRef<number>(0);
   const lastBestRef = useRef<number>(0);
   const lastPhaseRef = useRef<FlappyPhase>("ready");
@@ -332,7 +95,7 @@ export function WaitingGame({
       }
       const sim = getSimulation();
       const dpr =
-        typeof window !== "undefined" ? Math.min(MAX_DPR, window.devicePixelRatio || 1) : 1;
+        typeof window !== "undefined" ? Math.min(FLAPPY_MAX_DPR, window.devicePixelRatio || 1) : 1;
       const targetW = Math.round(FLAPPY_WORLD_WIDTH * dpr);
       const targetH = Math.round(FLAPPY_WORLD_HEIGHT * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -376,21 +139,42 @@ export function WaitingGame({
     audio.setEnabled(next);
   }, [getAudio]);
 
-  const teardownResources = useCallback((resetUiSound: boolean) => {
-    loopRef.current?.dispose();
-    loopRef.current = null;
-    audioRef.current?.close();
-    audioRef.current = null;
-    soundEnabledRef.current = false;
-    if (resetUiSound) {
-      setSoundEnabled(false);
-    }
-    clearCanvas(canvasRef.current);
+  const removeKeydownListener = useCallback(() => {
+    keydownCleanupRef.current?.();
+    keydownCleanupRef.current = null;
   }, []);
 
-  const handleHideClick = useCallback(() => {
-    teardownResources(true);
-    void onHidePermanently();
+  const teardownResources = useCallback(
+    (resetUiSound: boolean) => {
+      removeKeydownListener();
+      loopRef.current?.dispose();
+      loopRef.current = null;
+      audioRef.current?.dispose();
+      audioRef.current = null;
+      soundEnabledRef.current = false;
+      if (resetUiSound) {
+        setSoundEnabled(false);
+      }
+      clearFlappyCanvas(canvasRef.current);
+    },
+    [removeKeydownListener]
+  );
+
+  const handleHideClick = useCallback(async () => {
+    if (hideInFlightRef.current || completedRef.current) {
+      return;
+    }
+    hideInFlightRef.current = true;
+    try {
+      await onHidePermanently();
+      if (mountedRef.current) {
+        teardownResources(true);
+      }
+    } catch {
+      // Keep the waiting game functional and recoverable if hiding fails
+    } finally {
+      hideInFlightRef.current = false;
+    }
   }, [onHidePermanently, teardownResources]);
 
   const handleFlap = useCallback(() => {
@@ -409,6 +193,11 @@ export function WaitingGame({
     }
   }, [drawCurrent, getSimulation, syncDiscreteState]);
 
+  const focusAndFlap = useCallback(() => {
+    canvasRef.current?.focus({ preventScroll: true });
+    handleFlap();
+  }, [handleFlap]);
+
   const handlePlayAgain = useCallback(() => {
     if (completedRef.current) {
       return;
@@ -420,6 +209,13 @@ export function WaitingGame({
     drawCurrent();
     canvasRef.current?.focus({ preventScroll: true });
   }, [drawCurrent, getSimulation, syncDiscreteState]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Animation loop, visibility pause/resume, reduced-motion listener, and full teardown
   useEffect(() => {
@@ -504,11 +300,13 @@ export function WaitingGame({
       }
     };
 
+    removeKeydownListener();
     window.addEventListener("keydown", onKeyDown);
-    return () => {
+    keydownCleanupRef.current = () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [completed, getSimulation, handleFlap]);
+    return removeKeydownListener;
+  }, [completed, getSimulation, handleFlap, removeKeydownListener]);
 
   const handleCanvasKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
     if (event.code === "Space" || event.key === " " || event.code === "ArrowUp" || event.key === "ArrowUp") {
@@ -547,7 +345,7 @@ export function WaitingGame({
             className="btn btn-sm"
             data-testid="hide-waiting-game-btn"
             disabled={hiding}
-            onClick={handleHideClick}
+            onClick={() => void handleHideClick()}
           >
             {hiding ? "Hiding..." : "Hide game permanently"}
           </button>
@@ -564,8 +362,7 @@ export function WaitingGame({
           onKeyDown={handleCanvasKeyDown}
           onPointerDown={(event) => {
             event.preventDefault();
-            canvasRef.current?.focus({ preventScroll: true });
-            handleFlap();
+            focusAndFlap();
           }}
         />
 
@@ -595,8 +392,7 @@ export function WaitingGame({
             onPointerDown={(event) => {
               if (event.target === event.currentTarget) {
                 event.preventDefault();
-                canvasRef.current?.focus({ preventScroll: true });
-                handleFlap();
+                focusAndFlap();
               }
             }}
           >
@@ -605,10 +401,7 @@ export function WaitingGame({
               type="button"
               className="btn btn-primary"
               data-testid="waiting-game-start"
-              onClick={() => {
-                canvasRef.current?.focus({ preventScroll: true });
-                handleFlap();
-              }}
+              onClick={focusAndFlap}
             >
               Start Flappy Bird
             </button>
@@ -647,10 +440,7 @@ export function WaitingGame({
           className="btn btn-primary btn-sm"
           data-testid="waiting-game-flap-btn"
           disabled={completed || phase === "game-over"}
-          onClick={() => {
-            canvasRef.current?.focus({ preventScroll: true });
-            handleFlap();
-          }}
+          onClick={focusAndFlap}
         >
           Flap (Space / ↑)
         </button>
