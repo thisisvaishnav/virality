@@ -28,10 +28,20 @@ function assertNoBannedMarketingCopy(text: string, contextLabel: string): void {
     false,
     `${contextLabel} must not show TikTok as available`
   );
+  assert.equal(
+    /snapchat/i.test(text),
+    false,
+    `${contextLabel} must not show Snapchat as available`
+  );
+  assert.equal(
+    /dropbox/i.test(text),
+    false,
+    `${contextLabel} must not show Dropbox as available`
+  );
 }
 
 export async function runLandingPageE2e(browser: Browser): Promise<void> {
-  // 1. Full Landing Page IA, metadata-only YouTube entry, handoff into signup & verification, and marketing pages
+  // 1. Skeuomorphic Landing Page structure, metadata-only YouTube entry, handoff into signup & verification, and secondary marketing routes
   {
     let analyzeCalls = 0;
     let renderCalls = 0;
@@ -59,81 +69,78 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
     try {
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
 
-      const landingText = (await page.locator("main").textContent()) ?? "";
-      assert.match(landingText, /Built for professional clippers/);
-      assert.match(landingText, /Turn one long video into ready-to-approve clips/);
+      const rootText = (await page.locator(".sv-root").textContent()) ?? "";
+      assert.match(rootText, /One long video\. Endless short-form content\./);
       assert.match(
-        landingText,
-        /Virality finds the strongest moments, scores them, and applies each client's saved style, so you review instead of scrub\./
+        rootText,
+        /Find the best moments, add captions, and create scroll-stopping shorts without hours of editing\./
       );
-      assert.match(
-        landingText,
-        /Never used for training · Delete anytime · No card required/
-      );
+      assert.match(rootText, /Everything you need to clip faster\./);
+      assert.match(rootText, /Find the moment/);
+      assert.match(rootText, /Make captions yours/);
+      assert.match(rootText, /Frame it for the feed/);
+      assert.match(rootText, /Trim & export everywhere/);
+      assert.match(rootText, /YouTube links & MP4 upload/);
+      assert.match(rootText, /Client workspace presets/);
+      assert.match(rootText, /Team seat approvals/);
+      assert.match(rootText, /Direct MP4 export/);
+      assert.match(rootText, /One long video\. Four ready-to-post clips\./);
+      assert.match(rootText, /YouTube Shorts/);
+      assert.match(rootText, /Instagram Reels/);
+      assert.match(rootText, /From YouTube link to ready clip\./);
+      assert.match(rootText, /Questions, answered\./);
+      assert.match(rootText, /Turn your next upload into ready-to-post shorts\./);
+      assertNoBannedMarketingCopy(rootText, "LandingPage");
 
-      // Interactive demo slot immediately below hero
-      const demoSlot = page.getByTestId("interactive-demo-slot");
-      await demoSlot.waitFor({ state: "visible" });
-      const demoText = (await demoSlot.textContent()) ?? "";
-      assert.match(demoText, /This is what .ready-to-approve. looks like/);
-      assert.match(demoText, /Sample video/);
+      // Header & footer navigation routes
+      const header = page.locator("header");
+      assert.equal(await header.getByRole("link", { name: "Pricing" }).getAttribute("href"), "/pricing");
+      assert.equal(await header.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
+      assert.equal(await header.getByRole("link", { name: /Generate video/i }).getAttribute("href"), "/signup");
+      assert.equal(await header.getByRole("link", { name: "FAQ" }).getAttribute("href"), "#faq");
 
-      // Hero visual: ranked moment review UI with clip thumbnails (not a full editor)
-      const heroVisual = page.getByTestId("hero-ranked-preview");
-      await heroVisual.waitFor({ state: "visible" });
-      const heroVisualText = (await heroVisual.textContent()) ?? "";
-      assert.match(heroVisualText, /Viral Potential/i);
-      assert.ok((await heroVisual.locator("[data-testid='hero-clip-thumb']").count()) >= 1);
+      const footer = page.locator("footer");
+      assert.equal(await footer.getByRole("link", { name: "Pricing" }).getAttribute("href"), "/pricing");
+      assert.equal(await footer.getByRole("link", { name: "FAQ" }).getAttribute("href"), "/faq");
+      assert.equal(await footer.getByRole("link", { name: "Privacy" }).getAttribute("href"), "/privacy");
+      assert.equal(await footer.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
 
-      // Pain, Before/After, Scoring (5 factors), Workspace story, Publishing, Pricing, Trust, Top-5 FAQ, Final CTA
-      assert.match(
-        landingText,
-        /Stop watching the whole video just to find 30 seconds worth posting\./
-      );
-      assert.match(landingText, /Hook/);
-      assert.match(landingText, /Retention/);
-      assert.match(landingText, /Emotion/);
-      assert.match(landingText, /Clarity/);
-      assert.match(landingText, /Trend signals/);
-      assert.match(landingText, /Up to 20 quality clips/);
-      assert.match(landingText, /Every client gets their own setup\./);
-      assert.match(landingText, /YouTube Shorts/);
-      assert.match(landingText, /Instagram Reels/);
-      assert.match(landingText, /Best for Clippers/);
-      assert.match(landingText, /For clipping teams managing multiple creators/);
-      assert.match(landingText, /One long video in\. Ready-to-approve clips out\./);
-      assert.match(landingText, /One free attempt, no card\./);
+      // Hero studio preview monitor & local surfer image loaded
+      const studioPreview = page.getByTestId("hero-studio-preview");
+      await studioPreview.waitFor({ state: "visible" });
+      assert.match((await studioPreview.textContent()) ?? "", /CLIP PREVIEW/);
+      const heroImgLoaded = await studioPreview
+        .locator("img")
+        .first()
+        .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+      assert.equal(heroImgLoaded, true, "Hero studio preview image must load cleanly");
 
-      assertNoBannedMarketingCopy(landingText, "LandingPage");
+      // InteractiveDemoSlot is removed from /
+      assert.equal(await page.getByTestId("interactive-demo-slot").count(), 0);
 
-      // Workspace visual switch changes client style preview
-      const wsPreview = page.getByTestId("workspace-story-preview");
-      await page.getByRole("button", { name: /Maya Chen/i }).click();
-      assert.match((await wsPreview.textContent()) ?? "", /Maya Chen/);
-
-      // Top-5 FAQ on landing + "See all" link
+      // 3-item FAQ accordion on landing page (first open by default)
       const faqItems = page.locator("[data-testid='landing-faq-item']");
-      assert.equal(await faqItems.count(), 5);
-      await page.getByRole("link", { name: /See all/i }).waitFor({ state: "visible" });
+      assert.equal(await faqItems.count(), 3);
+      assert.equal(await faqItems.nth(0).getAttribute("open"), "");
 
-      // Manual upload links present in Hero and Final CTA
-      assert.ok(
-        (await page.getByRole("link", { name: /upload.*file/i }).count()) >= 2
-      );
+      // Manual upload link in Hero
+      const heroSection = page.getByTestId("hero-section");
+      const manualUploadLink = heroSection.getByRole("link", { name: /upload a video file manually/i });
+      await manualUploadLink.waitFor({ state: "visible" });
+      assert.equal(await manualUploadLink.getAttribute("href"), "/signup?mode=upload");
 
       // Test unavailable YouTube video error + manual upload fallback in Hero
-      const heroSection = page.getByTestId("hero-section");
-      await heroSection.getByPlaceholder("Paste a YouTube link").fill(
+      await heroSection.getByPlaceholder("Paste a YouTube link...").fill(
         "https://www.youtube.com/watch?v=private_vid"
       );
-      await heroSection.getByRole("button", { name: "Find clips in my video" }).click();
+      await heroSection.getByRole("button", { name: "Create my clips" }).click();
       const heroError = heroSection.getByRole("alert");
       await heroError.waitFor({ state: "visible" });
       assert.match((await heroError.textContent()) ?? "", /private/i);
 
       // Test valid YouTube link: metadata-only preview appears without triggering transcription/scoring
       const targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-      await heroSection.getByPlaceholder("Paste a YouTube link").fill(targetUrl);
+      await heroSection.getByPlaceholder("Paste a YouTube link...").fill(targetUrl);
 
       const previewCard = heroSection.getByTestId("metadata-preview-card");
       await previewCard.waitFor({ state: "visible" });
@@ -150,7 +157,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(renderCalls, 0, "Metadata preview must not trigger rendering");
 
       // Submit from Hero -> /signup preserves full metadata through email verification -> /app/configure
-      await heroSection.getByRole("button", { name: "Find clips in my video" }).click();
+      await heroSection.getByRole("button", { name: "Create my clips" }).click();
       await page.waitForURL("**/signup**");
 
       const signupPending = page.getByTestId("pending-source-card");
@@ -194,17 +201,13 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       );
       assert.match(configurePendingText, /8\s*processing\s*min/i);
 
-      // Final CTA YouTube submission also inspects metadata and routes to /signup
+      // Final CTA routes to /signup
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       const finalCta = page.getByTestId("final-cta-section");
-      await finalCta.getByPlaceholder("Paste a YouTube link").fill(
-        "https://www.youtube.com/watch?v=long_demo_01"
-      );
-      await finalCta.getByTestId("metadata-preview-card").waitFor({ state: "visible" });
-      assert.match((await finalCta.getByTestId("metadata-preview-card").textContent()) ?? "", /45\s*processing\s*min/i);
-      await finalCta.getByRole("button", { name: "Find clips in my video" }).click();
-      await page.waitForURL("**/signup**");
-      assert.match((await page.getByTestId("pending-source-card").textContent()) ?? "", /45\s*processing\s*min/i);
+      const finalCtaLink = finalCta.getByRole("link", { name: /Generate video/i });
+      assert.equal(await finalCtaLink.getAttribute("href"), "/signup");
+      await finalCtaLink.click();
+      await page.waitForURL("**/signup");
 
       // Dedicated /pricing page: annual 20% toggle, top-ups, extra seats, comparison
       await page.goto(`${server.baseUrl}/pricing`, { waitUntil: "networkidle" });
@@ -246,36 +249,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
     }
   }
 
-  // 2. Trust row omits unverified "Never used for training" claim when flag is false
-  {
-    const server = await startE2eServer({
-      trustClaims: {
-        noModelTraining: false,
-        deleteAnytime: true,
-        noCardRequired: true
-      }
-    });
-    const context = await browser.newContext();
-    const page = await context.newPage();
-
-    try {
-      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
-      const trustRow = page.getByTestId("hero-trust-row");
-      await trustRow.waitFor({ state: "visible" });
-      const trustText = (await trustRow.textContent()) ?? "";
-      assert.equal(/never used for training/i.test(trustText), false);
-      assert.match(trustText, /Delete anytime/);
-      assert.match(trustText, /No card required/);
-
-      const pageText = (await page.locator("main").textContent()) ?? "";
-      assert.equal(/never used for training/i.test(pageText), false);
-    } finally {
-      await context.close();
-      await server.close();
-    }
-  }
-
-  // 3. Reduced motion, mobile layout (375px), and keyboard/focus accessibility
+  // 2. Reduced motion, mobile layout (375px), and keyboard/focus accessibility
   {
     const server = await startE2eServer();
     const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
@@ -285,10 +259,10 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
 
-      // Check reduced motion disables animations on hero ranked preview cards
-      const animatedCard = page.locator("[data-testid='hero-ranked-card']").first();
-      await animatedCard.waitFor({ state: "visible" });
-      const motionInfo = await animatedCard.evaluate((el) => {
+      // Check reduced motion disables animations on distribution hub & clip cards
+      const hubNode = page.locator("#dist-hub-node");
+      await hubNode.waitFor({ state: "visible" });
+      const motionInfo = await hubNode.evaluate((el) => {
         const style = window.getComputedStyle(el);
         return {
           animationName: style.animationName,
@@ -310,22 +284,20 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         `Mobile horizontal overflow detected: ${JSON.stringify(overflow)}`
       );
 
-      // Keyboard accessibility: Tab reaches hero input & FAQ toggle can be operated with Enter
+      // Keyboard accessibility: Tab reaches hero input & FAQ summary toggles on Enter
       const heroInput = page
         .getByTestId("hero-section")
-        .getByPlaceholder("Paste a YouTube link");
+        .getByPlaceholder("Paste a YouTube link...");
       await heroInput.focus();
       const isFocused = await heroInput.evaluate((el) => document.activeElement === el);
       assert.equal(isFocused, true);
 
-      const firstFaqTrigger = page
-        .locator("[data-testid='landing-faq-item'] button")
-        .first();
-      await firstFaqTrigger.focus();
-      const beforeExpanded = await firstFaqTrigger.getAttribute("aria-expanded");
+      const secondFaqDetails = page.locator("[data-testid='landing-faq-item']").nth(1);
+      const secondFaqSummary = secondFaqDetails.locator("summary");
+      await secondFaqSummary.focus();
+      assert.equal(await secondFaqDetails.getAttribute("open"), null);
       await page.keyboard.press("Enter");
-      const afterExpanded = await firstFaqTrigger.getAttribute("aria-expanded");
-      assert.notEqual(beforeExpanded, afterExpanded);
+      assert.equal(await secondFaqDetails.getAttribute("open"), "");
     } finally {
       await context.close();
       await server.close();
