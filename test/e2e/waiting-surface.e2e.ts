@@ -298,6 +298,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       gate.releaseTranscribe();
       await server.instance.services.queue.waitForIdle();
     } finally {
+      gate.releaseTranscribe();
       await context.close();
       await server.close();
     }
@@ -454,6 +455,325 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await context.close();
         await server.close();
       }
+    }
+  }
+
+  // Flow 4: Web Audio single-context lifecycle, visibility pause/resume dt clamp, and teardown on completion, permanent hide, and unmount
+  {
+    const gate = createGatedScoringPort();
+    const server = await startE2eServer({
+      transcriptionScoring: gate.port,
+      queueOptions: {
+        stageDelayMs: 30
+      }
+    });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    await page.addInitScript(`(() => {
+      const telemetry = {
+        audioContextCreated: 0,
+        audioContextClosed: 0,
+        oscillatorsCreated: 0,
+        buffersCreated: 0,
+        pendingRafIds: new Set(),
+        keydownListeners: 0,
+        visibilityListeners: 0,
+        reducedMotionListeners: 0
+      };
+      window.__flappyTelemetry = telemetry;
+
+      const NativeAudioContext = window.AudioContext;
+      if (typeof NativeAudioContext === "function") {
+        function WrappedAudioContext(contextOptions) {
+          telemetry.audioContextCreated += 1;
+          const realCtx = new NativeAudioContext(contextOptions);
+          const origCreateOsc = realCtx.createOscillator.bind(realCtx);
+          realCtx.createOscillator = () => {
+            telemetry.oscillatorsCreated += 1;
+            return origCreateOsc();
+          };
+          const origCreateBuffer = realCtx.createBuffer.bind(realCtx);
+          realCtx.createBuffer = (...args) => {
+            telemetry.buffersCreated += 1;
+            return origCreateBuffer(...args);
+          };
+          const origCreateBufferSource = realCtx.createBufferSource.bind(realCtx);
+          realCtx.createBufferSource = () => {
+            telemetry.buffersCreated += 1;
+            return origCreateBufferSource();
+          };
+          const origClose = realCtx.close.bind(realCtx);
+          realCtx.close = async () => {
+            telemetry.audioContextClosed += 1;
+            return origClose();
+          };
+          return realCtx;
+        }
+        WrappedAudioContext.prototype = NativeAudioContext.prototype;
+        window.AudioContext = WrappedAudioContext;
+      }
+
+      const origRaf = window.requestAnimationFrame.bind(window);
+      const origCaf = window.cancelAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => {
+        const id = origRaf((ts) => {
+          telemetry.pendingRafIds.delete(id);
+          cb(ts);
+        });
+        telemetry.pendingRafIds.add(id);
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => {
+        telemetry.pendingRafIds.delete(id);
+        origCaf(id);
+      };
+
+      const origWinAdd = window.addEventListener.bind(window);
+      const origWinRemove = window.removeEventListener.bind(window);
+      window.addEventListener = (type, listener, options) => {
+        if (type === "keydown") {
+          telemetry.keydownListeners += 1;
+        }
+        return origWinAdd(type, listener, options);
+      };
+      window.removeEventListener = (type, listener, options) => {
+        if (type === "keydown") {
+          telemetry.keydownListeners = Math.max(0, telemetry.keydownListeners - 1);
+        }
+        return origWinRemove(type, listener, options);
+      };
+
+      const origDocAdd = document.addEventListener.bind(document);
+      const origDocRemove = document.removeEventListener.bind(document);
+      document.addEventListener = (type, listener, options) => {
+        if (type === "visibilitychange") {
+          telemetry.visibilityListeners += 1;
+        }
+        return origDocAdd(type, listener, options);
+      };
+      document.removeEventListener = (type, listener, options) => {
+        if (type === "visibilitychange") {
+          telemetry.visibilityListeners = Math.max(0, telemetry.visibilityListeners - 1);
+        }
+        return origDocRemove(type, listener, options);
+      };
+
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => {
+        const mql = origMatchMedia(query);
+        if (query === "(prefers-reduced-motion: reduce)") {
+          const origMqlAdd = mql.addEventListener.bind(mql);
+          const origMqlRemove = mql.removeEventListener.bind(mql);
+          mql.addEventListener = (type, listener, options) => {
+            if (type === "change") {
+              telemetry.reducedMotionListeners += 1;
+            }
+            return origMqlAdd(type, listener, options);
+          };
+          mql.removeEventListener = (type, listener, options) => {
+            if (type === "change") {
+              telemetry.reducedMotionListeners = Math.max(
+                0,
+                telemetry.reducedMotionListeners - 1
+              );
+            }
+            return origMqlRemove(type, listener, options);
+          };
+        }
+        return mql;
+      };
+    })();`);
+
+    const readTelemetry = () =>
+      page.evaluate(() => {
+        const t = (
+          window as unknown as {
+            __flappyTelemetry: {
+              audioContextCreated: number;
+              audioContextClosed: number;
+              oscillatorsCreated: number;
+              buffersCreated: number;
+              pendingRafIds: Set<number>;
+              keydownListeners: number;
+              visibilityListeners: number;
+              reducedMotionListeners: number;
+            };
+          }
+        ).__flappyTelemetry;
+        return {
+          audioContextCreated: t.audioContextCreated,
+          audioContextClosed: t.audioContextClosed,
+          oscillatorsCreated: t.oscillatorsCreated,
+          buffersCreated: t.buffersCreated,
+          pendingRafCount: t.pendingRafIds.size,
+          keydownListeners: t.keydownListeners,
+          visibilityListeners: t.visibilityListeners,
+          reducedMotionListeners: t.reducedMotionListeners
+        };
+      });
+
+    try {
+      await signupAndVerifyOwner(page, server.baseUrl, "wait.audio.lifecycle@example.com");
+      await upgradeToProViaApi(page, server.baseUrl);
+      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.waitForURL("**/app/configure");
+
+      // Run 4a: Muted zero-AudioContext, single-context cues, visibility pause/resume, and completion teardown
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_audio_01");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/jobs/**");
+      await gate.waitForTranscribe();
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      // Muted by default -> play a full crash cycle and assert 0 AudioContext instances created
+      await page.getByTestId("waiting-game-start").click();
+      await page.keyboard.press("Space");
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+
+      let stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 0);
+      assert.equal(stats.oscillatorsCreated, 0);
+      assert.equal(stats.buffersCreated, 0);
+
+      // Toggle sound ON -> lazily initializes 1 AudioContext and synthesizes cues without buffers
+      const soundBtn = page.getByTestId("waiting-game-sound-toggle");
+      await soundBtn.click();
+      assert.equal(await soundBtn.getAttribute("aria-pressed"), "true");
+      await page.getByTestId("waiting-game-start").click();
+      await page.keyboard.press("Space");
+      await page.keyboard.press("ArrowUp");
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+
+      // Toggle Off and On again -> still at most 1 AudioContext ever created
+      await soundBtn.click();
+      await soundBtn.click();
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 1);
+      assert.ok(stats.oscillatorsCreated >= 3);
+      assert.equal(stats.buffersCreated, 0);
+
+      // Visibility pause + resume without collision teleport
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+      await page.keyboard.press("Space");
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
+      });
+
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => true
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await page.waitForTimeout(750);
+      stats = await readTelemetry();
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
+
+      // Resume visibility -> bird stays alive immediately after resume, then falls normally to game-over
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => false
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+
+      // Start another run with sound ON, then release job -> complete teardown on completion
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.keyboard.press("Space");
+      gate.releaseTranscribe();
+      await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
+
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 1);
+      assert.equal(stats.audioContextClosed, 1);
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(stats.keydownListeners, 0);
+      assert.equal(stats.visibilityListeners, 0);
+      assert.equal(stats.reducedMotionListeners, 0);
+      assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(await soundBtn.isDisabled(), true);
+
+      const canvasCleared = await page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-testid="waiting-game-canvas"]'
+        ) as HTMLCanvasElement | null;
+        return canvas !== null && canvas.width === 0 && canvas.height === 0;
+      });
+      assert.equal(canvasCleared, true);
+
+      // Run 4b: Teardown on navigation unmount (leave wait page safely)
+      await server.instance.services.queue.waitForIdle();
+      gate.resetGate();
+      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.waitForURL("**/app/configure");
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_audio_02");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/jobs/**");
+      await gate.waitForTranscribe();
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      await page.getByTestId("waiting-game-sound-toggle").click();
+      await page.getByTestId("waiting-game-start").click();
+      await page.getByTestId("leave-wait-page-link").click();
+      await page.waitForURL((url) => url.pathname === "/app");
+
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 2);
+      assert.equal(stats.audioContextClosed, 2);
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(stats.keydownListeners, 0);
+      assert.equal(stats.visibilityListeners, 0);
+      assert.equal(stats.reducedMotionListeners, 0);
+
+      gate.releaseTranscribe();
+      await server.instance.services.queue.waitForIdle();
+
+      // Run 4c: Teardown on permanent hide click
+      gate.resetGate();
+      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.waitForURL("**/app/configure");
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_audio_03");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/jobs/**");
+      await gate.waitForTranscribe();
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      await page.getByTestId("waiting-game-sound-toggle").click();
+      await page.getByTestId("waiting-game-start").click();
+      await page.getByTestId("hide-waiting-game-btn").click();
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-card"]') === null;
+      });
+
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 3);
+      assert.equal(stats.audioContextClosed, 3);
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(stats.keydownListeners, 0);
+      assert.equal(stats.visibilityListeners, 0);
+      assert.equal(stats.reducedMotionListeners, 0);
+
+      gate.releaseTranscribe();
+      await server.instance.services.queue.waitForIdle();
+    } finally {
+      gate.releaseTranscribe();
+      await context.close();
+      await server.close();
     }
   }
 }
