@@ -4,10 +4,25 @@ import type { YouTubeMetadataPreviewDto } from "../../shared/types.js";
 import { api, ApiClientError } from "../lib/api.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
+import {
+  HardwareChassis,
+  Icon,
+  RecessedInputBar,
+  SkeuoBadge,
+  Typography,
+  YouTubeBadgeIcon
+} from "./ui/index.js";
 
 interface YouTubeLinkFormProps {
   inputId: string;
   secondaryCopy?: string;
+  variant?: "skeuo" | "legacy";
+  placeholder?: string;
+  submitLabel?: string;
+  folderTab?: {
+    label: string;
+    href: string;
+  };
 }
 
 function looksLikeYouTubeUrl(value: string): boolean {
@@ -15,7 +30,14 @@ function looksLikeYouTubeUrl(value: string): boolean {
   return trimmed.includes("youtube.com/") || trimmed.includes("youtu.be/");
 }
 
-export function YouTubeLinkForm({ inputId, secondaryCopy }: YouTubeLinkFormProps) {
+export function YouTubeLinkForm({
+  inputId,
+  secondaryCopy,
+  variant = "skeuo",
+  placeholder = "Paste a YouTube link...",
+  submitLabel = "Create my clips",
+  folderTab
+}: YouTubeLinkFormProps) {
   const [sourceUrl, setSourceUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<YouTubeMetadataPreviewDto | null>(null);
@@ -124,6 +146,124 @@ export function YouTubeLinkForm({ inputId, secondaryCopy }: YouTubeLinkFormProps
       // Stay on page and show the validation/unavailable fallback banner
     }
   };
+
+  if (variant === "skeuo") {
+    const feedbackNode = (
+      <>
+        {errorMessage ? (
+          <HardwareChassis
+            className="sv-dynamic-feedback sv-dynamic-error"
+            style={{ borderColor: "rgba(255, 180, 171, 0.45)" }}
+          >
+            <div role="alert" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <Typography variant="body-md" style={{ color: "var(--sv-dark-error)" }}>
+                {errorMessage}
+              </Typography>
+              {showUploadFallback ? (
+                <Link
+                  to="/signup?mode=upload"
+                  className="sv-upload-fallback-link"
+                  style={{ color: "var(--sv-acid-lime)", fontWeight: 600 }}
+                >
+                  Upload video file directly instead →
+                </Link>
+              ) : null}
+            </div>
+          </HardwareChassis>
+        ) : null}
+
+        {preview ? (
+          <HardwareChassis className="sv-dynamic-feedback">
+            <div className="sv-metadata-card" data-testid="metadata-preview-card">
+              <img
+                src={preview.thumbnailUrl}
+                alt={preview.title}
+                className="sv-metadata-thumb"
+                width={112}
+                height={63}
+              />
+              <div className="sv-metadata-body">
+                <div className="sv-metadata-badges">
+                  <SkeuoBadge
+                    variant="tab-active"
+                    style={{ padding: "2px 8px" }}
+                  >
+                    <Typography variant="label-sm" tone="lime">
+                      Metadata preview
+                    </Typography>
+                  </SkeuoBadge>
+                  <SkeuoBadge variant="well" style={{ padding: "2px 8px" }}>
+                    <Typography variant="label-sm" tone="muted" tabularNums>
+                      {formatDuration(preview.durationSec)}
+                    </Typography>
+                  </SkeuoBadge>
+                  <SkeuoBadge variant="well" style={{ padding: "2px 8px" }}>
+                    <Typography variant="label-sm" tone="muted" tabularNums>
+                      {preview.requiredMinutes} processing min
+                    </Typography>
+                  </SkeuoBadge>
+                </div>
+                <Typography
+                  variant="title-md"
+                  tone="default"
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap"
+                  }}
+                >
+                  {preview.title}
+                </Typography>
+                <Typography variant="label-sm" tone="muted">
+                  Metadata only — no transcription or scoring runs until you verify your email.
+                </Typography>
+              </div>
+            </div>
+          </HardwareChassis>
+        ) : null}
+      </>
+    );
+
+    return (
+      <RecessedInputBar
+        folderTab={
+          folderTab
+            ? {
+                label: folderTab.label,
+                href: folderTab.href,
+                icon: <Icon name="movie" size={16} />
+              }
+            : undefined
+        }
+        leadingIcon={<YouTubeBadgeIcon width={26} height={18} />}
+        inputProps={{
+          id: inputId,
+          type: "url",
+          "aria-label": "Paste a YouTube link",
+          placeholder,
+          value: sourceUrl,
+          onChange: (event) => setSourceUrl(event.target.value)
+        }}
+        submitLabel={submitLabel}
+        submitLoadingLabel="Inspecting..."
+        loading={loading}
+        onSubmit={(event) => void handleSubmit(event)}
+        belowHint={
+          <>
+            <Link to="/signup?mode=upload" className="sv-upload-fallback-link">
+              Or upload a video file manually
+            </Link>
+            {secondaryCopy ? (
+              <Typography variant="label-sm" tone="muted">
+                {secondaryCopy}
+              </Typography>
+            ) : null}
+          </>
+        }
+        feedback={feedbackNode}
+      />
+    );
+  }
 
   return (
     <div className="youtube-entry-block">
