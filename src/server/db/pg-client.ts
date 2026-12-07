@@ -39,6 +39,16 @@ export interface CreatePgClientOptions {
   max?: number;
   idleTimeoutSeconds?: number;
   connectTimeoutSeconds?: number;
+  /**
+   * True only when `databaseUrl` comes directly from `env.HYPERDRIVE.connectionString`
+   * (where TLS is terminated by the Hyperdrive proxy rather than the Worker isolate).
+   */
+  isHyperdrive?: boolean;
+  /**
+   * Whether `postgres.js` should query `pg_type` for custom type OIDs.
+   * Defaults to `true`; Worker handlers can set `false` since `pg-schema.ts` uses built-in types only.
+   */
+  fetchTypes?: boolean;
 }
 
 const VALID_SCHEMA_NAME = /^[a-z_][a-z0-9_]*$/;
@@ -50,12 +60,23 @@ export function assertValidSchemaName(schema: string): string {
   return schema;
 }
 
-function resolveSslOption(databaseUrl: string): postgres.Options<{}>["ssl"] {
+function normalizeHostname(hostname: string): string {
+  const lower = hostname.toLowerCase();
+  return lower.startsWith("[") && lower.endsWith("]") ? lower.slice(1, -1) : lower;
+}
+
+function resolveSslOption(
+  databaseUrl: string,
+  options: Pick<CreatePgClientOptions, "isHyperdrive"> = {}
+): postgres.Options<{}>["ssl"] {
+  if (options.isHyperdrive) {
+    return false;
+  }
   const parsed = new URL(databaseUrl);
   if (parsed.searchParams.has("sslmode")) {
     return undefined;
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = normalizeHostname(parsed.hostname);
   const isLocalOrHyperdrive =
     host === "localhost" ||
     host === "127.0.0.1" ||
@@ -66,14 +87,14 @@ function resolveSslOption(databaseUrl: string): postgres.Options<{}>["ssl"] {
 
 /**
  * Creates a pooled `postgres.js` client configured for direct `:5432` Postgres
- * connections with sensible connection limits and idle timeouts.
+ * or Hyperdrive connections with sensible connection limits and idle timeouts.
  */
 export function createPgClient(
   databaseUrl: string,
   options: CreatePgClientOptions = {}
 ): PgSql {
   const schema = options.schema ? assertValidSchemaName(options.schema) : undefined;
-  const ssl = resolveSslOption(databaseUrl);
+  const ssl = resolveSslOption(databaseUrl, { isHyperdrive: options.isHyperdrive });
 
   return postgres(databaseUrl, {
     max: options.max ?? 10,
@@ -81,6 +102,7 @@ export function createPgClient(
     connect_timeout: options.connectTimeoutSeconds ?? 10,
     onnotice: false,
     ...(ssl !== undefined ? { ssl } : {}),
+    ...(options.fetchTypes !== undefined ? { fetch_types: options.fetchTypes } : {}),
     ...(schema ? { connection: { search_path: `${schema}, auth` } } : {})
   });
 }
