@@ -83,11 +83,27 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     }
 
     // 3. Teammate opens invalid invite token -> sees error; wrong OAuth email rejected; valid invite activates Seat
+    const assertSkeuoAndMobileNoOverflow = async (label: string) => {
+      await memberPage.locator(".sv-root .skeuo-chassis").first().waitFor({ state: "visible" });
+      const originalViewport = memberPage.viewportSize() ?? { width: 1280, height: 720 };
+      await memberPage.setViewportSize({ width: 375, height: 812 });
+      const overflow = await memberPage.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth
+      }));
+      await memberPage.setViewportSize(originalViewport);
+      assert.ok(
+        overflow.scrollWidth <= overflow.innerWidth,
+        `${label} caused 375px mobile horizontal overflow: ${JSON.stringify(overflow)}`
+      );
+    };
+
     const invalidVerifyUrl = `${server.baseUrl}/auth/v1/verify?token=bad-token&type=invite&redirect_to=${encodeURIComponent(
       `${server.baseUrl}/accept-invite`
     )}`;
     await memberPage.goto(invalidVerifyUrl, { waitUntil: "networkidle" });
     await memberPage.getByRole("alert").waitFor({ state: "visible" });
+    await assertSkeuoAndMobileNoOverflow("/accept-invite (error)");
 
     // Email mismatch rejected cleanly via Google OAuth
     server.gotrue.setNextOAuthUser({
@@ -95,6 +111,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       name: "Wrong Person"
     });
     await memberPage.goto(`${server.baseUrl}/accept-invite`, { waitUntil: "networkidle" });
+    await assertSkeuoAndMobileNoOverflow("/accept-invite (needs_auth)");
     await memberPage.getByTestId("accept-invite-google-btn").click();
     await memberPage.getByRole("alert").waitFor({ state: "visible" });
     await memberPage.getByRole("button", { name: "Try a different account" }).click();
@@ -104,6 +121,11 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       waitUntil: "networkidle"
     });
     await memberPage.getByTestId("accept-invite-form").waitFor({ state: "visible" });
+    await assertSkeuoAndMobileNoOverflow("/accept-invite (ready)");
+    assert.ok(
+      (await memberPage.locator(".sv-root .skeuo-well").count()) >= 2,
+      "/accept-invite form must render recessed .skeuo-well inputs"
+    );
 
     // Invited email is locked; set password >= 8 chars -> lands in /app with Member badge & no Billing nav link
     assert.equal(await memberPage.getByLabel("Invited email").inputValue(), memberEmail);
@@ -261,6 +283,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await memberPage.goto(`${server.baseUrl}/app/workspaces`, { waitUntil: "networkidle" });
     const suspendedScreen = memberPage.getByTestId("seat-suspended-screen");
     await suspendedScreen.waitFor({ state: "visible" });
+    await assertSkeuoAndMobileNoOverflow("seat-suspended-screen");
     await suspendedScreen.getByRole("button", { name: "Sign out" }).click();
     await memberPage.waitForURL((url) => url.pathname === "/login");
 

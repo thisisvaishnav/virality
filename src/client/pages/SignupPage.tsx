@@ -2,6 +2,18 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { PendingSource } from "../../shared/types.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { PublicHeader } from "../components/PublicHeader.js";
+import {
+  Banner,
+  DitheredCanvas,
+  Field,
+  HardwareChassis,
+  Input,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography,
+  heroPixelGradient
+} from "../components/ui/index.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { resolvePostAuthRedirect } from "../lib/auth-helpers.js";
@@ -123,18 +135,36 @@ export function SignupPage() {
   };
 
   return (
-    <div>
+    <div className="sv-root">
       <PublicHeader />
-      <main className="auth-page">
-        <div className="card auth-card stack-md">
+      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+        <DitheredCanvas
+          pixelSize={6}
+          gap={1}
+          gradient={heroPixelGradient}
+          className="sv-atmospheric-canvas"
+          style={{ opacity: 0.4 }}
+        />
+        <HardwareChassis
+          showScrews
+          screwSize="md"
+          className="sv-auth-card sv-stack-md"
+          style={{ position: "relative", zIndex: 10 }}
+        >
           {verificationSentTo ? (
-            <div className="stack-md" data-testid="verification-pending">
-              <span className="badge badge-lime">Email verification required</span>
-              <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Check your inbox</h1>
-              <p className="muted" style={{ margin: 0 }}>
-                We sent a verification link to <strong>{verificationSentTo}</strong>. Verify
-                your email before any processing begins.
-              </p>
+            <div className="sv-stack-md" data-testid="verification-pending">
+              <div className="sv-cluster" style={{ gap: 8 }}>
+                <StatusLed size={8} tone="lime" pulse />
+                <SkeuoBadge variant="lime">Email verification required</SkeuoBadge>
+              </div>
+              <Typography as="h1" variant="headline-md" tone="default">
+                Check your inbox
+              </Typography>
+              <Typography as="p" variant="body-md" tone="muted">
+                We sent a verification link to{" "}
+                <strong className="sv-tone-default">{verificationSentTo}</strong>. Verify your
+                Identity email before any processing begins.
+              </Typography>
               {pendingSource ? (
                 <PendingSourceSummary
                   pendingSource={pendingSource}
@@ -142,19 +172,27 @@ export function SignupPage() {
                   testId="pending-source-card"
                 />
               ) : null}
-              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
-                Once verified, your default workspace (Viral Clips · 9:16) will open
+              <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: "13px" }}>
+                Once verified, your default Workspace (Viral Clips · 9:16) will open
                 automatically.
-              </p>
+              </Typography>
             </div>
           ) : (
             <>
-              <div className="stack-sm">
-                <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Create your account</h1>
-                <p className="muted" style={{ margin: 0 }}>
-                  One free trial attempt. No card required. Email verification required
-                  before processing starts.
-                </p>
+              <div className="sv-stack-xs">
+                <div className="sv-cluster" style={{ gap: 8 }}>
+                  <StatusLed size={8} tone="lime" />
+                  <Typography variant="label-md" tone="lime">
+                    NEW ACCOUNT
+                  </Typography>
+                </div>
+                <Typography as="h1" variant="headline-md" tone="default">
+                  Create your Account
+                </Typography>
+                <Typography as="p" variant="body-md" tone="muted">
+                  One free trial attempt. No card required. Email verification required before
+                  processing starts.
+                </Typography>
               </div>
 
               {pendingSource ? (
@@ -164,78 +202,90 @@ export function SignupPage() {
                   testId="pending-source-card"
                 />
               ) : isManualUploadIntent ? (
-                <div className="pending-source-banner" data-testid="manual-upload-intent">
-                  <strong>Manual video upload selected</strong>
-                  <span style={{ fontSize: "0.8125rem" }}>
-                    Verify your email to upload client footage directly in Configure.
-                  </span>
-                </div>
+                <Banner
+                  tone="lime"
+                  testId="manual-upload-intent"
+                  title="Manual video upload selected"
+                >
+                  Verify your email to upload client footage directly in Configure.
+                </Banner>
               ) : null}
 
               {errorMessage ? (
-                <div className="error-banner" role="alert">
+                <Banner tone="danger" role="alert">
                   {errorMessage}
-                </div>
+                </Banner>
               ) : null}
 
-              <button
+              <SkeuoButton
                 type="button"
-                className="btn"
+                variant="tab"
+                size="md"
+                fullWidth
                 data-testid="google-oauth-button"
                 disabled={submitting || oauthSubmitting}
                 onClick={() => void handleGoogleSignUp()}
               >
                 {oauthSubmitting ? "Redirecting to Google..." : "Continue with Google"}
-              </button>
+              </SkeuoButton>
 
-              <form className="form-stack" onSubmit={(e) => void handleSubmit(e)}>
-                <div className="field">
-                  <label htmlFor="signup-email">Work email</label>
-                  <input
+              <div className="sv-divider" />
+
+              <form className="sv-stack-md" onSubmit={(e) => void handleSubmit(e)}>
+                <Field htmlFor="signup-email" label="Work email" required>
+                  <Input
                     id="signup-email"
                     type="email"
                     required
                     autoComplete="email"
-                    className="input"
                     placeholder="you@agency.com"
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                   />
-                </div>
+                </Field>
 
-                <div className="field">
-                  <label htmlFor="signup-password">Password</label>
-                  <input
+                <Field
+                  htmlFor="signup-password"
+                  label="Password"
+                  required
+                  hint="At least 8 characters"
+                >
+                  <Input
                     id="signup-password"
                     type="password"
                     required
                     minLength={8}
                     autoComplete="new-password"
-                    className="input"
                     placeholder="At least 8 characters"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                   />
-                </div>
+                </Field>
 
-                <button
+                <SkeuoButton
                   type="submit"
-                  className="btn btn-primary"
+                  variant="lime"
+                  size="lg"
+                  fullWidth
                   disabled={submitting || oauthSubmitting}
                 >
                   {submitting ? "Creating account..." : "Create account & send verification"}
-                </button>
+                </SkeuoButton>
               </form>
 
-              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+              <Typography as="p" variant="body-md" tone="muted" style={{ fontSize: "14px" }}>
                 Already verified?{" "}
-                <Link to="/login" style={{ color: "var(--lime)", fontWeight: 600 }}>
+                <Link
+                  to="/login"
+                  className="sv-tone-lime"
+                  style={{ fontWeight: 600, textDecoration: "none" }}
+                >
                   Sign in
                 </Link>
-              </p>
+              </Typography>
             </>
           )}
-        </div>
+        </HardwareChassis>
       </main>
     </div>
   );

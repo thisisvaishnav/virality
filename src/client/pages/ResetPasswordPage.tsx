@@ -1,8 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { PublicHeader } from "../components/PublicHeader.js";
+import {
+  Banner,
+  DitheredCanvas,
+  Field,
+  HardwareChassis,
+  Input,
+  LoadingChassis,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography,
+  heroPixelGradient
+} from "../components/ui/index.js";
 import { useAuth } from "../lib/auth-context.js";
 import { parseAuthCallbackParams } from "../lib/auth-helpers.js";
-import { Link, navigate, useLocation } from "../lib/router.js";
+import { navigate, useLocation } from "../lib/router.js";
 import { getSupabaseClient, resolveCallbackSession } from "../lib/supabase.js";
 
 export function ResetPasswordPage() {
@@ -93,92 +106,118 @@ export function ResetPasswordPage() {
   };
 
   return (
-    <div>
+    <div className="sv-root">
       <PublicHeader />
-      <main className="auth-page">
-        <div className="card auth-card stack-md">
-          <div className="stack-sm">
-            <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Set a new password</h1>
-            <p className="muted" style={{ margin: 0 }}>
-              Choose a strong password for your Virality account.
-            </p>
+      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+        <DitheredCanvas
+          pixelSize={6}
+          gap={1}
+          gradient={heroPixelGradient}
+          className="sv-atmospheric-canvas"
+          style={{ opacity: 0.4 }}
+        />
+
+        {checking ? (
+          <div style={{ position: "relative", zIndex: 10, width: "100%", maxWidth: 480 }}>
+            <LoadingChassis
+              label="Verifying recovery link..."
+              detail="Checking your Identity recovery session."
+            />
           </div>
-
-          {checking ? (
-            <p className="muted" style={{ margin: 0 }}>
-              Verifying recovery link...
-            </p>
-          ) : success ? (
-            <div className="stack-md" data-testid="reset-password-success">
-              <span className="badge badge-lime">Password updated</span>
-              <p className="muted" style={{ margin: 0 }}>
-                Your password has been updated. Redirecting to your workspace...
-              </p>
-              <Link to="/app" className="btn btn-primary">
-                Continue to Virality
-              </Link>
+        ) : (
+          <HardwareChassis
+            showScrews
+            screwSize="md"
+            className="sv-auth-card sv-stack-md"
+            style={{ position: "relative", zIndex: 10 }}
+          >
+            <div className="sv-stack-xs">
+              <div className="sv-cluster" style={{ gap: 8 }}>
+                <StatusLed size={8} tone={success ? "success" : "lime"} />
+                <Typography variant="label-md" tone="lime">
+                  IDENTITY RECOVERY
+                </Typography>
+              </div>
+              <Typography as="h1" variant="headline-md" tone="default">
+                Set a new password
+              </Typography>
+              <Typography as="p" variant="body-md" tone="muted">
+                Choose a strong password for your Virality Account.
+              </Typography>
             </div>
-          ) : (
-            <>
-              {errorMessage ? (
-                <div className="error-banner" role="alert">
-                  {errorMessage}
+
+            {success ? (
+              <div className="sv-stack-md" data-testid="reset-password-success">
+                <div>
+                  <SkeuoBadge variant="lime">Password updated</SkeuoBadge>
                 </div>
-              ) : null}
+                <Typography as="p" variant="body-md" tone="muted">
+                  Your password has been updated. Redirecting to your Workspace...
+                </Typography>
+                <SkeuoButton variant="lime" size="lg" to="/app">
+                  Continue to Virality
+                </SkeuoButton>
+              </div>
+            ) : (
+              <>
+                {errorMessage ? (
+                  <Banner tone="danger" role="alert">
+                    {errorMessage}
+                  </Banner>
+                ) : null}
 
-              {ready ? (
-                <form
-                  className="form-stack"
-                  data-testid="reset-password-form"
-                  onSubmit={(e) => void handleSubmit(e)}
-                >
-                  <div className="field">
-                    <label htmlFor="reset-new-password">New password</label>
-                    <input
-                      id="reset-new-password"
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      className="input"
-                      placeholder="At least 8 characters"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                    />
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="reset-confirm-password">Confirm password</label>
-                    <input
-                      id="reset-confirm-password"
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      className="input"
-                      placeholder="Re-enter your new password"
-                      value={confirmPassword}
-                      onChange={(event) => setConfirmPassword(event.target.value)}
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    data-testid="reset-password-submit"
-                    disabled={submitting}
+                {ready ? (
+                  <form
+                    className="sv-stack-md"
+                    data-testid="reset-password-form"
+                    onSubmit={(e) => void handleSubmit(e)}
                   >
-                    {submitting ? "Updating password..." : "Update password"}
-                  </button>
-                </form>
-              ) : (
-                <Link to="/login" className="btn btn-primary">
-                  Back to sign in
-                </Link>
-              )}
-            </>
-          )}
-        </div>
+                    <Field htmlFor="reset-new-password" label="New password" required>
+                      <Input
+                        id="reset-new-password"
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        placeholder="At least 8 characters"
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                      />
+                    </Field>
+
+                    <Field htmlFor="reset-confirm-password" label="Confirm password" required>
+                      <Input
+                        id="reset-confirm-password"
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        placeholder="Re-enter your new password"
+                        value={confirmPassword}
+                        onChange={(event) => setConfirmPassword(event.target.value)}
+                      />
+                    </Field>
+
+                    <SkeuoButton
+                      type="submit"
+                      variant="lime"
+                      size="lg"
+                      fullWidth
+                      data-testid="reset-password-submit"
+                      disabled={submitting}
+                    >
+                      {submitting ? "Updating password..." : "Update password"}
+                    </SkeuoButton>
+                  </form>
+                ) : (
+                  <SkeuoButton variant="lime" size="lg" to="/login">
+                    Back to sign in
+                  </SkeuoButton>
+                )}
+              </>
+            )}
+          </HardwareChassis>
+        )}
       </main>
     </div>
   );

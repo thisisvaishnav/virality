@@ -200,4 +200,106 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await server.close();
     }
   }
+
+  // Flow 4: Skeuomorphic auth surfaces, focus visibility, and 375px mobile zero-overflow across Signup, Login, and Reset Password
+  {
+    const server = await startE2eServer();
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+    const page = await context.newPage();
+
+    try {
+      const assertNoHorizontalOverflow = async (routeLabel: string) => {
+        const overflow = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth
+        }));
+        assert.ok(
+          overflow.scrollWidth <= overflow.innerWidth,
+          `${routeLabel} caused mobile horizontal overflow: ${JSON.stringify(overflow)}`
+        );
+      };
+
+      const assertSkeuoAuthSurface = async (routeLabel: string) => {
+        await page.locator(".sv-root").waitFor({ state: "visible" });
+        const chassisCount = await page.locator(".sv-root .skeuo-chassis").count();
+        assert.ok(chassisCount >= 1, `${routeLabel} must render inside a .skeuo-chassis panel`);
+        await assertNoHorizontalOverflow(routeLabel);
+      };
+
+      // /signup with pending YouTube source on 375px mobile (including rich thumbnail + metadata card)
+      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      await page
+        .getByPlaceholder("Paste a YouTube link")
+        .first()
+        .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+      await page.getByRole("button", { name: "Create my clips" }).first().click();
+      await page.waitForURL("**/signup**");
+      await assertSkeuoAuthSurface("/signup");
+      await page.getByTestId("pending-source-card").waitFor({ state: "visible" });
+      assert.ok(
+        (await page.locator(".sv-root .skeuo-well").count()) >= 2,
+        "/signup must render recessed .skeuo-well surfaces for pending source and inputs"
+      );
+
+      // Keyboard focus visibility on recessed input and primary lime button
+      const signupEmail = page.getByLabel("Work email");
+      await signupEmail.focus();
+      const inputFocusShadow = await signupEmail.evaluate((el) => ({
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(inputFocusShadow.matchesFocusVisible, true);
+      assert.notEqual(
+        inputFocusShadow.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on recessed auth input"
+      );
+
+      // Tab from Work email -> Password -> Submit button so Chromium activates :focus-visible on button
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      const signupSubmit = page.getByRole("button", {
+        name: "Create account & send verification"
+      });
+      const submitFocusShadow = await signupSubmit.evaluate((el) => ({
+        isActiveElement: document.activeElement === el,
+        matchesFocusVisible: el.matches(":focus-visible"),
+        boxShadow: window.getComputedStyle(el).boxShadow
+      }));
+      assert.equal(submitFocusShadow.isActiveElement, true);
+      assert.equal(submitFocusShadow.matchesFocusVisible, true);
+      assert.notEqual(
+        submitFocusShadow.boxShadow,
+        "none",
+        "Expected explicit :focus-visible box-shadow on primary lime CTA"
+      );
+
+      // /login and forgot-password view on 375px mobile
+      await page.goto(`${server.baseUrl}/login`, { waitUntil: "networkidle" });
+      await assertSkeuoAuthSurface("/login");
+      await page.getByTestId("forgot-password-toggle").click();
+      await page.getByTestId("forgot-password-panel").waitFor({ state: "visible" });
+      await assertNoHorizontalOverflow("/login (forgot-password)");
+
+      // /reset-password (expired/missing session fallback panel) on 375px mobile
+      await page.goto(`${server.baseUrl}/reset-password`, { waitUntil: "networkidle" });
+      await assertSkeuoAuthSurface("/reset-password");
+      await page.getByRole("alert").waitFor({ state: "visible" });
+      await assertNoHorizontalOverflow("/reset-password");
+
+      // /verify-email & /auth/callback error state on 375px mobile and 1280px desktop
+      await page.goto(`${server.baseUrl}/verify-email`, { waitUntil: "networkidle" });
+      await assertSkeuoAuthSurface("/verify-email");
+      await page.getByRole("alert").waitFor({ state: "visible" });
+      await assertNoHorizontalOverflow("/verify-email");
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${server.baseUrl}/auth/callback`, { waitUntil: "networkidle" });
+      await assertSkeuoAuthSurface("/auth/callback (desktop)");
+      await page.getByRole("alert").waitFor({ state: "visible" });
+    } finally {
+      await context.close();
+      await server.close();
+    }
+  }
 }

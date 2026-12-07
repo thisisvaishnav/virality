@@ -1,5 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { PublicHeader } from "../components/PublicHeader.js";
+import {
+  Banner,
+  DitheredCanvas,
+  Field,
+  HardwareChassis,
+  Input,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography,
+  heroPixelGradient
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { resolvePostAuthRedirect } from "../lib/auth-helpers.js";
@@ -121,61 +134,86 @@ export function LoginPage() {
   };
 
   return (
-    <div>
+    <div className="sv-root">
       <PublicHeader />
-      <main className="auth-page">
-        <div className="card auth-card stack-md">
-          <div className="stack-sm">
-            <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Sign in to Virality</h1>
-            <p className="muted" style={{ margin: 0 }}>
-              Continue into your active creator workspace.
-            </p>
+      <main className="sv-auth-wrap" style={{ position: "relative", overflowX: "clip" }}>
+        <DitheredCanvas
+          pixelSize={6}
+          gap={1}
+          gradient={heroPixelGradient}
+          className="sv-atmospheric-canvas"
+          style={{ opacity: 0.4 }}
+        />
+        <HardwareChassis
+          showScrews
+          screwSize="md"
+          className="sv-auth-card sv-stack-md"
+          style={{ position: "relative", zIndex: 10 }}
+        >
+          <div className="sv-stack-xs">
+            <div className="sv-cluster" style={{ gap: 8 }}>
+              <StatusLed size={8} tone="lime" />
+              <Typography variant="label-md" tone="lime">
+                IDENTITY SIGN IN
+              </Typography>
+            </div>
+            <Typography as="h1" variant="headline-md" tone="default">
+              Sign in to Virality
+            </Typography>
+            <Typography as="p" variant="body-md" tone="muted">
+              Continue into your active creator Workspace.
+            </Typography>
           </div>
 
           {errorMessage ? (
-            <div className="error-banner" role="alert">
+            <Banner tone="danger" role="alert">
               {errorMessage}
-            </div>
+            </Banner>
           ) : null}
 
           {showForgotPassword ? (
-            <div className="stack-md" data-testid="forgot-password-panel">
+            <div className="sv-stack-md" data-testid="forgot-password-panel">
               {resetSentTo ? (
-                <div className="card-subtle stack-sm" data-testid="reset-email-sent">
-                  <span className="badge badge-lime">Reset email sent</span>
-                  <p className="muted" style={{ margin: 0 }}>
-                    We sent a password reset link to <strong>{resetSentTo}</strong>.
-                  </p>
-                </div>
+                <RecessedWell className="sv-well-pad sv-stack-sm" data-testid="reset-email-sent">
+                  <div>
+                    <SkeuoBadge variant="lime">Reset email sent</SkeuoBadge>
+                  </div>
+                  <Typography as="p" variant="body-md" tone="muted">
+                    We sent a password reset link to{" "}
+                    <strong className="sv-tone-default">{resetSentTo}</strong>.
+                  </Typography>
+                </RecessedWell>
               ) : (
-                <form className="form-stack" onSubmit={(e) => void handleForgotSubmit(e)}>
-                  <div className="field">
-                    <label htmlFor="reset-email">Account email</label>
-                    <input
+                <form className="sv-stack-md" onSubmit={(e) => void handleForgotSubmit(e)}>
+                  <Field htmlFor="reset-email" label="Account email" required>
+                    <Input
                       id="reset-email"
                       type="email"
                       required
                       autoComplete="email"
-                      className="input"
                       placeholder="you@agency.com"
                       value={resetEmail}
                       onChange={(event) => setResetEmail(event.target.value)}
                     />
-                  </div>
-                  <button
+                  </Field>
+                  <SkeuoButton
                     type="submit"
-                    className="btn btn-primary"
+                    variant="lime"
+                    size="lg"
+                    fullWidth
                     data-testid="send-reset-link-button"
                     disabled={resetSubmitting}
                   >
                     {resetSubmitting ? "Sending link..." : "Send password reset link"}
-                  </button>
+                  </SkeuoButton>
                 </form>
               )}
 
-              <button
+              <SkeuoButton
                 type="button"
-                className="text-link"
+                variant="ghost"
+                size="sm"
+                style={{ alignSelf: "flex-start", paddingInline: 0 }}
                 onClick={() => {
                   setShowForgotPassword(false);
                   setResetSentTo(null);
@@ -183,60 +221,64 @@ export function LoginPage() {
                 }}
               >
                 Back to sign in
-              </button>
+              </SkeuoButton>
             </div>
           ) : (
             <>
-              <button
+              <SkeuoButton
                 type="button"
-                className="btn"
+                variant="tab"
+                size="md"
+                fullWidth
                 data-testid="google-oauth-button"
                 disabled={submitting || oauthSubmitting}
                 onClick={() => void handleGoogleLogin()}
               >
                 {oauthSubmitting ? "Redirecting to Google..." : "Continue with Google"}
-              </button>
+              </SkeuoButton>
 
-              <form className="form-stack" onSubmit={(e) => void handleSubmit(e)}>
-                <div className="field">
-                  <label htmlFor="login-email">Email</label>
-                  <input
+              <div className="sv-divider" />
+
+              <form className="sv-stack-md" onSubmit={(e) => void handleSubmit(e)}>
+                <Field htmlFor="login-email" label="Email" required>
+                  <Input
                     id="login-email"
                     type="email"
                     required
                     autoComplete="email"
-                    className="input"
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                   />
-                </div>
+                </Field>
 
-                <div className="field">
-                  <label htmlFor="login-password">Password</label>
-                  <input
+                <Field htmlFor="login-password" label="Password" required>
+                  <Input
                     id="login-password"
                     type="password"
                     required
                     autoComplete="current-password"
-                    className="input"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                   />
-                </div>
+                </Field>
 
-                <button
+                <SkeuoButton
                   type="submit"
-                  className="btn btn-primary"
+                  variant="lime"
+                  size="lg"
+                  fullWidth
                   disabled={submitting || oauthSubmitting}
                 >
                   {submitting ? "Signing in..." : "Sign in"}
-                </button>
+                </SkeuoButton>
               </form>
 
-              <div className="row-between" style={{ fontSize: "0.875rem" }}>
-                <button
+              <div className="sv-row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+                <SkeuoButton
                   type="button"
-                  className="text-link"
+                  variant="ghost"
+                  size="sm"
+                  style={{ paddingInline: 0 }}
                   data-testid="forgot-password-toggle"
                   onClick={() => {
                     setResetEmail(email);
@@ -245,18 +287,22 @@ export function LoginPage() {
                   }}
                 >
                   Forgot password?
-                </button>
+                </SkeuoButton>
 
-                <span className="muted">
-                  Need an account?{" "}
-                  <Link to="/signup" style={{ color: "var(--lime)", fontWeight: 600 }}>
+                <Typography variant="body-md" tone="muted" style={{ fontSize: "14px" }}>
+                  Need an Account?{" "}
+                  <Link
+                    to="/signup"
+                    className="sv-tone-lime"
+                    style={{ fontWeight: 600, textDecoration: "none" }}
+                  >
                     Create one
                   </Link>
-                </span>
+                </Typography>
               </div>
             </>
           )}
-        </div>
+        </HardwareChassis>
       </main>
     </div>
   );
