@@ -3245,8 +3245,11 @@ button:disabled {
 .sv-waiting-game-canvas {
   display: block;
   width: 100%;
+  max-width: 720px;
   height: auto;
-  max-height: 220px;
+  aspect-ratio: 640 / 240;
+  margin: 0 auto;
+  touch-action: manipulation;
 }
 
 .sv-waiting-game-overlay {

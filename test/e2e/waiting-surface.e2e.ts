@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import type { Browser } from "playwright-core";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Browser, Page } from "playwright-core";
 import type { SentEmail, TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
 import { StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
 import {
+  getBearerHeaders,
   signupAndVerifyOwner,
   startE2eServer,
   upgradeToProViaApi
@@ -50,6 +54,44 @@ function createGatedScoringPort(): {
       });
     }
   };
+}
+
+function resolveWaitingGameChunkFilename(): string {
+  const assetsDir = fileURLToPath(new URL("../../dist/client/assets", import.meta.url));
+  const files = readdirSync(assetsDir);
+  const waitingChunks = files.filter((file) => /^WaitingGame-[^/]+\.js$/.test(file));
+  const indexChunks = files.filter((file) => /^index-[^/]+\.js$/.test(file));
+
+  assert.equal(waitingChunks.length, 1, "Expected a single WaitingGame lazy chunk in dist/client/assets");
+  assert.equal(indexChunks.length, 1, "Expected a single main index chunk in dist/client/assets");
+
+  const waitingChunk = waitingChunks[0]!;
+  const indexChunk = indexChunks[0]!;
+  const waitingBundle = readFileSync(path.join(assetsDir, waitingChunk), "utf8");
+  const indexBundle = readFileSync(path.join(assetsDir, indexChunk), "utf8");
+
+  assert.match(waitingBundle, /waiting-game-card/);
+  assert.match(waitingBundle, /waiting-game-flap-btn/);
+  assert.doesNotMatch(indexBundle, /waiting-game-card/);
+  assert.doesNotMatch(indexBundle, /waiting-game-flap-btn/);
+
+  return waitingChunk;
+}
+
+function trackAssetJsRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (url.includes("/assets/") && url.endsWith(".js")) {
+      urls.push(url);
+    }
+  });
+  return urls;
+}
+
+function countChunkRequests(urls: readonly string[], chunkFilename: string): number {
+  const suffix = `/assets/${chunkFilename}`;
+  return urls.filter((url) => new URL(url).pathname === suffix).length;
 }
 
 export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
@@ -229,8 +271,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       });
       assert.equal(gameHardware.isChassis, true, "Expected skeuo-chassis on waiting-game-card");
       assert.equal(gameHardware.screwCount, 4, "Expected 4 corner screws on waiting-game-card");
-      assert.equal(gameHardware.canvasWidth, 420);
-      assert.equal(gameHardware.canvasHeight, 180);
+      assert.equal(gameHardware.canvasWidth, 640);
+      assert.equal(gameHardware.canvasHeight, 240);
       assert.deepEqual(
         gameHardware.bgPixelRgb,
         [7, 7, 7],
@@ -265,18 +307,56 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await soundBtn.click();
       assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
 
-      // Start and play the original client-side game
-      await page.getByTestId("waiting-game-start").click();
-      await page.getByTestId("game-lane-0").click();
-      await page.getByTestId("game-lane-2").click();
+      // Ready state holds before gravity applies
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+      await page.waitForTimeout(350);
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
 
-      // Complete job while playing -> clear "Your clips are ready" interruption + title update
+      // Start via Start button, then exercise Space, ArrowUp (no scroll), Flap button, and canvas tap
+      await page.getByTestId("waiting-game-start").click();
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
+      });
+
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      const scrollBefore = await page.evaluate(() => window.scrollY);
+      await page.keyboard.press("Space");
+      await page.keyboard.press("ArrowUp");
+      const scrollAfter = await page.evaluate(() => window.scrollY);
+      assert.equal(scrollAfter, scrollBefore);
+
+      await page.getByTestId("waiting-game-flap-btn").click();
+      await page.getByTestId("waiting-game-canvas").click();
+
+      // Stop flapping so gravity triggers collision -> Game Over overlay with score, best, Play Again
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+      assert.match(
+        (await page.getByTestId("waiting-game-gameover-score").textContent()) ?? "",
+        /Score:\s*\d+/
+      );
+      assert.match(
+        (await page.getByTestId("waiting-game-gameover-best").textContent()) ?? "",
+        /Best:\s*\d+/
+      );
+
+      // Instant Play Again returns cleanly to Ready state while job is still gated, then Space starts again
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
+      await page.keyboard.press("Space");
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
+      });
+
+      // Complete job while playing -> clear "Your clips are ready" interruption + paused redirect + title update
       gate.releaseTranscribe();
       await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
       const interruptionText =
         (await page.getByTestId("waiting-game-ready-interruption").textContent()) ?? "";
       assert.match(interruptionText, /Your clips are ready/);
       assert.match(await page.title(), /Your clips are ready/);
+      await page.waitForTimeout(350);
+      assert.match(page.url(), /\/app\/jobs\//);
 
       await page.getByTestId("waiting-game-view-clips-btn").click();
       await page.waitForURL("**/app/projects/**");
@@ -301,6 +381,511 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
       assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
+
+      gate.releaseTranscribe();
+      await server.instance.services.queue.waitForIdle();
+    } finally {
+      gate.releaseTranscribe();
+      await context.close();
+      await server.close();
+    }
+  }
+
+  // Flow 3: Lazy chunk split, Configure preload (enabled vs permanently hidden), no re-fetch on wait, and direct job URL navigation
+  {
+    const waitingGameChunk = resolveWaitingGameChunkFilename();
+    const chunkSuffix = `/assets/${waitingGameChunk}`;
+
+    // 3a: Enabled Actor preloads WaitingGame chunk on Configure and does not re-fetch on JobWaitPage
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const jsRequests = trackAssetJsRequests(page);
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.preload.enabled@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        const preloadResponsePromise = page.waitForResponse(
+          (res) => new URL(res.url()).pathname === chunkSuffix && res.status() === 200
+        );
+        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.waitForURL("**/app/configure");
+        await preloadResponsePromise;
+
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+
+        const requestCountBeforeGenerate = jsRequests.length;
+        await page
+          .getByLabel("YouTube source URL")
+          .fill("https://www.youtube.com/watch?v=long_vid_preload");
+        await page.getByTestId("generate-clips-btn").click();
+        await page.waitForURL("**/app/jobs/**");
+
+        await gate.waitForTranscribe();
+        await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+        assert.equal(
+          countChunkRequests(jsRequests.slice(requestCountBeforeGenerate), waitingGameChunk),
+          0
+        );
+
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+      } finally {
+        await context.close();
+        await server.close();
+      }
+    }
+
+    // 3b: Permanently hidden Actor skips preloading WaitingGame chunk on Configure
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const jsRequests = trackAssetJsRequests(page);
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.preload.hidden@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+
+        const headers = await getBearerHeaders(page);
+        const prefRes = await page.request.patch(`${server.baseUrl}/api/auth/preferences`, {
+          headers,
+          data: { hideWaitingGame: true }
+        });
+        assert.equal(prefRes.status(), 200);
+
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.waitForURL("**/app/configure");
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="cost-remaining-balance"]');
+          return Boolean(el?.textContent && !el.textContent.includes("Loading"));
+        });
+        await page.waitForLoadState("networkidle");
+
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        await page
+          .getByLabel("YouTube source URL")
+          .fill("https://www.youtube.com/watch?v=long_vid_hidden");
+        await page.getByTestId("generate-clips-btn").click();
+        await page.waitForURL("**/app/jobs/**");
+
+        await gate.waitForTranscribe();
+        await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
+        assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+      } finally {
+        await context.close();
+        await server.close();
+      }
+    }
+
+    // 3c: Direct navigation to a long-wait job URL loads WaitingGame smoothly via Suspense without visiting Configure
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const jsRequests = trackAssetJsRequests(page);
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.direct.job@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+
+        const headers = await getBearerHeaders(page);
+        const ingestRes = await page.request.post(`${server.baseUrl}/api/sources/youtube`, {
+          headers,
+          data: { url: "https://www.youtube.com/watch?v=long_vid_direct" }
+        });
+        assert.equal(ingestRes.status(), 201);
+        const ingestJson = (await ingestRes.json()) as { project: { id: string } };
+
+        const analyzeRes = await page.request.post(
+          `${server.baseUrl}/api/projects/${encodeURIComponent(ingestJson.project.id)}/analyze`,
+          {
+            headers,
+            data: { async: true }
+          }
+        );
+        assert.equal(analyzeRes.status(), 202);
+        const analyzeJson = (await analyzeRes.json()) as { job: { id: string } };
+
+        await page.goto(`${server.baseUrl}/app/jobs/${encodeURIComponent(analyzeJson.job.id)}`, {
+          waitUntil: "domcontentloaded"
+        });
+        await gate.waitForTranscribe();
+        await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+      } finally {
+        await context.close();
+        await server.close();
+      }
+    }
+  }
+
+  // Flow 4: Web Audio single-context lifecycle, visibility pause/resume dt clamp, and teardown on completion, permanent hide, and unmount
+  {
+    const gate = createGatedScoringPort();
+    const server = await startE2eServer({
+      transcriptionScoring: gate.port,
+      queueOptions: {
+        stageDelayMs: 30
+      }
+    });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    await page.addInitScript(`(() => {
+      const telemetry = {
+        audioContextCreated: 0,
+        audioContextClosed: 0,
+        oscillatorsCreated: 0,
+        buffersCreated: 0,
+        pendingRafIds: new Set(),
+        keydownListeners: 0,
+        visibilityListeners: 0,
+        reducedMotionListeners: 0
+      };
+      window.__flappyTelemetry = telemetry;
+
+      const NativeAudioContext = window.AudioContext;
+      if (typeof NativeAudioContext === "function") {
+        function WrappedAudioContext(contextOptions) {
+          telemetry.audioContextCreated += 1;
+          const realCtx = new NativeAudioContext(contextOptions);
+          const origCreateOsc = realCtx.createOscillator.bind(realCtx);
+          realCtx.createOscillator = () => {
+            telemetry.oscillatorsCreated += 1;
+            return origCreateOsc();
+          };
+          const origCreateBuffer = realCtx.createBuffer.bind(realCtx);
+          realCtx.createBuffer = (...args) => {
+            telemetry.buffersCreated += 1;
+            return origCreateBuffer(...args);
+          };
+          const origCreateBufferSource = realCtx.createBufferSource.bind(realCtx);
+          realCtx.createBufferSource = () => {
+            telemetry.buffersCreated += 1;
+            return origCreateBufferSource();
+          };
+          const origClose = realCtx.close.bind(realCtx);
+          realCtx.close = async () => {
+            telemetry.audioContextClosed += 1;
+            return origClose();
+          };
+          return realCtx;
+        }
+        WrappedAudioContext.prototype = NativeAudioContext.prototype;
+        window.AudioContext = WrappedAudioContext;
+      }
+
+      const origRaf = window.requestAnimationFrame.bind(window);
+      const origCaf = window.cancelAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => {
+        const id = origRaf((ts) => {
+          telemetry.pendingRafIds.delete(id);
+          cb(ts);
+        });
+        telemetry.pendingRafIds.add(id);
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => {
+        telemetry.pendingRafIds.delete(id);
+        origCaf(id);
+      };
+
+      const origWinAdd = window.addEventListener.bind(window);
+      const origWinRemove = window.removeEventListener.bind(window);
+      window.addEventListener = (type, listener, options) => {
+        if (type === "keydown") {
+          telemetry.keydownListeners += 1;
+        }
+        return origWinAdd(type, listener, options);
+      };
+      window.removeEventListener = (type, listener, options) => {
+        if (type === "keydown") {
+          telemetry.keydownListeners = Math.max(0, telemetry.keydownListeners - 1);
+        }
+        return origWinRemove(type, listener, options);
+      };
+
+      const origDocAdd = document.addEventListener.bind(document);
+      const origDocRemove = document.removeEventListener.bind(document);
+      document.addEventListener = (type, listener, options) => {
+        if (type === "visibilitychange") {
+          telemetry.visibilityListeners += 1;
+        }
+        return origDocAdd(type, listener, options);
+      };
+      document.removeEventListener = (type, listener, options) => {
+        if (type === "visibilitychange") {
+          telemetry.visibilityListeners = Math.max(0, telemetry.visibilityListeners - 1);
+        }
+        return origDocRemove(type, listener, options);
+      };
+
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => {
+        const mql = origMatchMedia(query);
+        if (query === "(prefers-reduced-motion: reduce)") {
+          const origMqlAdd = mql.addEventListener.bind(mql);
+          const origMqlRemove = mql.removeEventListener.bind(mql);
+          mql.addEventListener = (type, listener, options) => {
+            if (type === "change") {
+              telemetry.reducedMotionListeners += 1;
+            }
+            return origMqlAdd(type, listener, options);
+          };
+          mql.removeEventListener = (type, listener, options) => {
+            if (type === "change") {
+              telemetry.reducedMotionListeners = Math.max(
+                0,
+                telemetry.reducedMotionListeners - 1
+              );
+            }
+            return origMqlRemove(type, listener, options);
+          };
+        }
+        return mql;
+      };
+    })();`);
+
+    const readTelemetry = () =>
+      page.evaluate(() => {
+        const t = (
+          window as unknown as {
+            __flappyTelemetry: {
+              audioContextCreated: number;
+              audioContextClosed: number;
+              oscillatorsCreated: number;
+              buffersCreated: number;
+              pendingRafIds: Set<number>;
+              keydownListeners: number;
+              visibilityListeners: number;
+              reducedMotionListeners: number;
+            };
+          }
+        ).__flappyTelemetry;
+        return {
+          audioContextCreated: t.audioContextCreated,
+          audioContextClosed: t.audioContextClosed,
+          oscillatorsCreated: t.oscillatorsCreated,
+          buffersCreated: t.buffersCreated,
+          pendingRafCount: t.pendingRafIds.size,
+          keydownListeners: t.keydownListeners,
+          visibilityListeners: t.visibilityListeners,
+          reducedMotionListeners: t.reducedMotionListeners
+        };
+      });
+
+    const assertTeardownStatsClean = async (expectedAudioContexts: number): Promise<void> => {
+      const stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, expectedAudioContexts);
+      assert.equal(stats.audioContextClosed, expectedAudioContexts);
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(stats.keydownListeners, 0);
+      assert.equal(stats.visibilityListeners, 0);
+      assert.equal(stats.reducedMotionListeners, 0);
+    };
+
+    try {
+      await signupAndVerifyOwner(page, server.baseUrl, "wait.audio.lifecycle@example.com");
+      await upgradeToProViaApi(page, server.baseUrl);
+      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.waitForURL("**/app/configure");
+
+      // Run 4a: Muted zero-AudioContext, single-context cues, visibility pause/resume, and completion teardown
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_audio_01");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/jobs/**");
+      await gate.waitForTranscribe();
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      // Muted by default -> play a full crash cycle and assert 0 AudioContext instances created
+      await page.getByTestId("waiting-game-start").click();
+      await page.keyboard.press("Space");
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+
+      let stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 0);
+      assert.equal(stats.oscillatorsCreated, 0);
+      assert.equal(stats.buffersCreated, 0);
+
+      // Toggle sound ON -> still 0 AudioContexts until a gameplay cue plays
+      const soundBtn = page.getByTestId("waiting-game-sound-toggle");
+      await soundBtn.click();
+      assert.equal(await soundBtn.getAttribute("aria-pressed"), "true");
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 0);
+      assert.equal(stats.oscillatorsCreated, 0);
+
+      // Gameplay cues lazily initialize 1 AudioContext and synthesize cues without buffers
+      await page.getByTestId("waiting-game-start").click();
+      await page.keyboard.press("Space");
+      await page.keyboard.press("ArrowUp");
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+
+      // Toggle Off and On again -> still at most 1 AudioContext ever created
+      await soundBtn.click();
+      await soundBtn.click();
+      stats = await readTelemetry();
+      assert.equal(stats.audioContextCreated, 1);
+      assert.ok(stats.oscillatorsCreated >= 3);
+      assert.equal(stats.buffersCreated, 0);
+
+      // Visibility pause + resume without collision teleport
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.getByTestId("waiting-game-ready-overlay").waitFor({ state: "visible" });
+      await page.keyboard.press("Space");
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
+      });
+
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => true
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await page.waitForTimeout(750);
+      stats = await readTelemetry();
+      assert.equal(stats.pendingRafCount, 0);
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
+
+      // Resume visibility -> bird stays alive immediately after resume, then falls normally to game-over
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => false
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      assert.equal(await page.getByTestId("waiting-game-gameover-overlay").count(), 0);
+      await page.getByTestId("waiting-game-gameover-overlay").waitFor({ state: "visible" });
+
+      // Start another run with sound ON, then release job -> complete teardown on completion
+      await page.getByTestId("waiting-game-play-again").click();
+      await page.keyboard.press("Space");
+      gate.releaseTranscribe();
+      await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
+
+      await assertTeardownStatsClean(1);
+      assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(await soundBtn.isDisabled(), true);
+
+      const canvasCleared = await page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-testid="waiting-game-canvas"]'
+        ) as HTMLCanvasElement | null;
+        return canvas !== null && canvas.width === 0 && canvas.height === 0;
+      });
+      assert.equal(canvasCleared, true);
+
+      // Run 4b: Teardown on navigation unmount (leave wait page safely)
+      await server.instance.services.queue.waitForIdle();
+      gate.resetGate();
+      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.waitForURL("**/app/configure");
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_audio_02");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/jobs/**");
+      await gate.waitForTranscribe();
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      await page.getByTestId("waiting-game-sound-toggle").click();
+      await page.getByTestId("waiting-game-start").click();
+      await page.getByTestId("leave-wait-page-link").click();
+      await page.waitForURL((url) => url.pathname === "/app");
+
+      await assertTeardownStatsClean(2);
+
+      gate.releaseTranscribe();
+      await server.instance.services.queue.waitForIdle();
+
+      // Run 4c: Teardown on permanent hide click
+      gate.resetGate();
+      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.waitForURL("**/app/configure");
+      await page
+        .getByLabel("YouTube source URL")
+        .fill("https://www.youtube.com/watch?v=long_vid_audio_03");
+      await page.getByTestId("generate-clips-btn").click();
+      await page.waitForURL("**/app/jobs/**");
+      await gate.waitForTranscribe();
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
+
+      await page.getByTestId("waiting-game-sound-toggle").click();
+      await page.getByTestId("waiting-game-start").click();
+
+      // Failed permanent hide API request leaves game functional, visible, and recoverable
+      let failHideOnce = true;
+      await page.route("**/api/jobs/waiting-game/hide", async (route) => {
+        if (failHideOnce) {
+          failHideOnce = false;
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Temporary failure" })
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.getByTestId("hide-waiting-game-btn").click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector('[data-testid="hide-waiting-game-btn"]');
+        return btn instanceof HTMLButtonElement && !btn.disabled;
+      });
+      assert.equal(await page.getByTestId("waiting-game-card").count(), 1);
+      const canvasStillIntact = await page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-testid="waiting-game-canvas"]'
+        ) as HTMLCanvasElement | null;
+        return canvas !== null && canvas.width > 0 && canvas.height > 0;
+      });
+      assert.equal(canvasStillIntact, true);
+      stats = await readTelemetry();
+      assert.equal(stats.keydownListeners, 1);
+      assert.equal(stats.audioContextClosed, 2);
+      await page.keyboard.press("Space");
+
+      await page.unroute("**/api/jobs/waiting-game/hide");
+      await page.getByTestId("hide-waiting-game-btn").click();
+      await page.waitForFunction(() => {
+        return document.querySelector('[data-testid="waiting-game-card"]') === null;
+      });
+
+      await assertTeardownStatsClean(3);
 
       gate.releaseTranscribe();
       await server.instance.services.queue.waitForIdle();

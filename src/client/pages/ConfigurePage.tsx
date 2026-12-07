@@ -49,6 +49,7 @@ import { useAuth } from "../lib/auth-context.js";
 import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
 import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
 import { navigate, useLocation } from "../lib/router.js";
+import { preloadWaitingGame } from "../lib/waiting-game-loader.js";
 import "./configure-wait.css";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
@@ -67,7 +68,7 @@ function isAspectRatio(value: string): value is AspectRatio {
 }
 
 export function ConfigurePage() {
-  const { session, refreshSession } = useAuth();
+  const { session, loading: authLoading, refreshSession } = useAuth();
   const { search } = useLocation();
   const ws = session?.activeWorkspace;
   const queryProjectId = new URLSearchParams(search).get("projectId") || undefined;
@@ -135,6 +136,17 @@ export function ConfigurePage() {
   const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const [newPresetName, setNewPresetName] = useState<string>("");
   const [savingPreset, setSavingPreset] = useState<boolean>(false);
+
+  const hasSession = session !== null;
+  const hideWaitingGame = session?.user.hideWaitingGame ?? true;
+
+  // Preload the waiting game chunk in the background unless the Actor has permanently hidden it
+  useEffect(() => {
+    if (authLoading || !hasSession) {
+      return;
+    }
+    void preloadWaitingGame({ hideWaitingGame });
+  }, [authLoading, hasSession, hideWaitingGame]);
 
   // Sync URL from pending source when session arrives
   useEffect(() => {
