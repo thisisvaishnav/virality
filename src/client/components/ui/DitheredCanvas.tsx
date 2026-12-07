@@ -193,7 +193,7 @@ export function renderDitheredGrid(
   }
 }
 
-export type DitherRevealTrigger = "static" | "immediate";
+export type DitherRevealTrigger = "static" | "immediate" | "in-view";
 
 export interface StartPixelSweepOptions {
   durationMs?: number;
@@ -257,6 +257,118 @@ export function startPixelSweep({
   };
 }
 
+export interface ViewportObserverHandle {
+  disconnect: () => void;
+}
+
+export type ObserveViewportFn = (
+  target: Element,
+  onEnterViewport: () => void
+) => ViewportObserverHandle | null;
+
+export interface ScheduleDitherRevealOptions {
+  target: Element;
+  revealTrigger: DitherRevealTrigger;
+  durationMs?: number;
+  onProgress: (progress: number) => void;
+  onComplete?: () => void;
+  requestFrame?: (cb: (timestamp: number) => void) => number;
+  cancelFrame?: (id: number) => void;
+  observeViewport?: ObserveViewportFn;
+}
+
+function createBrowserViewportObserver(
+  target: Element,
+  onEnterViewport: () => void
+): ViewportObserverHandle | null {
+  if (typeof IntersectionObserver === "undefined") {
+    return null;
+  }
+  let active = true;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (
+        active &&
+        entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0)
+      ) {
+        disconnect();
+        onEnterViewport();
+      }
+    },
+    { threshold: 0 }
+  );
+  const disconnect = () => {
+    if (!active) {
+      return;
+    }
+    active = false;
+    observer.disconnect();
+  };
+  observer.observe(target);
+  return { disconnect };
+}
+
+/**
+ * Schedules a dither reveal for `"static"`, `"immediate"`, or `"in-view"` triggers,
+ * keeping `"in-view"` canvases at progress 0 until entering the viewport once.
+ */
+export function scheduleDitherReveal({
+  target,
+  revealTrigger,
+  durationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  onProgress,
+  onComplete,
+  requestFrame,
+  cancelFrame,
+  observeViewport = createBrowserViewportObserver
+}: ScheduleDitherRevealOptions): () => void {
+  if (revealTrigger === "static") {
+    onProgress(1);
+    onComplete?.();
+    return () => {};
+  }
+
+  let disposed = false;
+  let started = false;
+  let stopSweep: (() => void) | undefined;
+  let viewportObserver: ViewportObserverHandle | null = null;
+
+  const beginSweep = () => {
+    if (disposed || started) {
+      return;
+    }
+    started = true;
+    viewportObserver?.disconnect();
+    viewportObserver = null;
+    stopSweep = startPixelSweep({
+      durationMs,
+      onFrame: onProgress,
+      onComplete,
+      requestFrame,
+      cancelFrame
+    });
+  };
+
+  if (revealTrigger === "immediate") {
+    beginSweep();
+  } else {
+    viewportObserver = observeViewport(target, beginSweep);
+    if (!viewportObserver) {
+      beginSweep();
+    } else if (!started) {
+      onProgress(0);
+    }
+  }
+
+  return () => {
+    disposed = true;
+    viewportObserver?.disconnect();
+    viewportObserver = null;
+    stopSweep?.();
+    stopSweep = undefined;
+  };
+}
+
 export interface DitheredCanvasProps {
   id?: string;
   pixelSize?: number;
@@ -288,7 +400,7 @@ export function DitheredCanvas({
       return;
     }
 
-    let latestProgress = revealTrigger === "immediate" ? 0 : 1;
+    let latestProgress = revealTrigger === "static" ? 1 : 0;
 
     const render = (progress: number = latestProgress) => {
       const rect = canvas.getBoundingClientRect();
@@ -315,21 +427,18 @@ export function DitheredCanvas({
       });
     };
 
-    let stopSweep: (() => void) | undefined;
-    if (revealTrigger === "immediate") {
-      stopSweep = startPixelSweep({
-        durationMs: revealDurationMs,
-        onFrame: (progress) => {
-          latestProgress = progress;
-          render(progress);
-        },
-        onComplete: () => {
-          latestProgress = 1;
-        }
-      });
-    } else {
-      render(1);
-    }
+    const stopReveal = scheduleDitherReveal({
+      target: canvas,
+      revealTrigger,
+      durationMs: revealDurationMs,
+      onProgress: (progress) => {
+        latestProgress = progress;
+        render(progress);
+      },
+      onComplete: () => {
+        latestProgress = 1;
+      }
+    });
 
     const handleResize = () => {
       render(latestProgress);
@@ -341,7 +450,7 @@ export function DitheredCanvas({
     window.addEventListener("resize", handleResize);
 
     return () => {
-      stopSweep?.();
+      stopReveal();
       observer?.disconnect();
       window.removeEventListener("resize", handleResize);
     };

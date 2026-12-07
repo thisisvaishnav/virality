@@ -32,13 +32,17 @@ export {
   easeOutCubic,
   heroPixelGradient,
   renderDitheredGrid,
+  scheduleDitherReveal,
   startPixelSweep,
   studioAccentGradient,
   type DitherGradientFn,
   type DitherRevealTrigger,
   type DitheredCanvasProps,
+  type ObserveViewportFn,
   type RenderDitheredGridOptions,
-  type StartPixelSweepOptions
+  type ScheduleDitherRevealOptions,
+  type StartPixelSweepOptions,
+  type ViewportObserverHandle
 } from "./DitheredCanvas.js";
 export {
   Checkbox,

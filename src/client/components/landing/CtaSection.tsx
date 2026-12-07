@@ -17,6 +17,7 @@ export function CtaSection() {
             pixelSize={6}
             gap={1}
             gradient={ctaPixelGradient}
+            revealTrigger="in-view"
             className="sv-atmospheric-canvas"
             style={{ opacity: 0.9 }}
           />
