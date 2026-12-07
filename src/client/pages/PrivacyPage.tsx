@@ -1,107 +1,230 @@
 import { PublicFooter } from "../components/PublicFooter.js";
 import { PublicHeader } from "../components/PublicHeader.js";
+import { AtmosphericSection, PageHeader } from "../components/layout/index.js";
+import {
+  HardwareChassis,
+  Icon,
+  RecessedWell,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography,
+  heroPixelGradient
+} from "../components/ui/index.js";
 import { usePublicTrustClaims } from "../lib/public-config.js";
-import { Link } from "../lib/router.js";
+import "./public-pages.css";
 
 export function PrivacyPage() {
   const trustClaims = usePublicTrustClaims();
 
   return (
-    <div className="marketing-page">
-      <PublicHeader />
+    <div className="sv-root">
+      <AtmosphericSection
+        canvasId="privacy-header-pixel-gradient"
+        pixelSize={6}
+        gap={1}
+        canvasOpacity={0.85}
+        gradient={heroPixelGradient}
+      >
+        <PublicHeader />
+        <section className="sv-container sv-public-hero">
+          <PageHeader
+            className="sv-public-hero-header"
+            eyebrow="PRIVACY & OPERATIONAL POLICY"
+            title="Client footage handling, retention, and deletion"
+            description="Operational rules for how Virality stores, isolates, retains, and deletes creator sources, transcripts, and rendered clips."
+            actions={
+              <SkeuoButton variant="lime" size="md" to="/signup">
+                <Typography variant="label-lg" tone="inverse">
+                  Start free attempt
+                </Typography>
+                <Icon name="arrow_forward" size={18} />
+              </SkeuoButton>
+            }
+          />
+        </section>
+      </AtmosphericSection>
 
-      <main className="container stack-lg" style={{ paddingBlock: "48px 72px" }}>
-        <div className="row-between">
-          <div className="stack-sm">
-            <span className="eyebrow">Privacy &amp; operational policy</span>
-            <h1 style={{ margin: 0, fontSize: "clamp(2rem, 4vw, 2.75rem)" }}>
-              Client footage handling, retention, and deletion
-            </h1>
-            <p className="muted" style={{ margin: 0, maxWidth: "62ch" }}>
-              Operational rules for how Virality stores, isolates, retains, and deletes
-              creator sources, transcripts, and rendered clips.
-            </p>
-          </div>
-          <Link to="/signup" className="btn btn-primary btn-sm">
-            Start free attempt
-          </Link>
-        </div>
+      <main className="sv-main sv-container sv-public-main">
+        <div className="sv-grid-2">
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-md"
+            data-testid="privacy-retention-section"
+          >
+            <div className="sv-public-row">
+              <Typography as="h2" variant="title-lg" tone="default">
+                Retention windows
+              </Typography>
+              <SkeuoBadge variant="neutral">
+                <StatusLed size={8} tone="lime" />
+                Auto-expiry
+              </SkeuoBadge>
+            </div>
 
-        <div className="grid-2">
-          <section className="card stack-sm" data-testid="privacy-retention-section">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Retention windows</h2>
-            <ul className="pricing-specs">
-              <li>
-                <strong>Free trial:</strong> Sources and generated clips expire after{" "}
-                <strong>24 hours</strong>.
+            <div className="sv-retention-stat-grid">
+              <RecessedWell className="sv-retention-stat">
+                <Typography variant="label-md" tone="lime">
+                  FREE TRIAL
+                </Typography>
+                <Typography variant="title-lg" tone="default" tabularNums>
+                  24 hours
+                </Typography>
+                <Typography variant="body-md" tone="muted">
+                  Trial sources and generated clips expire automatically.
+                </Typography>
+              </RecessedWell>
+
+              <RecessedWell className="sv-retention-stat">
+                <Typography variant="label-md" tone="lime">
+                  PRO &amp; AGENCY
+                </Typography>
+                <Typography variant="title-lg" tone="default" tabularNums>
+                  30 days · 90 days
+                </Typography>
+                <Typography variant="body-md" tone="muted">
+                  30d source retention for reruns; 90d clip retention with visible countdowns.
+                </Typography>
+              </RecessedWell>
+            </div>
+
+            <ul className="sv-spec-list">
+              <li className="sv-spec-item">
+                <Icon name="schedule" size={16} className="sv-spec-icon" />
+                <Typography variant="body-md" tone="muted">
+                  <strong className="sv-tone-default">Free trial:</strong> Sources and
+                  generated clips expire after{" "}
+                  <strong className="sv-tone-default">24 hours</strong>.
+                </Typography>
               </li>
-              <li>
-                <strong>Paid plans (Pro &amp; Agency):</strong> Source videos are retained
-                for <strong>30 days</strong> for non-destructive reruns; rendered clips are
-                retained for <strong>90 days</strong> with visible countdowns in your
-                dashboard, project review, and approval board.
+              <li className="sv-spec-item">
+                <Icon name="schedule" size={16} className="sv-spec-icon" />
+                <Typography variant="body-md" tone="muted">
+                  <strong className="sv-tone-default">Paid plans (Pro &amp; Agency):</strong>{" "}
+                  Source videos are retained for{" "}
+                  <strong className="sv-tone-default">30 days</strong> for non-destructive
+                  reruns; rendered clips are retained for{" "}
+                  <strong className="sv-tone-default">90 days</strong> with visible countdowns
+                  in your dashboard, project review, and approval board.
+                </Typography>
               </li>
             </ul>
-          </section>
+          </HardwareChassis>
 
-          <section className="card stack-sm" data-testid="privacy-deletion-section">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Deletion guarantees</h2>
-            <ul className="pricing-specs">
-              <li>
-                Delete an individual clip, source video, or entire project at any time with
-                explicit impact confirmation.
-              </li>
-              <li>
-                Project deletion wipes source assets, cached transcripts, candidate
-                moments, rendered clips and captions, and unpublished draft or scheduled
-                publishing copy inside Virality.
-              </li>
-              <li>
-                Deleting a Virality clip, source, or project never modifies or removes
-                posts already published on YouTube Shorts or Instagram Reels.
-              </li>
-            </ul>
-          </section>
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-md"
+            data-testid="privacy-deletion-section"
+          >
+            <div className="sv-public-row">
+              <Typography as="h2" variant="title-lg" tone="default">
+                Deletion guarantees
+              </Typography>
+              <SkeuoBadge variant="neutral">
+                <StatusLed size={8} tone="success" />
+                Instant wipe
+              </SkeuoBadge>
+            </div>
 
-          <section className="card stack-sm" data-testid="privacy-workspace-section">
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
-              Workspace isolation &amp; credentials
-            </h2>
-            <p className="muted" style={{ margin: 0, fontSize: "0.9375rem" }}>
-              Each client workspace keeps source footage, styles, presets, and social
-              destination connections separate. Duplicating a workspace copies style and
-              Configure defaults only—never OAuth tokens, credentials, or project history.
-            </p>
-          </section>
+            <RecessedWell className="sv-well-pad">
+              <ul className="sv-spec-list">
+                <li className="sv-spec-item">
+                  <Icon name="delete" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Delete an individual clip, source video, or entire project at any time
+                    with explicit impact confirmation.
+                  </Typography>
+                </li>
+                <li className="sv-spec-item">
+                  <Icon name="delete" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Project deletion wipes source assets, cached transcripts, candidate
+                    moments, rendered clips and captions, and unpublished draft or scheduled
+                    publishing copy inside Virality.
+                  </Typography>
+                </li>
+                <li className="sv-spec-item">
+                  <Icon name="check_circle" size={16} className="sv-spec-icon" />
+                  <Typography variant="body-md" tone="muted">
+                    Deleting a Virality clip, source, or project never modifies or removes
+                    posts already published on YouTube Shorts or Instagram Reels.
+                  </Typography>
+                </li>
+              </ul>
+            </RecessedWell>
+          </HardwareChassis>
 
-          <section className="card stack-sm" data-testid="privacy-training-section">
-            <div className="row-between">
-              <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-md"
+            data-testid="privacy-workspace-section"
+          >
+            <div className="sv-public-row">
+              <Typography as="h2" variant="title-lg" tone="default">
+                Workspace isolation &amp; credentials
+              </Typography>
+              <SkeuoBadge variant="neutral">
+                <StatusLed size={8} tone="info" />
+                Isolated tenants
+              </SkeuoBadge>
+            </div>
+
+            <RecessedWell className="sv-well-pad sv-stack-sm">
+              <Typography as="p" variant="body-md" tone="muted">
+                Each client workspace keeps source footage, styles, presets, and social
+                destination connections separate. Duplicating a workspace copies style and
+                Configure defaults only—never OAuth tokens, credentials, or project history.
+              </Typography>
+            </RecessedWell>
+          </HardwareChassis>
+
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-md"
+            data-testid="privacy-training-section"
+          >
+            <div className="sv-public-row">
+              <Typography as="h2" variant="title-lg" tone="default">
                 Model training &amp; failed-job refunds
-              </h2>
-              <span
-                className={`badge ${trustClaims.noModelTraining ? "badge-lime" : "badge-warn"}`}
+              </Typography>
+              <SkeuoBadge
+                variant={trustClaims.noModelTraining ? "lime" : "warning"}
                 data-testid="privacy-training-status"
               >
+                <StatusLed
+                  size={8}
+                  tone={trustClaims.noModelTraining ? "lime" : "warning"}
+                />
                 {trustClaims.noModelTraining
                   ? "Vendor-verified: No training"
                   : "Verification pending"}
-              </span>
+              </SkeuoBadge>
             </div>
-            <p
-              className="muted"
-              data-testid="privacy-training-claim"
-              style={{ margin: 0, fontSize: "0.9375rem" }}
-            >
-              {trustClaims.noModelTraining
-                ? "Never used for model training: uploaded client footage and transcripts are processed strictly to deliver your clips across verified vendors."
-                : "No-training guarantees are published only when every vendor in the active processing chain is confirmed."}
-            </p>
-            <p className="muted" style={{ margin: 0, fontSize: "0.9375rem" }}>
-              Processing failures caused by Virality automatically refund reserved
-              minutes, and partial clip render failures preserve completed clips.
-            </p>
-          </section>
+
+            <RecessedWell className="sv-well-pad sv-stack-sm">
+              <p
+                className="sv-type-body-md sv-tone-default"
+                data-design-text-token="body-md"
+                data-testid="privacy-training-claim"
+              >
+                {trustClaims.noModelTraining
+                  ? "Never used for model training: uploaded client footage and transcripts are processed strictly to deliver your clips across verified vendors."
+                  : "No-training guarantees are published only when every vendor in the active processing chain is confirmed."}
+              </p>
+              <Typography as="p" variant="body-md" tone="muted">
+                Processing failures caused by Virality automatically refund reserved
+                minutes, and partial clip render failures preserve completed clips.
+              </Typography>
+            </RecessedWell>
+          </HardwareChassis>
         </div>
       </main>
 
