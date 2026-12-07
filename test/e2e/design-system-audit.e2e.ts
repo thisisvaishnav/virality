@@ -1,18 +1,24 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
-import { signupAndVerifyOwner, startE2eServer } from "./harness.js";
+import type { TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
+import { StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
+import { getBearerHeaders, signupAndVerifyOwner, startE2eServer } from "./harness.js";
 
 const VIEWPORTS = [
   { label: "desktop", width: 1280, height: 800 },
+  { label: "tablet", width: 768, height: 1024 },
   { label: "mobile", width: 375, height: 812 }
 ] as const;
 
-const PUBLIC_AND_AUTH_ROUTES = [
+const PUBLIC_ROUTES = [
   "/",
   "/pricing",
   "/faq",
   "/privacy",
-  "/unknown-404",
+  "/unknown-404"
+] as const;
+
+const AUTH_ROUTES = [
   "/signup",
   "/login",
   "/verify-email",
@@ -29,19 +35,62 @@ const WORKSPACE_ROUTES = [
   "/app/board"
 ] as const;
 
+function createGatedScoringPort(): {
+  port: TranscriptionScoringPort;
+  waitForTranscribe: () => Promise<void>;
+  releaseTranscribe: () => void;
+} {
+  const stub = new StubTranscriptionScoringAdapter();
+  let shouldGate = true;
+  let enteredResolve: () => void = () => {};
+  let releaseResolve: () => void = () => {};
+  const enteredPromise = new Promise<void>((resolve) => {
+    enteredResolve = resolve;
+  });
+  const releasePromise = new Promise<void>((resolve) => {
+    releaseResolve = resolve;
+  });
+
+  const port: TranscriptionScoringPort = {
+    async analyze(input) {
+      if (shouldGate) {
+        shouldGate = false;
+        enteredResolve();
+        await releasePromise;
+      }
+      return stub.analyze(input);
+    }
+  };
+
+  return {
+    port,
+    waitForTranscribe: () => enteredPromise,
+    releaseTranscribe: () => releaseResolve()
+  };
+}
+
 async function auditRouteAtViewport(
   page: Page,
   baseUrl: string,
   route: string,
-  viewport: (typeof VIEWPORTS)[number]
+  viewport: (typeof VIEWPORTS)[number],
+  options: {
+    expectPrimaryNav: boolean;
+    readyTestId?: string;
+  }
 ): Promise<void> {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
-  await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle" });
+  await page.goto(`${baseUrl}${route}`, {
+    waitUntil: options.readyTestId ? "domcontentloaded" : "networkidle"
+  });
 
   await page.locator(".sv-root").first().waitFor({ state: "visible" });
+  if (options.readyTestId) {
+    await page.getByTestId(options.readyTestId).waitFor({ state: "visible" });
+  }
   await page.evaluate(() => document.fonts.ready);
 
-  const metrics = await page.evaluate(() => {
+  const metrics = await page.evaluate((expectPrimaryNav) => {
     const svRoot = document.querySelector(".sv-root");
     const rootStyle = svRoot ? window.getComputedStyle(svRoot) : null;
     const bodyStyle = window.getComputedStyle(document.body);
@@ -49,6 +98,26 @@ async function auditRouteAtViewport(
     const loadedFonts = Array.from(document.fonts)
       .filter((face) => face.status === "loaded")
       .map((face) => face.family.replace(/["']/g, ""));
+
+    const navEl = document.querySelector("header nav.sv-nav");
+    const navStyle = navEl ? window.getComputedStyle(navEl) : null;
+    const navRect = navEl ? navEl.getBoundingClientRect() : null;
+    const navLinkBounds = navEl
+      ? Array.from(navEl.querySelectorAll("a")).map((link) => {
+          const r = link.getBoundingClientRect();
+          return {
+            text: link.textContent?.trim() ?? "",
+            left: r.left,
+            right: r.right,
+            width: r.width,
+            height: r.height
+          };
+        })
+      : [];
+
+    const navToggleEl = document.querySelector("header .sv-nav-toggle");
+    const navToggleStyle = navToggleEl ? window.getComputedStyle(navToggleEl) : null;
+    const navToggleRect = navToggleEl ? navToggleEl.getBoundingClientRect() : null;
 
     return {
       svRootCount: document.querySelectorAll(".sv-root").length,
@@ -58,9 +127,24 @@ async function auditRouteAtViewport(
       tokenLime: htmlStyle.getPropertyValue("--sv-acid-lime").trim(),
       loadedFonts: [...new Set(loadedFonts)],
       scrollWidth: document.documentElement.scrollWidth,
-      clientWidth: document.documentElement.clientWidth
+      clientWidth: document.documentElement.clientWidth,
+      innerWidth: window.innerWidth,
+      nav: expectPrimaryNav
+        ? {
+            present: Boolean(navEl),
+            display: navStyle?.display ?? null,
+            visibility: navStyle?.visibility ?? null,
+            width: navRect?.width ?? 0,
+            height: navRect?.height ?? 0,
+            left: navRect?.left ?? 0,
+            right: navRect?.right ?? 0,
+            linkBounds: navLinkBounds,
+            toggleDisplay: navToggleStyle?.display ?? null,
+            toggleWidth: navToggleRect?.width ?? 0
+          }
+        : null
     };
-  });
+  }, options.expectPrimaryNav);
 
   assert.equal(
     metrics.svRootCount,
@@ -93,9 +177,71 @@ async function auditRouteAtViewport(
   }
 
   assert.ok(
-    metrics.scrollWidth <= metrics.clientWidth,
-    `[${viewport.label} ${route}] horizontal overflow detected: scrollWidth=${metrics.scrollWidth} > clientWidth=${metrics.clientWidth}`
+    metrics.scrollWidth <= metrics.innerWidth &&
+      metrics.scrollWidth <= metrics.clientWidth,
+    `[${viewport.label} ${route}] horizontal overflow detected: scrollWidth=${metrics.scrollWidth}, innerWidth=${metrics.innerWidth}, clientWidth=${metrics.clientWidth}`
   );
+
+  if (metrics.nav) {
+    assert.equal(
+      metrics.nav.present,
+      true,
+      `[${viewport.label} ${route}] expected header nav.sv-nav to exist`
+    );
+    if (viewport.width >= 768) {
+      assert.notEqual(
+        metrics.nav.display,
+        "none",
+        `[${viewport.label} ${route}] expected nav.sv-nav to be visible at ${viewport.width}px`
+      );
+      assert.equal(
+        metrics.nav.visibility,
+        "visible",
+        `[${viewport.label} ${route}] expected nav.sv-nav visibility=visible`
+      );
+      assert.ok(
+        metrics.nav.width > 0 && metrics.nav.height > 0,
+        `[${viewport.label} ${route}] expected non-zero nav.sv-nav bounds, got ${JSON.stringify(metrics.nav)}`
+      );
+      assert.ok(
+        metrics.nav.left >= 0 && metrics.nav.right <= metrics.innerWidth,
+        `[${viewport.label} ${route}] nav.sv-nav clipped viewport: left=${metrics.nav.left}, right=${metrics.nav.right}, innerWidth=${metrics.innerWidth}`
+      );
+      assert.ok(
+        metrics.nav.linkBounds.length >= 3,
+        `[${viewport.label} ${route}] expected navigation links inside nav.sv-nav`
+      );
+      for (const link of metrics.nav.linkBounds) {
+        assert.ok(
+          link.width > 0 &&
+            link.height > 0 &&
+            link.left >= 0 &&
+            link.right <= metrics.innerWidth,
+          `[${viewport.label} ${route}] nav link "${link.text}" outside viewport bounds: ${JSON.stringify(link)}`
+        );
+      }
+      assert.equal(
+        metrics.nav.toggleDisplay,
+        "none",
+        `[${viewport.label} ${route}] expected mobile nav toggle to be hidden at ${viewport.width}px`
+      );
+    } else {
+      assert.equal(
+        metrics.nav.display,
+        "none",
+        `[${viewport.label} ${route}] expected desktop nav.sv-nav hidden on mobile`
+      );
+      assert.notEqual(
+        metrics.nav.toggleDisplay,
+        "none",
+        `[${viewport.label} ${route}] expected mobile nav toggle visible on mobile`
+      );
+      assert.ok(
+        metrics.nav.toggleWidth > 0,
+        `[${viewport.label} ${route}] expected mobile nav toggle non-zero width`
+      );
+    }
+  }
 
   // Verify keyboard :focus-visible ring activates on Tab navigation
   let focusInfo: {
@@ -144,14 +290,28 @@ async function auditRouteAtViewport(
 }
 
 export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
-  const server = await startE2eServer();
+  const gate = createGatedScoringPort();
+  const server = await startE2eServer({
+    transcriptionScoring: gate.port,
+    queueOptions: { stageDelayMs: 30 }
+  });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
 
   try {
-    for (const route of PUBLIC_AND_AUTH_ROUTES) {
+    for (const route of PUBLIC_ROUTES) {
       for (const viewport of VIEWPORTS) {
-        await auditRouteAtViewport(page, server.baseUrl, route, viewport);
+        await auditRouteAtViewport(page, server.baseUrl, route, viewport, {
+          expectPrimaryNav: true
+        });
+      }
+    }
+
+    for (const route of AUTH_ROUTES) {
+      for (const viewport of VIEWPORTS) {
+        await auditRouteAtViewport(page, server.baseUrl, route, viewport, {
+          expectPrimaryNav: false
+        });
       }
     }
 
@@ -160,10 +320,54 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
 
     for (const route of WORKSPACE_ROUTES) {
       for (const viewport of VIEWPORTS) {
-        await auditRouteAtViewport(page, server.baseUrl, route, viewport);
+        await auditRouteAtViewport(page, server.baseUrl, route, viewport, {
+          expectPrimaryNav: true
+        });
       }
     }
+
+    // Create a real Configure -> Job (/app/jobs/:id) -> Project (/app/projects/:id) flow
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+    await page
+      .getByLabel("YouTube source URL")
+      .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    await page.getByTestId("generate-clips-btn").click();
+    await page.waitForURL("**/app/jobs/**");
+    await gate.waitForTranscribe();
+    await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
+
+    const jobRoute = new URL(page.url()).pathname;
+    const jobId = jobRoute.split("/").pop()!;
+    for (const viewport of VIEWPORTS) {
+      await auditRouteAtViewport(page, server.baseUrl, jobRoute, viewport, {
+        expectPrimaryNav: true,
+        readyTestId: "job-stage-card"
+      });
+    }
+
+    const headers = await getBearerHeaders(page);
+    gate.releaseTranscribe();
+    await server.instance.services.queue.waitForIdle();
+
+    const jobStatusRes = await page.request.get(`${server.baseUrl}/api/jobs/${jobId}`, {
+      headers
+    });
+    assert.equal(jobStatusRes.status(), 200);
+    const jobStatusJson = (await jobStatusRes.json()) as {
+      job: { projectId: string; status: string };
+    };
+    assert.equal(jobStatusJson.job.status, "completed");
+
+    const projectRoute = `/app/projects/${jobStatusJson.job.projectId}`;
+    for (const viewport of VIEWPORTS) {
+      await auditRouteAtViewport(page, server.baseUrl, projectRoute, viewport, {
+        expectPrimaryNav: true,
+        readyTestId: "moment-ranked-list"
+      });
+    }
   } finally {
+    gate.releaseTranscribe();
     await context.close();
     await server.close();
   }

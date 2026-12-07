@@ -28,13 +28,13 @@ export function OutOfMinutesModal({
   onBalanceUpdated
 }: OutOfMinutesModalProps) {
   const { session } = useAuth();
-  const isOwner = session?.actor.isOwner ?? true;
+  const isOwner = session?.actor.isOwner ?? false;
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [busyAction, setBusyAction] = useState<"topup" | "upgrade" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleBuyTopup = async () => {
-    if (!options.topUp.available) return;
+    if (!isOwner || !options.topUp.available) return;
     setError(null);
     setBusyAction("topup");
     try {
@@ -53,7 +53,7 @@ export function OutOfMinutesModal({
   };
 
   const handleUpgrade = async () => {
-    if (!options.upgrade.available) return;
+    if (!isOwner || !options.upgrade.available) return;
     setError(null);
     setBusyAction("upgrade");
     try {
@@ -204,16 +204,18 @@ export function OutOfMinutesModal({
             size="sm"
             fullWidth
             data-testid="oom-topup-btn"
-            disabled={!options.topUp.available || busyAction !== null}
+            disabled={!isOwner || !options.topUp.available || busyAction !== null}
             onClick={() => void handleBuyTopup()}
           >
             {busyAction === "topup"
               ? "Purchasing top-up..."
-              : options.topUp.available
-                ? `Buy ${options.topUp.packLabel} (${formatPriceFromCents(
-                    options.topUp.priceCents
-                  )})`
-                : "Requires Pro or Agency plan"}
+              : !isOwner
+                ? "Account Owner required"
+                : options.topUp.available
+                  ? `Buy ${options.topUp.packLabel} (${formatPriceFromCents(
+                      options.topUp.priceCents
+                    )})`
+                  : "Requires Pro or Agency plan"}
           </SkeuoButton>
         </RecessedWell>
 
@@ -247,7 +249,7 @@ export function OutOfMinutesModal({
             <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
               {options.upgrade.description}
             </Typography>
-            {options.upgrade.available ? (
+            {isOwner && options.upgrade.available ? (
               <SegmentedTabs
                 ariaLabel="Billing interval"
                 size="sm"
@@ -266,16 +268,18 @@ export function OutOfMinutesModal({
             size="sm"
             fullWidth
             data-testid="oom-upgrade-btn"
-            disabled={!options.upgrade.available || busyAction !== null}
+            disabled={!isOwner || !options.upgrade.available || busyAction !== null}
             onClick={() => void handleUpgrade()}
           >
             {busyAction === "upgrade"
               ? "Upgrading plan..."
-              : options.upgrade.available
-                ? `Upgrade to ${options.upgrade.planName} (${formatPriceFromCents(
-                    upgradeDisplayPriceCents
-                  )}/mo)`
-                : "Already on Agency"}
+              : !isOwner
+                ? "Account Owner required"
+                : options.upgrade.available
+                  ? `Upgrade to ${options.upgrade.planName} (${formatPriceFromCents(
+                      upgradeDisplayPriceCents
+                    )}/mo)`
+                  : "Already on Agency"}
           </SkeuoButton>
         </RecessedWell>
       </div>
