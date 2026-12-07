@@ -238,6 +238,114 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       const el = document.querySelector('[data-testid="seat-capacity-badge"]');
       return el?.textContent?.includes("4/4 seats") ?? false;
     });
+
+    // Skeuomorphic studio surfaces, tabular capacity readouts, LED indicators, :focus-visible, and desktop + 375px mobile overflow
+    const workspacesSkeuoCheck = await page.evaluate(() => {
+      const root = document.querySelector(".sv-root");
+      const capacityCards = Array.from(
+        document.querySelectorAll('[data-testid="workspaces-capacity-panel"] > section')
+      );
+      const workspaceCards = Array.from(
+        document.querySelectorAll('[data-testid="workspaces-list-section"] > article')
+      );
+      const presetsPanel = document.querySelector('[data-testid="workspace-presets-panel"]');
+      const deletionPanel = document.querySelector('[data-testid="account-deletion-section"]');
+      const editorForm = document.querySelector('[data-testid="workspace-editor-form"]');
+      const allChassisValid =
+        capacityCards.length === 2 &&
+        capacityCards.every((el) => el.classList.contains("skeuo-chassis")) &&
+        workspaceCards.length >= 3 &&
+        workspaceCards.every((el) => el.classList.contains("skeuo-chassis")) &&
+        Boolean(presetsPanel?.classList.contains("skeuo-chassis")) &&
+        Boolean(deletionPanel?.classList.contains("skeuo-chassis")) &&
+        Boolean(editorForm?.closest(".skeuo-chassis"));
+
+      const wellCount = document.querySelectorAll(".sv-root .skeuo-well").length;
+      const ledCount = document.querySelectorAll(".sv-root .skeuo-led").length;
+
+      const tabularSelectors = [
+        '[data-testid="workspace-capacity-badge"]',
+        '[data-testid="seat-capacity-badge"]'
+      ];
+      const nonTabular = tabularSelectors.filter((sel) => {
+        const el = document.querySelector(sel);
+        return !el || !getComputedStyle(el).fontVariantNumeric.includes("tabular-nums");
+      });
+
+      return {
+        hasSvRoot: Boolean(root),
+        allChassisValid,
+        wellCount,
+        ledCount,
+        nonTabular,
+        desktopScrollWidth: document.documentElement.scrollWidth,
+        desktopInnerWidth: window.innerWidth
+      };
+    });
+    assert.equal(workspacesSkeuoCheck.hasSvRoot, true);
+    assert.equal(
+      workspacesSkeuoCheck.allChassisValid,
+      true,
+      "Expected .skeuo-chassis on capacity, seat, workspace, editor, presets, and deletion panels"
+    );
+    assert.ok(
+      workspacesSkeuoCheck.wellCount >= 6,
+      `Expected recessed .skeuo-well surfaces on /app/workspaces, got ${workspacesSkeuoCheck.wellCount}`
+    );
+    assert.ok(
+      workspacesSkeuoCheck.ledCount >= 2,
+      `Expected status LED indicators (.skeuo-led) on /app/workspaces, got ${workspacesSkeuoCheck.ledCount}`
+    );
+    assert.deepEqual(
+      workspacesSkeuoCheck.nonTabular,
+      [],
+      `Expected tabular-nums on workspace/seat capacity badges: ${workspacesSkeuoCheck.nonTabular.join(", ")}`
+    );
+    assert.ok(
+      workspacesSkeuoCheck.desktopScrollWidth <= workspacesSkeuoCheck.desktopInnerWidth,
+      `Desktop overflow on /app/workspaces: ${workspacesSkeuoCheck.desktopScrollWidth} > ${workspacesSkeuoCheck.desktopInnerWidth}`
+    );
+
+    const seatEmailInput = page.getByLabel("Team member email");
+    await seatEmailInput.focus();
+    const seatEmailFocus = await seatEmailInput.evaluate((el) => ({
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(seatEmailFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      seatEmailFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on Team member email input"
+    );
+
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    const addSeatBtn = page.getByTestId("add-seat-btn");
+    const addSeatBtnFocus = await addSeatBtn.evaluate((el) => ({
+      isActiveElement: document.activeElement === el,
+      matchesFocusVisible: el.matches(":focus-visible"),
+      boxShadow: window.getComputedStyle(el).boxShadow
+    }));
+    assert.equal(addSeatBtnFocus.isActiveElement, true);
+    assert.equal(addSeatBtnFocus.matchesFocusVisible, true);
+    assert.notEqual(
+      addSeatBtnFocus.boxShadow,
+      "none",
+      "Expected explicit :focus-visible box-shadow on add-seat-btn"
+    );
+
+    const originalViewport = page.viewportSize() ?? { width: 1280, height: 720 };
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobileOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    await page.setViewportSize(originalViewport);
+    assert.ok(
+      mobileOverflow.scrollWidth <= mobileOverflow.innerWidth,
+      `375px mobile overflow on /app/workspaces: ${JSON.stringify(mobileOverflow)}`
+    );
   } finally {
     await context.close();
     await server.close();
