@@ -25,10 +25,30 @@ import {
 } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { LookPreview } from "../components/LookPreview.js";
+import { PageHeader } from "../components/layout/index.js";
+import {
+  Banner,
+  Checkbox,
+  Field,
+  HardwareChassis,
+  Icon,
+  Input,
+  LoadingChassis,
+  Modal,
+  RecessedWell,
+  Select,
+  SkeuoBadge,
+  SkeuoButton,
+  StatusLed,
+  Typography,
+  type SkeuoBadgeVariant,
+  type StatusLedTone
+} from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { clearStoredPendingSource } from "../lib/pending-source.js";
-import { Link, navigate } from "../lib/router.js";
+import { navigate } from "../lib/router.js";
+import "./workspaces-billing.css";
 
 interface WorkspaceFormState {
   name: string;
@@ -126,10 +146,13 @@ function parseCsvList(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
-const SEAT_STATUS_BADGE: Record<SeatStatus, { label: string; className: string }> = {
-  active: { label: "Active", className: "badge badge-lime" },
-  invited: { label: "Invited (pending)", className: "badge badge-amber" },
-  suspended: { label: "Suspended", className: "badge badge-warn" }
+const SEAT_STATUS_META: Record<
+  SeatStatus,
+  { label: string; badgeVariant: SkeuoBadgeVariant; ledTone: StatusLedTone }
+> = {
+  active: { label: "Active", badgeVariant: "lime", ledTone: "lime" },
+  invited: { label: "Invited (pending)", badgeVariant: "warning", ledTone: "warning" },
+  suspended: { label: "Suspended", badgeVariant: "danger", ledTone: "danger" }
 };
 
 /**
@@ -576,213 +599,249 @@ export function WorkspacesPage() {
 
   return (
     <AppShell>
-      <div className="stack-lg">
-        <div className="row-between">
-          <div className="stack-sm">
-            <h1 style={{ margin: 0, fontSize: "1.875rem" }}>
-              Client Workspaces &amp; Brand Kits
-            </h1>
-            <p className="muted" style={{ margin: 0 }}>
-              Every client gets their own isolated setup, saved styles, named Configure
-              presets, and credential-safe duplication—even to prepare before upgrading.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            data-testid="new-workspace-btn"
-            onClick={enterCreateMode}
-          >
-            + New workspace
-          </button>
-        </div>
+      <div className="sv-stack-lg">
+        <PageHeader
+          eyebrow="Workspace Administration"
+          title="Client Workspaces & Brand Kits"
+          description="Every client gets their own isolated setup, saved styles, named Configure presets, and credential-safe duplication—even to prepare before upgrading."
+          actions={
+            <SkeuoButton
+              variant="lime"
+              size="md"
+              data-testid="new-workspace-btn"
+              onClick={enterCreateMode}
+            >
+              <Icon name="add" size={16} />
+              <span>New workspace</span>
+            </SkeuoButton>
+          }
+        />
 
         {error ? (
-          <div className="error-banner" role="alert" data-testid="workspaces-error-banner">
+          <Banner tone="danger" role="alert" testId="workspaces-error-banner">
             {error}
-          </div>
+          </Banner>
         ) : null}
 
         {notice ? (
-          <div className="pending-source-banner" data-testid="workspace-created-banner">
-            <strong>{notice}</strong>
-          </div>
+          <Banner tone="lime" testId="workspace-created-banner">
+            {notice}
+          </Banner>
         ) : null}
 
         {/* Plan Workspace & Team Seat Capacity */}
         {limits ? (
-          <div className="grid-2" data-testid="workspaces-capacity-panel">
-            <section className="card stack-sm">
-              <div className="row-between">
-                <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Workspace capacity</h2>
-                <span className="badge badge-lime" data-testid="workspace-capacity-badge">
+          <div className="sv-grid-2" data-testid="workspaces-capacity-panel">
+            <HardwareChassis
+              as="section"
+              showScrews
+              screwSize="sm"
+              className="sv-card-pad sv-stack-sm"
+            >
+              <div className="sv-wb-row-between">
+                <Typography as="h2" variant="title-lg" tone="default">
+                  Workspace capacity
+                </Typography>
+                <SkeuoBadge
+                  variant="lime"
+                  size="sm"
+                  className="sv-tabular"
+                  data-testid="workspace-capacity-badge"
+                >
                   {limits.enforcesCap
                     ? `${limits.usedWorkspaces}/${limits.maxWorkspaces} workspaces`
                     : `${limits.usedWorkspaces} prepared (Trial prep)`}
-                </span>
+                </SkeuoBadge>
               </div>
-              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+              <Typography as="p" variant="body-md" tone="muted">
                 {limits.plan === "free_trial"
-                  ? "Free Trial includes 1 active workspace and lets you prepare additional client setups before upgrading."
-                  : `${PLANS[limits.plan].name} includes up to ${limits.maxWorkspaces} isolated client workspaces.`}
-              </p>
+                  ? "Free Trial includes 1 active Workspace and lets you prepare additional client setups before upgrading."
+                  : `${PLANS[limits.plan].name} includes up to ${limits.maxWorkspaces} isolated client Workspaces.`}
+              </Typography>
               {limits.enforcesCap && !limits.canCreateMore && isOwner ? (
-                <div className="row-between">
-                  <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                <RecessedWell className="sv-wb-list-item">
+                  <Typography variant="label-sm" tone="muted" tabularNums>
                     Workspace limit reached ({limits.usedWorkspaces}/{limits.maxWorkspaces}).
-                  </span>
-                  <Link to="/app/billing" className="btn btn-sm btn-primary">
+                  </Typography>
+                  <SkeuoButton to="/app/billing" variant="lime" size="sm">
                     Upgrade plan
-                  </Link>
-                </div>
+                  </SkeuoButton>
+                </RecessedWell>
               ) : null}
-            </section>
+            </HardwareChassis>
 
-            <section className="card stack-sm" data-testid="workspaces-seat-panel">
-              <div className="row-between">
-                <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Team seats</h2>
+            <HardwareChassis
+              as="section"
+              showScrews
+              screwSize="sm"
+              className="sv-card-pad sv-stack-sm"
+              data-testid="workspaces-seat-panel"
+            >
+              <div className="sv-wb-row-between">
+                <Typography as="h2" variant="title-lg" tone="default">
+                  Team seats
+                </Typography>
                 {isOwner && seats ? (
-                  <span className="badge" data-testid="seat-capacity-badge">
+                  <SkeuoBadge
+                    variant="neutral"
+                    size="sm"
+                    className="sv-tabular"
+                    data-testid="seat-capacity-badge"
+                  >
                     {seats.usedSeats}/{seats.totalSeats} seats
-                    {seats.extraSeats > 0 ? ` (${seats.includedSeats} + ${seats.extraSeats} add-on)` : ""}
-                  </span>
+                    {seats.extraSeats > 0
+                      ? ` (${seats.includedSeats} + ${seats.extraSeats} add-on)`
+                      : ""}
+                  </SkeuoBadge>
                 ) : null}
               </div>
 
               {isOwner && seats ? (
                 <>
-                  <div className="stack-sm">
+                  <div className="sv-stack-sm">
                     {seats.seats.map((seat) => {
-                      const statusMeta = SEAT_STATUS_BADGE[seat.status];
+                      const statusMeta = SEAT_STATUS_META[seat.status];
                       return (
-                        <div
+                        <RecessedWell
                           key={seat.id}
-                          className="row-between card-subtle"
+                          className="sv-wb-list-item"
                           data-testid={`seat-row-${seat.id}`}
                         >
-                          <div>
-                            <strong>{seat.name}</strong>{" "}
-                            <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                            <Typography variant="title-md" tone="default">
+                              {seat.name}
+                            </Typography>
+                            <Typography
+                              variant="label-sm"
+                              tone="muted"
+                              style={{ wordBreak: "break-all" }}
+                            >
                               {seat.email}
-                            </span>
+                            </Typography>
                           </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+
+                          <div className="sv-cluster" style={{ gap: "8px" }}>
                             {seat.isOwner ? (
-                              <span className="badge badge-lime">Owner</span>
+                              <SkeuoBadge variant="lime" size="sm">
+                                <StatusLed size={7} tone="lime" />
+                                <span>Account Owner</span>
+                              </SkeuoBadge>
                             ) : (
                               <>
-                                <span
-                                  className={statusMeta.className}
+                                <SkeuoBadge
+                                  variant={statusMeta.badgeVariant}
+                                  size="sm"
                                   data-testid={`seat-status-${seat.id}`}
                                 >
-                                  {statusMeta.label}
-                                </span>
+                                  <StatusLed size={7} tone={statusMeta.ledTone} />
+                                  <span>{statusMeta.label}</span>
+                                </SkeuoBadge>
                                 {seat.status === "invited" ? (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
+                                  <SkeuoButton
+                                    variant="tab"
+                                    size="sm"
                                     data-testid={`resend-seat-${seat.id}`}
                                     disabled={busyKey === `resend_seat_${seat.id}`}
                                     onClick={() => void handleResendInvite(seat.id)}
                                   >
-                                    {busyKey === `resend_seat_${seat.id}` ? "Sending..." : "Resend invite"}
-                                  </button>
+                                    {busyKey === `resend_seat_${seat.id}`
+                                      ? "Sending..."
+                                      : "Resend invite"}
+                                  </SkeuoButton>
                                 ) : null}
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
+                                <SkeuoButton
+                                  variant="danger"
+                                  size="sm"
                                   disabled={busyKey === `rem_seat_${seat.id}`}
                                   onClick={() => void handleRemoveSeat(seat.id)}
                                 >
                                   Remove
-                                </button>
+                                </SkeuoButton>
                               </>
                             )}
                           </div>
-                        </div>
+                        </RecessedWell>
                       );
                     })}
                   </div>
 
-                  <form className="source-url-form" onSubmit={handleAddSeat}>
-                    <input
-                      type="email"
-                      aria-label="Team member email"
-                      placeholder="teammate@agency.com"
-                      className="input"
-                      style={{ flex: "1 1 180px" }}
-                      value={seatEmail}
-                      onChange={(event) => setSeatEmail(event.target.value)}
-                      required
-                    />
-                    <input
-                      type="text"
-                      aria-label="Team member name"
-                      placeholder="Name (optional)"
-                      className="input"
-                      style={{ flex: "1 1 120px" }}
-                      value={seatName}
-                      onChange={(event) => setSeatName(event.target.value)}
-                    />
-                    <button
+                  <form className="sv-wb-inline-form" onSubmit={handleAddSeat}>
+                    <div className="sv-wb-seat-email-field">
+                      <Input
+                        type="email"
+                        aria-label="Team member email"
+                        placeholder="teammate@agency.com"
+                        value={seatEmail}
+                        onChange={(event) => setSeatEmail(event.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="sv-wb-seat-name-field">
+                      <Input
+                        type="text"
+                        aria-label="Team member name"
+                        placeholder="Name (optional)"
+                        value={seatName}
+                        onChange={(event) => setSeatName(event.target.value)}
+                      />
+                    </div>
+                    <SkeuoButton
                       type="submit"
-                      className="btn btn-sm btn-primary"
+                      variant="lime"
+                      size="sm"
                       data-testid="add-seat-btn"
                       disabled={busyKey === "add_seat"}
                     >
                       Add seat
-                    </button>
+                    </SkeuoButton>
                   </form>
 
                   {seats.plan === "agency" ? (
-                    <div className="row-between">
-                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                    <div className="sv-wb-row-between">
+                      <Typography variant="label-sm" tone="muted" tabularNums>
                         Agency includes 3 seats. Extra seats are $29/mo each.
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
+                      </Typography>
+                      <SkeuoButton
+                        variant="tab"
+                        size="sm"
                         data-testid="buy-extra-seat-btn"
                         disabled={busyKey === "buy_extra_seat"}
                         onClick={() => void handleBuyExtraSeat()}
                       >
                         +1 extra seat ($29/mo)
-                      </button>
+                      </SkeuoButton>
                     </div>
                   ) : (
-                    <div className="row-between">
-                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                        {PLANS[seats.plan].name} includes 1 seat. Agency unlocks 3 included seats + add-on seat support.
-                      </span>
-                      <Link to="/app/billing" className="badge">
+                    <div className="sv-wb-row-between">
+                      <Typography variant="label-sm" tone="muted" tabularNums>
+                        {PLANS[seats.plan].name} includes 1 seat. Agency unlocks 3 included seats
+                        + add-on seat support.
+                      </Typography>
+                      <SkeuoButton to="/app/billing" variant="tab" size="sm">
                         Billing
-                      </Link>
+                      </SkeuoButton>
                     </div>
                   )}
                 </>
               ) : (
-                <p
-                  className="muted"
-                  style={{ margin: 0, fontSize: "0.8125rem" }}
-                  data-testid="member-owner-controls-note"
+                <Banner
+                  tone="info"
+                  role="status"
+                  testId="member-owner-controls-note"
                 >
                   Account owner controls billing, seats, and workspace deletion.
-                </p>
+                </Banner>
               )}
-            </section>
+            </HardwareChassis>
           </div>
         ) : null}
 
         {loading ? (
-          <div className="card">
-            <p className="muted" style={{ margin: 0 }}>
-              Loading client workspaces...
-            </p>
-          </div>
+          <LoadingChassis label="Loading client workspaces..." />
         ) : (
-          <div className="workspaces-layout">
+          <div className="sv-wb-workspaces-layout">
             {/* Left column: Workspace roster */}
-            <div className="stack-md" data-testid="workspaces-list-section">
+            <div className="sv-stack-md" data-testid="workspaces-list-section">
               {overviews.map((item) => {
                 const ws = item.workspace;
                 const isActive = ws.id === session.activeWorkspace.id;
@@ -791,670 +850,652 @@ export function WorkspacesPage() {
                 const igConn = item.socialConnections.find((c) => c.platform === "instagram");
 
                 return (
-                  <article
+                  <HardwareChassis
                     key={ws.id}
-                    className={`card stack-sm ${isSelected ? "card-prominent" : ""}`}
+                    as="article"
+                    showScrews={isSelected}
+                    screwSize="sm"
+                    className={[
+                      "sv-card-pad",
+                      "sv-stack-sm",
+                      isSelected ? "sv-wb-ws-card-selected" : ""
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     data-testid={`workspace-card-${ws.id}`}
                   >
-                    <div className="row-between">
-                      <div className="stack-sm" style={{ gap: "2px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <strong style={{ fontSize: "1.0625rem" }}>{ws.name}</strong>
+                    <div className="sv-wb-row-between">
+                      <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                          <Typography as="strong" variant="title-md" tone="default">
+                            {ws.name}
+                          </Typography>
                           {isActive ? (
-                            <span className="badge badge-lime">Active</span>
+                            <SkeuoBadge variant="lime" size="sm">
+                              <StatusLed size={7} tone="lime" />
+                              <span>Active</span>
+                            </SkeuoBadge>
                           ) : null}
-                          {ws.isDefault ? <span className="badge">Default</span> : null}
+                          {ws.isDefault ? (
+                            <SkeuoBadge variant="neutral" size="sm">
+                              Default
+                            </SkeuoBadge>
+                          ) : null}
                         </div>
-                        <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                          Creator: {ws.creatorName || "Not set"} · {CLIP_TYPE_LABELS[ws.defaultClipType]} ·{" "}
-                          {ws.aspectRatio} · {ws.captionStyle}
-                        </span>
+                        <Typography variant="label-sm" tone="muted">
+                          Creator: {ws.creatorName || "Not set"} ·{" "}
+                          {CLIP_TYPE_LABELS[ws.defaultClipType]} · {ws.aspectRatio} ·{" "}
+                          {ws.captionStyle}
+                        </Typography>
                       </div>
-                      <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                      <div className="sv-cluster" style={{ gap: "6px" }}>
                         <span
-                          className="color-dot"
+                          className="sv-wb-color-dot"
                           style={{ background: ws.primaryColor }}
                           title={`Primary color ${ws.primaryColor}`}
                         />
                         <span
-                          className="color-dot"
+                          className="sv-wb-color-dot"
                           style={{ background: ws.accentColor }}
                           title={`Accent color ${ws.accentColor}`}
                         />
                       </div>
                     </div>
 
-                    <div className="card-subtle stack-sm" data-testid={`ws-destinations-${ws.id}`}>
-                      <div className="row-between">
-                        <span style={{ fontSize: "0.8125rem" }}>
-                          <strong>YouTube Shorts:</strong>{" "}
+                    <RecessedWell
+                      className="sv-well-pad sv-stack-sm"
+                      data-testid={`ws-destinations-${ws.id}`}
+                    >
+                      <div className="sv-wb-row-between">
+                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                          <Typography variant="label-lg" tone="default">
+                            <strong>YouTube Shorts:</strong>{" "}
+                          </Typography>
                           {ytConn ? (
-                            <span className="badge badge-lime">{ytConn.handle}</span>
+                            <SkeuoBadge variant="lime" size="sm">
+                              <StatusLed size={7} tone="lime" />
+                              <span>{ytConn.handle}</span>
+                            </SkeuoBadge>
                           ) : (
-                            <span className="muted">Disconnected</span>
+                            <Typography variant="label-sm" tone="muted">
+                              Disconnected
+                            </Typography>
                           )}
-                        </span>
+                        </div>
                         {ytConn ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
+                          <SkeuoButton
+                            variant="tab"
+                            size="sm"
                             data-testid={`disconnect-yt-${ws.id}`}
                             disabled={busyKey === `disconn_${ws.id}_youtube`}
                             onClick={() => void handleDisconnectSocial(ws, "youtube")}
                           >
                             Disconnect YT
-                          </button>
+                          </SkeuoButton>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
+                          <SkeuoButton
+                            variant="tab"
+                            size="sm"
                             data-testid={`connect-yt-${ws.id}`}
                             disabled={busyKey === `conn_${ws.id}_youtube`}
                             onClick={() => void handleConnectSocial(ws, "youtube")}
                           >
                             Connect YT
-                          </button>
+                          </SkeuoButton>
                         )}
                       </div>
 
-                      <div className="row-between">
-                        <span style={{ fontSize: "0.8125rem" }}>
-                          <strong>Instagram Reels:</strong>{" "}
+                      <div className="sv-wb-row-between">
+                        <div className="sv-cluster" style={{ gap: "8px" }}>
+                          <Typography variant="label-lg" tone="default">
+                            <strong>Instagram Reels:</strong>{" "}
+                          </Typography>
                           {igConn ? (
-                            <span className="badge badge-lime">{igConn.handle}</span>
+                            <SkeuoBadge variant="lime" size="sm">
+                              <StatusLed size={7} tone="lime" />
+                              <span>{igConn.handle}</span>
+                            </SkeuoBadge>
                           ) : (
-                            <span className="muted">Disconnected</span>
+                            <Typography variant="label-sm" tone="muted">
+                              Disconnected
+                            </Typography>
                           )}
-                        </span>
+                        </div>
                         {igConn ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
+                          <SkeuoButton
+                            variant="tab"
+                            size="sm"
                             data-testid={`disconnect-ig-${ws.id}`}
                             disabled={busyKey === `disconn_${ws.id}_instagram`}
                             onClick={() => void handleDisconnectSocial(ws, "instagram")}
                           >
                             Disconnect IG
-                          </button>
+                          </SkeuoButton>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
+                          <SkeuoButton
+                            variant="tab"
+                            size="sm"
                             data-testid={`connect-ig-${ws.id}`}
                             disabled={busyKey === `conn_${ws.id}_instagram`}
                             onClick={() => void handleConnectSocial(ws, "instagram")}
                           >
                             Connect IG
-                          </button>
+                          </SkeuoButton>
                         )}
                       </div>
-                    </div>
+                    </RecessedWell>
 
-                    <div className="row-between">
-                      <span className="muted" style={{ fontSize: "0.8125rem" }}>
+                    <div className="sv-wb-row-between">
+                      <Typography variant="label-sm" tone="muted" tabularNums>
                         {item.presets.length} preset{item.presets.length === 1 ? "" : "s"} ·{" "}
                         {item.counts.sources} source{item.counts.sources === 1 ? "" : "s"} ·{" "}
                         {item.counts.projects} project{item.counts.projects === 1 ? "" : "s"} ·{" "}
                         {item.counts.clips} clip{item.counts.clips === 1 ? "" : "s"}
-                      </span>
-                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      </Typography>
+                      <div className="sv-cluster" style={{ gap: "8px" }}>
                         {!isActive ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
+                          <SkeuoButton
+                            variant="lime"
+                            size="sm"
                             data-testid={`switch-ws-${ws.id}`}
                             disabled={busyKey === `switch_${ws.id}`}
                             onClick={() => void handleSwitchWorkspace(ws)}
                           >
                             Switch
-                          </button>
+                          </SkeuoButton>
                         ) : null}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
+                        <SkeuoButton
+                          variant="tab"
+                          size="sm"
                           data-testid={`edit-ws-${ws.id}`}
                           onClick={() => selectWorkspaceForEdit(ws)}
                         >
                           Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
+                        </SkeuoButton>
+                        <SkeuoButton
+                          variant="tab"
+                          size="sm"
                           data-testid={`duplicate-ws-${ws.id}`}
                           disabled={busyKey === `dup_${ws.id}`}
                           onClick={() => void handleDuplicate(ws)}
                         >
                           {busyKey === `dup_${ws.id}` ? "Duplicating..." : "Duplicate"}
-                        </button>
+                        </SkeuoButton>
                         {isOwner && !ws.isDefault ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
+                          <SkeuoButton
+                            variant="danger"
+                            size="sm"
                             data-testid={`delete-ws-${ws.id}`}
                             disabled={busyKey === `del_${ws.id}`}
                             onClick={() => void handleDeleteWorkspace(ws)}
                           >
                             Delete
-                          </button>
+                          </SkeuoButton>
                         ) : null}
                       </div>
                     </div>
-                  </article>
+                  </HardwareChassis>
                 );
               })}
             </div>
 
             {/* Right column: Workspace Brand Kit Editor + Named Presets */}
-            <div className="stack-lg">
-              <form
-                className="card stack-md"
-                data-testid="workspace-editor-form"
-                onSubmit={handleSaveWorkspace}
-              >
-                <div className="row-between">
-                  <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
-                    {createMode
-                      ? "Create new client workspace"
-                      : `Brand kit & defaults — ${selectedOverview?.workspace.name ?? ""}`}
-                  </h2>
-                  {createMode ? (
-                    <span className="badge badge-lime">New client setup</span>
-                  ) : null}
-                </div>
+            <div className="sv-stack-lg">
+              <HardwareChassis showScrews screwSize="sm" className="sv-card-pad">
+                <form
+                  className="sv-stack-md"
+                  data-testid="workspace-editor-form"
+                  onSubmit={handleSaveWorkspace}
+                >
+                  <div className="sv-wb-row-between">
+                    <Typography as="h2" variant="title-lg" tone="default">
+                      {createMode
+                        ? "Create new client workspace"
+                        : `Brand kit & defaults — ${selectedOverview?.workspace.name ?? ""}`}
+                    </Typography>
+                    {createMode ? (
+                      <SkeuoBadge variant="lime" size="sm">
+                        <StatusLed size={7} tone="lime" />
+                        <span>New client setup</span>
+                      </SkeuoBadge>
+                    ) : null}
+                  </div>
 
-                <div className="grid-2">
-                  <div className="field">
-                    <label htmlFor="ws-name">Workspace name</label>
-                    <input
-                      id="ws-name"
-                      type="text"
-                      className="input"
-                      placeholder="e.g. Alex Rivera Podcast"
-                      value={form.name}
-                      onChange={(event) => setForm({ ...form, name: event.target.value })}
-                      required
-                    />
+                  <div className="sv-grid-2">
+                    <Field htmlFor="ws-name" label="Workspace name" required>
+                      <Input
+                        id="ws-name"
+                        type="text"
+                        placeholder="e.g. Alex Rivera Podcast"
+                        value={form.name}
+                        onChange={(event) => setForm({ ...form, name: event.target.value })}
+                        required
+                      />
+                    </Field>
+                    <Field htmlFor="ws-creator-name" label="Creator name">
+                      <Input
+                        id="ws-creator-name"
+                        type="text"
+                        placeholder="e.g. Alex Rivera"
+                        value={form.creatorName}
+                        onChange={(event) =>
+                          setForm({ ...form, creatorName: event.target.value })
+                        }
+                      />
+                    </Field>
                   </div>
-                  <div className="field">
-                    <label htmlFor="ws-creator-name">Creator name</label>
-                    <input
-                      id="ws-creator-name"
-                      type="text"
-                      className="input"
-                      placeholder="e.g. Alex Rivera"
-                      value={form.creatorName}
-                      onChange={(event) =>
-                        setForm({ ...form, creatorName: event.target.value })
-                      }
-                    />
-                  </div>
-                </div>
 
-                <div className="grid-2">
-                  <div className="field">
-                    <label htmlFor="ws-caption-style">Caption style</label>
-                    <select
-                      id="ws-caption-style"
-                      className="input"
-                      value={form.captionStyle}
-                      onChange={(event) =>
-                        setForm({ ...form, captionStyle: event.target.value })
-                      }
-                    >
-                      {CAPTION_STYLES.map((style) => (
-                        <option key={style.id} value={style.id}>
-                          {style.label}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="sv-grid-2">
+                    <Field htmlFor="ws-caption-style" label="Caption style">
+                      <Select
+                        id="ws-caption-style"
+                        value={form.captionStyle}
+                        onChange={(event) =>
+                          setForm({ ...form, captionStyle: event.target.value })
+                        }
+                        options={CAPTION_STYLES.map((style) => ({
+                          value: style.id,
+                          label: style.label
+                        }))}
+                      />
+                    </Field>
+                    <Field htmlFor="ws-font-family" label="Font family">
+                      <Select
+                        id="ws-font-family"
+                        value={form.fontFamily}
+                        onChange={(event) =>
+                          setForm({ ...form, fontFamily: event.target.value })
+                        }
+                        options={EDITOR_FONT_FAMILIES.map((font) => ({
+                          value: font,
+                          label: font
+                        }))}
+                      />
+                    </Field>
                   </div>
-                  <div className="field">
-                    <label htmlFor="ws-font-family">Font family</label>
-                    <select
-                      id="ws-font-family"
-                      className="input"
-                      value={form.fontFamily}
-                      onChange={(event) =>
-                        setForm({ ...form, fontFamily: event.target.value })
-                      }
-                    >
-                      {EDITOR_FONT_FAMILIES.map((font) => (
-                        <option key={font} value={font}>
-                          {font}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
 
-                <div className="grid-2">
-                  <div className="field">
-                    <label htmlFor="ws-primary-color">Primary color</label>
-                    <input
-                      id="ws-primary-color"
-                      type="text"
-                      className="input"
-                      value={form.primaryColor}
-                      onChange={(event) =>
-                        setForm({ ...form, primaryColor: event.target.value })
-                      }
-                    />
+                  <div className="sv-grid-2">
+                    <Field htmlFor="ws-primary-color" label="Primary color">
+                      <Input
+                        id="ws-primary-color"
+                        type="text"
+                        value={form.primaryColor}
+                        onChange={(event) =>
+                          setForm({ ...form, primaryColor: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field htmlFor="ws-accent-color" label="Accent color">
+                      <Input
+                        id="ws-accent-color"
+                        type="text"
+                        value={form.accentColor}
+                        onChange={(event) =>
+                          setForm({ ...form, accentColor: event.target.value })
+                        }
+                      />
+                    </Field>
                   </div>
-                  <div className="field">
-                    <label htmlFor="ws-accent-color">Accent color</label>
-                    <input
-                      id="ws-accent-color"
-                      type="text"
-                      className="input"
-                      value={form.accentColor}
-                      onChange={(event) =>
-                        setForm({ ...form, accentColor: event.target.value })
-                      }
-                    />
-                  </div>
-                </div>
 
-                <div className="grid-2">
-                  <div className="field">
-                    <label htmlFor="ws-logo-url">Logo / watermark URL</label>
-                    <input
-                      id="ws-logo-url"
-                      type="text"
-                      className="input"
-                      placeholder="https://cdn.example.com/client-logo.png"
-                      value={form.logoUrl}
-                      onChange={(event) => setForm({ ...form, logoUrl: event.target.value })}
-                    />
+                  <div className="sv-grid-2">
+                    <Field htmlFor="ws-logo-url" label="Logo / watermark URL">
+                      <Input
+                        id="ws-logo-url"
+                        type="text"
+                        placeholder="https://cdn.example.com/client-logo.png"
+                        value={form.logoUrl}
+                        onChange={(event) => setForm({ ...form, logoUrl: event.target.value })}
+                      />
+                    </Field>
+                    <div style={{ alignSelf: "end" }}>
+                      <Checkbox
+                        label={`Workspace watermark (${form.watermarkEnabled ? "On" : "Off"})`}
+                        checked={form.watermarkEnabled}
+                        onChange={(event) =>
+                          setForm({ ...form, watermarkEnabled: event.target.checked })
+                        }
+                      />
+                    </div>
                   </div>
-                  <label className="kv-item toggle-item" style={{ alignSelf: "end" }}>
-                    <input
-                      type="checkbox"
-                      checked={form.watermarkEnabled}
-                      onChange={(event) =>
-                        setForm({ ...form, watermarkEnabled: event.target.checked })
-                      }
-                    />
-                    <span>Workspace watermark ({form.watermarkEnabled ? "On" : "Off"})</span>
-                  </label>
-                </div>
 
-                <div className="grid-2">
-                  <div className="field">
-                    <label htmlFor="ws-clip-type">Default clip type</label>
-                    <select
-                      id="ws-clip-type"
-                      className="input"
-                      value={form.defaultClipType}
-                      onChange={(event) =>
-                        setForm({
-                          ...form,
-                          defaultClipType: event.target.value as ClipType
-                        })
-                      }
-                    >
-                      {CLIP_TYPES.map((ct) => (
-                        <option key={ct} value={ct}>
-                          {CLIP_TYPE_LABELS[ct]}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="sv-grid-2">
+                    <Field htmlFor="ws-clip-type" label="Default clip type">
+                      <Select
+                        id="ws-clip-type"
+                        value={form.defaultClipType}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            defaultClipType: event.target.value as ClipType
+                          })
+                        }
+                        options={CLIP_TYPES.map((ct) => ({
+                          value: ct,
+                          label: CLIP_TYPE_LABELS[ct]
+                        }))}
+                      />
+                    </Field>
+                    <Field htmlFor="ws-quality-mode" label="Default quality mode">
+                      <Select
+                        id="ws-quality-mode"
+                        value={form.qualityMode}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            qualityMode: event.target.value as QualityMode
+                          })
+                        }
+                        options={QUALITY_MODES.map((qm) => ({
+                          value: qm,
+                          label: QUALITY_MODE_LABELS[qm]
+                        }))}
+                      />
+                    </Field>
                   </div>
-                  <div className="field">
-                    <label htmlFor="ws-quality-mode">Default quality mode</label>
-                    <select
-                      id="ws-quality-mode"
-                      className="input"
-                      value={form.qualityMode}
-                      onChange={(event) =>
-                        setForm({
-                          ...form,
-                          qualityMode: event.target.value as QualityMode
-                        })
-                      }
-                    >
-                      {QUALITY_MODES.map((qm) => (
-                        <option key={qm} value={qm}>
-                          {QUALITY_MODE_LABELS[qm]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
 
-                <div className="grid-2">
-                  <div className="field">
-                    <label htmlFor="ws-aspect-ratio">Framing / aspect ratio</label>
-                    <select
-                      id="ws-aspect-ratio"
-                      className="input"
-                      value={form.aspectRatio}
-                      onChange={(event) =>
-                        setForm({
-                          ...form,
-                          aspectRatio: event.target.value as AspectRatio
-                        })
-                      }
-                    >
-                      {ASPECT_RATIOS.map((ar) => (
-                        <option key={ar} value={ar}>
-                          {ar}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="sv-grid-2">
+                    <Field htmlFor="ws-aspect-ratio" label="Framing / aspect ratio">
+                      <Select
+                        id="ws-aspect-ratio"
+                        value={form.aspectRatio}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            aspectRatio: event.target.value as AspectRatio
+                          })
+                        }
+                        options={ASPECT_RATIOS.map((ar) => ({
+                          value: ar,
+                          label: ar
+                        }))}
+                      />
+                    </Field>
+                    <Field htmlFor="ws-language" label="Language">
+                      <Select
+                        id="ws-language"
+                        value={form.language}
+                        onChange={(event) => setForm({ ...form, language: event.target.value })}
+                        options={SUPPORTED_LANGUAGES.map((lang) => ({
+                          value: lang.code,
+                          label: lang.label
+                        }))}
+                      />
+                    </Field>
                   </div>
-                  <div className="field">
-                    <label htmlFor="ws-language">Language</label>
-                    <select
-                      id="ws-language"
-                      className="input"
-                      value={form.language}
-                      onChange={(event) => setForm({ ...form, language: event.target.value })}
-                    >
-                      {SUPPORTED_LANGUAGES.map((lang) => (
-                        <option key={lang.code} value={lang.code}>
-                          {lang.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
 
-                <div className="grid-3">
-                  <div className="field">
-                    <label htmlFor="ws-duration-mode">Duration mode</label>
-                    <select
-                      id="ws-duration-mode"
-                      className="input"
-                      value={form.durationMode}
-                      onChange={(event) =>
-                        setForm({
-                          ...form,
-                          durationMode: event.target.value as DurationMode
-                        })
-                      }
-                    >
-                      {DURATION_MODES.map((dm) => (
-                        <option key={dm} value={dm}>
-                          {dm === "auto" ? "Auto" : "Custom"}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="sv-grid-3">
+                    <Field htmlFor="ws-duration-mode" label="Duration mode">
+                      <Select
+                        id="ws-duration-mode"
+                        value={form.durationMode}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            durationMode: event.target.value as DurationMode
+                          })
+                        }
+                        options={DURATION_MODES.map((dm) => ({
+                          value: dm,
+                          label: dm === "auto" ? "Auto" : "Custom"
+                        }))}
+                      />
+                    </Field>
+                    <Field htmlFor="ws-duration-min" label="Min duration (sec)">
+                      <Input
+                        id="ws-duration-min"
+                        type="number"
+                        min={5}
+                        max={180}
+                        value={form.durationMinSec}
+                        onChange={(event) =>
+                          setForm({ ...form, durationMinSec: Number(event.target.value) || 5 })
+                        }
+                      />
+                    </Field>
+                    <Field htmlFor="ws-duration-max" label="Max duration (sec)">
+                      <Input
+                        id="ws-duration-max"
+                        type="number"
+                        min={5}
+                        max={180}
+                        value={form.durationMaxSec}
+                        onChange={(event) =>
+                          setForm({ ...form, durationMaxSec: Number(event.target.value) || 60 })
+                        }
+                      />
+                    </Field>
                   </div>
-                  <div className="field">
-                    <label htmlFor="ws-duration-min">Min duration (sec)</label>
-                    <input
-                      id="ws-duration-min"
-                      type="number"
-                      min={5}
-                      max={180}
-                      className="input"
-                      value={form.durationMinSec}
-                      onChange={(event) =>
-                        setForm({ ...form, durationMinSec: Number(event.target.value) || 5 })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="ws-duration-max">Max duration (sec)</label>
-                    <input
-                      id="ws-duration-max"
-                      type="number"
-                      min={5}
-                      max={180}
-                      className="input"
-                      value={form.durationMaxSec}
-                      onChange={(event) =>
-                        setForm({ ...form, durationMaxSec: Number(event.target.value) || 60 })
-                      }
-                    />
-                  </div>
-                </div>
 
-                <div className="kv-list" style={{ marginTop: 0 }}>
-                  <label className="kv-item toggle-item">
-                    <input
-                      type="checkbox"
+                  <div className="sv-grid-2">
+                    <Checkbox
+                      label={`Auto Hook (${form.autoHook ? "On" : "Off"})`}
                       checked={form.autoHook}
                       onChange={(event) =>
                         setForm({ ...form, autoHook: event.target.checked })
                       }
                     />
-                    <span>Auto Hook ({form.autoHook ? "On" : "Off"})</span>
-                  </label>
-                  <label className="kv-item toggle-item">
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      label={`Smart Reframing (${form.smartReframing ? "On" : "Off"})`}
                       checked={form.smartReframing}
                       onChange={(event) =>
                         setForm({ ...form, smartReframing: event.target.checked })
                       }
                     />
-                    <span>Smart Reframing ({form.smartReframing ? "On" : "Off"})</span>
-                  </label>
-                  <label className="kv-item toggle-item">
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      label={`AI Music (${form.aiMusic ? "On" : "Off"})`}
                       checked={form.aiMusic}
                       onChange={(event) =>
                         setForm({ ...form, aiMusic: event.target.checked })
                       }
                     />
-                    <span>AI Music ({form.aiMusic ? "On" : "Off"})</span>
-                  </label>
-                  <label className="kv-item toggle-item">
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      label={`Background / Split-screen (${form.splitScreenEnabled ? "On" : "Off"})`}
                       checked={form.splitScreenEnabled}
                       onChange={(event) =>
                         setForm({ ...form, splitScreenEnabled: event.target.checked })
                       }
                     />
-                    <span>
-                      Background / Split-screen ({form.splitScreenEnabled ? "On" : "Off"})
-                    </span>
-                  </label>
-                </div>
+                  </div>
 
-                {form.splitScreenEnabled ? (
-                  <div className="grid-2">
-                    <div className="field">
-                      <label htmlFor="ws-split-preset">Split-screen preset</label>
-                      <select
-                        id="ws-split-preset"
-                        className="input"
-                        value={form.splitScreenPreset}
-                        onChange={(event) =>
-                          setForm({ ...form, splitScreenPreset: event.target.value })
-                        }
+                  {form.splitScreenEnabled ? (
+                    <div className="sv-grid-2">
+                      <Field htmlFor="ws-split-preset" label="Split-screen preset">
+                        <Select
+                          id="ws-split-preset"
+                          value={form.splitScreenPreset}
+                          onChange={(event) =>
+                            setForm({ ...form, splitScreenPreset: event.target.value })
+                          }
+                          options={SPLIT_SCREEN_PRESETS.map((p) => ({
+                            value: p.id,
+                            label: p.label
+                          }))}
+                        />
+                      </Field>
+                      <Field htmlFor="ws-split-ratio" label="Split ratio">
+                        <Select
+                          id="ws-split-ratio"
+                          value={form.splitRatio}
+                          onChange={(event) =>
+                            setForm({ ...form, splitRatio: event.target.value })
+                          }
+                          options={SPLIT_RATIOS.map((r) => ({
+                            value: r,
+                            label: r
+                          }))}
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+
+                  <RecessedWell className="sv-well-pad sv-stack-sm">
+                    <Typography variant="label-lg" tone="default">
+                      Posting schedule preferences
+                    </Typography>
+                    <div className="sv-grid-2">
+                      <Field htmlFor="ws-sched-tz" label="Timezone">
+                        <Input
+                          id="ws-sched-tz"
+                          type="text"
+                          value={form.scheduleTimezone}
+                          onChange={(event) =>
+                            setForm({ ...form, scheduleTimezone: event.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field htmlFor="ws-sched-days" label="Preferred days">
+                        <Input
+                          id="ws-sched-days"
+                          type="text"
+                          placeholder="Mon, Wed, Fri"
+                          value={form.scheduleDays}
+                          onChange={(event) =>
+                            setForm({ ...form, scheduleDays: event.target.value })
+                          }
+                        />
+                      </Field>
+                    </div>
+                    <div className="sv-grid-2">
+                      <Field htmlFor="ws-sched-times" label="Preferred times">
+                        <Input
+                          id="ws-sched-times"
+                          type="text"
+                          placeholder="11:30, 17:00"
+                          value={form.scheduleTimes}
+                          onChange={(event) =>
+                            setForm({ ...form, scheduleTimes: event.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field htmlFor="ws-sched-note" label="Cadence note">
+                        <Input
+                          id="ws-sched-note"
+                          type="text"
+                          placeholder="e.g. 3 Shorts + 2 Reels weekly"
+                          value={form.scheduleCadenceNote}
+                          onChange={(event) =>
+                            setForm({ ...form, scheduleCadenceNote: event.target.value })
+                          }
+                        />
+                      </Field>
+                    </div>
+                  </RecessedWell>
+
+                  <LookPreview
+                    aspectRatio={form.aspectRatio}
+                    captionStyle={form.captionStyle}
+                    fontFamily={form.fontFamily}
+                    primaryColor={form.primaryColor}
+                    accentColor={form.accentColor}
+                    autoHook={form.autoHook}
+                    smartReframing={form.smartReframing}
+                    aiMusic={form.aiMusic}
+                    splitScreenEnabled={form.splitScreenEnabled}
+                    splitScreenPreset={form.splitScreenEnabled ? form.splitScreenPreset : null}
+                    splitRatio={form.splitRatio}
+                    workspaceName={form.name || "New Workspace"}
+                    sourceTitle={form.creatorName ? `Client: ${form.creatorName}` : null}
+                  />
+
+                  <div className="sv-wb-row-between">
+                    {createMode && selectedOverview ? (
+                      <SkeuoButton
+                        variant="tab"
+                        size="md"
+                        onClick={() => selectWorkspaceForEdit(selectedOverview.workspace)}
                       >
-                        {SPLIT_SCREEN_PRESETS.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="ws-split-ratio">Split ratio</label>
-                      <select
-                        id="ws-split-ratio"
-                        className="input"
-                        value={form.splitRatio}
-                        onChange={(event) =>
-                          setForm({ ...form, splitRatio: event.target.value })
-                        }
-                      >
-                        {SPLIT_RATIOS.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="card-subtle stack-sm">
-                  <strong style={{ fontSize: "0.875rem" }}>Posting schedule preferences</strong>
-                  <div className="grid-2">
-                    <div className="field">
-                      <label htmlFor="ws-sched-tz">Timezone</label>
-                      <input
-                        id="ws-sched-tz"
-                        type="text"
-                        className="input"
-                        value={form.scheduleTimezone}
-                        onChange={(event) =>
-                          setForm({ ...form, scheduleTimezone: event.target.value })
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="ws-sched-days">Preferred days</label>
-                      <input
-                        id="ws-sched-days"
-                        type="text"
-                        className="input"
-                        placeholder="Mon, Wed, Fri"
-                        value={form.scheduleDays}
-                        onChange={(event) =>
-                          setForm({ ...form, scheduleDays: event.target.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <div className="grid-2">
-                    <div className="field">
-                      <label htmlFor="ws-sched-times">Preferred times</label>
-                      <input
-                        id="ws-sched-times"
-                        type="text"
-                        className="input"
-                        placeholder="11:30, 17:00"
-                        value={form.scheduleTimes}
-                        onChange={(event) =>
-                          setForm({ ...form, scheduleTimes: event.target.value })
-                        }
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="ws-sched-note">Cadence note</label>
-                      <input
-                        id="ws-sched-note"
-                        type="text"
-                        className="input"
-                        placeholder="e.g. 3 Shorts + 2 Reels weekly"
-                        value={form.scheduleCadenceNote}
-                        onChange={(event) =>
-                          setForm({ ...form, scheduleCadenceNote: event.target.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <LookPreview
-                  aspectRatio={form.aspectRatio}
-                  captionStyle={form.captionStyle}
-                  fontFamily={form.fontFamily}
-                  primaryColor={form.primaryColor}
-                  accentColor={form.accentColor}
-                  autoHook={form.autoHook}
-                  smartReframing={form.smartReframing}
-                  aiMusic={form.aiMusic}
-                  splitScreenEnabled={form.splitScreenEnabled}
-                  splitScreenPreset={form.splitScreenEnabled ? form.splitScreenPreset : null}
-                  splitRatio={form.splitRatio}
-                  workspaceName={form.name || "New Workspace"}
-                  sourceTitle={form.creatorName ? `Client: ${form.creatorName}` : null}
-                />
-
-                <div className="row-between">
-                  {createMode && selectedOverview ? (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => selectWorkspaceForEdit(selectedOverview.workspace)}
+                        Cancel
+                      </SkeuoButton>
+                    ) : (
+                      <Typography variant="label-sm" tone="muted">
+                        Changes prefill Configure automatically for this workspace.
+                      </Typography>
+                    )}
+                    <SkeuoButton
+                      type="submit"
+                      variant="lime"
+                      size="md"
+                      data-testid={createMode ? "create-workspace-btn" : "save-workspace-btn"}
+                      disabled={busyKey === "save_ws"}
                     >
-                      Cancel
-                    </button>
-                  ) : (
-                    <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                      Changes prefill Configure automatically for this workspace.
-                    </span>
-                  )}
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    data-testid={createMode ? "create-workspace-btn" : "save-workspace-btn"}
-                    disabled={busyKey === "save_ws"}
-                  >
-                    {busyKey === "save_ws"
-                      ? "Saving..."
-                      : createMode
-                        ? "Create workspace"
-                        : "Save workspace defaults"}
-                  </button>
-                </div>
-              </form>
+                      {busyKey === "save_ws"
+                        ? "Saving..."
+                        : createMode
+                          ? "Create workspace"
+                          : "Save workspace defaults"}
+                    </SkeuoButton>
+                  </div>
+                </form>
+              </HardwareChassis>
 
               {/* Named Configure Presets for selected workspace */}
               {selectedOverview ? (
-                <section className="card stack-md" data-testid="workspace-presets-panel">
-                  <div className="row-between">
-                    <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
+                <HardwareChassis
+                  as="section"
+                  showScrews
+                  screwSize="sm"
+                  className="sv-card-pad sv-stack-md"
+                  data-testid="workspace-presets-panel"
+                >
+                  <div className="sv-wb-row-between">
+                    <Typography as="h2" variant="title-lg" tone="default">
                       Named Configure presets — {selectedOverview.workspace.name}
-                    </h2>
-                    <span className="badge">
+                    </Typography>
+                    <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
                       {selectedOverview.presets.length} preset
                       {selectedOverview.presets.length === 1 ? "" : "s"}
-                    </span>
+                    </SkeuoBadge>
                   </div>
 
-                  <form className="source-url-form" onSubmit={handleCreatePreset}>
-                    <div className="field" style={{ flex: "1 1 240px" }}>
-                      <label htmlFor="new-preset-name">Save current form settings as preset</label>
-                      <input
+                  <form className="sv-wb-inline-form" onSubmit={handleCreatePreset}>
+                    <Field
+                      htmlFor="new-preset-name"
+                      label="Save current form settings as preset"
+                      className="sv-wb-preset-field"
+                    >
+                      <Input
                         id="new-preset-name"
                         type="text"
-                        className="input"
                         placeholder="e.g. Punchy Shorts Hook"
                         value={presetName}
                         onChange={(event) => setPresetName(event.target.value)}
                         required
                       />
-                    </div>
-                    <button
+                    </Field>
+                    <SkeuoButton
                       type="submit"
-                      className="btn btn-primary"
+                      variant="lime"
+                      size="md"
                       data-testid="create-preset-btn"
-                      style={{ alignSelf: "flex-end" }}
                       disabled={busyKey === "create_preset"}
                     >
                       Save preset
-                    </button>
+                    </SkeuoButton>
                   </form>
 
                   {selectedOverview.presets.length > 0 ? (
-                    <div className="stack-sm">
+                    <div className="sv-stack-sm">
                       {selectedOverview.presets.map((preset) => (
-                        <div
+                        <RecessedWell
                           key={preset.id}
-                          className="row-between card-subtle"
+                          className="sv-wb-list-item"
                           data-testid={`preset-item-${preset.id}`}
                         >
-                          <div className="stack-sm" style={{ gap: "2px" }}>
-                            <strong>{preset.name}</strong>
-                            <span className="muted" style={{ fontSize: "0.8125rem" }}>
-                              {CLIP_TYPE_LABELS[preset.config.clipType]} · {preset.config.aspectRatio} ·{" "}
+                          <div className="sv-stack-xs" style={{ minWidth: 0 }}>
+                            <Typography variant="title-md" tone="default">
+                              {preset.name}
+                            </Typography>
+                            <Typography variant="label-sm" tone="muted">
+                              {CLIP_TYPE_LABELS[preset.config.clipType]} ·{" "}
+                              {preset.config.aspectRatio} ·{" "}
                               {QUALITY_MODE_LABELS[preset.config.qualityMode]} ·{" "}
                               {preset.config.captionStyle}
-                            </span>
+                            </Typography>
                           </div>
-                          <div style={{ display: "flex", gap: "8px" }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
+                          <div className="sv-cluster" style={{ gap: "8px" }}>
+                            <SkeuoButton
+                              variant="lime"
+                              size="sm"
                               data-testid={`apply-preset-${preset.id}`}
                               disabled={busyKey === `apply_preset_${preset.id}`}
                               onClick={() =>
@@ -1465,10 +1506,10 @@ export function WorkspacesPage() {
                               }
                             >
                               Apply to workspace
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
+                            </SkeuoButton>
+                            <SkeuoButton
+                              variant="danger"
+                              size="sm"
                               data-testid={`delete-preset-${preset.id}`}
                               disabled={busyKey === `del_preset_${preset.id}`}
                               onClick={() =>
@@ -1479,105 +1520,118 @@ export function WorkspacesPage() {
                               }
                             >
                               Delete
-                            </button>
+                            </SkeuoButton>
                           </div>
-                        </div>
+                        </RecessedWell>
                       ))}
                     </div>
                   ) : (
-                    <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                    <Typography as="p" variant="body-md" tone="muted">
                       No named presets yet. Save multiple presets per client to switch formats
                       in one click on Configure.
-                    </p>
+                    </Typography>
                   )}
-                </section>
+                </HardwareChassis>
               ) : null}
             </div>
           </div>
         )}
 
         {isOwner ? (
-          <section className="card stack-sm" data-testid="account-deletion-section">
-            <div className="row-between">
-              <div className="stack-sm" style={{ gap: "4px" }}>
-                <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Delete account</h2>
-                <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
-                  Permanently delete this account, all workspaces, sources, clips, billing
-                  records, and all associated team member identities.
-                </p>
+          <HardwareChassis
+            as="section"
+            showScrews
+            screwSize="sm"
+            className="sv-card-pad sv-stack-sm"
+            data-testid="account-deletion-section"
+          >
+            <div className="sv-wb-row-between">
+              <div className="sv-stack-xs" style={{ minWidth: 0, flex: "1 1 280px" }}>
+                <Typography as="h2" variant="title-lg" tone="default">
+                  Delete Account
+                </Typography>
+                <Typography as="p" variant="body-md" tone="muted">
+                  Permanently delete this Account, all Workspaces, sources, clips, billing
+                  records, and all associated Member Identities.
+                </Typography>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm"
+              <SkeuoButton
+                variant="danger"
+                size="sm"
                 data-testid="delete-account-btn"
                 onClick={() => {
                   setDeleteAccountConfirm("");
                   setDeleteAccountOpen(true);
                 }}
               >
-                Delete account
-              </button>
+                <Icon name="delete" size={14} />
+                <span>Delete account</span>
+              </SkeuoButton>
             </div>
-          </section>
+          </HardwareChassis>
         ) : null}
       </div>
 
-      {deleteAccountOpen ? (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-account-modal-title"
-          data-testid="delete-account-modal"
-        >
-          <div className="card paywall-dialog stack-md">
-            <div className="stack-sm">
-              <span className="badge badge-warn">Permanent action</span>
-              <h2 id="delete-account-modal-title" style={{ margin: 0, fontSize: "1.375rem" }}>
-                Delete your Virality account?
-              </h2>
-              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
-                This permanently purges your account, workspaces, footage, clips, and team
-                seats. Type <strong>DELETE</strong> to confirm.
-              </p>
-            </div>
-            <div className="field">
-              <label htmlFor="delete-account-confirm-input">Confirmation</label>
-              <input
-                id="delete-account-confirm-input"
-                type="text"
-                className="input"
-                placeholder="DELETE"
-                value={deleteAccountConfirm}
-                onChange={(event) => setDeleteAccountConfirm(event.target.value)}
-              />
-            </div>
-            <div className="row-between" style={{ gap: "10px", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn"
-                data-testid="cancel-delete-account-btn"
-                disabled={busyKey === "delete_account"}
-                onClick={() => setDeleteAccountOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="confirm-delete-account-btn"
-                disabled={
-                  busyKey === "delete_account" ||
-                  deleteAccountConfirm.trim().toUpperCase() !== "DELETE"
-                }
-                onClick={() => void handleDeleteAccount()}
-              >
+      <Modal
+        open={deleteAccountOpen}
+        onClose={() => setDeleteAccountOpen(false)}
+        closeDisabled={busyKey === "delete_account"}
+        size="sm"
+        showScrews
+        testId="delete-account-modal"
+        titleId="delete-account-modal-title"
+        eyebrow={
+          <SkeuoBadge variant="danger" size="sm">
+            <StatusLed size={7} tone="danger" />
+            <span>Permanent action</span>
+          </SkeuoBadge>
+        }
+        title="Delete your Virality Account?"
+        subtitle={
+          <>
+            This permanently purges your Account, Workspaces, footage, clips, and Seats.
+            Type <strong>DELETE</strong> to confirm.
+          </>
+        }
+        footer={
+          <>
+            <SkeuoButton
+              variant="tab"
+              size="md"
+              data-testid="cancel-delete-account-btn"
+              disabled={busyKey === "delete_account"}
+              onClick={() => setDeleteAccountOpen(false)}
+            >
+              Cancel
+            </SkeuoButton>
+            <SkeuoButton
+              variant="danger"
+              size="md"
+              data-testid="confirm-delete-account-btn"
+              disabled={
+                busyKey === "delete_account" ||
+                deleteAccountConfirm.trim().toUpperCase() !== "DELETE"
+              }
+              onClick={() => void handleDeleteAccount()}
+            >
+              <Icon name="delete" size={15} />
+              <span>
                 {busyKey === "delete_account" ? "Deleting..." : "Delete account permanently"}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+              </span>
+            </SkeuoButton>
+          </>
+        }
+      >
+        <Field htmlFor="delete-account-confirm-input" label="Confirmation">
+          <Input
+            id="delete-account-confirm-input"
+            type="text"
+            placeholder="DELETE"
+            value={deleteAccountConfirm}
+            onChange={(event) => setDeleteAccountConfirm(event.target.value)}
+          />
+        </Field>
+      </Modal>
     </AppShell>
   );
 }
