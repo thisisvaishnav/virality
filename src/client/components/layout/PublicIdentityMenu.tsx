@@ -10,7 +10,9 @@ export interface PublicIdentityMenuDestination {
 }
 
 export interface PublicIdentityMenuProps {
-  actor: SessionActorDto;
+  actor?: SessionActorDto | null;
+  identityEmail?: string | null;
+  suspended?: boolean;
   onSignOut: () => Promise<void> | void;
   defaultOpen?: boolean;
   onBeforeOpen?: () => void;
@@ -18,11 +20,18 @@ export interface PublicIdentityMenuProps {
 
 /**
  * Returns the authenticated Workspace destinations for the public header Identity menu.
- * Billing is strictly gated to the Account Owner (`actor.isOwner`).
+ * Suspended Seats only link to `/app` status; Billing is gated to the Account Owner (`actor.isOwner`).
  */
 export function getPublicIdentityDestinations(
-  actor: SessionActorDto
+  actor: SessionActorDto | null,
+  suspended = false
 ): readonly PublicIdentityMenuDestination[] {
+  if (suspended) {
+    return [{ label: "View seat status", to: "/app", icon: "warning" }];
+  }
+  if (!actor) {
+    return [];
+  }
   const destinations: PublicIdentityMenuDestination[] = [
     { label: "Dashboard", to: "/app", icon: "movie" },
     { label: "Workspaces", to: "/app/workspaces", icon: "workspaces" },
@@ -38,7 +47,9 @@ export function getPublicIdentityDestinations(
  * Compact circular Identity menu trigger and dark skeuomorphic dropdown for public headers.
  */
 export function PublicIdentityMenu({
-  actor,
+  actor = null,
+  identityEmail,
+  suspended = false,
   onSignOut,
   defaultOpen = false,
   onBeforeOpen
@@ -87,7 +98,8 @@ export function PublicIdentityMenu({
     };
   }, [isOpen]);
 
-  const destinations = getPublicIdentityDestinations(actor);
+  const destinations = getPublicIdentityDestinations(actor, suspended);
+  const displayEmail = identityEmail ?? actor?.email ?? "";
 
   const handleSignOutClick = () => {
     setIsOpen(false);
@@ -118,9 +130,9 @@ export function PublicIdentityMenu({
           className="skeuo-chassis sv-identity-dropdown"
           data-testid="public-identity-dropdown"
         >
-          <div className="sv-identity-header" title={actor.email}>
+          <div className="sv-identity-header" title={displayEmail}>
             <Icon name="person" size={16} className="sv-identity-header-icon" />
-            <span className="sv-identity-email">{actor.email}</span>
+            <span className="sv-identity-email">{displayEmail}</span>
           </div>
 
           <div className="sv-identity-menu-list">

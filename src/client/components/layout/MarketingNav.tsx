@@ -75,7 +75,12 @@ export function MarketingNav({
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer();
   const auth = useOptionalAuth();
   const signedInActor = auth && !auth.loading ? auth.actor : null;
-  const resolvedPrimaryCta: MarketingNavLinkItem = signedInActor
+  const suspendedIdentityEmail =
+    auth && !auth.loading && !signedInActor && auth.suspendedError
+      ? auth.identityEmail
+      : null;
+  const hasPublicIdentity = Boolean(signedInActor || suspendedIdentityEmail);
+  const resolvedPrimaryCta: MarketingNavLinkItem = hasPublicIdentity
     ? { label: "Go to app", href: "/app" }
     : primaryCta;
 
@@ -101,9 +106,11 @@ export function MarketingNav({
         </nav>
 
         <div className="sv-header-actions">
-          {signedInActor && auth ? (
+          {hasPublicIdentity && auth ? (
             <PublicIdentityMenu
               actor={signedInActor}
+              identityEmail={suspendedIdentityEmail ?? signedInActor?.email}
+              suspended={Boolean(suspendedIdentityEmail)}
               onSignOut={auth.logout}
               onBeforeOpen={close}
             />
@@ -157,7 +164,7 @@ export function MarketingNav({
                   onNavigate={close}
                 />
               ))}
-              {!signedInActor && signInLink ? (
+              {!hasPublicIdentity && signInLink ? (
                 <NavItemLink
                   item={signInLink}
                   activeHref={activeHref}
