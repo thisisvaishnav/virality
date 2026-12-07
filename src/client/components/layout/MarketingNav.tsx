@@ -1,8 +1,30 @@
-import { useOptionalAuth } from "../../lib/auth-context.js";
+import { useOptionalAuth, type AuthContextValue } from "../../lib/auth-context.js";
 import { Link } from "../../lib/router.js";
 import { useMobileDrawer } from "../../lib/use-mobile-drawer.js";
 import { Icon, SkeuoButton, Typography, ViralityPixelLogo } from "../ui/index.js";
-import { PublicIdentityMenu } from "./PublicIdentityMenu.js";
+import { PublicIdentityMenu, type PublicIdentityState } from "./PublicIdentityMenu.js";
+
+export type PublicAuthSnapshot = Pick<
+  AuthContextValue,
+  "loading" | "actor" | "identityEmail" | "suspendedError"
+>;
+
+/**
+ * Resolves the public header Identity state from client auth state.
+ * Any non-loading `suspendedError` resolves to `{ kind: "suspended", email }` even if `email` is null.
+ */
+export function resolvePublicIdentity(auth: PublicAuthSnapshot | null): PublicIdentityState | null {
+  if (!auth || auth.loading) {
+    return null;
+  }
+  if (auth.actor) {
+    return { kind: "active", actor: auth.actor };
+  }
+  if (auth.suspendedError) {
+    return { kind: "suspended", email: auth.identityEmail };
+  }
+  return null;
+}
 
 export interface MarketingNavLinkItem {
   label: string;
@@ -74,13 +96,8 @@ export function MarketingNav({
 }: MarketingNavProps) {
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer();
   const auth = useOptionalAuth();
-  const signedInActor = auth && !auth.loading ? auth.actor : null;
-  const suspendedIdentityEmail =
-    auth && !auth.loading && !signedInActor && auth.suspendedError
-      ? auth.identityEmail
-      : null;
-  const hasPublicIdentity = Boolean(signedInActor || suspendedIdentityEmail);
-  const resolvedPrimaryCta: MarketingNavLinkItem = hasPublicIdentity
+  const publicIdentity = resolvePublicIdentity(auth);
+  const resolvedPrimaryCta: MarketingNavLinkItem = publicIdentity
     ? { label: "Go to app", href: "/app" }
     : primaryCta;
 
@@ -106,11 +123,9 @@ export function MarketingNav({
         </nav>
 
         <div className="sv-header-actions">
-          {hasPublicIdentity && auth ? (
+          {publicIdentity && auth ? (
             <PublicIdentityMenu
-              actor={signedInActor}
-              identityEmail={suspendedIdentityEmail ?? signedInActor?.email}
-              suspended={Boolean(suspendedIdentityEmail)}
+              identity={publicIdentity}
               onSignOut={auth.logout}
               onBeforeOpen={close}
             />
@@ -164,7 +179,7 @@ export function MarketingNav({
                   onNavigate={close}
                 />
               ))}
-              {!hasPublicIdentity && signInLink ? (
+              {!publicIdentity && signInLink ? (
                 <NavItemLink
                   item={signInLink}
                   activeHref={activeHref}

@@ -9,10 +9,12 @@ export interface PublicIdentityMenuDestination {
   icon: MaterialIconName;
 }
 
+export type PublicIdentityState =
+  | { kind: "active"; actor: SessionActorDto }
+  | { kind: "suspended"; email: string | null };
+
 export interface PublicIdentityMenuProps {
-  actor?: SessionActorDto | null;
-  identityEmail?: string | null;
-  suspended?: boolean;
+  identity: PublicIdentityState;
   onSignOut: () => Promise<void> | void;
   defaultOpen?: boolean;
   onBeforeOpen?: () => void;
@@ -23,15 +25,12 @@ export interface PublicIdentityMenuProps {
  * Suspended Seats only link to `/app` status; Billing is gated to the Account Owner (`actor.isOwner`).
  */
 export function getPublicIdentityDestinations(
-  actor: SessionActorDto | null,
-  suspended = false
+  identity: PublicIdentityState
 ): readonly PublicIdentityMenuDestination[] {
-  if (suspended) {
+  if (identity.kind === "suspended") {
     return [{ label: "View seat status", to: "/app", icon: "warning" }];
   }
-  if (!actor) {
-    return [];
-  }
+  const { actor } = identity;
   const destinations: PublicIdentityMenuDestination[] = [
     { label: "Dashboard", to: "/app", icon: "movie" },
     { label: "Workspaces", to: "/app/workspaces", icon: "workspaces" },
@@ -47,9 +46,7 @@ export function getPublicIdentityDestinations(
  * Compact circular Identity menu trigger and dark skeuomorphic dropdown for public headers.
  */
 export function PublicIdentityMenu({
-  actor = null,
-  identityEmail,
-  suspended = false,
+  identity,
   onSignOut,
   defaultOpen = false,
   onBeforeOpen
@@ -62,14 +59,11 @@ export function PublicIdentityMenu({
   const closeMenu = useCallback(() => setIsOpen(false), []);
 
   const toggleMenu = useCallback(() => {
-    setIsOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        onBeforeOpen?.();
-      }
-      return next;
-    });
-  }, [onBeforeOpen]);
+    if (!isOpen) {
+      onBeforeOpen?.();
+    }
+    setIsOpen((prev) => !prev);
+  }, [isOpen, onBeforeOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -98,8 +92,11 @@ export function PublicIdentityMenu({
     };
   }, [isOpen]);
 
-  const destinations = getPublicIdentityDestinations(actor, suspended);
-  const displayEmail = identityEmail ?? actor?.email ?? "";
+  const destinations = getPublicIdentityDestinations(identity);
+  const displayEmail =
+    identity.kind === "active"
+      ? identity.actor.email
+      : identity.email?.trim() || "Suspended Seat";
 
   const handleSignOutClick = () => {
     setIsOpen(false);
