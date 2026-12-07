@@ -16,6 +16,7 @@ import { getSupabaseClient } from "./supabase.js";
 interface AuthContextValue {
   session: AuthSessionDto | null;
   actor: SessionActorDto | null;
+  identityEmail: string | null;
   loading: boolean;
   suspendedError: string | null;
   refreshSession: () => Promise<AuthSessionDto | null>;
@@ -43,6 +44,7 @@ function attachStoredPendingSource(session: AuthSessionDto): AuthSessionDto {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSessionState] = useState<AuthSessionDto | null>(null);
+  const [identityEmail, setIdentityEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [suspendedError, setSuspendedError] = useState<string | null>(null);
   const generationRef = useRef(0);
@@ -52,26 +54,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (next) {
       saveActiveWorkspacePreference(getActorKey(next), next.activeWorkspace.id);
       setSessionState(attachStoredPendingSource(next));
+      setIdentityEmail(next.actor.email);
       setSuspendedError(null);
     } else {
       setSessionState(null);
+      setIdentityEmail(null);
+      setSuspendedError(null);
     }
     setLoading(false);
   }, []);
 
   const refreshSession = useCallback(async () => {
     const startGen = generationRef.current;
+    let supabaseEmail: string | null = null;
     try {
       const supabase = await getSupabaseClient();
       const { data } = await supabase.auth.getSession();
       if (!data.session?.access_token) {
         if (generationRef.current === startGen) {
           setSessionState(null);
+          setIdentityEmail(null);
           setSuspendedError(null);
         }
         return null;
       }
 
+      supabaseEmail = data.session.user?.email ?? null;
       let me: AuthSessionDto;
       try {
         me = await api.getMe();
@@ -89,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (generationRef.current === startGen) {
         setSessionState(enriched);
+        setIdentityEmail(enriched.actor.email ?? supabaseEmail);
         setSuspendedError(null);
       }
       return enriched;
@@ -96,8 +105,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (generationRef.current === startGen) {
         setSessionState(null);
         if (err instanceof ApiClientError && err.code === "SEAT_SUSPENDED") {
+          setIdentityEmail(supabaseEmail);
           setSuspendedError(err.message);
         } else {
+          setIdentityEmail(null);
           setSuspendedError(null);
         }
       }
@@ -111,10 +122,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unsubscribeSuspended = subscribeSeatSuspended((message) => {
-      generationRef.current += 1;
+      const nextGen = generationRef.current + 1;
+      generationRef.current = nextGen;
       setSessionState(null);
       setSuspendedError(message);
       setLoading(false);
+      void getSupabaseClient()
+        .then((supabase) => supabase.auth.getSession())
+        .then(({ data }) => {
+          if (generationRef.current === nextGen) {
+            setIdentityEmail(data.session?.user?.email ?? null);
+          }
+        })
+        .catch(() => {
+          // Keep existing identityEmail if Supabase session lookup fails
+        });
     });
 
     let active = true;
@@ -131,6 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (event === "SIGNED_OUT") {
             generationRef.current += 1;
             setSessionState(null);
+            setIdentityEmail(null);
             setSuspendedError(null);
             setLoading(false);
             return;
@@ -167,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (generationRef.current === startGen) {
       generationRef.current += 1;
       setSessionState(attachStoredPendingSource(updated));
+      setIdentityEmail(updated.actor.email);
     }
   }, []);
 
@@ -179,6 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     generationRef.current += 1;
     setSessionState(null);
+    setIdentityEmail(null);
     setSuspendedError(null);
   }, []);
 
@@ -187,6 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         session,
         actor: session?.actor ?? null,
+        identityEmail,
         loading,
         suspendedError,
         refreshSession,

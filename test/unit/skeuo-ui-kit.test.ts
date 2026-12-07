@@ -551,5 +551,29 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(memberOpenHtml).toContain("Sign out");
     expect(memberOpenHtml).not.toContain("Billing");
     expect(memberOpenHtml).not.toContain("/app/billing");
+
+    const suspendedOpenHtml = renderToStaticMarkup(
+      h(PublicIdentityMenu, {
+        actor: null,
+        identityEmail: "suspended.member@example.com",
+        suspended: true,
+        defaultOpen: true,
+        onSignOut: async () => {}
+      })
+    );
+    expect(suspendedOpenHtml).toContain('role="menu"');
+    expect(suspendedOpenHtml).toContain('title="suspended.member@example.com"');
+    expect(suspendedOpenHtml).toContain("suspended.member@example.com");
+    expect(suspendedOpenHtml).toContain('href="/app"');
+    expect(suspendedOpenHtml).toContain("View seat status");
+    expect(suspendedOpenHtml).toContain('role="separator"');
+    expect(suspendedOpenHtml).toContain("Sign out");
+    expect(suspendedOpenHtml).not.toContain("Dashboard");
+    expect(suspendedOpenHtml).not.toContain("Workspaces");
+    expect(suspendedOpenHtml).not.toContain("Approval Board");
+    expect(suspendedOpenHtml).not.toContain("Billing");
+    expect(suspendedOpenHtml).not.toContain("/app/workspaces");
+    expect(suspendedOpenHtml).not.toContain("/app/board");
+    expect(suspendedOpenHtml).not.toContain("/app/billing");
   });
 });
