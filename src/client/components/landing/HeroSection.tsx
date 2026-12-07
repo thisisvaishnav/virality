@@ -61,6 +61,7 @@ export function HeroSection() {
                 pixelSize={5}
                 gap={1}
                 gradient={studioAccentGradient}
+                revealTrigger="immediate"
                 className="sv-studio-pixel-accent"
               />
 

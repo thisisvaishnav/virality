@@ -45,6 +45,7 @@ export function LandingPage() {
         gap={1}
         canvasOpacity={0.9}
         gradient={heroPixelGradient}
+        revealTrigger="immediate"
       >
         <MarketingNav
           links={HEADER_NAV_LINKS}
