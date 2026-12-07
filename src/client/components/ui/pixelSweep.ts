@@ -18,7 +18,8 @@ export const DEFAULT_DARK_RAMP: readonly string[] = [
   "#B8F842"
 ];
 
-export const DEFAULT_PIXEL_SWEEP_DURATION_MS = 4800;
+export const DEFAULT_PIXEL_SWEEP_DURATION_MS = 6000;
+export const IDLE_BLINK_INTERVAL_MS = 90;
 export const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
 
 export type DitherGradientFn = (nx: number, ny: number) => number;
@@ -57,6 +58,7 @@ export const ctaPixelGradient: DitherGradientFn = (nx, ny) => {
 
 const SWEEP_WAVE_BAND = 0.28;
 const SWEEP_REVEAL_BAND = 0.18;
+const MAX_WAVE_LEAD = 0.22;
 const RESTING_INTENSITY_THRESHOLD = 0.015;
 const RESTING_INTENSITY_GAMMA = 1.3;
 const MIN_EFFECTIVE_INTENSITY = Math.pow(
@@ -111,6 +113,55 @@ function computeTransientWaveIntensity(
   return isFleck ? Math.max(waveBase, 0.7) : waveBase;
 }
 
+function computeIrregularWaveLead(
+  ny: number,
+  col: number,
+  row: number,
+  bayer: number,
+  baseFront: number
+): number {
+  // Multi-frequency organic wave curve plus stepped row-band and Bayer scatter so the
+  // advancing wavefront moves as an irregular undulating frontier rather than a straight line.
+  const waveCurve =
+    Math.sin(ny * Math.PI * 2.3 + 0.55) * 0.52 +
+    Math.sin(ny * Math.PI * 5.4 - 1.15) * 0.31 +
+    Math.cos(ny * Math.PI * 10.7 + 2.1) * 0.17;
+  const curveNorm = (waveCurve + 1) * 0.5;
+  const bandNoise = hashNoise(Math.floor(row / 2), 19);
+  const localScatter = (bayer - 0.5) * 0.16 + (hashNoise(col, row) - 0.5) * 0.14;
+  const shape = Math.max(0, Math.min(1, curveNorm * 0.68 + bandNoise * 0.32 + localScatter));
+  const envelope = Math.min(1, baseFront / 0.14);
+  return shape * MAX_WAVE_LEAD * envelope;
+}
+
+function applyIdleBlink(
+  baseIdx: number,
+  col: number,
+  row: number,
+  rampLength: number,
+  timeMs: number | undefined
+): number | null {
+  if (timeMs === undefined || timeMs < 0) {
+    return baseIdx;
+  }
+  // Only ~7% of lit resting pixels act as sparse ambient blinkers.
+  if (hashNoise(col * 3.1 + 17, row * 5.7 + 29) <= 0.93) {
+    return baseIdx;
+  }
+  const periodMs = 3400 + hashNoise(col * 7.3 + 3, row * 11.1 + 5) * 3600;
+  const phaseMs = hashNoise(col * 13.7 + 1, row * 17.9 + 2) * periodMs;
+  const cyclePos = ((timeMs + phaseMs) % periodMs) / periodMs;
+
+  if (cyclePos >= 0.14) {
+    return baseIdx;
+  }
+  if (cyclePos < 0.065) {
+    return null;
+  }
+  const brightCap = rampLength > 1 ? rampLength - 2 : 0;
+  return Math.min(rampLength - 1, Math.max(baseIdx, Math.min(brightCap, baseIdx + 2)));
+}
+
 /**
  * Cubic ease-out curve clamped to [0, 1] for decelerating reveal motion.
  */
@@ -143,11 +194,13 @@ export interface RenderDitheredGridOptions {
   ramp?: readonly string[];
   gradient: DitherGradientFn;
   sweepProgress?: number;
+  blinkTimeMs?: number;
 }
 
 /**
  * Renders a Bayer8-dithered pixel gradient onto a 2D canvas context, optionally
- * clipped and animated by a right-to-left sweep progress in [0, 1].
+ * clipped and animated by an irregular right-to-left wave sweep progress in [0, 1]
+ * and subtle post-sweep idle pixel blinking via `blinkTimeMs`.
  */
 export function renderDitheredGrid(
   ctx: CanvasRenderingContext2D,
@@ -158,7 +211,8 @@ export function renderDitheredGrid(
     gap = 1,
     ramp = DEFAULT_DARK_RAMP,
     gradient,
-    sweepProgress = 1
+    sweepProgress = 1,
+    blinkTimeMs
   }: RenderDitheredGridOptions
 ): void {
   ctx.clearRect(0, 0, width, height);
@@ -172,11 +226,9 @@ export function renderDitheredGrid(
   const baseFront = isResting
     ? 1 + SWEEP_WAVE_BAND
     : sweepProgress * (1 + SWEEP_WAVE_BAND);
-  const wobbleScale = Math.min(1, baseFront / 0.05);
 
   for (let r = 0; r < rows; r++) {
     const ny = r / Math.max(1, rows - 1);
-    const rowWobble = (hashNoise(0, r) - 0.5) * 0.02;
 
     for (let c = 0; c < cols; c++) {
       const nx = c / Math.max(1, cols - 1);
@@ -190,8 +242,8 @@ export function renderDitheredGrid(
           continue;
         }
       } else {
-        const edgeWobble = ((bayer - 0.5) * 0.02 + rowWobble) * wobbleScale;
-        const cellFront = Math.max(baseFront * 0.5, baseFront + edgeWobble);
+        const waveLead = computeIrregularWaveLead(ny, c, r, bayer, baseFront);
+        const cellFront = baseFront + waveLead;
         const dist = cellFront - (1 - nx);
         if (dist <= 0) {
           continue;
@@ -207,7 +259,13 @@ export function renderDitheredGrid(
 
       const jitter = (hashNoise(c, r) - 0.5) * 0.09;
       if (t > bayer + jitter) {
-        const idx = Math.min(ramp.length - 1, Math.floor(t * ramp.length));
+        const baseIdx = Math.min(ramp.length - 1, Math.floor(t * ramp.length));
+        const idx = isResting
+          ? applyIdleBlink(baseIdx, c, r, ramp.length, blinkTimeMs)
+          : baseIdx;
+        if (idx === null) {
+          continue;
+        }
         ctx.fillStyle = ramp[idx] ?? ramp[0]!;
         ctx.fillRect(c * pixelSize, r * pixelSize, pixelSize - gap, pixelSize - gap);
       }
@@ -302,6 +360,54 @@ export function startPixelSweep({
       return;
     }
 
+    rafId = raf.requestFrame(step);
+  };
+
+  rafId = raf.requestFrame(step);
+
+  return () => {
+    stopped = true;
+    if (rafId !== null) {
+      raf.cancelFrame(rafId);
+      rafId = null;
+    }
+  };
+}
+
+export interface StartIdlePixelBlinkOptions {
+  intervalMs?: number;
+  onTick: (timeMs: number) => void;
+}
+
+/**
+ * Drives a low-frequency throttled requestAnimationFrame loop for subtle post-sweep idle blinking.
+ */
+export function startIdlePixelBlink({
+  intervalMs = IDLE_BLINK_INTERVAL_MS,
+  onTick
+}: StartIdlePixelBlinkOptions): () => void {
+  const raf = getAnimationFrameHandlers();
+  if (!raf) {
+    return () => {};
+  }
+
+  let rafId: number | null = null;
+  let startTime: number | null = null;
+  let lastTickElapsed = -intervalMs;
+  let stopped = false;
+
+  const step = (timestamp: number) => {
+    if (stopped) {
+      return;
+    }
+    if (startTime === null) {
+      startTime = timestamp;
+    }
+    const elapsed = Math.max(0, timestamp - startTime);
+    if (elapsed - lastTickElapsed >= intervalMs) {
+      lastTickElapsed = elapsed;
+      onTick(elapsed);
+    }
     rafId = raf.requestFrame(step);
   };
 

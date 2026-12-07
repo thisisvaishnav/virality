@@ -7,6 +7,7 @@ import {
   heroPixelGradient,
   queryReducedMotionMedia,
   renderDitheredGrid,
+  startIdlePixelBlink,
   startPixelSweep,
   studioAccentGradient,
   type DitherGradientFn,
@@ -199,12 +200,13 @@ export interface MountDitheredCanvasOptions {
   gradient: DitherGradientFn;
   revealTrigger?: DitherRevealTrigger;
   revealDurationMs?: number;
+  idleBlink?: boolean;
   sweepCompletedRef?: { current: boolean };
 }
 
 /**
- * Mounts dithered canvas rendering, one-shot pixel sweep playback (immediate or in-view),
- * reduced-motion bypass, and resize stability onto a canvas element, returning a full cleanup function.
+ * Mounts dithered canvas rendering, one-shot wave sweep playback (immediate or in-view),
+ * subtle post-sweep idle blinking, reduced-motion bypass, and resize stability.
  */
 export function mountDitheredCanvas({
   canvas,
@@ -214,20 +216,25 @@ export function mountDitheredCanvas({
   gradient,
   revealTrigger = "static",
   revealDurationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  idleBlink = revealTrigger !== "static",
   sweepCompletedRef
 }: MountDitheredCanvasOptions): () => void {
   let disposed = false;
   const isSweepTrigger = revealTrigger !== "static";
   const mql = queryReducedMotionMedia();
-  const reducedMotion = Boolean(mql?.matches);
+  let reducedMotion = Boolean(mql?.matches);
   const alreadyCompleted = Boolean(sweepCompletedRef?.current);
   let latestProgress = isSweepTrigger && !reducedMotion && !alreadyCompleted ? 0 : 1;
+  let latestBlinkTimeMs: number | undefined;
 
   if (isSweepTrigger && (reducedMotion || alreadyCompleted) && sweepCompletedRef) {
     sweepCompletedRef.current = true;
   }
 
-  const render = (progress: number = latestProgress) => {
+  const render = (
+    progress: number = latestProgress,
+    blinkTimeMs: number | undefined = latestBlinkTimeMs
+  ) => {
     if (disposed) {
       return;
     }
@@ -251,11 +258,29 @@ export function mountDitheredCanvas({
       gap,
       ramp,
       gradient,
-      sweepProgress: progress
+      sweepProgress: progress,
+      blinkTimeMs: progress >= 1 ? blinkTimeMs : undefined
     });
   };
 
   let stopReveal: (() => void) | undefined;
+  let stopBlink: (() => void) | undefined;
+
+  const beginIdleBlink = () => {
+    if (disposed || reducedMotion || !idleBlink || stopBlink) {
+      return;
+    }
+    stopBlink = startIdlePixelBlink({
+      onTick: (timeMs) => {
+        if (disposed || reducedMotion) {
+          return;
+        }
+        latestBlinkTimeMs = timeMs;
+        render(1, timeMs);
+      }
+    });
+  };
+
   if (isSweepTrigger && !reducedMotion && !alreadyCompleted) {
     stopReveal = scheduleDitherReveal({
       target: canvas,
@@ -276,14 +301,18 @@ export function mountDitheredCanvas({
         if (sweepCompletedRef) {
           sweepCompletedRef.current = true;
         }
+        beginIdleBlink();
       }
     });
   } else {
     render(1);
+    if (idleBlink && !reducedMotion) {
+      beginIdleBlink();
+    }
   }
 
   const handleResize = () => {
-    render(latestProgress);
+    render(latestProgress, latestBlinkTimeMs);
   };
 
   const stopElementResize = observeElementResize(canvas, handleResize);
@@ -291,16 +320,23 @@ export function mountDitheredCanvas({
   resizeTarget?.addEventListener("resize", handleResize);
 
   const handleReducedMotionChange = (event: Pick<MediaQueryListEvent, "matches">) => {
-    if (disposed || !event.matches) {
+    if (disposed) {
+      return;
+    }
+    reducedMotion = event.matches;
+    if (!event.matches) {
       return;
     }
     stopReveal?.();
     stopReveal = undefined;
+    stopBlink?.();
+    stopBlink = undefined;
     latestProgress = 1;
+    latestBlinkTimeMs = undefined;
     if (isSweepTrigger && sweepCompletedRef) {
       sweepCompletedRef.current = true;
     }
-    render(1);
+    render(1, undefined);
   };
   mql?.addEventListener?.("change", handleReducedMotionChange);
 
@@ -308,6 +344,8 @@ export function mountDitheredCanvas({
     disposed = true;
     stopReveal?.();
     stopReveal = undefined;
+    stopBlink?.();
+    stopBlink = undefined;
     stopElementResize();
     resizeTarget?.removeEventListener("resize", handleResize);
     mql?.removeEventListener?.("change", handleReducedMotionChange);
@@ -322,6 +360,7 @@ export interface DitheredCanvasProps {
   gradient: DitherGradientFn;
   revealTrigger?: DitherRevealTrigger;
   revealDurationMs?: number;
+  idleBlink?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -334,6 +373,7 @@ export function DitheredCanvas({
   gradient,
   revealTrigger = "static",
   revealDurationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  idleBlink,
   className,
   style
 }: DitheredCanvasProps) {
@@ -353,9 +393,10 @@ export function DitheredCanvas({
       gradient,
       revealTrigger,
       revealDurationMs,
+      idleBlink,
       sweepCompletedRef
     });
-  }, [pixelSize, gap, ramp, gradient, revealTrigger, revealDurationMs]);
+  }, [pixelSize, gap, ramp, gradient, revealTrigger, revealDurationMs, idleBlink]);
 
   return (
     <canvas
