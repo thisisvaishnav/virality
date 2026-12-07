@@ -18,7 +18,7 @@ export const DEFAULT_DARK_RAMP: readonly string[] = [
   "#B8F842"
 ];
 
-export const DEFAULT_PIXEL_SWEEP_DURATION_MS = 2400;
+export const DEFAULT_PIXEL_SWEEP_DURATION_MS = 4800;
 export const REDUCED_MOTION_MEDIA_QUERY = "(prefers-reduced-motion: reduce)";
 
 export type DitherGradientFn = (nx: number, ny: number) => number;
@@ -147,7 +147,7 @@ export interface RenderDitheredGridOptions {
 
 /**
  * Renders a Bayer8-dithered pixel gradient onto a 2D canvas context, optionally
- * clipped and animated by a left-to-right sweep progress in [0, 1].
+ * clipped and animated by a right-to-left sweep progress in [0, 1].
  */
 export function renderDitheredGrid(
   ctx: CanvasRenderingContext2D,
@@ -192,7 +192,7 @@ export function renderDitheredGrid(
       } else {
         const edgeWobble = ((bayer - 0.5) * 0.02 + rowWobble) * wobbleScale;
         const cellFront = Math.max(baseFront * 0.5, baseFront + edgeWobble);
-        const dist = cellFront - nx;
+        const dist = cellFront - (1 - nx);
         if (dist <= 0) {
           continue;
         }

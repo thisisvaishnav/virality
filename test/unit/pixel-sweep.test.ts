@@ -86,8 +86,8 @@ describe("pixel sweep progression", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-  it("uses a 2400ms default duration and cubic ease-out deceleration clamped to [0, 1]", () => {
-    expect(DEFAULT_PIXEL_SWEEP_DURATION_MS).toBe(2400);
+  it("uses a 4800ms default duration and cubic ease-out deceleration clamped to [0, 1]", () => {
+    expect(DEFAULT_PIXEL_SWEEP_DURATION_MS).toBe(4800);
 
     expect(easeOutCubic(-0.25)).toBe(0);
     expect(easeOutCubic(0)).toBe(0);
@@ -96,17 +96,17 @@ describe("pixel sweep progression", () => {
     expect(easeOutCubic(1.5)).toBe(1);
 
     // Cubic ease-out covers more distance in the first half than the second half
-    const q1 = computeSweepProgress(600);
-    const half = computeSweepProgress(1200);
-    const q3 = computeSweepProgress(1800);
+    const q1 = computeSweepProgress(1200);
+    const half = computeSweepProgress(2400);
+    const q3 = computeSweepProgress(3600);
     expect(computeSweepProgress(-100)).toBe(0);
     expect(computeSweepProgress(0)).toBe(0);
     expect(q1).toBeGreaterThan(0.25);
     expect(half).toBeCloseTo(0.875, 6);
     expect(q3).toBeGreaterThan(half);
     expect(q3 - half).toBeLessThan(half - q1);
-    expect(computeSweepProgress(2400)).toBe(1);
-    expect(computeSweepProgress(3000)).toBe(1);
+    expect(computeSweepProgress(4800)).toBe(1);
+    expect(computeSweepProgress(6000)).toBe(1);
   });
 
   it("starts completely empty at progress=0 and converges identically to the static resting layout at progress=1", () => {
@@ -182,12 +182,12 @@ describe("pixel sweep progression", () => {
     expect(studioCompleted.pixels).toEqual(studioStatic.pixels);
   });
 
-  it("emerges at the far left edge with dark-to-mid greens and sparse #8AC81D flecks while keeping the right edge unreached", () => {
+  it("emerges at the far right edge with dark-to-mid greens and sparse #8AC81D flecks while keeping the left edge unreached", () => {
     const DARK_TO_MID_GREENS = new Set(DEFAULT_DARK_RAMP.slice(0, 4));
     const BRIGHT_FLECK = DEFAULT_DARK_RAMP[4]!;
     const NEON_LIME = DEFAULT_DARK_RAMP[5]!;
 
-    // Early sweep on heroPixelGradient (left side has ~0 resting intensity, yet wave blooms from x=0)
+    // Early sweep on heroPixelGradient (right side blooms first from x = (cols - 1) * pixelSize)
     const heroEarly = createRecordingCanvasContext();
     renderDitheredGrid(heroEarly.ctx, {
       width: 300,
@@ -199,18 +199,18 @@ describe("pixel sweep progression", () => {
       sweepProgress: 0.08
     });
 
-    const leftEdgePixels = heroEarly.pixels.filter((p) => p.x === 0);
-    const rightHalfPixels = heroEarly.pixels.filter((p) => p.x >= 150);
-    expect(leftEdgePixels.length).toBeGreaterThan(0);
-    expect(rightHalfPixels).toHaveLength(0);
+    const rightEdgePixels = heroEarly.pixels.filter((p) => p.x === 294);
+    const leftHalfPixels = heroEarly.pixels.filter((p) => p.x < 150);
+    expect(rightEdgePixels.length).toBeGreaterThan(0);
+    expect(leftHalfPixels).toHaveLength(0);
 
-    // Early left-edge wave uses dark-to-mid greens + sparse #8AC81D flecks, never neon lime #B8F842
+    // Early right-edge wave uses dark-to-mid greens + sparse #8AC81D flecks, never neon lime #B8F842
     const fleckCount = heroEarly.pixels.filter((p) => p.color === BRIGHT_FLECK).length;
     expect(heroEarly.pixels.some((p) => DARK_TO_MID_GREENS.has(p.color))).toBe(true);
     expect(heroEarly.pixels.every((p) => p.color !== NEON_LIME)).toBe(true);
     expect(fleckCount).toBeLessThanOrEqual(Math.ceil(heroEarly.pixels.length * 0.35));
 
-    // Early sweep on studioAccentGradient also starts from left edge and leaves right edge unreached
+    // Early sweep on studioAccentGradient also starts from right edge and leaves left edge unreached
     const studioEarly = createRecordingCanvasContext();
     renderDitheredGrid(studioEarly.ctx, {
       width: 256,
@@ -221,11 +221,11 @@ describe("pixel sweep progression", () => {
       gradient: studioAccentGradient,
       sweepProgress: 0.08
     });
-    expect(studioEarly.pixels.some((p) => p.x === 0)).toBe(true);
-    expect(studioEarly.pixels.filter((p) => p.x >= 128)).toHaveLength(0);
+    expect(studioEarly.pixels.some((p) => p.x === 255)).toBe(true);
+    expect(studioEarly.pixels.filter((p) => p.x < 128)).toHaveLength(0);
 
-    // Mid-sweep: once the wavefront passes the left edge, transient wave at x=0 fades away
-    // to preserve left-column copy contrast, while the far right remains unreached
+    // Mid-sweep: once the wavefront passes the right edge, right edge settles into its resting state
+    // while the far left remains unreached
     const heroStatic = createRecordingCanvasContext();
     renderDitheredGrid(heroStatic.ctx, {
       width: 300,
@@ -245,11 +245,11 @@ describe("pixel sweep progression", () => {
       gradient: heroPixelGradient,
       sweepProgress: 0.55
     });
-    const staticLeftEdge = heroStatic.pixels.filter((p) => p.x === 0);
-    const midLeftEdge = heroMid.pixels.filter((p) => p.x === 0);
-    expect(midLeftEdge).toEqual(staticLeftEdge);
-    expect(heroMid.pixels.filter((p) => p.x >= 255)).toHaveLength(0);
-    expect(heroMid.pixels.some((p) => p.x >= 120 && p.x < 240)).toBe(true);
+    const staticRightEdge = heroStatic.pixels.filter((p) => p.x === 294);
+    const midRightEdge = heroMid.pixels.filter((p) => p.x === 294);
+    expect(midRightEdge).toEqual(staticRightEdge);
+    expect(heroMid.pixels.filter((p) => p.x < 45)).toHaveLength(0);
+    expect(heroMid.pixels.some((p) => p.x >= 60 && p.x < 180)).toBe(true);
   });
 
   it("drives a one-shot RAF sweep from 0 to 1 without looping and cancels cleanly on cleanup", () => {
@@ -258,7 +258,6 @@ describe("pixel sweep progression", () => {
     const onComplete = vi.fn();
 
     const stop = startPixelSweep({
-      durationMs: 2400,
       onFrame: (progress) => frames.push(progress),
       onComplete
     });
@@ -268,11 +267,11 @@ describe("pixel sweep progression", () => {
     expect(raf.queue.size).toBe(1);
 
     expect(raf.flushFrame(1000)).toBe(true);
-    expect(raf.flushFrame(2200)).toBe(true); // elapsed 1200ms -> easeOutCubic(0.5) = 0.875
+    expect(raf.flushFrame(3400)).toBe(true); // elapsed 2400ms -> easeOutCubic(0.5) = 0.875
     expect(frames[frames.length - 1]).toBeCloseTo(0.875, 6);
     expect(onComplete).not.toHaveBeenCalled();
 
-    expect(raf.flushFrame(3400)).toBe(true); // elapsed 2400ms -> 1
+    expect(raf.flushFrame(5800)).toBe(true); // elapsed 4800ms -> 1
     expect(frames[frames.length - 1]).toBe(1);
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(raf.queue.size).toBe(0); // no looping after completion
@@ -280,7 +279,6 @@ describe("pixel sweep progression", () => {
     // Cleanup while active cancels pending RAF
     const activeFrames: number[] = [];
     const stopEarly = startPixelSweep({
-      durationMs: 2400,
       onFrame: (progress) => activeFrames.push(progress)
     });
     expect(raf.queue.size).toBe(1);
