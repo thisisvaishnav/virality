@@ -1141,20 +1141,19 @@ button:disabled {
 .sv-hero-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 48px;
+  gap: 56px;
   align-items: center;
 }
 
 @media (min-width: 1024px) {
   .sv-hero-grid {
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 40px;
+    grid-template-columns: minmax(410px, 5fr) minmax(0, 7fr);
+    gap: 56px;
   }
-  .sv-hero-copy {
-    grid-column: span 5 / span 5;
-  }
-  .sv-hero-preview {
-    grid-column: span 7 / span 7;
+  .sv-hero-monitor {
+    width: 100%;
+    max-width: 520px;
+    margin-inline-start: auto;
   }
 }
 

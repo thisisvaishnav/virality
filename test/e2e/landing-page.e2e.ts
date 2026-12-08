@@ -126,6 +126,35 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
       assert.equal(heroImgLoaded, true, "Hero studio preview image must load cleanly");
 
+      // Clip preview monitor is scaled down (~520px vs ~693px) with a wider gap from hero copy
+      const heroLayout = await page.evaluate(() => {
+        const copy = document.querySelector(".sv-hero-copy")?.getBoundingClientRect();
+        const monitor = document.querySelector(".sv-hero-monitor")?.getBoundingClientRect();
+        const container = document.querySelector(".sv-hero-inner")?.getBoundingClientRect();
+        if (!copy || !monitor || !container) {
+          return null;
+        }
+        return {
+          monitorWidth: monitor.width,
+          monitorRight: monitor.right,
+          containerRight: container.right,
+          horizontalGap: monitor.left - copy.right
+        };
+      });
+      assert.ok(heroLayout, "Expected hero copy, monitor, and container elements");
+      assert.ok(
+        heroLayout.monitorWidth >= 500 && heroLayout.monitorWidth <= 540,
+        `Expected hero clip preview width in 500..540px, got ${heroLayout.monitorWidth}px`
+      );
+      assert.ok(
+        heroLayout.horizontalGap >= 96,
+        `Expected wider horizontal gap (>= 96px) between hero copy and clip preview, got ${heroLayout.horizontalGap}px`
+      );
+      assert.ok(
+        heroLayout.monitorRight <= heroLayout.containerRight + 1,
+        `Expected clip preview to stay inside hero container (${heroLayout.monitorRight} <= ${heroLayout.containerRight})`
+      );
+
       // InteractiveDemoSlot is removed from /
       assert.equal(await page.getByTestId("interactive-demo-slot").count(), 0);
 
