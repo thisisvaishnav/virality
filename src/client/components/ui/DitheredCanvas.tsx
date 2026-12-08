@@ -1,62 +1,363 @@
 import { useEffect, useRef, type CSSProperties } from "react";
+import {
+  DEFAULT_DARK_RAMP,
+  DEFAULT_PIXEL_SWEEP_DELAY_MS,
+  DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  bottomPixelGradient,
+  ctaPixelGradient,
+  heroPixelGradient,
+  queryReducedMotionMedia,
+  renderDitheredGrid,
+  startIdlePixelBlink,
+  startPixelSweep,
+  studioAccentGradient,
+  type DitherGradientFn,
+  type DitherRevealTrigger
+} from "./pixelSweep.js";
 
-const BAYER8: readonly (readonly number[])[] = [
-  [0, 32, 8, 40, 2, 34, 10, 42],
-  [48, 16, 56, 24, 50, 18, 58, 26],
-  [12, 44, 4, 36, 14, 46, 6, 38],
-  [60, 28, 52, 20, 62, 30, 54, 22],
-  [3, 35, 11, 43, 1, 33, 9, 41],
-  [51, 19, 59, 27, 49, 17, 57, 25],
-  [15, 47, 7, 39, 13, 45, 5, 37],
-  [63, 31, 55, 23, 61, 29, 53, 21]
-];
+export {
+  DEFAULT_DARK_RAMP,
+  bottomPixelGradient,
+  ctaPixelGradient,
+  heroPixelGradient,
+  studioAccentGradient,
+  type DitherGradientFn,
+  type DitherRevealTrigger
+};
 
-export const DEFAULT_DARK_RAMP: readonly string[] = [
-  "#1E2416",
-  "#2B3B13",
-  "#3E5B0E",
-  "#5D8E0D",
-  "#8AC81D",
-  "#B8F842"
-];
-
-function hashNoise(x: number, y: number): number {
-  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return n - Math.floor(n);
+export interface DitheredCanvasElement {
+  width: number;
+  height: number;
+  getBoundingClientRect: () => { width: number; height: number };
+  getContext: (contextId: "2d") => CanvasRenderingContext2D | null;
 }
 
-export type DitherGradientFn = (nx: number, ny: number) => number;
+export interface ScheduleDitherRevealOptions {
+  target: DitheredCanvasElement;
+  revealTrigger: DitherRevealTrigger;
+  durationMs?: number;
+  delayMs?: number;
+  onProgress: (progress: number) => void;
+  onComplete?: () => void;
+}
 
-export const heroPixelGradient: DitherGradientFn = (nx, ny) => {
-  const dx = Math.max(0, (nx - 0.36) / 0.64);
-  const radial = Math.max(
-    0,
-    1 - Math.hypot((nx - 0.9) * 0.95, (ny - 0.44) * 1.15) * 0.95
+function observeViewportOnce(
+  target: DitheredCanvasElement,
+  onEnterViewport: () => void
+): (() => void) | null {
+  const Observer =
+    typeof window !== "undefined" && typeof window.IntersectionObserver === "function"
+      ? window.IntersectionObserver
+      : typeof globalThis.IntersectionObserver === "function"
+        ? globalThis.IntersectionObserver
+        : null;
+  if (!Observer) {
+    return null;
+  }
+
+  let active = true;
+  let observer: IntersectionObserver | null = null;
+  let observerDisconnected = false;
+  const disconnect = () => {
+    active = false;
+    if (observer && !observerDisconnected) {
+      observerDisconnected = true;
+      observer.disconnect();
+    }
+  };
+
+  observer = new Observer(
+    (entries) => {
+      if (
+        active &&
+        entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0)
+      ) {
+        disconnect();
+        onEnterViewport();
+      }
+    },
+    { threshold: 0 }
   );
-  const topMerge = ny < 0.16 ? 0.45 + 0.55 * (ny / 0.16) : 1;
-  const bottomFade = ny > 0.76 ? Math.max(0, 1 - (ny - 0.76) / 0.24) : 1;
-  return (dx * 0.5 + radial * 0.55) * topMerge * bottomFade;
-};
+  observer.observe(target as unknown as Element);
 
-export const studioAccentGradient: DitherGradientFn = (nx, ny) =>
-  Math.max(0, nx * 0.85 + (1 - ny) * 0.5 - 0.4);
+  // If IntersectionObserver fired synchronously before observer was assigned, disconnect now.
+  if (!active) {
+    disconnect();
+  }
 
-export const bottomPixelGradient: DitherGradientFn = (nx, ny) => {
-  const topFade = ny < 0.25 ? ny / 0.25 : 1;
-  const bottomFade = ny > 0.72 ? Math.max(0.06, 1 - (ny - 0.72) / 0.28) : 1;
-  const radial = Math.max(
-    0,
-    1 - Math.hypot((nx - 0.85) * 0.9, (ny - 0.5) * 1.1) * 0.95
-  );
-  const sideBias = Math.max(0, (nx - 0.28) / 0.72) * 0.45 + radial * 0.55;
-  return sideBias * topFade * bottomFade * 0.68;
-};
+  return disconnect;
+}
 
-export const ctaPixelGradient: DitherGradientFn = (nx, ny) => {
-  const dx = Math.max(0, (nx - 0.36) / 0.64);
-  const radial = Math.max(0, 1 - Math.hypot(nx - 0.92, (ny - 0.5) * 1.2) * 0.95);
-  return dx * 0.6 + radial * 0.5;
-};
+/**
+ * Schedules a dither reveal for `"static"`, `"immediate"`, or `"in-view"` triggers,
+ * keeping `"in-view"` canvases at progress 0 until entering the viewport once.
+ */
+export function scheduleDitherReveal({
+  target,
+  revealTrigger,
+  durationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  delayMs = revealTrigger === "immediate" ? DEFAULT_PIXEL_SWEEP_DELAY_MS : 0,
+  onProgress,
+  onComplete
+}: ScheduleDitherRevealOptions): () => void {
+  if (revealTrigger === "static") {
+    onProgress(1);
+    onComplete?.();
+    return () => {};
+  }
+
+  let disposed = false;
+  let started = false;
+  let stopSweep: (() => void) | undefined;
+  let stopObserving: (() => void) | null = null;
+
+  const beginSweep = () => {
+    if (disposed || started) {
+      return;
+    }
+    started = true;
+    stopObserving?.();
+    stopObserving = null;
+    stopSweep = startPixelSweep({
+      durationMs,
+      delayMs,
+      onFrame: onProgress,
+      onComplete
+    });
+  };
+
+  if (revealTrigger === "immediate") {
+    beginSweep();
+  } else {
+    const disconnect = observeViewportOnce(target, beginSweep);
+    if (!disconnect) {
+      beginSweep();
+    } else if (started || disposed) {
+      disconnect();
+    } else {
+      stopObserving = disconnect;
+      onProgress(0);
+    }
+  }
+
+  return () => {
+    disposed = true;
+    stopObserving?.();
+    stopObserving = null;
+    stopSweep?.();
+    stopSweep = undefined;
+  };
+}
+
+function observeElementResize(
+  target: DitheredCanvasElement,
+  onResize: () => void
+): () => void {
+  const Observer =
+    typeof window !== "undefined" && typeof window.ResizeObserver === "function"
+      ? window.ResizeObserver
+      : typeof globalThis.ResizeObserver === "function"
+        ? globalThis.ResizeObserver
+        : null;
+  if (!Observer) {
+    return () => {};
+  }
+  if (typeof Element !== "undefined" && !(target instanceof Element)) {
+    return () => {};
+  }
+  const observer = new Observer(onResize);
+  observer.observe(target as unknown as Element);
+  return () => {
+    observer.disconnect();
+  };
+}
+
+function getResizeEventTarget(): Pick<
+  Window,
+  "addEventListener" | "removeEventListener"
+> | null {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function" &&
+    typeof window.removeEventListener === "function"
+  ) {
+    return window;
+  }
+  if (
+    typeof globalThis.addEventListener === "function" &&
+    typeof globalThis.removeEventListener === "function"
+  ) {
+    return globalThis as unknown as Pick<Window, "addEventListener" | "removeEventListener">;
+  }
+  return null;
+}
+
+function normalizeCanvasDimension(value: number): number {
+  return Math.max(1, Math.floor(Number.isFinite(value) ? value : 0));
+}
+
+export interface MountDitheredCanvasOptions {
+  canvas: DitheredCanvasElement;
+  pixelSize?: number;
+  gap?: number;
+  ramp?: readonly string[];
+  gradient: DitherGradientFn;
+  revealTrigger?: DitherRevealTrigger;
+  revealDurationMs?: number;
+  revealDelayMs?: number;
+  idleBlink?: boolean;
+  sweepCompletedRef?: { current: boolean };
+}
+
+/**
+ * Mounts dithered canvas rendering, one-shot wave sweep playback (immediate or in-view),
+ * subtle post-sweep idle blinking, reduced-motion bypass, and resize stability.
+ */
+export function mountDitheredCanvas({
+  canvas,
+  pixelSize = 6,
+  gap = 1,
+  ramp = DEFAULT_DARK_RAMP,
+  gradient,
+  revealTrigger = "static",
+  revealDurationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  revealDelayMs = revealTrigger === "immediate" ? DEFAULT_PIXEL_SWEEP_DELAY_MS : 0,
+  idleBlink = revealTrigger !== "static",
+  sweepCompletedRef
+}: MountDitheredCanvasOptions): () => void {
+  let disposed = false;
+  const isSweepTrigger = revealTrigger !== "static";
+  const mql = queryReducedMotionMedia();
+  let reducedMotion = Boolean(mql?.matches);
+  const alreadyCompleted = Boolean(sweepCompletedRef?.current);
+  let latestProgress = isSweepTrigger && !reducedMotion && !alreadyCompleted ? 0 : 1;
+  let latestBlinkTimeMs: number | undefined;
+
+  if (isSweepTrigger && (reducedMotion || alreadyCompleted) && sweepCompletedRef) {
+    sweepCompletedRef.current = true;
+  }
+
+  const render = (
+    progress: number = latestProgress,
+    blinkTimeMs: number | undefined = latestBlinkTimeMs
+  ) => {
+    if (disposed) {
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const w = normalizeCanvasDimension(rect.width);
+    const h = normalizeCanvasDimension(rect.height);
+    if (canvas.width !== w) {
+      canvas.width = w;
+    }
+    if (canvas.height !== h) {
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return;
+    }
+    renderDitheredGrid(ctx, {
+      width: w,
+      height: h,
+      pixelSize,
+      gap,
+      ramp,
+      gradient,
+      sweepProgress: progress,
+      blinkTimeMs: progress >= 1 ? blinkTimeMs : undefined
+    });
+  };
+
+  let stopReveal: (() => void) | undefined;
+  let stopBlink: (() => void) | undefined;
+
+  const beginIdleBlink = () => {
+    if (disposed || reducedMotion || !idleBlink || stopBlink) {
+      return;
+    }
+    stopBlink = startIdlePixelBlink({
+      onTick: (timeMs) => {
+        if (disposed || reducedMotion) {
+          return;
+        }
+        latestBlinkTimeMs = timeMs;
+        render(1, timeMs);
+      }
+    });
+  };
+
+  if (isSweepTrigger && !reducedMotion && !alreadyCompleted) {
+    stopReveal = scheduleDitherReveal({
+      target: canvas,
+      revealTrigger,
+      durationMs: revealDurationMs,
+      delayMs: revealDelayMs,
+      onProgress: (progress) => {
+        if (disposed) {
+          return;
+        }
+        latestProgress = progress;
+        render(progress);
+      },
+      onComplete: () => {
+        if (disposed) {
+          return;
+        }
+        latestProgress = 1;
+        if (sweepCompletedRef) {
+          sweepCompletedRef.current = true;
+        }
+        beginIdleBlink();
+      }
+    });
+  } else {
+    render(1);
+    if (idleBlink && !reducedMotion) {
+      beginIdleBlink();
+    }
+  }
+
+  const handleResize = () => {
+    render(latestProgress, latestBlinkTimeMs);
+  };
+
+  const stopElementResize = observeElementResize(canvas, handleResize);
+  const resizeTarget = getResizeEventTarget();
+  resizeTarget?.addEventListener("resize", handleResize);
+
+  const handleReducedMotionChange = (event: Pick<MediaQueryListEvent, "matches">) => {
+    if (disposed) {
+      return;
+    }
+    reducedMotion = event.matches;
+    if (!event.matches) {
+      return;
+    }
+    stopReveal?.();
+    stopReveal = undefined;
+    stopBlink?.();
+    stopBlink = undefined;
+    latestProgress = 1;
+    latestBlinkTimeMs = undefined;
+    if (isSweepTrigger && sweepCompletedRef) {
+      sweepCompletedRef.current = true;
+    }
+    render(1, undefined);
+  };
+  mql?.addEventListener?.("change", handleReducedMotionChange);
+
+  return () => {
+    disposed = true;
+    stopReveal?.();
+    stopReveal = undefined;
+    stopBlink?.();
+    stopBlink = undefined;
+    stopElementResize();
+    resizeTarget?.removeEventListener("resize", handleResize);
+    mql?.removeEventListener?.("change", handleReducedMotionChange);
+  };
+}
 
 export interface DitheredCanvasProps {
   id?: string;
@@ -64,6 +365,10 @@ export interface DitheredCanvasProps {
   gap?: number;
   ramp?: readonly string[];
   gradient: DitherGradientFn;
+  revealTrigger?: DitherRevealTrigger;
+  revealDurationMs?: number;
+  revealDelayMs?: number;
+  idleBlink?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -74,69 +379,41 @@ export function DitheredCanvas({
   gap = 1,
   ramp = DEFAULT_DARK_RAMP,
   gradient,
+  revealTrigger = "static",
+  revealDurationMs = DEFAULT_PIXEL_SWEEP_DURATION_MS,
+  revealDelayMs,
+  idleBlink,
   className,
   style
 }: DitheredCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sweepCompletedRef = useRef(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
     }
-
-    const render = () => {
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
-      const cols = Math.ceil(w / pixelSize);
-      const rows = Math.ceil(h / pixelSize);
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        return;
-      }
-      ctx.clearRect(0, 0, w, h);
-
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const nx = c / Math.max(1, cols - 1);
-          const ny = r / Math.max(1, rows - 1);
-          const raw = gradient(nx, ny);
-          if (raw <= 0.015) {
-            continue;
-          }
-          const t = Math.pow(Math.max(0, Math.min(1, raw)), 1.3);
-          const bayer = ((BAYER8[r & 7]?.[c & 7] ?? 0) + 0.5) / 64;
-          const jitter = (hashNoise(c, r) - 0.5) * 0.09;
-          if (t > bayer + jitter) {
-            const idx = Math.min(ramp.length - 1, Math.floor(t * ramp.length));
-            ctx.fillStyle = ramp[idx] ?? ramp[0]!;
-            ctx.fillRect(c * pixelSize, r * pixelSize, pixelSize - gap, pixelSize - gap);
-          }
-        }
-      }
-    };
-
-    render();
-
-    const observer =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(render) : null;
-    observer?.observe(canvas);
-    window.addEventListener("resize", render);
-
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", render);
-    };
-  }, [pixelSize, gap, ramp, gradient]);
+    return mountDitheredCanvas({
+      canvas,
+      pixelSize,
+      gap,
+      ramp,
+      gradient,
+      revealTrigger,
+      revealDurationMs,
+      revealDelayMs,
+      idleBlink,
+      sweepCompletedRef
+    });
+  }, [pixelSize, gap, ramp, gradient, revealTrigger, revealDurationMs, revealDelayMs, idleBlink]);
 
   return (
     <canvas
       ref={canvasRef}
       id={id}
       aria-hidden="true"
+      data-reveal-trigger={revealTrigger}
       className={["pixel-canvas", className ?? ""].filter(Boolean).join(" ")}
       style={style}
     />

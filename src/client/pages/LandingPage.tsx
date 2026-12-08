@@ -45,6 +45,7 @@ export function LandingPage() {
         gap={1}
         canvasOpacity={0.9}
         gradient={heroPixelGradient}
+        revealTrigger="immediate"
       >
         <MarketingNav
           links={HEADER_NAV_LINKS}
@@ -68,6 +69,7 @@ export function LandingPage() {
         gap={1}
         canvasOpacity={0.85}
         gradient={bottomPixelGradient}
+        revealTrigger="in-view"
       >
         <CtaSection />
         <MarketingFooter links={FOOTER_NAV_LINKS} />

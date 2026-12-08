@@ -30,6 +30,7 @@ export {
   heroPixelGradient,
   studioAccentGradient,
   type DitherGradientFn,
+  type DitherRevealTrigger,
   type DitheredCanvasProps
 } from "./DitheredCanvas.js";
 export {
