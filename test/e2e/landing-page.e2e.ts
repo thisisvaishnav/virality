@@ -86,15 +86,33 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         rootText,
         /Find the best moments, add captions, and create scroll-stopping shorts without hours of editing\./
       );
-      assert.match(rootText, /Everything you need to clip faster\./);
-      assert.match(rootText, /Find the moment/);
-      assert.match(rootText, /Make captions yours/);
-      assert.match(rootText, /Frame it for the feed/);
-      assert.match(rootText, /Trim & export everywhere/);
-      assert.match(rootText, /YouTube links & MP4 upload/);
-      assert.match(rootText, /Client workspace presets/);
-      assert.match(rootText, /Team seat approvals/);
-      assert.match(rootText, /Direct MP4 export/);
+      const studio = page.getByRole("region", { name: "Turn a long video into a short clip." });
+      const steps = studio.getByRole("listitem");
+      assert.deepEqual(await steps.getByRole("heading", { level: 3 }).allTextContents(), [
+        "Find a moment",
+        "Crop and caption",
+        "Export your clip"
+      ]);
+      assert.match(await steps.nth(2).innerText(), /Download an MP4 for YouTube Shorts or Instagram Reels/);
+      assert.equal(await studio.getByRole("button").count(), 0, "Workflow illustrations are not controls");
+
+      const stepPositions = () => steps.evaluateAll((items) =>
+        items.map((item) => {
+          const box = item.getBoundingClientRect();
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+        })
+      );
+      const [first, second, third] = await stepPositions();
+      assert.ok(first && second && third, "Expected three desktop steps");
+      assert.ok(first.right < second.left && second.right < third.left);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const [mobileFirst, mobileSecond, mobileThird] = await stepPositions();
+      assert.ok(mobileFirst && mobileSecond && mobileThird, "Expected three mobile steps");
+      assert.ok(mobileFirst.bottom < mobileSecond.top && mobileSecond.bottom < mobileThird.top);
+      assert.ok([mobileFirst, mobileSecond, mobileThird].every((box) => box.left >= 0 && box.right <= 390));
+      await page.setViewportSize({ width: 1280, height: 900 });
+
       assert.match(rootText, /One long video\. Four ready-to-post clips\./);
       assert.match(rootText, /YouTube Shorts/);
       assert.match(rootText, /Instagram Reels/);
