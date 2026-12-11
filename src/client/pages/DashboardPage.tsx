@@ -31,6 +31,7 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
+import { preloadWaitingGame } from "../lib/waiting-game-loader.js";
 
 function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
   if (project.isTrial) {
@@ -105,6 +106,11 @@ export function DashboardPage() {
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeUploadFallback, setIntakeUploadFallback] = useState(false);
+
+  const canPreloadGame = session?.user.hideWaitingGame === false;
+  useEffect(() => {
+    if (canPreloadGame) void preloadWaitingGame({ hideWaitingGame: false });
+  }, [canPreloadGame]);
 
   const ws = session?.activeWorkspace;
 

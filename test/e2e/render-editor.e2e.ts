@@ -6,7 +6,7 @@ import type {
   RenderPort
 } from "../../src/server/adapters/ports.js";
 import { StubRenderAdapter } from "../../src/server/adapters/stubs.js";
-import {
+import { openCompletedClips,
   getBearerHeaders,
   signupAndVerifyOwner,
   startE2eServer,
@@ -32,7 +32,7 @@ async function analyzeDefaultVideo(page: Page): Promise<void> {
   await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
 
   await page.getByTestId("generate-clips-btn").click();
-  await page.waitForURL("**/app/projects/**");
+  await openCompletedClips(page);
   await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 }
 

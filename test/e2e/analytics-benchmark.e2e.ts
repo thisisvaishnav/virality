@@ -9,7 +9,7 @@ import {
   ANALYTICS_EVENT_NAMES,
   type AnalyticsEventsResponseDto
 } from "../../src/shared/types.js";
-import { getBearerHeaders, startE2eServer } from "./harness.js";
+import { openCompletedClips, getBearerHeaders, startE2eServer } from "./harness.js";
 
 export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> {
   const render = new StubRenderAdapter();
@@ -63,7 +63,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await page.getByRole("button", { name: "Load YouTube video" }).click();
     await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL("**/app/projects/**");
+    await openCompletedClips(page);
 
     // 4. Moment Review -> first_strong_moment_seen (primary activation metric)
     await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
@@ -143,7 +143,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await page.getByRole("button", { name: "Load YouTube video" }).click();
     await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL("**/app/projects/**");
+    await openCompletedClips(page);
     await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
     const proProjectId = page.url().split("/app/projects/")[1]!;

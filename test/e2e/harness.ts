@@ -113,6 +113,14 @@ export async function startE2eServer(
   }
 }
 
+export async function openCompletedClips(
+  page: Page,
+  projectUrl = "**/app/projects/**"
+): Promise<void> {
+  await page.getByTestId("view-clips-btn").click();
+  await page.waitForURL(projectUrl);
+}
+
 export async function getPageAccessToken(page: Page): Promise<string> {
   const token = await page.evaluate(() => {
     for (let i = 0; i < window.localStorage.length; i += 1) {

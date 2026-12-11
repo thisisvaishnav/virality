@@ -5,7 +5,7 @@ import {
   MutableClock,
   StubSocialPublishAdapter
 } from "../../src/server/adapters/stubs.js";
-import { startE2eServer } from "./harness.js";
+import { openCompletedClips, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -65,7 +65,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
       await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
 
       await page.getByTestId("generate-clips-btn").click();
-      await page.waitForURL("**/app/projects/**");
+      await openCompletedClips(page);
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
       const projectId = new URL(page.url()).pathname.split("/").pop()!;

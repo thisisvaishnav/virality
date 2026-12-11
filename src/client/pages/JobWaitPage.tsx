@@ -1,6 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JobStatusResponseDto, QueueTier } from "../../shared/types.js";
-import { AppShell } from "../components/AppShell.js";
 import {
   Banner,
   HardwareChassis,
@@ -14,12 +13,8 @@ import {
   Typography
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
-import { useAuth } from "../lib/auth-context.js";
-import { navigate } from "../lib/router.js";
-import { loadWaitingGame } from "../lib/waiting-game-loader.js";
 import "./configure-wait.css";
 
-const LazyWaitingGame = lazy(loadWaitingGame);
 
 const PIPELINE_STEPS = [
   { key: "fetching", label: "Fetching video", minPct: 15 },
@@ -66,17 +61,18 @@ function formatTierLabel(tier: QueueTier): string {
   return "Free Queue";
 }
 
-export function JobWaitPage({ jobId }: { jobId: string }) {
-  const { refreshSession } = useAuth();
+export function JobWaitPage({
+  jobId,
+  reportStatus
+}: {
+  jobId: string;
+  reportStatus: (jobId: string, data: JobStatusResponseDto | null) => void;
+}) {
   const [data, setData] = useState<JobStatusResponseDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
   const [tipIndex, setTipIndex] = useState(0);
-  const [gameInteracted, setGameInteracted] = useState(false);
-  const [hidingGame, setHidingGame] = useState(false);
-  const [locallyHidden, setLocallyHidden] = useState(false);
-  const [wasLongWait, setWasLongWait] = useState(false);
   const [notifyPermission, setNotifyPermission] = useState<string>(() =>
     typeof Notification !== "undefined" ? Notification.permission : "unsupported"
   );
@@ -85,59 +81,36 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
   const previousTitleRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setWasLongWait(false);
-    setGameInteracted(false);
-    setLocallyHidden(false);
-    notifiedCompleteRef.current = false;
-  }, [jobId]);
-
-  const fetchStatus = useCallback(async () => {
-    try {
-      const next = await api.getJobStatus(jobId);
-      setData(next);
-      setError(null);
-      if (next.job.etaSeconds > 60) {
-        setWasLongWait(true);
-      }
-      return next;
-    } catch (err: unknown) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Unable to load processing status."
-      );
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, [jobId]);
-
-  // Initial load + polling while active
-  useEffect(() => {
     let cancelled = false;
     let timerId: number | null = null;
+    let hasStatus = false;
 
     const poll = async () => {
-      const res = await fetchStatus();
-      if (cancelled || !res) {
-        return;
-      }
-      if (res.job.status !== "completed" && res.job.status !== "failed") {
-        timerId = window.setTimeout(() => {
-          void poll();
-        }, 200);
+      try {
+        const next = await api.getJobStatus(jobId);
+        if (cancelled) return;
+        hasStatus = true;
+        setData(next);
+        setError(null);
+        reportStatus(jobId, next);
+        if (next.job.status !== "completed" && next.job.status !== "failed") {
+          timerId = window.setTimeout(() => void poll(), 200);
+        }
+      } catch (err: unknown) {
+        if (cancelled) return;
+        setError(err instanceof ApiClientError ? err.message : "Unable to load processing status.");
+        if (!hasStatus) reportStatus(jobId, null);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
     void poll();
-
     return () => {
       cancelled = true;
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-      }
+      if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [fetchStatus]);
+  }, [jobId, reportStatus]);
 
   // Rotate helpful tips while waiting
   useEffect(() => {
@@ -181,17 +154,6 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
     };
   }, []);
 
-  // Seamless redirect for non-interactive runs; pause when user is actively playing the game
-  useEffect(() => {
-    if (data?.job.status !== "completed" || gameInteracted) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      navigate(`/app/projects/${data.job.projectId}`);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [data?.job.status, data?.job.projectId, gameInteracted]);
-
   const handleRequestNotifications = async () => {
     if (typeof Notification === "undefined") {
       setNotifyPermission("unsupported");
@@ -201,30 +163,19 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
     setNotifyPermission(perm);
   };
 
-  const handleHideWaitingGame = async () => {
-    setHidingGame(true);
-    try {
-      await api.hideWaitingGame();
-      setLocallyHidden(true);
-      await refreshSession();
-    } finally {
-      setHidingGame(false);
-    }
-  };
-
   if (loading && !data) {
     return (
-      <AppShell>
+      <>
         <div className="sv-wait-layout">
           <LoadingChassis label="Loading processing queue status..." />
         </div>
-      </AppShell>
+      </>
     );
   }
 
   if (error && !data) {
     return (
-      <AppShell>
+      <>
         <div className="sv-wait-layout">
           <HardwareChassis className="sv-card-pad sv-stack-md">
             <Banner tone="danger" role="alert">
@@ -237,7 +188,7 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
             </div>
           </HardwareChassis>
         </div>
-      </AppShell>
+      </>
     );
   }
 
@@ -245,18 +196,13 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
     return null;
   }
 
-  const { job, project, source, hideWaitingGame, congestionNotice } = data;
+  const { job, project, source, congestionNotice } = data;
   const isCompleted = job.status === "completed";
   const isFailed = job.status === "failed";
-  const isGameHidden = hideWaitingGame || locallyHidden;
-  const showWaitingGame =
-    !isGameHidden &&
-    !isFailed &&
-    (job.etaSeconds > 60 || wasLongWait);
   const currentTip = WAITING_TIPS[tipIndex] ?? WAITING_TIPS[0];
 
   return (
-    <AppShell>
+    <>
       <div className="sv-stack-lg sv-wait-layout" data-testid="job-wait-page">
         <div className="sv-row-between sv-row-wrap sv-gap-lg">
           <div className="sv-stack-xs sv-min-0">
@@ -515,31 +461,7 @@ export function JobWaitPage({ jobId }: { jobId: string }) {
           </HardwareChassis>
         </div>
 
-        {showWaitingGame ? (
-          <Suspense
-            fallback={
-              <HardwareChassis
-                as="section"
-                className="sv-card-pad sv-stack-sm"
-                data-testid="waiting-game-loading"
-                aria-busy="true"
-              >
-                <Typography as="p" variant="body-md" tone="muted">
-                  Loading waiting mini-game...
-                </Typography>
-              </HardwareChassis>
-            }
-          >
-            <LazyWaitingGame
-              completed={isCompleted}
-              projectId={job.projectId}
-              onGameInteract={() => setGameInteracted(true)}
-              onHidePermanently={handleHideWaitingGame}
-              hiding={hidingGame}
-            />
-          </Suspense>
-        ) : null}
       </div>
-    </AppShell>
+    </>
   );
 }

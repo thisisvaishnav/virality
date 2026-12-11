@@ -7,10 +7,9 @@ import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
 import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
-import { ConfigurePage } from "./pages/ConfigurePage.js";
+import { ClipGenerationRoute } from "./pages/ClipGenerationRoute.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 import { FaqPage } from "./pages/FaqPage.js";
-import { JobWaitPage } from "./pages/JobWaitPage.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { PublicStubPage } from "./pages/PlaceholderPages.js";
@@ -69,11 +68,11 @@ function RouterView() {
   const { pathname } = useLocation();
 
   const jobMatch = pathname.match(/^\/app\/jobs\/([^/]+)$/);
-  if (jobMatch) {
-    const jobId = decodeURIComponent(jobMatch[1]!);
+  if (jobMatch || pathname === "/app/configure") {
+    const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
     return (
       <RequireAuth>
-        <JobWaitPage jobId={jobId} />
+        <ClipGenerationRoute jobId={jobId} />
       </RequireAuth>
     );
   }
@@ -113,12 +112,6 @@ function RouterView() {
       return (
         <RequireAuth>
           <DashboardPage />
-        </RequireAuth>
-      );
-    case "/app/configure":
-      return (
-        <RequireAuth>
-          <ConfigurePage />
         </RequireAuth>
       );
     case "/app/board":

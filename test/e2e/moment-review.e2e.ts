@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Browser } from "playwright-core";
-import {
+import { openCompletedClips,
   getBearerHeaders,
   signupAndVerifyOwner,
   startE2eServer,
@@ -48,7 +48,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await page.getByLabel("Quality control").selectOption("balanced");
       await page.getByTestId("generate-clips-btn").click();
 
-      await page.waitForURL("**/app/projects/**");
+      await openCompletedClips(page);
       await page.getByTestId("moment-visual-timeline").waitFor({ state: "visible" });
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
@@ -177,7 +177,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await page.waitForURL("**/app/configure?projectId=**");
       await page.getByLabel("1. Clip type").selectOption("topic_clips");
       await page.getByTestId("generate-clips-btn").click();
-      await page.waitForURL("**/app/projects/**");
+      await openCompletedClips(page);
       await page.waitForFunction(() => {
         const card1 = document.querySelector('[data-testid="moment-card-1"]');
         return (
@@ -206,7 +206,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
         .getByLabel("YouTube source URL")
         .fill("https://www.youtube.com/watch?v=zero_quality");
       await page.getByTestId("generate-clips-btn").click();
-      await page.waitForURL("**/app/projects/**");
+      await openCompletedClips(page);
 
       const zeroPanel = page.getByTestId("zero-result-panel");
       await zeroPanel.waitFor({ state: "visible" });
@@ -239,7 +239,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
         .getByLabel("YouTube source URL")
         .fill("https://www.youtube.com/watch?v=long_vid_001");
       await page.getByTestId("generate-clips-btn").click();
-      await page.waitForURL("**/app/projects/**");
+      await openCompletedClips(page);
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
       const cardCount = await page

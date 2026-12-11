@@ -165,8 +165,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       );
       await page.setViewportSize({ width: 1280, height: 720 });
 
-      // Short wait (<1m): waiting game must NOT appear
-      assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
+      // Short waits get the same optional game.
+      await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
 
       // Friendly stage, progress bar, ETA, and congestion notice
       await page.waitForFunction(() => {
@@ -358,8 +358,19 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await page.waitForTimeout(350);
       assert.match(page.url(), /\/app\/jobs\//);
 
-      await page.getByTestId("waiting-game-view-clips-btn").click();
+      const previousViewport = page.viewportSize();
+      await page.setViewportSize({ width: 320, height: 740 });
+      const readyLink = page.getByTestId("waiting-game-view-clips-btn");
+      const readyPanel = page.getByTestId("waiting-game-ready-interruption");
+      const [linkBounds, panelBounds] = await Promise.all([
+        readyLink.boundingBox(),
+        readyPanel.boundingBox()
+      ]);
+      assert.ok(linkBounds && panelBounds, "Expected a visible clips link and completion panel");
+      assert.ok(linkBounds.y + linkBounds.height <= panelBounds.y + panelBounds.height);
+      await readyLink.click();
       await page.waitForURL("**/app/projects/**");
+      if (previousViewport) await page.setViewportSize(previousViewport);
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
       // Second >1m run: permanently hide waiting game and verify it stays hidden across reloads
@@ -394,9 +405,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
   // Flow 3: Lazy chunk split, Configure preload (enabled vs permanently hidden), no re-fetch on wait, and direct job URL navigation
   {
     const waitingGameChunk = resolveWaitingGameChunkFilename();
-    const chunkSuffix = `/assets/${waitingGameChunk}`;
 
-    // 3a: Enabled Actor preloads WaitingGame chunk on Configure and does not re-fetch on JobWaitPage
+    // 3a: Dashboard preload, optimistic game, and same round on job handoff
     {
       const gate = createGatedScoringPort();
       const server = await startE2eServer({
@@ -409,24 +419,55 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
       try {
         await signupAndVerifyOwner(page, server.baseUrl, "wait.preload.enabled@example.com");
+        await page.waitForURL("**/app");
+        await page.waitForLoadState("networkidle");
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+        jsRequests.length = 0;
         await upgradeToProViaApi(page, server.baseUrl);
-        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
-
-        const preloadResponsePromise = page.waitForResponse(
-          (res) => new URL(res.url()).pathname === chunkSuffix && res.status() === 200
-        );
-        await page.getByRole("link", { name: "Add video & configure" }).click();
-        await page.waitForURL("**/app/configure");
-        await preloadResponsePromise;
-
+        await page.waitForLoadState("networkidle");
         assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
 
-        const requestCountBeforeGenerate = jsRequests.length;
-        await page
-          .getByLabel("YouTube source URL")
-          .fill("https://www.youtube.com/watch?v=long_vid_preload");
+        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.waitForURL("**/app/configure");
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+
+        const source = page.getByLabel("YouTube source URL");
+        await source.fill("https://www.youtube.com/watch?v=long_vid_preload");
+
+        const analyzePattern = "**/api/projects/*/analyze";
+        await page.route(analyzePattern, (route) => route.fulfill({
+          status: 503,
+          json: { error: { code: "TEST_QUEUE_UNAVAILABLE", message: "Queue temporarily unavailable." } }
+        }), { times: 1 });
         await page.getByTestId("generate-clips-btn").click();
+        await source.waitFor({ state: "visible" });
+        assert.match(page.url(), /\/app\/configure/);
+        assert.equal(await source.inputValue(), "https://www.youtube.com/watch?v=long_vid_preload");
+        assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
+
+        let releaseEnqueue!: () => void;
+        const holdEnqueue = new Promise<void>((resolve) => { releaseEnqueue = resolve; });
+        await page.route(analyzePattern, async (route) => {
+          await holdEnqueue;
+          await route.continue();
+        });
+        const requestCountBeforeGenerate = jsRequests.length;
+        try {
+          await page.getByTestId("generate-clips-btn").click();
+          await page.getByTestId("clip-analysis-starting").waitFor({ state: "visible" });
+          await page.getByTestId("waiting-game-start").click();
+          assert.match(page.url(), /\/app\/configure/);
+          await page.getByTestId("waiting-game-canvas").evaluate((canvas) => {
+            canvas.dataset.handoffMarker = "same-round";
+          });
+        } finally {
+          releaseEnqueue();
+        }
         await page.waitForURL("**/app/jobs/**");
+        assert.equal(
+          await page.getByTestId("waiting-game-canvas").getAttribute("data-handoff-marker"),
+          "same-round"
+        );
 
         await gate.waitForTranscribe();
         await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
@@ -465,6 +506,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         });
         assert.equal(prefRes.status(), 200);
 
+        jsRequests.length = 0;
         await page.reload({ waitUntil: "networkidle" });
         await page.getByRole("link", { name: "Add video & configure" }).click();
         await page.waitForURL("**/app/configure");
@@ -489,6 +531,10 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
         gate.releaseTranscribe();
         await server.instance.services.queue.waitForIdle();
+        await page.getByTestId("view-clips-btn").waitFor({ state: "visible" });
+        assert.match(page.url(), /\/app\/jobs\//);
+        await page.getByTestId("view-clips-btn").click();
+        await page.waitForURL("**/app/projects/**");
       } finally {
         await context.close();
         await server.close();
@@ -509,7 +555,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       try {
         await signupAndVerifyOwner(page, server.baseUrl, "wait.direct.job@example.com");
         await upgradeToProViaApi(page, server.baseUrl);
-        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
+        jsRequests.length = 0;
 
         const headers = await getBearerHeaders(page);
         const ingestRes = await page.request.post(`${server.baseUrl}/api/sources/youtube`, {

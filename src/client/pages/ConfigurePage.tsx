@@ -22,7 +22,6 @@ import {
   type SourceIngestResultDto,
   type WorkspacePresetDto
 } from "../../shared/types.js";
-import { AppShell } from "../components/AppShell.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
@@ -48,8 +47,7 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
 import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
-import { navigate, useLocation } from "../lib/router.js";
-import { preloadWaitingGame } from "../lib/waiting-game-loader.js";
+import { useLocation } from "../lib/router.js";
 import "./configure-wait.css";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
@@ -67,8 +65,21 @@ function isAspectRatio(value: string): value is AspectRatio {
   return (ASPECT_RATIOS as readonly string[]).includes(value);
 }
 
-export function ConfigurePage() {
-  const { session, loading: authLoading, refreshSession } = useAuth();
+export function ConfigurePage({
+  onStartAnalysis,
+  onAnalysisNotStarted,
+  onAnalysisQueued
+}: {
+  onStartAnalysis: () => void;
+  onAnalysisNotStarted: () => void;
+  onAnalysisQueued: (jobId: string) => void;
+}) {
+  const analysisInFlight = useRef(false);
+  useEffect(() => () => {
+    analysisInFlight.current = false;
+  }, []);
+
+  const { session, refreshSession } = useAuth();
   const { search } = useLocation();
   const ws = session?.activeWorkspace;
   const queryProjectId = new URLSearchParams(search).get("projectId") || undefined;
@@ -136,17 +147,6 @@ export function ConfigurePage() {
   const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const [newPresetName, setNewPresetName] = useState<string>("");
   const [savingPreset, setSavingPreset] = useState<boolean>(false);
-
-  const hasSession = session !== null;
-  const hideWaitingGame = session?.user.hideWaitingGame ?? true;
-
-  // Preload the waiting game chunk in the background unless the Actor has permanently hidden it
-  useEffect(() => {
-    if (authLoading || !hasSession) {
-      return;
-    }
-    void preloadWaitingGame({ hideWaitingGame });
-  }, [authLoading, hasSession, hideWaitingGame]);
 
   // Sync URL from pending source when session arrives
   useEffect(() => {
@@ -295,9 +295,9 @@ export function ConfigurePage() {
 
   if (loadingProject) {
     return (
-      <AppShell>
+      <>
         <LoadingChassis label="Loading project configuration..." />
-      </AppShell>
+      </>
     );
   }
 
@@ -479,9 +479,17 @@ export function ConfigurePage() {
   };
 
   const handleGenerateClips = async () => {
+    if (analysisInFlight.current) return;
     setSaveError(null);
     setSavedNotice(null);
+    if (!loadedProject && !sourceUrl.trim()) {
+      setSaveError("Load a YouTube link or upload a video file before continuing.");
+      return;
+    }
+    analysisInFlight.current = true;
     setGeneratingClips(true);
+    onStartAnalysis();
+    let enqueued = false;
 
     try {
       const updated = await saveCurrentConfig();
@@ -501,7 +509,8 @@ export function ConfigurePage() {
         timeframeStartSec: updated.config.timeframeStartSec,
         timeframeEndSec: updated.config.timeframeEndSec
       });
-      navigate(`/app/jobs/${queued.job.id}`);
+      if (analysisInFlight.current) onAnalysisQueued(queued.job.id);
+      enqueued = true;
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
         const details = err.details as { options?: OutOfMinutesOptionsDto } | undefined;
@@ -524,7 +533,11 @@ export function ConfigurePage() {
         setSaveError("Moment analysis failed. Please try again.");
       }
     } finally {
-      setGeneratingClips(false);
+      if (analysisInFlight.current) {
+        analysisInFlight.current = false;
+        if (!enqueued) onAnalysisNotStarted();
+        setGeneratingClips(false);
+      }
     }
   };
 
@@ -623,7 +636,7 @@ export function ConfigurePage() {
   const activePreset = presets.find((p) => p.id === selectedPresetId) ?? null;
 
   return (
-    <AppShell>
+    <>
       <div className="sv-stack-lg sv-configure-layout">
         <PageHeader
           eyebrow="PRE-RENDER STUDIO"
@@ -1411,6 +1424,6 @@ export function ConfigurePage() {
         projectId={loadedProject?.id}
         onClose={() => setPaywallFeature(null)}
       />
-    </AppShell>
+    </>
   );
 }

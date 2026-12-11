@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
-import { getBearerHeaders, startE2eServer } from "./harness.js";
+import { openCompletedClips, getBearerHeaders, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -67,7 +67,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     await modal.waitFor({ state: "hidden" });
 
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL("**/app/projects/**");
+    await openCompletedClips(page);
     const projectUrl = new URL(page.url());
     const projectId = projectUrl.pathname.split("/").pop()!;
 
@@ -254,7 +254,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     });
 
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL(`**/app/projects/${projectId}`);
+    await openCompletedClips(page, `**/app/projects/${projectId}`);
 
     await page.getByRole("link", { name: "Billing" }).click();
     await page.waitForURL("**/app/billing");
