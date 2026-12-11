@@ -552,10 +552,14 @@ export class PgAuthService {
         );
       }
 
-      const accountByEmail = await tx<Array<{ id: string }>>`
-        SELECT id FROM accounts WHERE LOWER(owner_email) = ${resolvedEmail} LIMIT 1
+      const [accountByEmail] = await tx<Array<{ owner_auth_user_id: string }>>`
+        SELECT owner_auth_user_id FROM accounts WHERE LOWER(owner_email) = ${resolvedEmail} LIMIT 1
       `;
-      if (accountByEmail[0]) {
+      if (accountByEmail?.owner_auth_user_id === claims.authUserId) {
+        // Another request for this authenticated subject may have committed since the first lookup.
+        return;
+      }
+      if (accountByEmail) {
         throw new AppError(
           409,
           "EMAIL_EXISTS",

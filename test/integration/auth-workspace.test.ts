@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PgTransaction } from "../../src/server/db/pg-client.js";
 import {
   bootstrapPgOwner,
   createPgAppHarness,
@@ -113,6 +114,68 @@ describe("Auth bootstrap, verification, and default workspace", () => {
     const repeatBody = (await repeatRes.json()) as typeof verified;
     expect(repeatBody.user.id).toBe(owner.userId);
     expect(repeatBody.workspaces).toHaveLength(1);
+  });
+
+  it("returns the same account when another bootstrap commits between owner lookups", async () => {
+    const { ctx, authAdmin, jwtVerifier, instance } = harness;
+    const auth = await ctx.insertAuthUser(undefined, "concurrent-bootstrap@example.com");
+    authAdmin.seedUser({ id: auth.id, email: auth.email });
+    jwtVerifier.registerToken("tok-concurrent-bootstrap", {
+      authUserId: auth.id,
+      email: auth.email,
+      emailVerified: true
+    });
+
+    async function requestBootstrap(): Promise<Response> {
+      return instance.app.request("/api/auth/bootstrap", {
+        method: "POST",
+        headers: { authorization: "Bearer tok-concurrent-bootstrap" }
+      });
+    }
+
+    let signalArrival!: () => void;
+    let resumeLookup!: () => void;
+    const arrived = new Promise<void>((resolve) => { signalArrival = resolve; });
+    const resume = new Promise<void>((resolve) => { resumeLookup = resolve; });
+    const begin = ctx.sql.begin.bind(ctx.sql);
+    const pauseAtEmailLookup = ((fn: (tx: PgTransaction) => Promise<unknown>) =>
+      begin((tx) => fn(new Proxy(tx, {
+        apply(target, thisArg, args) {
+          const template = args[0];
+          if (Array.isArray(template) && template.join(" ").includes("WHERE LOWER(owner_email) =")) {
+            signalArrival();
+            return resume.then(() => Reflect.apply(target, thisArg, args));
+          }
+          return Reflect.apply(target, thisArg, args);
+        }
+      })))) as typeof ctx.sql.begin;
+
+    const spy = vi.spyOn(ctx.sql, "begin").mockImplementationOnce(pauseAtEmailLookup);
+    const delayed = requestBootstrap();
+    try {
+      await Promise.race([
+        arrived,
+        delayed.then(() => { throw new Error("Bootstrap did not reach the overlap checkpoint."); })
+      ]);
+      const first = await requestBootstrap();
+      expect(first.status).toBe(200);
+      resumeLookup();
+
+      const second = await delayed;
+      expect(second.status).toBe(200);
+      const firstSession = await first.json() as { user: { id: string }; workspaces: unknown[] };
+      const secondSession = await second.json() as typeof firstSession;
+      expect(secondSession.user.id).toBe(firstSession.user.id);
+      expect(secondSession.workspaces).toHaveLength(1);
+      const rows = await ctx.sql<{ count: number }[]>`
+        SELECT COUNT(*)::int AS count FROM accounts WHERE owner_auth_user_id = ${auth.id}
+      `;
+      expect(rows[0]?.count).toBe(1);
+    } finally {
+      resumeLookup();
+      spy.mockRestore();
+      await delayed;
+    }
   });
 
   it("preserves pending source URL/metadata across bootstrap, resumes to /app/configure, and attributes landing analytics", async () => {
