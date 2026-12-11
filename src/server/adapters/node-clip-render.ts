@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
 
 import type { RenderClipInput, RenderClipOutput, RenderPort } from "./ports.js";
 
@@ -17,6 +18,7 @@ export interface NodeClipRenderOptions {
   maxConcurrent?: number;
 }
 
+const probe = promisify(execFile);
 const MAX_CUE_COUNT = 500;
 const MAX_CUE_TEXT = 1_000;
 const MAX_CLIP_SECONDS = 180;
@@ -207,6 +209,20 @@ export class NodeClipRenderAdapter implements RenderPort {
       const size = (await stat(output)).size;
       if (size <= 0 || size > this.maxBytes) {
         return { ok: false, reason: "The rendered clip exceeds the output limit or is empty." };
+      }
+      const { stdout } = await probe("ffprobe", [
+        "-v", "error", "-protocol_whitelist", "file", "-f", "mov",
+        "-show_entries", "format=duration:stream=codec_type,codec_name,width,height", "-of", "json", output
+      ], { timeout: 10_000, maxBuffer: 256 * 1024 });
+      const encoded = JSON.parse(stdout) as {
+        format?: { duration?: string };
+        streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number }>;
+      };
+      const track = encoded.streams?.find((stream) => stream.codec_type === "video");
+      const actual = Number(encoded.format?.duration ?? "0");
+      if (track?.codec_name !== "h264" || track.width !== width || track.height !== height ||
+          !Number.isFinite(actual) || Math.abs(actual - duration) > 0.25) {
+        return { ok: false, reason: "The encoded clip did not match its requested length or size." };
       }
       return { ok: true, mediaBytes: await readFile(output), vttContent: asVtt(cues) };
     } catch {

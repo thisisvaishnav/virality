@@ -419,15 +419,41 @@ export class RenderService {
         const mediaUrl = `/api/clips/${input.clipId}/download`;
         const renderOutput = result;
         const shouldTrackFirstClip = await runPgTransaction(sql, async (tx) => {
-          await tx`
+          // Lock in the same clip → source order as project deletion.
+          const [liveClip] = await tx<Array<{ id: string }>>`
+            SELECT id FROM clips WHERE id = ${input.clipId} AND deleted_at IS NULL
+              AND render_status = 'rendering' FOR UPDATE
+          `;
+          if (!liveClip) return false;
+          const [liveSource] = await tx<Array<{ id: string }>>`
+            SELECT id FROM sources WHERE id = ${input.sourceId} AND account_id = ${input.userId}
+              AND deleted_at IS NULL AND status = 'ready'
+              AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
+            FOR SHARE
+          `;
+          if (!liveSource) {
+            await tx`
+              UPDATE clips SET render_status = 'failed', render_error = 'Source media is no longer available.'
+              WHERE id = ${input.clipId}
+            `;
+            return false;
+          }
+          const [updated] = await tx<Array<{ id: string }>>`
             UPDATE clips
             SET render_status = 'ready',
                 auto_retry_count = ${autoRetryCount},
                 render_error = NULL,
                 media_url = ${mediaUrl},
                 vtt_content = ${renderOutput.vttContent}
-            WHERE id = ${input.clipId}
+            WHERE id = ${input.clipId} AND deleted_at IS NULL AND render_status = 'rendering'
+              AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
+              AND EXISTS (
+                SELECT 1 FROM projects p WHERE p.id = clips.project_id AND p.account_id = ${input.userId}
+                  AND p.status NOT IN ('expired', 'deleted') AND p.deleted_at IS NULL
+              )
+            RETURNING id
           `;
+          if (!updated) return false;
           await this.mediaStorage.putRenderedMedia(
             input.clipId,
             renderOutput.mediaBytes,

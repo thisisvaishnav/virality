@@ -47,6 +47,14 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifec
         INSERT INTO cached_transcripts (source_id, language, covered_start_sec, covered_end_sec, cues)
         VALUES (${source.id}, 'en', 0, 5, ${h.ctx.sql.json([])})
       `;
+      const [clip] = await h.ctx.sql<Array<{ id: string }>>`
+        INSERT INTO clips (project_id, workspace_id, title, start_sec, end_sec,
+          render_status, media_bytes, media_url, vtt_content, retention_expires_at)
+        VALUES (${project.id}, ${owner.workspaceId}, 'fixture', 0, 5,
+          'ready', ${sourceFile.subarray(0, 64)}, '/fixture.mp4', 'WEBVTT',
+          ${new Date(h.clock.now().getTime() + 24 * 3_600_000).toISOString()})
+        RETURNING id
+      `;
       h.clock.advanceHours(25);
       await reconcileNodeSourceStorage(h.instance, h.ctx.sql, storage, h.clock.now());
       expect(await storage.exists(before!.file_path)).toBe(false);
@@ -56,6 +64,11 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifec
       expect(after).toEqual({ file_path: null, status: "expired", failure_code: "MEDIA_PURGED" });
       const cached = await h.ctx.sql`SELECT id FROM cached_transcripts WHERE source_id = ${source.id}`;
       expect(cached).toHaveLength(0);
+      const [expiredClip] = await h.ctx.sql<Array<{ media_bytes: Uint8Array | null; vtt_content: string | null; render_status: string }>>`
+        SELECT media_bytes, vtt_content, render_status FROM clips WHERE id = ${clip!.id}
+      `;
+      expect(expiredClip).toEqual({ media_bytes: null, vtt_content: null, render_status: "failed" });
+
       const upgrade = await h.instance.app.request("/api/billing/checkout", {
         method: "POST", headers, body: JSON.stringify({ plan: "pro", interval: "monthly" })
       });
@@ -66,6 +79,55 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifec
       h.instance.close();
       await h.ctx.cleanup();
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refunds a job whose source is deleted while it runs, without restoring transcripts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "virality-media-delete-race-"));
+    const storage = new FileSourceMediaStorage(join(root, "media"));
+    let entered!: () => void;
+    let resume!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const release = new Promise<void>((resolve) => { resume = resolve; });
+    const h = await createPgAppHarness({
+      mediaUpload: new NodeMediaUploadAdapter(storage),
+      transcriptionScoring: { async analyze() {
+        entered();
+        await release;
+        return { cues: [{ startSec: 2, endSec: 8, text: "Fixture subtitle" }], candidates: [] };
+      } }
+    });
+    let job: Promise<Response> | undefined;
+    try {
+      const owner = await bootstrapPgOwner(h, "media-delete-race@example.com");
+      const bytes = await readFile(await createSyntheticMediaFixture(root));
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(bytes)], { type: "video/mp4" }), "race.mp4");
+      const uploaded = await h.instance.app.request("/api/sources/upload", {
+        method: "POST", headers: owner.headers, body: form
+      });
+      expect(uploaded.status).toBe(201);
+      const { source, project } = await uploaded.json() as { source: { id: string }; project: { id: string } };
+      const processing = Promise.resolve(h.instance.app.request(`/api/projects/${project.id}/analyze`, {
+        method: "POST", headers: { ...owner.headers, "content-type": "application/json" },
+        body: JSON.stringify({ clipType: "viral_clips" })
+      }));
+      job = processing;
+      await Promise.race([started, processing.then(() => { throw new Error("Analysis never started."); })]);
+      const deleted = await h.instance.app.request(`/api/sources/${source.id}`, {
+        method: "DELETE", headers: owner.headers
+      });
+      expect(deleted.status).toBe(200);
+      resume();
+      expect((await processing).status).toBe(410);
+      expect((await h.instance.services.ledger.getBalanceSummary(owner.userId)).remainingMinutes).toBe(10);
+      expect(await h.ctx.sql`SELECT id FROM cached_transcripts WHERE source_id = ${source.id}`).toHaveLength(0);
+    } finally {
+      resume();
+      await job?.catch(() => undefined);
+      h.instance.close();
+      await h.ctx.cleanup();
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

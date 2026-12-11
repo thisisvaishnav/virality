@@ -371,7 +371,7 @@ export class SourceService {
     const sql = requirePg(this.pg);
     const rows = await sql<Array<{ id: string }>>`
       SELECT id FROM sources WHERE file_path LIKE 'media:%'
-        AND status IN ('expired', 'deleted')
+        AND (status = 'deleted' OR (status = 'expired' AND retention_expires_at <= ${this.clock.now().toISOString()}::timestamptz))
         AND (${sourceId}::uuid IS NULL OR id = ${sourceId}::uuid)
       ORDER BY seq LIMIT 100
     `;
@@ -379,7 +379,7 @@ export class SourceService {
       await runPgTransaction(sql, async (tx) => {
         const [locked] = await tx<Array<{ file_path: string; status: string }>>`
           SELECT file_path, status FROM sources WHERE id = ${row.id} AND file_path LIKE 'media:%'
-            AND status IN ('expired', 'deleted') FOR UPDATE
+            AND (status = 'deleted' OR (status = 'expired' AND retention_expires_at <= ${this.clock.now().toISOString()}::timestamptz)) FOR UPDATE
         `;
         if (!locked) return;
         await remove(locked.file_path);

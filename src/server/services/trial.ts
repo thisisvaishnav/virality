@@ -360,19 +360,29 @@ export class TrialService {
 
     if (expiredProjects.length > 0) {
       const projectIds = expiredProjects.map((r) => r.id);
-      const sourceIds = expiredProjects.map((r) => r.source_id);
-      await q`
-        UPDATE projects
-        SET status = 'expired'
-        WHERE id = ANY(${projectIds}::uuid[])
-          AND status NOT IN ('deleted', 'expired')
+      const expired = await q<Array<{ source_id: string }>>`
+        UPDATE projects p SET status = 'expired'
+        WHERE p.id = ANY(${projectIds}::uuid[])
+          AND p.is_trial AND p.status NOT IN ('deleted', 'expired')
+          AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = p.account_id AND a.plan = 'free_trial')
+          AND (p.expires_at <= ${nowIso}::timestamptz OR EXISTS (
+            SELECT 1 FROM trial_guards tg
+            WHERE tg.account_id = p.account_id AND tg.trial_expires_at <= ${nowIso}::timestamptz
+          ))
+        RETURNING p.source_id
       `;
-      await q`
-        UPDATE sources
-        SET status = 'expired'
-        WHERE id = ANY(${sourceIds}::uuid[])
-          AND status NOT IN ('deleted', 'expired')
-      `;
+      if (expired.length > 0) {
+        const sourceIds = expired.map((r) => r.source_id);
+        await q`
+          UPDATE sources s SET status = 'expired'
+          WHERE s.id = ANY(${sourceIds}::uuid[])
+            AND s.status NOT IN ('deleted', 'expired')
+            AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.plan = 'free_trial')
+            AND EXISTS (
+              SELECT 1 FROM projects p WHERE p.source_id = s.id AND p.is_trial AND p.status = 'expired'
+            )
+        `;
+      }
     }
 
     // Paid retention enforcement:
