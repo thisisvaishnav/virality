@@ -233,7 +233,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
               belowHint={
                 <div className="sv-dashboard-intake-options">
                   <Link to="/app/configure">Upload a file</Link>
-                  <Link to="/app/configure" aria-label="Add video & configure">Open Configure</Link>
+                  <Link to="/app/configure">Open Configure</Link>
                   <a href="#dashboard-samples">See an example</a>
                 </div>
               }

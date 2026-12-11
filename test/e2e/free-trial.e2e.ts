@@ -73,7 +73,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await mobileDrawer.waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 1280, height: 720 });
 
-    await page.getByRole("link", { name: "Add video & configure" }).click();
+    await page.getByRole("link", { name: "Open Configure" }).click();
     await page.waitForURL("**/app/configure");
 
     // 1. 10-minute source cap on 45-min video -> trim to first 10:00 -> generate
@@ -191,7 +191,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
       (await page.getByTestId("plan-banner").textContent()) ?? "",
       /Free trial already used/i
     );
-    await page.getByRole("link", { name: "Add video & configure" }).click();
+    await page.getByRole("link", { name: "Open Configure" }).click();
     await page.waitForURL("**/app/configure");
     await page
       .getByLabel("YouTube source URL")

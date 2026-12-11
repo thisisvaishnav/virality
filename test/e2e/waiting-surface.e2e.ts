@@ -111,7 +111,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
     try {
       await signupAndVerifyOwner(page, server.baseUrl, "wait.short@example.com");
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByRole("link", { name: "Open Configure" }).click();
       await page.waitForURL("**/app/configure");
 
       await page
@@ -244,7 +244,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await signupAndVerifyOwner(page, server.baseUrl, "wait.game@example.com");
       // Long 45m multi-run waiting-game test exercises paid Pro capacity
       await upgradeToProViaApi(page, server.baseUrl);
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByRole("link", { name: "Open Configure" }).click();
       await page.waitForURL("**/app/configure");
 
       await page
@@ -428,7 +428,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await page.waitForLoadState("networkidle");
         assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
 
-        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.getByRole("link", { name: "Open Configure" }).click();
         await page.waitForURL("**/app/configure");
         assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
 
@@ -604,7 +604,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
         jsRequests.length = 0;
         await page.reload({ waitUntil: "networkidle" });
-        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.getByRole("link", { name: "Open Configure" }).click();
         await page.waitForURL("**/app/configure");
         await page.waitForFunction(() => {
           const el = document.querySelector('[data-testid="cost-remaining-balance"]');
@@ -855,7 +855,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
     try {
       await signupAndVerifyOwner(page, server.baseUrl, "wait.audio.lifecycle@example.com");
       await upgradeToProViaApi(page, server.baseUrl);
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByRole("link", { name: "Open Configure" }).click();
       await page.waitForURL("**/app/configure");
 
       // Run 4a: Muted zero-AudioContext, single-context cues, visibility pause/resume, and completion teardown

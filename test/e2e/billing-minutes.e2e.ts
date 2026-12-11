@@ -40,7 +40,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     await signupAndVerify(page, server.baseUrl, "billing.e2e@example.com");
 
     // 1. Out-of-minutes modal when 45-min video exceeds 10-min Free Trial balance
-    await page.getByRole("link", { name: "Add video & configure" }).click();
+    await page.getByRole("link", { name: "Open Configure" }).click();
     await page.waitForURL("**/app/configure");
 
     await page

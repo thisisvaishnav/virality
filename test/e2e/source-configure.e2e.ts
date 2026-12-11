@@ -49,7 +49,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
     try {
       await signupAndVerify(page, server.baseUrl, "source.e2e@example.com");
       await page.waitForURL((url) => url.pathname === "/app");
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByRole("link", { name: "Open Configure" }).click();
       await page.waitForURL("**/app/configure");
       await page.waitForFunction(() => {
         const el = document.querySelector('[data-testid="cost-remaining-balance"]');

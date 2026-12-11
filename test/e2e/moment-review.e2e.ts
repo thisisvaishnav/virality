@@ -18,7 +18,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await signupAndVerifyOwner(page, server.baseUrl, "review.e2e@example.com");
       // Moment Review multi-run & 20-clip ceiling tests exercise paid Pro capacity
       await upgradeToProViaApi(page, server.baseUrl);
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByRole("link", { name: "Open Configure" }).click();
       await page.waitForURL("**/app/configure");
 
       // Verify only the 4 launch clip types exist
@@ -199,7 +199,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
     try {
       await signupAndVerifyOwner(page, server.baseUrl, "zero.and.cap.e2e@example.com");
       await upgradeToProViaApi(page, server.baseUrl);
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByRole("link", { name: "Open Configure" }).click();
       await page.waitForURL("**/app/configure");
 
       await page
