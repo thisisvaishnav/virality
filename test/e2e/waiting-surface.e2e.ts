@@ -522,7 +522,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await page.getByRole("button", { name: /Change workspace/ }).click();
         const picker = page.getByRole("group", { name: "Choose a workspace" });
         await picker.getByRole("button", { name: "Second Studio" }).click();
-        await page.getByRole("button", { name: /Current: Second Studio/ }).waitFor({ state: "visible" });
+        await page.getByRole("button", { name: "Second Studio Change workspace", exact: true }).waitFor({ state: "visible" });
         await page.setViewportSize({ width: 390, height: 700 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
         const example = page.locator("#dashboard-samples summary").first();
