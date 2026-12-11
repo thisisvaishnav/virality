@@ -4,16 +4,22 @@ on:
   push:
     branches:
       - main
-      - "feat/**"
   pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     name: CI Verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -54,8 +60,13 @@ jobs:
       - name: Run lint, typecheck, unit/integration tests, and build
         run: pnpm check
 
+      - name: Verify Cloudflare Worker bundle without deploying
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: pnpm exec wrangler deploy --dry-run --outdir "$RUNNER_TEMP/virality-worker"
+
       - name: Run E2E test suite
-        run: pnpm test:e2e
+        run: pnpm test:e2e --skip-build
 
       - name: Run benchmark suite
         run: pnpm benchmark

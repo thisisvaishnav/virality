@@ -16,7 +16,10 @@ import { runAnalyticsBenchmarkE2e } from "./analytics-benchmark.e2e.js";
 import { runDesignSystemAuditE2e } from "./design-system-audit.e2e.js";
 
 async function main(): Promise<void> {
-  execSync("pnpm vite build", { stdio: "inherit" });
+  const args = process.argv.slice(2);
+  if (!args.includes("--skip-build")) {
+    execSync("pnpm vite build", { stdio: "inherit" });
+  }
 
   const browser = await launchBrowser();
   try {
@@ -79,7 +82,10 @@ async function main(): Promise<void> {
       }
     ];
 
-    const filters = process.argv.slice(2).map((arg) => arg.trim().toLowerCase()).filter(Boolean);
+    const filters = args
+      .filter((arg) => arg !== "--skip-build")
+      .map((arg) => arg.trim().toLowerCase())
+      .filter(Boolean);
     const selectedSuites =
       filters.length > 0
         ? suites.filter((s) => filters.some((f) => s.name.includes(f)))
