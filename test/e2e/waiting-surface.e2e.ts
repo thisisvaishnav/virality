@@ -953,7 +953,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       // Run 4b: Teardown on navigation unmount (leave wait page safely)
       await server.instance.services.queue.waitForIdle();
       gate.resetGate();
-      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: /Configure/ }).click();
       await page.waitForURL("**/app/configure");
       await page
         .getByLabel("YouTube source URL")
@@ -975,7 +975,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
       // Run 4c: Teardown on permanent hide click
       gate.resetGate();
-      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: /Configure/ }).click();
       await page.waitForURL("**/app/configure");
       await page
         .getByLabel("YouTube source URL")
