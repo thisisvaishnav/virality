@@ -1,5 +1,6 @@
 import {
   CAPTION_STYLES,
+  hasFixedCaptionPalette,
   SPLIT_SCREEN_PRESETS,
   type AspectRatio
 } from "../../shared/types.js";
@@ -52,6 +53,7 @@ export function LookPreview({
   workspaceName,
   sourceTitle
 }: LookPreviewProps) {
+  const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
   const captionLabel =
     CAPTION_STYLES.find((style) => style.id === captionStyle)?.label ?? captionStyle;
   const presetLabel =
@@ -122,14 +124,15 @@ export function LookPreview({
             </div>
 
             <div
-              className={`sv-look-caption look-caption-${captionStyle}`}
+              className={`sv-look-caption look-caption-${captionStyle} sv-caption-preset`}
+              data-caption-preset={captionStyle}
               style={{
-                color: primaryColor,
+                color: usesFixedPalette ? undefined : primaryColor,
                 ["--preview-accent" as string]: accentColor
               }}
             >
               <span>Keep the </span>
-              <strong style={{ color: accentColor }}>30s moment</strong>
+              <strong style={{ color: usesFixedPalette ? undefined : accentColor }}>30s moment</strong>
               <span> that hits.</span>
             </div>
           </div>

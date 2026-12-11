@@ -3580,3 +3580,32 @@ button:disabled {
   opacity: 0.72;
 }
 
+
+/* Fixed-palette caption presets, shared by the style tiles and clip previews. */
+.sv-root .sv-caption-preset[data-caption-preset="editorial_serif"] {
+  background: #302225;
+  color: #fff1df;
+  border: 1px solid #70545a;
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.sv-root .sv-caption-preset[data-caption-preset="editorial_serif"] strong {
+  color: #ffd09a;
+  font-style: italic;
+}
+
+.sv-root .sv-caption-preset[data-caption-preset="cyan_outline"] {
+  background: #0d2331;
+  color: #c2f9ff;
+  border: 1px solid #426978;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  text-shadow: -1px 0 #051018, 1px 0 #051018, 0 -1px #051018, 0 1px #051018;
+}
+
+.sv-root .sv-caption-preset[data-caption-preset="cyan_outline"] strong {
+  color: #7cdeff;
+}

@@ -1041,6 +1041,9 @@ export function ConfigurePage({
                       ))}
                     </Select>
                   </Field>
+                  <p className="sv-studio-caption-help">
+                    Choose a style to see it in the preview. Nothing starts until you click Get Clips.
+                  </p>
                   <div className="sv-studio-caption-tiles" role="group" aria-label="Visual caption previews">
                     {CAPTION_STYLES.map((style) => (
                       <button
@@ -1051,8 +1054,14 @@ export function ConfigurePage({
                         aria-pressed={captionStyle === style.id}
                         onClick={() => setCaptionStyle(style.id)}
                       >
-                        <span aria-hidden="true" className="sv-studio-caption-sample">A good moment</span>
-                        <span>{style.label}</span>
+                        <span aria-hidden="true" className="sv-studio-caption-sample sv-caption-preset" data-caption-preset={style.id}>
+                          <span>Make it <strong>worth watching</strong></span>
+                        </span>
+                        <span className="sv-studio-caption-title">
+                          <span>{style.label}</span>
+                          {captionStyle === style.id ? <Icon name="check" size={14} aria-hidden="true" /> : null}
+                        </span>
+                        <span className="sv-studio-caption-description">{style.description}</span>
                       </button>
                     ))}
                   </div>

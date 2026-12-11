@@ -215,3 +215,51 @@
 .sv-studio-settings .sv-studio-get-clips {
   width: 100%;
 }
+
+.sv-studio-caption-help {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--sv-dark-on-surface-variant);
+}
+
+.sv-studio-caption-tile {
+  grid-template-rows: auto auto 1fr;
+}
+
+.sv-studio-caption-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  font-weight: 650;
+}
+
+.sv-studio-caption-title svg {
+  flex: none;
+}
+
+.sv-studio-caption-description {
+  color: #b9bec7;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.sv-studio-caption-tile[data-style="high_contrast"] .sv-studio-caption-sample strong {
+  color: #fff;
+}
+
+.sv-studio-caption-tile[data-style="boxed_word"] .sv-studio-caption-sample strong {
+  padding: 1px 3px;
+  border: 1px solid #566866;
+  border-radius: 3px;
+  background: #dce5e2;
+}
+
+.sv-studio-caption-tile[data-style="clean_minimal"] .sv-studio-caption-sample strong {
+  font-weight: inherit;
+}
+
+.sv-studio-caption-tile[data-style="bold_lime"] .sv-studio-caption-sample {
+  text-transform: uppercase;
+}
