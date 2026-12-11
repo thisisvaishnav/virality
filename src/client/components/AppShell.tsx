@@ -16,6 +16,16 @@ import {
 } from "./ui/index.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 
+const DASHBOARD_RAIL_KEY = "virality.dashboardRailCollapsed";
+
+function readRailPreference(): boolean {
+  try {
+    return window.localStorage.getItem(DASHBOARD_RAIL_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 const APP_NAV_ITEMS = [
   { to: "/app", label: "Dashboard", icon: "movie", ownerOnly: false },
   { to: "/app/configure", label: "Configure", icon: "tune", ownerOnly: false },
@@ -32,6 +42,17 @@ export function AppShell({ children, dashboard = false }: {
   const { pathname } = useLocation();
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer(pathname);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
+  const [railCollapsed, setRailCollapsed] = useState(readRailPreference);
+
+  const toggleRail = () => {
+    const next = !railCollapsed;
+    setRailCollapsed(next);
+    try {
+      window.localStorage.setItem(DASHBOARD_RAIL_KEY, String(next));
+    } catch {
+      // The rail still works when browser storage is unavailable.
+    }
+  };
 
   useEffect(() => {
     if (!session) {
@@ -70,13 +91,33 @@ export function AppShell({ children, dashboard = false }: {
     navigate("/login");
   };
 
+  const workspaceMenuButton = (
+    <button
+      type="button"
+      className="skeuo-pill-tab sv-nav-toggle"
+      data-testid="app-mobile-menu-btn"
+      aria-expanded={mobileMenuOpen}
+      aria-controls={drawerId}
+      aria-label={mobileMenuOpen ? "Close workspace menu" : "Open workspace menu"}
+      onClick={toggle}
+    >
+      <Icon name={mobileMenuOpen ? "close" : "menu"} size={20} />
+    </button>
+  );
+
   return (
-    <div className={dashboard ? "sv-root sv-dashboard-shell" : "sv-root"}>
+    <div className={[
+      "sv-root",
+      dashboard ? "sv-dashboard-shell" : "",
+      dashboard && railCollapsed ? "sv-dashboard-rail-collapsed" : "",
+      dashboard && mobileMenuOpen ? "sv-dashboard-menu-open" : ""
+    ].filter(Boolean).join(" ")}>
       <header className="sv-app-topbar" data-testid="app-header">
         <div className="sv-container sv-app-topbar-inner">
           <Link
             to="/app"
             className="sv-brand-link"
+            aria-label="Virality"
             onClick={close}
           >
             <ViralityPixelLogo size={24} />
@@ -90,7 +131,21 @@ export function AppShell({ children, dashboard = false }: {
           </Link>
 
           {dashboard ? (
-            <div className="sv-dashboard-workspace"><WorkspaceSwitcher /></div>
+            <>
+              <button
+                type="button"
+                className="sv-dashboard-rail-toggle"
+                aria-label={railCollapsed ? "Expand sidebar" : "Minimize sidebar"}
+                title={railCollapsed ? "Expand sidebar" : "Minimize sidebar"}
+                aria-expanded={!railCollapsed}
+                aria-controls="dashboard-workspace-tools"
+                onClick={toggleRail}
+              >
+                <Icon name="chevron_right" size={20} />
+              </button>
+              <div className="sv-dashboard-mobile-trigger">{workspaceMenuButton}</div>
+              <div className="sv-dashboard-workspace" id="dashboard-workspace-tools"><WorkspaceSwitcher /></div>
+            </>
           ) : null}
 
           <nav
@@ -102,11 +157,13 @@ export function AppShell({ children, dashboard = false }: {
                 key={item.to}
                 to={item.to}
                 className="sv-app-nav-link"
+                aria-label={dashboard ? item.label : undefined}
+                title={dashboard ? item.label : undefined}
                 data-testid={dashboard && item.to === "/app/board" ? "dashboard-board-link" : undefined}
                 aria-current={pathname === item.to ? "page" : undefined}
               >
-                {dashboard ? <Icon name={item.icon} size={17} /> : null}
-                {item.label}
+                {dashboard ? <Icon name={item.icon} size={18} /> : null}
+                <span className="sv-dashboard-link-label">{item.label}</span>
               </Link>
             ))}
           </nav>
@@ -150,19 +207,7 @@ export function AppShell({ children, dashboard = false }: {
               <span>Sign out</span>
             </SkeuoButton>
 
-            <button
-              type="button"
-              className="skeuo-pill-tab sv-nav-toggle"
-              data-testid="app-mobile-menu-btn"
-              aria-expanded={mobileMenuOpen}
-              aria-controls={drawerId}
-              aria-label={
-                mobileMenuOpen ? "Close workspace menu" : "Open workspace menu"
-              }
-              onClick={toggle}
-            >
-              <Icon name={mobileMenuOpen ? "close" : "menu"} size={18} />
-            </button>
+            {!dashboard ? workspaceMenuButton : null}
           </div>
         </div>
 

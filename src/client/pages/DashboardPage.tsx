@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { PLANS } from "../../shared/plans.js";
 import { formatRetentionRemaining } from "../../shared/retention.js";
 import {
   CLIP_TYPE_LABELS,
@@ -6,8 +7,8 @@ import {
   type BoardResponseDto,
   type ProjectDto
 } from "../../shared/types.js";
-import { LANDING_DEMO_SAMPLES } from "../../shared/fixtures/landing-demo.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { DashboardSampleClips } from "../components/DashboardSampleClips.js";
 import { AutoGenerateProposalBanner } from "../components/AutoGenerateProposalBanner.js";
 import {
   DeleteConfirmationModal,
@@ -255,10 +256,11 @@ export function DashboardPage({
         <div className="sv-dashboard-entry">
           <header className="sv-dashboard-greeting">
             <div>
-              <p className="sv-dashboard-kicker">Clip studio</p>
+              <p className="sv-dashboard-kicker">CLIP STUDIO</p>
               <h1>{firstName ? `Hey, ${firstName}` : "Your dashboard"}</h1>
             </div>
-            <span className="sv-dashboard-minutes" data-testid="header-minutes-badge" title="Remaining processing minutes">
+            <span className="sv-dashboard-minutes" data-testid="header-minutes-badge" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
+              <span className="sv-dashboard-plan-label">{PLANS[session.user.plan].name}</span>
               <Icon name="schedule" size={15} />
               <span className="sv-tabular">{remainingMinutes.toLocaleString()} min</span>
             </span>
@@ -578,29 +580,7 @@ export function DashboardPage({
               </div>
           </HardwareChassis> : null}
 
-          <section className="sv-dashboard-samples" id="dashboard-samples" aria-labelledby="dashboard-samples-title">
-            <h2 id="dashboard-samples-title">Sample clips</h2>
-            <p>Preview an example result. No upload or processing minutes needed.</p>
-            <div className="sv-dashboard-sample-grid">
-              {LANDING_DEMO_SAMPLES.map((sample) => {
-                const moment = sample.moments[0];
-                if (!moment) return null;
-                return (
-                  <details key={sample.id}>
-                    <summary>
-                      <span>{sample.formatLabel}</span>
-                      <strong>{moment.title}</strong>
-                      <small>{moment.predictedLengthLabel} · {moment.clipPreview.aspectRatio}</small>
-                    </summary>
-                    <div className="sv-dashboard-sample-caption">
-                      <p>{moment.whyThisClipWorks}</p>
-                      <blockquote>{moment.clipPreview.cues[0]?.text}</blockquote>
-                    </div>
-                  </details>
-                );
-              })}
-            </div>
-          </section>
+          <DashboardSampleClips />
 
           <HardwareChassis
             as="section"

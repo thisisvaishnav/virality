@@ -504,10 +504,30 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await upgradeToProViaApi(page, server.baseUrl);
         const home = page.getByTestId("dashboard-intake-panel");
         await home.waitFor({ state: "visible" });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        const rail = page.getByTestId("app-header");
+        const expandedRail = await rail.boundingBox();
+        await page.getByRole("button", { name: "Minimize sidebar" }).click();
+        const compactRail = await rail.boundingBox();
+        assert.ok(expandedRail && compactRail && compactRail.width < expandedRail.width / 2);
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByRole("button", { name: "Expand sidebar" }).click();
+        const restoredRail = await rail.boundingBox();
+        assert.ok(restoredRail && restoredRail.width === expandedRail.width);
+        await page.setViewportSize({ width: 390, height: 700 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
         const example = page.locator("#dashboard-samples summary").first();
         await example.click();
         assert.equal(await example.locator("..").getAttribute("open"), "");
+        const poster = example.locator("img");
+        await poster.scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>("#dashboard-samples img");
+          return Boolean(img?.complete && img.naturalWidth > 0);
+        });
+        const sampleVideo = example.locator("..").locator("video");
+        await sampleVideo.waitFor({ state: "visible" });
+        assert.equal(await sampleVideo.evaluate((video) => video instanceof HTMLVideoElement && video.paused && !video.autoplay), true);
         await page.route("**/api/projects/*/analyze", async (route) => {
           enqueueCount += 1;
           assert.deepEqual(route.request().postDataJSON(), { async: true });

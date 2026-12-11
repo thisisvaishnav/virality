@@ -97,7 +97,7 @@ export function PlanBanner({ compact = false }: { compact?: boolean } = {}) {
   }
 
   return (
-    <div className="sv-plan-banner" data-testid="plan-banner">
+    <div className={compact ? "sv-plan-banner sv-dashboard-paid-plan" : "sv-plan-banner"} data-testid="plan-banner">
       <div className="sv-container sv-row-between-wrap">
         <div className="sv-cluster sv-gap-10 sv-min-0">
           <SkeuoBadge variant="lime" size="sm">
