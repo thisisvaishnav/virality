@@ -756,6 +756,7 @@ export function BillingPage() {
             rows={summary.ledger}
             getRowKey={(entry) => entry.id}
             caption="Minute ledger history"
+            scrollRegionLabel="Scrollable minute ledger history"
             testId="minute-ledger-table"
           />
         </HardwareChassis>
