@@ -56,8 +56,12 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await mobileMenuBtn.click();
     const mobileDrawer = page.getByTestId("app-mobile-drawer");
     await mobileDrawer.waitFor({ state: "visible" });
-    assert.match((await mobileDrawer.textContent()) ?? "", /Configure/);
-    assert.match((await mobileDrawer.textContent()) ?? "", /Billing/);
+    const clipSettings = mobileDrawer.getByRole("link", { name: "Clip Settings · Configure", exact: true });
+    const minuteUsage = mobileDrawer.getByRole("link", { name: "Billing and Minute Usage", exact: true });
+    await clipSettings.waitFor({ state: "visible" });
+    await minuteUsage.waitFor({ state: "visible" });
+    assert.equal(await clipSettings.getAttribute("href"), "/app/configure");
+    assert.equal(await minuteUsage.getAttribute("href"), "/app/billing");
     const mobileOverflowX = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
