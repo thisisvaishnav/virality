@@ -96,6 +96,8 @@ export interface ScoredCandidate {
 
 export interface TranscriptionScoringInput {
   sourceId: string;
+  accountId?: string;
+  workspaceId?: string;
   youtubeVideoId: string | null;
   title: string;
   timeframeStartSec: number;

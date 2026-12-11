@@ -528,6 +528,8 @@ export class AnalysisService {
   ): Promise<TranscriptionScoringResult> {
     return this.transcriptionScoring.analyze({
       sourceId: context.source.id,
+      accountId: context.project.userId,
+      workspaceId: context.project.workspaceId,
       youtubeVideoId: context.source.youtubeVideoId,
       title: context.source.title,
       timeframeStartSec: context.config.timeframeStartSec,
