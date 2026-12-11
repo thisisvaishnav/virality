@@ -111,6 +111,19 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.ok(mobileFirst && mobileSecond && mobileThird, "Expected three mobile steps");
       assert.ok(mobileFirst.bottom < mobileSecond.top && mobileSecond.bottom < mobileThird.top);
       assert.ok([mobileFirst, mobileSecond, mobileThird].every((box) => box.left >= 0 && box.right <= 390));
+      const outputs = page.getByRole("region", { name: "What you get" });
+      assert.equal(await outputs.evaluate((section) => section.previousElementSibling?.id), "features");
+      assert.deepEqual(await outputs.getByRole("heading", { level: 3 }).allTextContents(), [
+        "Suggested moments",
+        "Editable captions",
+        "Vertical MP4"
+      ]);
+      assert.equal(await outputs.getByRole("listitem").count(), 3);
+      const outputLayout = await outputs.getByRole("list").evaluate((list) => {
+        const { left, right } = list.getBoundingClientRect();
+        return { left, right, viewport: window.innerWidth };
+      });
+      assert.ok(outputLayout.left >= 0 && outputLayout.right <= outputLayout.viewport);
       await page.setViewportSize({ width: 1280, height: 900 });
 
       assert.match(rootText, /One long video\. Four ready-to-post clips\./);

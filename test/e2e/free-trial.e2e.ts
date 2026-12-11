@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { MutableClock } from "../../src/server/adapters/stubs.js";
 import type { Browser, Page } from "playwright-core";
-import {
+import { openCompletedClips,
   getBearerHeaders,
   signupAndVerifyOwner,
   startE2eServer
@@ -84,7 +84,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
 
     await page.getByTestId("trim-to-10m-btn").click();
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL("**/app/projects/**");
+    await openCompletedClips(page);
 
     const projectUrl = page.url();
     const projectId = projectUrl.split("/app/projects/")[1]!;

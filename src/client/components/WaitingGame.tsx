@@ -31,20 +31,18 @@ import {
 export interface WaitingGameProps {
   completed: boolean;
   projectId: string;
-  onGameInteract: () => void;
   onHidePermanently: () => Promise<void>;
   hiding?: boolean;
 }
 
 /**
  * Virality-styled Flappy Bird client-side waiting game.
- * Shown only for >1m waits, muted by default, permanently hideable per Actor,
+ * Muted by default, permanently hideable per Actor,
  * and cleanly interrupted with "Your clips are ready" on job completion.
  */
 export function WaitingGame({
   completed,
   projectId,
-  onGameInteract,
   onHidePermanently,
   hiding = false
 }: WaitingGameProps) {
@@ -53,7 +51,6 @@ export function WaitingGame({
   const audioRef = useRef<FlappyAudio | null>(null);
   const loopRef = useRef<FlappyLoop | null>(null);
   const completedRef = useRef<boolean>(completed);
-  const onGameInteractRef = useRef(onGameInteract);
   const soundEnabledRef = useRef<boolean>(false);
   const keydownCleanupRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef<boolean>(true);
@@ -68,7 +65,6 @@ export function WaitingGame({
   const [soundEnabled, setSoundEnabled] = useState(false);
 
   completedRef.current = completed;
-  onGameInteractRef.current = onGameInteract;
 
   const getAudio = useCallback((): FlappyAudio => {
     if (!audioRef.current) {
@@ -192,7 +188,6 @@ export function WaitingGame({
     if (sim.phase === "game-over") {
       return;
     }
-    onGameInteractRef.current();
     if (sim.flap()) {
       syncDiscreteState(sim);
       drawCurrent();
@@ -333,15 +328,14 @@ export function WaitingGame({
         <div className="sv-stack-xs sv-min-0">
           <div className="sv-cluster sv-gap-sm">
             <Typography as="h2" variant="title-md" tone="default">
-              Flappy Virality (Optional Wait Mini-Game)
+              Flappy Virality
             </Typography>
             <SkeuoBadge variant="neutral" size="sm">
               Original · Client-only
             </SkeuoBadge>
           </div>
           <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
-            Shown only for longer waits (&gt;1 min). Flap through lime pipes while your video
-            processes.
+            Play while Virality finds clips. Your video keeps processing in the background.
           </Typography>
         </div>
 
@@ -388,15 +382,11 @@ export function WaitingGame({
             role="status"
             data-testid="waiting-game-ready-interruption"
           >
-            <SkeuoBadge variant="lime" size="sm">
-              <StatusLed size={7} tone="lime" />
-              <span>Processing complete</span>
-            </SkeuoBadge>
             <Typography as="h3" variant="title-lg" tone="default">
               Your clips are ready
             </Typography>
             <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm-relaxed">
-              Game paused automatically so you don&apos;t miss your ranked moments.
+              Game paused.
             </Typography>
             <SkeuoButton
               to={`/app/projects/${projectId}`}

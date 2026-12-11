@@ -3386,7 +3386,8 @@ button:disabled {
 /* Waiting Game */
 
 .sv-waiting-game-stage {
-  position: relative;
+  display: grid;
+  align-items: center;
   border-radius: var(--sv-radius-md);
   overflow: hidden;
   padding: 0;
@@ -3394,6 +3395,7 @@ button:disabled {
 }
 
 .sv-waiting-game-canvas {
+  grid-area: 1 / 1;
   display: block;
   width: 100%;
   max-width: 720px;
@@ -3404,8 +3406,8 @@ button:disabled {
 }
 
 .sv-waiting-game-overlay {
-  position: absolute;
-  inset: 0;
+  grid-area: 1 / 1;
+  align-self: stretch;
   background: rgba(7, 7, 7, 0.88);
   backdrop-filter: blur(4px);
   display: flex;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
 import { StubSocialPublishAdapter } from "../../src/server/adapters/stubs.js";
-import { startE2eServer } from "./harness.js";
+import { openCompletedClips, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -46,7 +46,7 @@ async function ingestAnalyzeAndRenderTopN(
   await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
 
   await page.getByTestId("generate-clips-btn").click();
-  await page.waitForURL("**/app/projects/**");
+  await openCompletedClips(page);
   await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
   await page.getByLabel("Top N:").fill(String(topN));
