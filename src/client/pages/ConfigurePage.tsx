@@ -22,6 +22,7 @@ import {
   type SourceIngestResultDto,
   type WorkspacePresetDto
 } from "../../shared/types.js";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
@@ -136,7 +137,9 @@ export function ConfigurePage({
   );
   const [aiMusic, setAiMusic] = useState<boolean>(ws?.aiMusic ?? false);
 
-  const [captionStyle, setCaptionStyle] = useState<string>(ws?.captionStyle ?? "bold_lime");
+  const [captionStyle, setCaptionStyle] = useState<string>(
+    ws?.captionStyle ?? DEFAULT_WORKSPACE_CONFIG.captionStyle
+  );
   const [splitScreenEnabled, setSplitScreenEnabled] = useState<boolean>(
     ws?.splitScreenEnabled ?? false
   );

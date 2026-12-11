@@ -196,6 +196,8 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       const tiles = page.getByRole("group", { name: "Visual caption previews" });
       assert.equal(await tiles.getByRole("button").count(), 6);
       const previewFrame = page.getByTestId("configure-look-preview").locator("[data-caption-style]");
+      assert.equal(await tiles.locator('[data-style="clean_minimal"]').getAttribute("aria-pressed"), "true");
+      assert.equal(await previewFrame.getAttribute("data-caption-style"), "clean_minimal");
       const footage = previewFrame.getByTestId("look-preview-footage");
       await footage.scrollIntoViewIfNeeded();
       await page.waitForFunction(() => {

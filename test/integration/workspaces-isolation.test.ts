@@ -358,7 +358,7 @@ describe("Multi-client workspaces, presets, credential-safe duplication, and pla
       presets: unknown[];
     };
     expect(ctxDefault.config.clipType).toBe("viral_clips");
-    expect(ctxDefault.config.captionStyle).toBe("bold_lime");
+    expect(ctxDefault.config.captionStyle).toBe("clean_minimal");
     expect(ctxDefault.presets).toEqual([]);
 
     // Delete preset 1 in Workspace B
