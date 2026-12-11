@@ -7,10 +7,12 @@ import { join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { fetchYouTubeVideoInfo } from "../../../engine/src/youtube.js";
 import type {
   MediaUploadInput,
   MediaUploadPort,
   MediaUploadResult,
+  TranscriptCue,
   YouTubeMetadataPort,
   YouTubeMetadataResult
 } from "./ports.js";
@@ -345,6 +347,8 @@ type YouTubeDownloader = (
 export interface NodeYouTubeMetadataOptions {
   apiKey?: string;
   fetcher?: typeof fetch;
+  captionFetcher?: typeof fetch;
+  enableCaptionLookup?: boolean;
   enableYtdlp?: boolean;
   youtubeDownloadPermission?: boolean;
   permittedVideoIds?: ReadonlySet<string>;
@@ -439,6 +443,44 @@ export class NodeYouTubeMetadataAdapter implements YouTubeMetadataPort {
     } catch {
       return unavailable;
     }
+  }
+
+  async captions(videoId: string, language: string): Promise<TranscriptCue[]> {
+    const o = this.options;
+    if (!o.enableCaptionLookup || !o.youtubeDownloadPermission ||
+        !VIDEO_ID.test(videoId) || !o.permittedVideoIds?.has(videoId)) return [];
+
+    // The prototype's parser is reused. Only a fixed origin and this approved
+    // video are reachable; no redirects, cookies, auth or browser impersonation.
+    const guardedFetch: typeof fetch = async (target, init) => {
+      const url = new URL(target instanceof Request ? target.url : String(target));
+      const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+      const requestedVideo =
+        (url.pathname === "/watch" || url.pathname === "/api/timedtext")
+          ? url.searchParams.get("v") === videoId
+          : url.pathname === "/oembed" && url.searchParams.get("url") === watchUrl;
+      if (url.origin !== "https://www.youtube.com" || url.username || url.password || !requestedVideo) {
+        return new Response(null, { status: 403 });
+      }
+      const response = await (o.captionFetcher ?? fetch)(url, { redirect: "error", signal: init?.signal });
+      if (!response.ok || !response.body) return new Response(null, { status: response.status });
+      const reader = response.body.getReader();
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      let size = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > 4 * 1024 * 1024) {
+          await reader.cancel();
+          return new Response(null, { status: 413 });
+        }
+        chunks.push(new Uint8Array(value));
+      }
+      return new Response(new Blob(chunks));
+    };
+    const result = await fetchYouTubeVideoInfo(videoId, { language, fetchImpl: guardedFetch, timeoutMs: this.timeoutMs });
+    return result.ok ? result.cues.slice(0, 10_000) : [];
   }
 
   async acquire(videoId: string): Promise<MediaUploadResult> {

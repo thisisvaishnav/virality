@@ -12,6 +12,33 @@ import {
 const VIDEO_ID = "dQw4w9WgXcQ";
 
 describe("Node source media adapters", () => {
+  it("never fetches unapproved captions or follows a caption URL to another origin", async () => {
+    const id = "dQw4w9WgXcQ";
+    const seen: string[] = [];
+    const adapter = new NodeYouTubeMetadataAdapter({
+      enableCaptionLookup: true,
+      youtubeDownloadPermission: true,
+      permittedVideoIds: new Set([id]),
+      captionFetcher: async (target, options) => {
+        const url = new URL(String(target));
+        seen.push(url.origin + url.pathname);
+        expect(options?.redirect).toBe("error");
+        if (url.pathname === "/oembed") return Response.json({ title: "Fixture" });
+        return new Response(`ytInitialPlayerResponse = ${JSON.stringify({
+          videoDetails: { title: "Fixture", lengthSeconds: "10" },
+          captions: { playerCaptionsTracklistRenderer: { captionTracks: [
+            { languageCode: "en", baseUrl: `https://unsafe.invalid/api/timedtext?v=${id}` }
+          ] } }
+        })};`);
+      }
+    });
+    expect(await adapter.captions("aaaaaaaaaaa", "en")).toEqual([]);
+    expect(seen).toEqual([]);
+    expect(await adapter.captions(id, "en")).toEqual([]);
+    expect(seen).toEqual(["https://www.youtube.com/oembed", "https://www.youtube.com/watch"]);
+  });
+
+
   let root: string;
   let storage: FileSourceMediaStorage;
 
@@ -66,7 +93,7 @@ describe("Node source media adapters", () => {
   const hasMediaBinaries = ["ffmpeg", "ffprobe"].every(
     (name) => spawnSync(name, ["-version"], { stdio: "ignore", timeout: 3_000 }).status === 0
   );
-  it.skipIf(!hasMediaBinaries)("probes real MP4 bytes, ignores hints and paths, and removes failed probes", async () => {
+  it.skipIf(!hasMediaBinaries && process.env.VIRALITY_REAL_MEDIA_TESTS !== "1")("probes real MP4 bytes, ignores hints and paths, and removes failed probes", async () => {
     const fixture = join(root, "sample.mp4");
     const generated = spawnSync("ffmpeg", [
       "-v", "error", "-f", "lavfi", "-i", "color=blue:s=32x32:d=1.3:r=10",

@@ -19,11 +19,23 @@ interface NodeMediaOptions {
 export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const storage = new FileSourceMediaStorage(options.rootDir);
   const mediaUpload = new NodeMediaUploadAdapter(storage);
+  const youtubeMetadata = new NodeYouTubeMetadataAdapter({ ...options.youtube, mediaUpload });
   const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date());
   const overrides: Pick<AppOverrides, "mediaUpload" | "youtubeMetadata" | "transcriptionScoring" | "render"> = {
     mediaUpload,
-    youtubeMetadata: new NodeYouTubeMetadataAdapter({ ...options.youtube, mediaUpload }),
-    transcriptionScoring: new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText }),
+    youtubeMetadata,
+    transcriptionScoring: new NodeMediaAnalysisAdapter({
+      resolveSource,
+      speechToText: {
+        async transcribe(input) {
+          if (input.youtubeVideoId) {
+            const cues = await youtubeMetadata.captions(input.youtubeVideoId, input.language);
+            if (cues.length) return cues;
+          }
+          return options.speechToText?.transcribe(input) ?? [];
+        }
+      }
+    }),
     render: new NodeClipRenderAdapter({ resolveSource })
   };
   return { overrides, storage };

@@ -11,6 +11,7 @@ export interface SpeechToTextPort {
   /** Return timestamped captions with source-relative (not clip-relative) offsets. */
   transcribe(input: SourceLookup & {
     path: string;
+    youtubeVideoId?: string | null;
     language: string;
     timeframeStartSec: number;
     timeframeEndSec: number;
@@ -138,7 +139,7 @@ export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
     let cues = clipCues([...(input.cachedCues ?? []), ...(source.cues ?? [])], start, end);
     if (cues.length === 0 && media.hasAudio && this.options.speechToText) {
       cues = clipCues(await this.options.speechToText.transcribe({
-        ...lookup, path: source.path, language: input.language, timeframeStartSec: start, timeframeEndSec: end
+        ...lookup, path: source.path, youtubeVideoId: input.youtubeVideoId, language: input.language, timeframeStartSec: start, timeframeEndSec: end
       }), start, end);
     }
     if (cues.length === 0) {

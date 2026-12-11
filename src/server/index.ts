@@ -18,6 +18,7 @@ const nodeMedia = mode === "node" ? makeNodeMediaAdapters(pg, {
   youtube: {
     apiKey: process.env.YOUTUBE_METADATA_API_KEY,
     enableYtdlp: process.env.ENABLE_YTDLP === "true",
+    enableCaptionLookup: process.env.YOUTUBE_ALLOW_CAPTION_LOOKUP === "true",
     youtubeDownloadPermission: process.env.YOUTUBE_DOWNLOAD_PERMISSION === "true",
     permittedVideoIds: new Set((process.env.YOUTUBE_APPROVED_VIDEO_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean))
   }

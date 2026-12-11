@@ -36,6 +36,7 @@ export type YouTubeMetadataResult =
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
   acquire?(videoId: string): Promise<MediaUploadResult>;
+  captions?(videoId: string, language: string): Promise<TranscriptCue[]>;
 }
 
 export interface MediaUploadInput {
