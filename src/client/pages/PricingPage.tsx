@@ -181,6 +181,7 @@ export function PricingPage() {
             rows={COMPARISON_ROWS}
             getRowKey={(row) => row.feature}
             caption="Full plan capability comparison"
+            scrollRegionLabel="Full plan comparison"
           />
         </HardwareChassis>
 

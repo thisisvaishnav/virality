@@ -15,6 +15,7 @@ export interface DataTableProps<T> {
   rows: readonly T[];
   getRowKey: (row: T, index: number) => string;
   caption?: string;
+  scrollRegionLabel?: string;
   emptyState?: ReactNode;
   testId?: string;
   className?: string;
@@ -25,6 +26,7 @@ export function DataTable<T>({
   rows,
   getRowKey,
   caption,
+  scrollRegionLabel,
   emptyState,
   testId,
   className
@@ -34,7 +36,12 @@ export function DataTable<T>({
   }
 
   return (
-    <div className={["skeuo-well", "sv-table-wrap", className ?? ""].filter(Boolean).join(" ")}>
+    <div
+      className={["skeuo-well", "sv-table-wrap", className ?? ""].filter(Boolean).join(" ")}
+      tabIndex={scrollRegionLabel ? 0 : undefined}
+      role={scrollRegionLabel ? "region" : undefined}
+      aria-label={scrollRegionLabel}
+    >
       <table className="sv-table" data-testid={testId}>
         {caption ? <caption className="sv-sr-only">{caption}</caption> : null}
         <thead>
