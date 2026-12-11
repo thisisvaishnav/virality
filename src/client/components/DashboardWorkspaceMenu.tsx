@@ -86,7 +86,7 @@ export function DashboardWorkspaceMenu() {
       >
         <span className="sv-dashboard-workspace-icon"><Icon name="workspaces" size={19} /></span>
         <span className="sv-dashboard-workspace-text">
-          <strong>{activeWorkspace.name}</strong>
+          <strong>{activeWorkspace.name}</strong>{" "}
           <small>Change workspace</small>
         </span>
         <Icon name="expand_more" size={17} className="sv-dashboard-workspace-chevron" />
