@@ -683,19 +683,27 @@ export class TrialService {
         WHERE account_id = ${input.userId}
       `;
 
-      if (isUuid(input.projectId)) {
-        await q`
-          UPDATE projects
-          SET expires_at = NULL
-          WHERE id = ${input.projectId} AND account_id = ${input.userId}
-        `;
-      }
-
+      // A failed attempt restores trial eligibility, not indefinite retention
+      // of an actual source file. Keep the original upload deadline.
       if (isUuid(input.sourceId)) {
         await q`
           UPDATE sources
-          SET retention_expires_at = NULL
+          SET retention_expires_at = CASE
+            WHEN file_path LIKE 'media:%' THEN created_at + make_interval(hours => ${TRIAL_RETENTION_HOURS}::int)
+            ELSE NULL
+          END
           WHERE id = ${input.sourceId} AND account_id = ${input.userId}
+        `;
+      }
+
+      if (isUuid(input.projectId)) {
+        await q`
+          UPDATE projects p
+          SET expires_at = (
+            SELECT s.retention_expires_at FROM sources s
+            WHERE s.id = p.source_id AND s.account_id = p.account_id AND s.file_path LIKE 'media:%'
+          )
+          WHERE p.id = ${input.projectId} AND p.account_id = ${input.userId}
         `;
       }
     };
