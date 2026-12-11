@@ -271,15 +271,24 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       });
       assert.equal(gameHardware.isChassis, true, "Expected skeuo-chassis on waiting-game-card");
       assert.equal(gameHardware.screwCount, 4, "Expected 4 corner screws on waiting-game-card");
-      assert.equal(gameHardware.canvasWidth, 640);
-      assert.equal(gameHardware.canvasHeight, 240);
+      assert.equal(gameHardware.canvasWidth, 360);
+      assert.equal(gameHardware.canvasHeight, 640);
       assert.deepEqual(
         gameHardware.bgPixelRgb,
         [7, 7, 7],
         `Expected skeuo canvas background #070707 (7,7,7), got ${JSON.stringify(gameHardware.bgPixelRgb)}`
       );
 
+      const checkPortraitGame = async () => {
+        const canvas = page.getByTestId("waiting-game-canvas");
+        const box = await canvas.boundingBox();
+        assert.ok(box && Math.abs(box.width * 16 / 9 - box.height) < 1, "Canvas must render in 9:16");
+        const start = await page.getByTestId("waiting-game-start").boundingBox();
+        assert.ok(start && start.x >= box.x && start.x + start.width <= box.x + box.width);
+      };
+      await checkPortraitGame();
       await page.setViewportSize({ width: 375, height: 812 });
+      await checkPortraitGame();
       const gameMobileOverflowX = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth
       );
