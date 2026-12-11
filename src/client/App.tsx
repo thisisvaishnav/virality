@@ -7,6 +7,8 @@ import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
 import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
+import { ClipLibraryPage } from "./pages/ClipLibraryPage.js";
+import { StudioHelpPage } from "./pages/StudioHelpPage.js";
 import { ClipGenerationRoute } from "./pages/ClipGenerationRoute.js";
 import { FaqPage } from "./pages/FaqPage.js";
 import { LandingPage } from "./pages/LandingPage.js";
@@ -86,7 +88,23 @@ function RouterView() {
     );
   }
 
+  const studioHelp = {
+    "/app/settings": "settings",
+    "/app/shortcuts": "shortcuts",
+    "/app/help": "help",
+    "/app/report-issue": "report"
+  } as const;
+  const helpMode = studioHelp[pathname as keyof typeof studioHelp];
+  if (helpMode) return <RequireAuth><StudioHelpPage mode={helpMode} /></RequireAuth>;
+
   switch (pathname) {
+    case "/app/library":
+    case "/app/library/favorites":
+      return (
+        <RequireAuth>
+          <ClipLibraryPage mode={pathname === "/app/library" ? "all" : "favorites"} />
+        </RequireAuth>
+      );
     case "/":
       return <LandingPage />;
     case "/signup":

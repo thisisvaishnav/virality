@@ -29,7 +29,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { clearPendingAuthIntent, clearStoredPendingSource, savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
+import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
 import "./dashboard-home.css";
 
@@ -94,17 +94,7 @@ function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
   );
 }
 
-export function DashboardPage({
-  onStartAnalysis,
-  onAnalysisNotStarted,
-  onAnalysisQueued,
-  remainingMinutes
-}: {
-  onStartAnalysis: () => void;
-  onAnalysisNotStarted: () => void;
-  onAnalysisQueued: (jobId: string) => void;
-  remainingMinutes: number;
-}) {
+export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }) {
   const { session, refreshSession } = useAuth();
   const [board, setBoard] = useState<BoardResponseDto | null>(null);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
@@ -116,7 +106,6 @@ export function DashboardPage({
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeUploadFallback, setIntakeUploadFallback] = useState(false);
-  const [prepared, setPrepared] = useState<{ url: string; id: string } | null>(null);
   const intakeInFlight = useRef(false);
 
   useEffect(() => () => {
@@ -155,16 +144,12 @@ export function DashboardPage({
     return null;
   }
 
-  const handleIntake = async (mode: "quick" | "customize") => {
+  const handleIntakeSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (intakeInFlight.current) return;
     const trimmed = intakeUrl.trim();
     if (!extractYouTubeVideoId(trimmed)) {
       setIntakeError("Paste a valid YouTube video link to continue.");
-      return;
-    }
-    if (prepared?.url === trimmed) {
-      if (mode === "customize") navigate(`/app/configure?projectId=${prepared.id}`);
-      else setIntakeError("This link is already imported. Open its clip settings before trying again.");
       return;
     }
 
@@ -172,73 +157,28 @@ export function DashboardPage({
     setIntakeLoading(true);
     setIntakeError(null);
     setIntakeUploadFallback(false);
-    if (mode === "quick") onStartAnalysis();
-    let enqueued = false;
-    let importedId: string | null = null;
-
     try {
-      if (mode === "customize") {
-        const resolved = await api.inspectYoutubeMetadata(trimmed);
-        if (!intakeInFlight.current) return;
-        savePendingSource(toPendingSourceFromPreview(resolved));
-        await refreshSession();
-        if (intakeInFlight.current) navigate("/app/configure");
-        return;
-      }
-
-      // Ingest snapshots this workspace's defaults for the full source. The
-      // existing async analyze endpoint handles billing, trial caps and queueing.
-      const imported = await api.ingestYouTube({ url: trimmed, workspaceId: ws.id });
+      // Only inspect metadata at Home. Configure owns the single analysis action.
+      const preview = await api.inspectYoutubeMetadata(trimmed);
       if (!intakeInFlight.current) return;
-      importedId = imported.project.id;
-      const queued = await api.enqueueAnalysis(importedId);
-      if (!intakeInFlight.current) return;
-      enqueued = true;
-      if (session.pendingSource?.url === trimmed) {
-        clearStoredPendingSource();
-        clearPendingAuthIntent();
-        void refreshSession();
-      }
-      onAnalysisQueued(queued.job.id);
+      savePendingSource(toPendingSourceFromPreview(preview));
+      await refreshSession();
+      if (intakeInFlight.current) navigate("/app/configure");
     } catch (err: unknown) {
       if (!intakeInFlight.current) return;
-      if (importedId) {
-        // If the job was accepted but the response was lost, resume it rather
-        // than asking the user to submit and reserve processing minutes again.
-        const existing = await api.listJobs(ws.id).then(
-          (result) => result.jobs.find((job) => job.projectId === importedId),
-          () => undefined
-        );
-        if (!intakeInFlight.current) return;
-        if (existing) {
-          enqueued = true;
-          onAnalysisQueued(existing.id);
-          return;
-        }
-        setPrepared({ url: trimmed, id: importedId });
-        void loadDashboard();
-      }
       if (err instanceof ApiClientError) {
         setIntakeError(err.message);
         const details = err.details as { manualUploadFallback?: boolean; fallbackAction?: string } | undefined;
         setIntakeUploadFallback(Boolean(details?.manualUploadFallback || details?.fallbackAction === "manual_upload"));
       } else {
-        setIntakeError(importedId
-          ? "Couldn’t confirm that processing started. Check your recent project before retrying."
-          : "Couldn’t load this video. Please try again.");
+        setIntakeError("Couldn’t load this video. Please try again.");
       }
     } finally {
       if (intakeInFlight.current) {
         intakeInFlight.current = false;
         setIntakeLoading(false);
-        if (mode === "quick" && !enqueued) onAnalysisNotStarted();
       }
     }
-  };
-
-  const handleIntakeSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void handleIntake("quick");
   };
 
   const activeQueueJobs = jobs.filter((j) => j.status !== "completed" && j.status !== "failed");
@@ -247,8 +187,8 @@ export function DashboardPage({
   const pendingApprovalClipCount =
     (board?.counts.ready ?? 0) + (board?.counts.needsReview ?? 0);
 
-  const firstName = session.actor.name?.trim().split(/\s+/)[0];
-  const configureHref = prepared?.url === intakeUrl.trim() ? `/app/configure?projectId=${prepared.id}` : "/app/configure";
+  const name = session.actor.name?.trim();
+  const firstName = name && name !== "Account Owner" ? name.split(/\s+/)[0] : undefined;
 
   return (
     <>
@@ -268,8 +208,8 @@ export function DashboardPage({
 
           <section className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
-              <h2 id="dashboard-intake-title">Turn a video into clips</h2>
-              <p>Paste a YouTube link and find moments using your workspace defaults.</p>
+              <h2 id="dashboard-intake-title">Start with YouTube</h2>
+              <p>Paste a video link to preview it and choose your clip settings.</p>
             </div>
 
             <RecessedInputBar
@@ -286,20 +226,14 @@ export function DashboardPage({
                   setIntakeUploadFallback(false);
                 }
               }}
-              submitLabel="Find moments"
-              submitLoadingLabel="Starting…"
+              submitLabel="Continue"
+              submitLoadingLabel="Checking link…"
               loading={intakeLoading}
-              onSubmit={handleIntakeSubmit}
+              onSubmit={(event) => void handleIntakeSubmit(event)}
               belowHint={
                 <div className="sv-dashboard-intake-options">
                   <Link to="/app/configure">Upload a file</Link>
-                  {intakeUrl.trim() && configureHref === "/app/configure" ? (
-                    <button type="button" disabled={intakeLoading} onClick={() => void handleIntake("customize")}>
-                      Customize clip settings
-                    </button>
-                  ) : (
-                    <Link to={configureHref} aria-label="Add video & configure">Customize clip settings</Link>
-                  )}
+                  <Link to="/app/configure" aria-label="Add video & configure">Open Configure</Link>
                   <a href="#dashboard-samples">See an example</a>
                 </div>
               }
@@ -307,9 +241,7 @@ export function DashboardPage({
                 <Banner
                   tone="danger"
                   role="alert"
-                  actions={configureHref !== "/app/configure" ? (
-                    <SkeuoButton to={configureHref} variant="tab" size="sm">Open clip settings</SkeuoButton>
-                  ) : intakeUploadFallback ? (
+                  actions={intakeUploadFallback ? (
                     <SkeuoButton to="/app/configure" variant="tab" size="sm">Upload file instead</SkeuoButton>
                   ) : undefined}
                 >
@@ -318,7 +250,7 @@ export function DashboardPage({
               ) : null}
             />
             <p className="sv-dashboard-defaults-note">
-              {CLIP_TYPE_LABELS[ws.defaultClipType]} · {ws.aspectRatio} · Entire video. Uses available processing minutes.
+              {CLIP_TYPE_LABELS[ws.defaultClipType]} · {ws.aspectRatio} defaults · No minutes used until Get Clips.
             </p>
           </section>
         </div>

@@ -15,6 +15,7 @@ import {
   ViralityPixelLogo
 } from "./ui/index.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
+import { DashboardWorkspaceMenu } from "./DashboardWorkspaceMenu.js";
 
 const DASHBOARD_RAIL_KEY = "virality.dashboardRailCollapsed";
 
@@ -34,12 +35,46 @@ const APP_NAV_ITEMS = [
   { to: "/app/billing", label: "Billing", icon: "credit_card", ownerOnly: true }
 ] as const;
 
+const STUDIO_NAV = [
+  {
+    heading: null,
+    items: [{ to: "/app", label: "Home", name: "Home · Dashboard", icon: "movie", ownerOnly: false }]
+  },
+  {
+    heading: "Library",
+    items: [
+      { to: "/app/library", label: "All Clips", icon: "content_cut", ownerOnly: false },
+      { to: "/app/library/favorites", label: "Favorites", icon: "star", ownerOnly: false }
+    ]
+  },
+  {
+    heading: "Tools",
+    items: [
+      { to: "/app/workspaces?view=templates", label: "Brand Templates", icon: "auto_awesome", ownerOnly: false },
+      { to: "/app/board?view=schedule", label: "Social Scheduler", icon: "schedule", ownerOnly: false },
+      { to: "/app/billing", label: "Minute Usage", name: "Billing and Minute Usage", icon: "credit_card", ownerOnly: true },
+      { to: "/app/configure", label: "Clip Settings", name: "Clip Settings · Configure", icon: "tune", ownerOnly: false },
+      { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false }
+    ]
+  },
+  {
+    heading: null,
+    items: [
+      { to: "/app/settings", label: "Settings", icon: "settings", ownerOnly: false },
+      { to: "/app/shortcuts", label: "Shortcuts", icon: "bolt", ownerOnly: false },
+      { to: "/app/help", label: "Get Help", icon: "info", ownerOnly: false },
+      { to: "/app/board", label: "Review", name: "Review · Approval Board", icon: "check_circle", ownerOnly: false },
+      { to: "/app/report-issue", label: "Report Issue", icon: "error", ownerOnly: false }
+    ]
+  }
+] as const;
+
 export function AppShell({ children, dashboard = false }: {
   children: ReactNode | ((remainingMinutes: number) => ReactNode);
   dashboard?: boolean;
 }) {
   const { session, logout } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer(pathname);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
   const [railCollapsed, setRailCollapsed] = useState(readRailPreference);
@@ -80,6 +115,7 @@ export function AppShell({ children, dashboard = false }: {
   }
 
   const isOwner = session.actor.isOwner;
+  const isHome = pathname === "/app";
   const visibleNavItems = APP_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
   const remainingMinutes =
     balance?.remainingMinutes ?? PLANS[session.user.plan].monthlyMinutes;
@@ -90,6 +126,26 @@ export function AppShell({ children, dashboard = false }: {
     await logout();
     navigate("/login");
   };
+
+  const renderStudioNavigation = (mobile: boolean) => STUDIO_NAV.map((group, groupIndex) => (
+    <div className="sv-dashboard-nav-group" key={groupIndex}>
+      {group.heading ? <p className="sv-dashboard-nav-heading">{group.heading}</p> : null}
+      {group.items.filter((item) => !item.ownerOnly || isOwner).map((item) => {
+        const name = "name" in item ? item.name : item.label;
+        return (
+          <Link key={item.to} to={item.to}
+            className={mobile ? "sv-mobile-nav-link" : "sv-app-nav-link"}
+            aria-label={name} title={item.label}
+            data-testid={!mobile && item.to === "/app/board" ? "dashboard-board-link" : undefined}
+            aria-current={`${pathname}${search}` === item.to || (pathname === "/app/configure" && item.to === pathname) ? "page" : undefined}
+            onClick={mobile ? close : undefined}>
+            <Icon name={item.icon} size={17} />
+            <span className="sv-dashboard-link-label">{item.label}</span>
+          </Link>
+        );
+      })}
+    </div>
+  ));
 
   const workspaceMenuButton = (
     <button
@@ -144,7 +200,7 @@ export function AppShell({ children, dashboard = false }: {
                 <Icon name="chevron_right" size={20} />
               </button>
               <div className="sv-dashboard-mobile-trigger">{workspaceMenuButton}</div>
-              <div className="sv-dashboard-workspace" id="dashboard-workspace-tools"><WorkspaceSwitcher /></div>
+              <div className="sv-dashboard-workspace" id="dashboard-workspace-tools"><DashboardWorkspaceMenu /></div>
             </>
           ) : null}
 
@@ -152,7 +208,7 @@ export function AppShell({ children, dashboard = false }: {
             className="sv-nav sv-app-nav-gap"
             aria-label="Workspace navigation"
           >
-            {visibleNavItems.map((item) => (
+            {dashboard ? renderStudioNavigation(false) : visibleNavItems.map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
@@ -183,7 +239,7 @@ export function AppShell({ children, dashboard = false }: {
               </span>
             </SkeuoBadge>
 
-            {!dashboard ? <SkeuoBadge
+            {!dashboard || !isHome ? <SkeuoBadge
               variant="well"
               size="sm"
               data-testid="header-minutes-badge"
@@ -219,7 +275,7 @@ export function AppShell({ children, dashboard = false }: {
           >
             <div className="skeuo-chassis sv-mobile-drawer">
               <nav aria-label="Mobile workspace navigation" className="sv-mobile-nav">
-                {visibleNavItems.map((item) => (
+                {dashboard ? renderStudioNavigation(true) : visibleNavItems.map((item) => (
                   <Link
                     key={`mobile-${item.to}`}
                     to={item.to}

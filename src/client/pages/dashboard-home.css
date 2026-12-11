@@ -1,14 +1,14 @@
 /* Keep the calmer dashboard treatment scoped to Home. */
 .sv-dashboard-shell {
   min-height: 100svh;
-  background: #0d1017;
+  background: #101112;
 }
 
 .sv-dashboard-home {
-  --dashboard-border: #303545;
-  --dashboard-panel: #171b26;
-  --dashboard-muted: #b1b8c8;
-  --dashboard-accent: #bcb5fb;
+  --dashboard-border: #303236;
+  --dashboard-panel: #191a1c;
+  --dashboard-muted: #acafb3;
+  --dashboard-accent: #b3c8a6;
   width: min(100%, 1180px);
   margin-inline: auto;
   gap: clamp(28px, 4vw, 52px);
@@ -52,7 +52,7 @@
   padding: clamp(16px, 3.5vw, 32px);
   border: 1px solid var(--dashboard-border);
   border-radius: 18px;
-  background: linear-gradient(145deg, #20263a 0%, var(--dashboard-panel) 62%);
+  background: var(--dashboard-panel);
 }
 
 .sv-dashboard-intake h2 {
@@ -112,9 +112,9 @@
   grid-area: 1 / 1 / 2 / -1;
   min-height: 52px;
   padding-inline: 42px 13px;
-  border: 1px solid #414961;
+  border: 1px solid #3b3e43;
   border-radius: 10px;
-  background: #10141e;
+  background: #131416;
   font-size: 16px;
 }
 
@@ -152,11 +152,11 @@
   padding: 4px 0;
   border: 0;
   background: none;
-  color: #e1e5f0;
+  color: #e1e3e5;
   font: inherit;
   font-size: 14px;
   text-decoration: underline;
-  text-decoration-color: #636d86;
+  text-decoration-color: #66696d;
   text-underline-offset: 3px;
   cursor: pointer;
 }
@@ -184,8 +184,8 @@
 }
 
 .sv-dashboard-panel .skeuo-well {
-  background: #11141f;
-  border-color: #303545;
+  background: #151618;
+  border-color: #303236;
   box-shadow: none;
 }
 
@@ -217,8 +217,8 @@
 
 @media (max-width: 1023px) {
   .sv-dashboard-shell .sv-app-topbar {
-    background: #111520;
-    border-color: #272d3c;
+    background: #151618;
+    border-color: #282a2d;
   }
 
   .sv-dashboard-shell .sv-app-topbar-inner {
@@ -247,9 +247,9 @@
     min-width: 44px;
     min-height: 44px;
     color: #e5e8f6;
-    border: 1px solid #373e52;
+    border: 1px solid #35393f;
     border-radius: 10px;
-    background: #1a2031;
+    background: #202225;
     box-shadow: none;
   }
 
@@ -259,7 +259,7 @@
 
   .sv-dashboard-shell .sv-mobile-drawer {
     border-radius: 12px;
-    background: #171b26;
+    background: #191a1c;
     box-shadow: none;
   }
 
@@ -316,7 +316,7 @@
 @media (min-width: 1024px) {
   .sv-dashboard-shell {
     display: grid;
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
 
@@ -328,9 +328,9 @@
     grid-area: 1 / 1 / 3 / 2;
     height: 100svh;
     overflow-y: auto;
-    border-right: 1px solid #2b3142;
+    border-right: 1px solid #2a2d31;
     border-bottom: 0;
-    background: #111522;
+    background: #141517;
   }
 
   .sv-dashboard-shell .sv-app-topbar-inner {
@@ -351,15 +351,15 @@
     place-content: center;
     min-width: 34px;
     min-height: 34px;
-    border: 1px solid #3b435a;
+    border: 1px solid #3c4046;
     border-radius: 8px;
-    background: #1b2132;
+    background: #202226;
     color: var(--sv-dark-on-surface);
     cursor: pointer;
   }
 
   .sv-dashboard-shell .sv-dashboard-rail-toggle:hover {
-    background: #2a3247;
+    background: #2b3034;
   }
 
   .sv-dashboard-shell:not(.sv-dashboard-rail-collapsed) .sv-dashboard-rail-toggle svg {
@@ -443,9 +443,9 @@
   }
 
   .sv-dashboard-shell .sv-app-nav-link[aria-current="page"] {
-    background: #25283f;
-    border-color: #3e4361;
-    color: #dedaff;
+    background: #232b21;
+    border-color: #39483a;
+    color: #e0f3d8;
     box-shadow: none;
   }
 

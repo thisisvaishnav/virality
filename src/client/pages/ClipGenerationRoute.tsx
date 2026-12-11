@@ -50,6 +50,10 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   }, [canShowGame, jobId]);
 
   useEffect(() => {
+    if (!jobId) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [dashboard, jobId]);
+
+  useEffect(() => {
     if (starting) {
       window.scrollTo({ top: 0, behavior: "instant" });
       startingStatus.current?.focus({ preventScroll: true });
@@ -97,7 +101,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   };
 
   return (
-    <AppShell dashboard={dashboard}>
+    <AppShell dashboard={!jobId}>
       {(remainingMinutes) => (
         <>
           {starting || showGame ? (
@@ -125,8 +129,8 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
             <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} />
           ) : (
             <div hidden={starting}>
-              {dashboard ? <DashboardPage key={session?.activeWorkspace.id} {...launchHandlers} remainingMinutes={remainingMinutes} /> : (
-                <ConfigurePage {...launchHandlers} />
+              {dashboard ? <DashboardPage key={workspaceId} remainingMinutes={remainingMinutes} /> : (
+                <ConfigurePage key={workspaceId} {...launchHandlers} />
               )}
             </div>
           )}

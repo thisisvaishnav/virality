@@ -201,6 +201,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.getByTestId("look-split-pane").waitFor({ state: "visible" });
 
       // Save configuration
+      await page.getByText("Presets and save settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();
@@ -251,6 +252,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         return el?.textContent?.includes("8 processing min") ?? false;
       });
 
+      await page.getByText("Presets and save settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();

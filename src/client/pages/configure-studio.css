@@ -1,0 +1,217 @@
+.sv-configure-studio {
+  --studio-ink: #151619;
+  --studio-panel: #1b1c20;
+  --studio-line: #34353b;
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.sv-studio-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1rem, 2.5vw, 2rem);
+}
+
+.sv-studio-source,
+.sv-studio-settings {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.sv-studio-source > .skeuo-chassis,
+.sv-studio-settings > .skeuo-chassis,
+.sv-studio-advanced > .skeuo-chassis {
+  min-width: 0;
+  border: 1px solid var(--studio-line);
+  border-radius: 14px;
+  background: var(--studio-panel);
+  box-shadow: none;
+}
+
+.sv-studio-source .sv-configure-url-field {
+  flex-basis: 100%;
+}
+
+.sv-studio-source .sv-configure-url-form > button {
+  width: 100%;
+}
+
+.sv-studio-source .sv-configure-loaded-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sv-studio-source .sv-configure-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.sv-studio-source .sv-configure-loaded-card {
+  border-color: var(--studio-line);
+}
+
+.sv-studio-source .sv-configure-kv-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sv-studio-settings .sv-configure-toggles {
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+}
+
+.sv-studio-caption-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.sv-studio-caption-tile {
+  display: grid;
+  min-width: 0;
+  gap: 0.4rem;
+  padding: 0.45rem;
+  border: 1px solid var(--studio-line);
+  border-radius: 9px;
+  color: #d8d9dd;
+  background: var(--studio-ink);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sv-studio-caption-tile:hover,
+.sv-studio-caption-tile[aria-pressed="true"] {
+  border-color: #dadddf;
+}
+
+.sv-studio-caption-tile[aria-pressed="true"] {
+  background: #303137;
+  color: #fff;
+}
+
+.sv-studio-caption-tile:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+.sv-studio-caption-sample {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
+  padding: 0.3rem;
+  border-radius: 5px;
+  background: #23252b;
+  text-align: center;
+  color: #fafafa;
+  line-height: 1.2;
+}
+
+.sv-studio-caption-tile[data-style="bold_lime"] .sv-studio-caption-sample {
+  color: #c9f676;
+  font-weight: 800;
+}
+
+.sv-studio-caption-tile[data-style="high_contrast"] .sv-studio-caption-sample {
+  background: #030303;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.sv-studio-caption-tile[data-style="boxed_word"] .sv-studio-caption-sample {
+  background: #efefef;
+  color: #151619;
+  font-weight: 700;
+}
+
+.sv-studio-advanced {
+  min-width: 0;
+  border: 1px solid var(--studio-line);
+  border-radius: 12px;
+  background: var(--studio-panel);
+  padding: 0.9rem;
+}
+
+.sv-studio-advanced summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sv-studio-advanced[open] > :not(summary) {
+  margin-top: 0.75rem;
+}
+
+.sv-studio-settings .sv-studio-get-clips {
+  min-width: 8rem;
+}
+
+@media (min-width: 880px) {
+  .sv-studio-columns {
+    grid-template-columns: minmax(17rem, 0.76fr) minmax(0, 1.65fr);
+  }
+}
+
+@media (max-width: 540px) {
+  .sv-studio-settings .sv-configure-actions-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .sv-studio-settings .sv-studio-get-clips {
+    width: 100%;
+  }
+}
+
+.sv-studio-settings .sv-studio-get-clips {
+  background: #f0f1f3;
+  color: #17181b;
+  border-color: #f0f1f3;
+}
+
+.sv-studio-settings .sv-studio-get-clips:hover:not(:disabled) {
+  background: #fff;
+}
+
+.sv-studio-source .sv-pending-source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sv-studio-source .sv-pending-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.sv-studio-source img[hidden] {
+  display: none;
+}
+
+.sv-studio-thumb-fallback {
+  display: none;
+  margin: 0;
+  color: #bfc0c4;
+  font-size: 0.78rem;
+}
+
+.sv-studio-source :has(img[hidden]) > .sv-studio-thumb-fallback {
+  display: block;
+}
+
+.sv-studio-settings > .sv-configure-actions-bar {
+  position: sticky;
+  z-index: 2;
+  bottom: max(0.65rem, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+  padding: 0.75rem;
+  box-shadow: 0 5px 22px #0009;
+}
+
+.sv-studio-settings .sv-studio-get-clips {
+  width: 100%;
+}

@@ -485,8 +485,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       }
     }
 
-    // One click from Home should use the imported project's defaults and keep
-    // the same game alive before and after the queue's initial response.
+    // Home inspects a YouTube link without starting analysis. Get Clips on
+    // Configure starts the game, and the same round survives the queue handoff.
     {
       const gate = createGatedScoringPort();
       const server = await startE2eServer({
@@ -514,6 +514,15 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await page.getByRole("button", { name: "Expand sidebar" }).click();
         const restoredRail = await rail.boundingBox();
         assert.ok(restoredRail && restoredRail.width === expandedRail.width);
+        const workspaceResponse = await page.request.post(`${server.baseUrl}/api/workspaces`, {
+          headers: await getBearerHeaders(page), data: { name: "Second Studio", activate: false }
+        });
+        assert.ok(workspaceResponse.ok());
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByRole("button", { name: /Change workspace/ }).click();
+        const picker = page.getByRole("group", { name: "Choose a workspace" });
+        await picker.getByRole("button", { name: "Second Studio" }).click();
+        await page.getByRole("button", { name: /Current: Second Studio/ }).waitFor({ state: "visible" });
         await page.setViewportSize({ width: 390, height: 700 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
         const example = page.locator("#dashboard-samples summary").first();
@@ -530,22 +539,27 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         assert.equal(await sampleVideo.evaluate((video) => video instanceof HTMLVideoElement && video.paused && !video.autoplay), true);
         await page.route("**/api/projects/*/analyze", async (route) => {
           enqueueCount += 1;
-          assert.deepEqual(route.request().postDataJSON(), { async: true });
+          assert.equal(route.request().postDataJSON().async, true);
           await holdEnqueue;
           await route.continue();
         });
-        const importResponse = page.waitForResponse((res) =>
-          res.url().endsWith("/api/sources/youtube") && res.request().method() === "POST");
         await home.getByRole("textbox", { name: "Paste a YouTube link to analyze" }).fill(
           "https://www.youtube.com/watch?v=long_vid_quick"
         );
-        await home.getByRole("button", { name: "Find moments" }).tap();
+        await home.getByRole("button", { name: "Continue" }).tap();
+        await page.waitForURL("**/app/configure");
+        await page.getByTestId("configure-pending-source").waitFor({ state: "visible" });
+        assert.equal(enqueueCount, 0);
+        assert.equal(await page.getByRole("button", { name: /find (clips|moments)/i }).count(), 0);
+        const importResponse = page.waitForResponse((res) =>
+          res.url().endsWith("/api/sources/youtube") && res.request().method() === "POST");
+        await page.getByRole("button", { name: "Get Clips", exact: true }).tap();
         const imported = await (await importResponse).json() as SourceIngestResultDto;
         assert.equal(imported.config.aspectRatio, "9:16");
         assert.equal(imported.config.timeframeEndSec, imported.source.durationSec);
         await page.getByTestId("clip-analysis-starting").waitFor({ state: "visible" });
         await page.getByTestId("waiting-game-start").tap();
-        assert.equal(new URL(page.url()).pathname, "/app");
+        assert.equal(new URL(page.url()).pathname, "/app/configure");
         await page.getByTestId("waiting-game-canvas").evaluate((canvas) => { canvas.dataset.quickRound = "original"; });
         releaseEnqueue();
         await page.waitForURL("**/app/jobs/**");

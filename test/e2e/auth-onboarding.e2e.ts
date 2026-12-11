@@ -62,7 +62,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
 
       const switcher = page.getByTestId("workspace-switcher");
       await switcher.waitFor({ state: "visible" });
-      assert.match((await switcher.textContent()) ?? "", /Viral Clips/);
+      assert.match((await switcher.textContent()) ?? "", /Default Workspace/);
 
       assert.equal(
         await page.getByLabel("1. Clip type").inputValue(),
@@ -166,12 +166,12 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       const intakePanel = page.getByTestId("dashboard-intake-panel");
       await intakePanel.waitFor({ state: "visible" });
       await intakePanel.getByPlaceholder("Paste a YouTube link...").fill("not-a-valid-url");
-      await intakePanel.getByRole("button", { name: "Find moments" }).click();
+      await intakePanel.getByRole("button", { name: "Continue" }).click();
       await intakePanel.getByRole("alert").waitFor({ state: "visible" });
 
       const dashIntakeUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       await intakePanel.getByPlaceholder("Paste a YouTube link...").fill(dashIntakeUrl);
-      await intakePanel.getByRole("button", { name: "Customize clip settings" }).click();
+      await intakePanel.getByRole("button", { name: "Continue" }).click();
       await page.waitForURL("**/app/configure");
       assert.equal(await page.getByLabel("YouTube source URL").inputValue(), dashIntakeUrl);
     } finally {
