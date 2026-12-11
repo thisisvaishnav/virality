@@ -65,12 +65,26 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function NotFoundPage() {
+  return <PublicStubPage title="Page not found" description="The requested route does not exist." />;
+}
+
+function decodeRouteId(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return null;
+  }
+}
+
 function RouterView() {
   const { pathname } = useLocation();
 
   const jobMatch = pathname.match(/^\/app\/jobs\/([^/]+)$/);
   if (jobMatch || pathname === "/app/configure" || pathname === "/app") {
-    const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
+    const jobId = jobMatch ? decodeRouteId(jobMatch[1]!) : undefined;
+    if (jobId === null) return <NotFoundPage />;
     return (
       <RequireAuth>
         <ClipGenerationRoute jobId={jobId} dashboard={pathname === "/app"} />
@@ -80,7 +94,8 @@ function RouterView() {
 
   const projectMatch = pathname.match(/^\/app\/projects\/([^/]+)$/);
   if (projectMatch) {
-    const projectId = decodeURIComponent(projectMatch[1]!);
+    const projectId = decodeRouteId(projectMatch[1]!);
+    if (projectId === null) return <NotFoundPage />;
     return (
       <RequireAuth>
         <ProjectReviewPage projectId={projectId} />
@@ -144,12 +159,7 @@ function RouterView() {
         </RequireAuth>
       );
     default:
-      return (
-        <PublicStubPage
-          title="Page not found"
-          description="The requested route does not exist."
-        />
-      );
+      return <NotFoundPage />;
   }
 }
 
