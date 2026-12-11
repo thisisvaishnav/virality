@@ -195,6 +195,24 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       });
       const tiles = page.getByRole("group", { name: "Visual caption previews" });
       assert.equal(await tiles.getByRole("button").count(), 6);
+      const previewFrame = page.getByTestId("configure-look-preview").locator("[data-caption-style]");
+      const footage = previewFrame.getByTestId("look-preview-footage");
+      await footage.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>('[data-testid="look-preview-footage"]');
+        return Boolean(video && video.videoWidth > 0 && !video.paused && video.currentTime > 0);
+      });
+      assert.doesNotMatch((await previewFrame.textContent()) ?? "", /Default Workspace|Subject tracked|HOOK:|Speaker frame/i);
+      assert.match((await previewFrame.locator(".sv-look-caption").textContent()) ?? "", /30s moment/);
+      const play = page.getByRole("button", { name: "Play sample video" });
+      const pause = page.getByRole("button", { name: "Pause sample video" });
+      await pause.click();
+      await play.waitFor({ state: "visible" });
+      await play.click();
+      await pause.waitFor({ state: "visible" });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await play.waitFor({ state: "visible" });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       for (const style of ["bold_lime", "clean_minimal", "high_contrast", "boxed_word", "editorial_serif", "cyan_outline"]) {
         const tile = tiles.locator(`[data-style="${style}"]`);
         await tile.click();

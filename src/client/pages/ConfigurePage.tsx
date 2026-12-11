@@ -1124,8 +1124,7 @@ export function ConfigurePage({
                   splitScreenEnabled={splitScreenEnabled}
                   splitScreenPreset={splitScreenEnabled ? splitScreenPreset : null}
                   splitRatio={splitRatio}
-                  workspaceName={ws.name}
-                  sourceTitle={loadedSource?.title ?? pendingInspectionTitle}
+                  variant="video"
                 />
               </div>
             </HardwareChassis>

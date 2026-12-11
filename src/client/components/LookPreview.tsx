@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   CAPTION_STYLES,
   hasFixedCaptionPalette,
@@ -9,11 +10,14 @@ import {
   HardwareChassis,
   RecessedWell,
   SkeuoBadge,
+  SkeuoButton,
   StatusLed,
   Typography
 } from "./ui/index.js";
+import footage from "../assets/look-preview/ocean-wave.mp4";
+import footagePoster from "../assets/look-preview/ocean-wave.webp";
 
-export interface LookPreviewProps {
+type LookSettings = {
   aspectRatio: AspectRatio;
   captionStyle: string;
   fontFamily: string;
@@ -25,9 +29,12 @@ export interface LookPreviewProps {
   splitScreenEnabled: boolean;
   splitScreenPreset: string | null;
   splitRatio: string;
-  workspaceName: string;
-  sourceTitle: string | null;
-}
+};
+
+export type LookPreviewProps = LookSettings & (
+  | { variant: "video" }
+  | { variant?: "mock"; workspaceName: string; sourceTitle: string | null }
+);
 
 function getSplitTopPercent(ratio: string): number {
   const [first] = ratio.split(":");
@@ -38,21 +45,38 @@ function getSplitTopPercent(ratio: string): number {
   return 50;
 }
 
-export function LookPreview({
-  aspectRatio,
-  captionStyle,
-  fontFamily,
-  primaryColor,
-  accentColor,
-  autoHook,
-  smartReframing,
-  aiMusic,
-  splitScreenEnabled,
-  splitScreenPreset,
-  splitRatio,
-  workspaceName,
-  sourceTitle
-}: LookPreviewProps) {
+export function LookPreview(props: LookPreviewProps) {
+  const {
+    aspectRatio, captionStyle, fontFamily, primaryColor, accentColor,
+    autoHook, smartReframing, aiMusic, splitScreenEnabled, splitScreenPreset, splitRatio
+  } = props;
+  const useFootage = props.variant === "video";
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!useFootage || !videoRef.current) return;
+    const video = videoRef.current;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => {
+      if (reducedMotion.matches) video.pause();
+      else void video.play().catch(() => {});
+    };
+    syncMotion();
+    reducedMotion.addEventListener("change", syncMotion);
+    return () => {
+      reducedMotion.removeEventListener("change", syncMotion);
+      video.pause();
+    };
+  }, [useFootage]);
+
+  const togglePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) void video.play().catch(() => {});
+    else video.pause();
+  };
+
   const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
   const captionLabel =
     CAPTION_STYLES.find((style) => style.id === captionStyle)?.label ?? captionStyle;
@@ -81,9 +105,15 @@ export function LookPreview({
             Live Visual Preview ({aspectRatio})
           </Typography>
         </div>
-        <SkeuoBadge variant="neutral" size="sm">
-          {captionLabel}
-        </SkeuoBadge>
+        <div className="sv-cluster sv-gap-xs">
+          <SkeuoBadge variant="neutral" size="sm">{captionLabel}</SkeuoBadge>
+          {useFootage ? (
+            <SkeuoButton type="button" variant="tab" size="sm" onClick={togglePlayback}
+              aria-label={playing ? "Pause sample video" : "Play sample video"}>
+              {playing ? "Pause" : "Play"}
+            </SkeuoButton>
+          ) : null}
+        </div>
       </div>
 
       <RecessedWell className="sv-look-stage">
@@ -94,34 +124,54 @@ export function LookPreview({
           data-split-screen={splitScreenEnabled ? "on" : "off"}
           style={{ fontFamily }}
         >
-          <GlassSheen />
+          {useFootage ? null : <GlassSheen />}
           <div
-            className="sv-look-primary-pane"
+            className={useFootage ? "sv-look-primary-pane sv-look-video-pane" : "sv-look-primary-pane"}
             style={{
               flexBasis: splitScreenEnabled ? `${primaryPct}%` : "100%"
             }}
           >
-            <div className="sv-look-frame-meta">
-              <SkeuoBadge variant="lime" size="sm">
-                {workspaceName}
-              </SkeuoBadge>
-              {smartReframing ? (
-                <span className="sv-look-reframe-pill">Subject tracked</span>
-              ) : null}
-            </div>
+            {props.variant === "video" ? (
+              <video
+                ref={videoRef}
+                className="sv-look-footage"
+                data-testid="look-preview-footage"
+                src={footage}
+                poster={footagePoster}
+                muted
+                playsInline
+                loop
+                preload="metadata"
+                aria-hidden="true"
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+              />
+            ) : (
+              <>
+                <div className="sv-look-frame-meta">
+                  <SkeuoBadge variant="lime" size="sm">
+                    {props.workspaceName}
+                  </SkeuoBadge>
+                  {smartReframing ? (
+                    <span className="sv-look-reframe-pill">Subject tracked</span>
+                  ) : null}
+                </div>
 
-            {autoHook ? (
-              <div
-                className="sv-look-hook-chip"
-                style={{ borderColor: accentColor, color: accentColor }}
-              >
-                HOOK: &ldquo;Stop watching the whole video&hellip;&rdquo;
-              </div>
-            ) : null}
+                {autoHook ? (
+                  <div
+                    className="sv-look-hook-chip"
+                    style={{ borderColor: accentColor, color: accentColor }}
+                  >
+                    HOOK: &ldquo;Stop watching the whole video&hellip;&rdquo;
+                  </div>
+                ) : null}
 
-            <div className="sv-look-subject-box" aria-hidden="true">
-              <span>{sourceTitle ? sourceTitle.slice(0, 34) : "Speaker frame"}</span>
-            </div>
+                <div className="sv-look-subject-box" aria-hidden="true">
+                  <span>{props.sourceTitle ? props.sourceTitle.slice(0, 34) : "Speaker frame"}</span>
+                </div>
+
+              </>
+            )}
 
             <div
               className={`sv-look-caption look-caption-${captionStyle} sv-caption-preset`}
