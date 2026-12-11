@@ -1,0 +1,56 @@
+name: Overnight browser verification
+
+on:
+  push:
+    branches: [overnight-tests]
+    paths-ignore:
+      - OVERNIGHT_REPORT.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: overnight-browser-verification
+  cancel-in-progress: true
+
+jobs:
+  verify-twice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: virality_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d virality_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/virality_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium if Chrome is absent
+        run: |
+          if [ ! -x /usr/bin/google-chrome ]; then
+            pnpm exec playwright-core install chromium --with-deps
+          fi
+      - name: Verify lint, types, unit and integration tests, and build
+        run: pnpm check
+      - name: Full browser suite (pass 1 of 2)
+        run: pnpm test:e2e --skip-build
+      - name: Full browser suite (pass 2 of 2)
+        run: pnpm test:e2e --skip-build
