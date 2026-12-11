@@ -8,10 +8,19 @@ const VIEWPORTS = [
   { name: "mobile", viewport: { width: 390, height: 844 }, isMobile: true }
 ] as const;
 
-const PUBLIC_ROUTES = ["/", "/pricing", "/faq", "/signup", "/login"] as const;
+const PUBLIC_ROUTES = ["/", "/pricing", "/faq", "/privacy", "/signup", "/login"] as const;
 const STUDIO_ROUTES = [
   { path: "/app", readyTestId: "dashboard-intake-panel" },
-  { path: "/app/configure", readyTestId: "source-ingestion-panel" }
+  { path: "/app/configure", readyTestId: "source-ingestion-panel" },
+  { path: "/app/library", readyTestId: "clip-library" },
+  { path: "/app/library/favorites", readyTestId: "clip-library" },
+  { path: "/app/workspaces", readyTestId: "workspaces-list-section" },
+  { path: "/app/board", readyTestId: "board-filter-scheduled" },
+  { path: "/app/billing", readyTestId: "billing-current-plan-badge" },
+  { path: "/app/settings" },
+  { path: "/app/shortcuts" },
+  { path: "/app/help" },
+  { path: "/app/report-issue" }
 ] as const;
 
 async function auditA11y(page: Page, label: string, findings: string[]): Promise<void> {
@@ -91,8 +100,8 @@ export async function runQualityGuardsE2e(browser: Browser): Promise<void> {
         await signupAndVerifyOwner(page, baseUrl, `quality-${name}@example.com`);
         settingUpOwner = false;
 
-        for (const { path, readyTestId } of STUDIO_ROUTES) {
-          await checkRoute(path, readyTestId);
+        for (const route of STUDIO_ROUTES) {
+          await checkRoute(route.path, "readyTestId" in route ? route.readyTestId : undefined);
         }
       } finally {
         await context.close();
