@@ -259,10 +259,10 @@ export function DashboardPage({
               <p className="sv-dashboard-kicker">CLIP STUDIO</p>
               <h1>{firstName ? `Hey, ${firstName}` : "Your dashboard"}</h1>
             </div>
-            <span className="sv-dashboard-minutes" data-testid="header-minutes-badge" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
+            <span className="sv-dashboard-minutes" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
               <span className="sv-dashboard-plan-label">{PLANS[session.user.plan].name}</span>
               <Icon name="schedule" size={15} />
-              <span className="sv-tabular">{remainingMinutes.toLocaleString()} min</span>
+              <span className="sv-tabular" data-testid="header-minutes-badge">{remainingMinutes.toLocaleString()} min</span>
             </span>
           </header>
 

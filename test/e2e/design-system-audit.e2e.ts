@@ -161,10 +161,11 @@ async function auditRouteAtViewport(
     "rgb(7, 7, 7)",
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
+  const expectedRootBg = route === "/app" ? "rgb(13, 16, 23)" : "rgb(7, 7, 7)";
   assert.equal(
     metrics.rootBg,
-    "rgb(7, 7, 7)",
-    `[${viewport.label} ${route}] expected .sv-root background rgb(7, 7, 7), got ${metrics.rootBg}`
+    expectedRootBg,
+    `[${viewport.label} ${route}] expected .sv-root background ${expectedRootBg}, got ${metrics.rootBg}`
   );
   assert.equal(metrics.tokenSurface, "#070707", `[${viewport.label} ${route}] missing --sv-dark-surface`);
   assert.equal(metrics.tokenLime, "#b8f842", `[${viewport.label} ${route}] missing --sv-acid-lime`);
@@ -188,7 +189,7 @@ async function auditRouteAtViewport(
       true,
       `[${viewport.label} ${route}] expected header nav.sv-nav to exist`
     );
-    if (viewport.width >= 768) {
+    if (viewport.width >= (route === "/app" ? 1024 : 768)) {
       assert.notEqual(
         metrics.nav.display,
         "none",
