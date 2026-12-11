@@ -225,10 +225,10 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
 
     // Member switches to Client Beta independently without changing Owner's active workspace
     await memberPage.reload({ waitUntil: "networkidle" });
-    await memberPage.getByRole("button", { name: /^Change workspace\. Current:/ }).click();
+    await memberPage.getByRole("button", { name: / Change workspace$/ }).click();
     await memberPage.getByRole("group", { name: "Choose a workspace" })
       .getByRole("button", { name: "Client Beta", exact: true }).click();
-    await memberPage.getByRole("button", { name: "Change workspace. Current: Client Beta" })
+    await memberPage.getByRole("button", { name: "Client Beta Change workspace" })
       .waitFor({ state: "visible" });
 
     await ownerPage.reload({ waitUntil: "networkidle" });

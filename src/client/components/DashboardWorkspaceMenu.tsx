@@ -67,7 +67,7 @@ export function DashboardWorkspaceMenu() {
         ref={triggerRef}
         type="button"
         className="sv-dashboard-workspace-trigger"
-        aria-label={`Change workspace. Current: ${activeWorkspace.name}`}
+        aria-label={`${activeWorkspace.name} Change workspace`}
         title={activeWorkspace.name}
         aria-expanded={Boolean(position)}
         aria-controls={position ? menuId : undefined}
