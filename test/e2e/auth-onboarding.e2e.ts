@@ -198,7 +198,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await page.waitForURL((url) => url.pathname === "/app");
       await page.getByTestId("default-workspace-summary").waitFor({ state: "visible" });
       assert.match(
-        (await page.getByTestId("plan-banner").textContent()) ?? "",
+        (await page.getByTestId("actor-badge").getAttribute("title")) ?? "",
         /google\.creator@example\.com/
       );
 
