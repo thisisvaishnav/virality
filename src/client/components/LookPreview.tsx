@@ -14,8 +14,8 @@ import {
   StatusLed,
   Typography
 } from "./ui/index.js";
-import footage from "../assets/look-preview/ocean-wave.mp4";
-import footagePoster from "../assets/look-preview/ocean-wave.webp";
+import footage from "../assets/look-preview/podcast-studio.mp4";
+import footagePoster from "../assets/look-preview/podcast-studio.webp";
 
 type LookSettings = {
   aspectRatio: AspectRatio;
