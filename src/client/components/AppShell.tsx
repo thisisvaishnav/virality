@@ -15,20 +15,79 @@ import {
   ViralityPixelLogo
 } from "./ui/index.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
+import { DashboardWorkspaceMenu } from "./DashboardWorkspaceMenu.js";
+
+const DASHBOARD_RAIL_KEY = "virality.dashboardRailCollapsed";
+
+function readRailPreference(): boolean {
+  try {
+    return window.localStorage.getItem(DASHBOARD_RAIL_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 const APP_NAV_ITEMS = [
-  { to: "/app", label: "Dashboard", ownerOnly: false },
-  { to: "/app/configure", label: "Configure", ownerOnly: false },
-  { to: "/app/board", label: "Approval Board", ownerOnly: false },
-  { to: "/app/workspaces", label: "Workspaces", ownerOnly: false },
-  { to: "/app/billing", label: "Billing", ownerOnly: true }
+  { to: "/app", label: "Dashboard", icon: "movie", ownerOnly: false },
+  { to: "/app/configure", label: "Configure", icon: "tune", ownerOnly: false },
+  { to: "/app/board", label: "Approval Board", icon: "content_cut", ownerOnly: false },
+  { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false },
+  { to: "/app/billing", label: "Billing", icon: "credit_card", ownerOnly: true }
 ] as const;
 
-export function AppShell({ children }: { children: ReactNode }) {
+const STUDIO_NAV = [
+  {
+    heading: null,
+    items: [{ to: "/app", label: "Home", name: "Home · Dashboard", icon: "movie", ownerOnly: false }]
+  },
+  {
+    heading: "Library",
+    items: [
+      { to: "/app/library", label: "All Clips", icon: "content_cut", ownerOnly: false },
+      { to: "/app/library/favorites", label: "Favorites", icon: "star", ownerOnly: false }
+    ]
+  },
+  {
+    heading: "Tools",
+    items: [
+      { to: "/app/workspaces?view=templates", label: "Brand Templates", icon: "auto_awesome", ownerOnly: false },
+      { to: "/app/board?view=schedule", label: "Social Scheduler", icon: "schedule", ownerOnly: false },
+      { to: "/app/billing", label: "Minute Usage", name: "Billing and Minute Usage", icon: "credit_card", ownerOnly: true },
+      { to: "/app/configure", label: "Clip Settings", name: "Clip Settings · Configure", icon: "tune", ownerOnly: false },
+      { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false }
+    ]
+  },
+  {
+    heading: null,
+    items: [
+      { to: "/app/settings", label: "Settings", icon: "settings", ownerOnly: false },
+      { to: "/app/shortcuts", label: "Shortcuts", icon: "bolt", ownerOnly: false },
+      { to: "/app/help", label: "Get Help", icon: "info", ownerOnly: false },
+      { to: "/app/board", label: "Review", name: "Review · Approval Board", icon: "check_circle", ownerOnly: false },
+      { to: "/app/report-issue", label: "Report Issue", icon: "error", ownerOnly: false }
+    ]
+  }
+] as const;
+
+export function AppShell({ children, dashboard = false }: {
+  children: ReactNode | ((remainingMinutes: number) => ReactNode);
+  dashboard?: boolean;
+}) {
   const { session, logout } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer(pathname);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
+  const [railCollapsed, setRailCollapsed] = useState(readRailPreference);
+
+  const toggleRail = () => {
+    const next = !railCollapsed;
+    setRailCollapsed(next);
+    try {
+      window.localStorage.setItem(DASHBOARD_RAIL_KEY, String(next));
+    } catch {
+      // The rail still works when browser storage is unavailable.
+    }
+  };
 
   useEffect(() => {
     if (!session) {
@@ -56,6 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   const isOwner = session.actor.isOwner;
+  const isHome = pathname === "/app";
   const visibleNavItems = APP_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
   const remainingMinutes =
     balance?.remainingMinutes ?? PLANS[session.user.plan].monthlyMinutes;
@@ -67,13 +127,53 @@ export function AppShell({ children }: { children: ReactNode }) {
     navigate("/login");
   };
 
+  const renderStudioNavigation = (mobile: boolean) => STUDIO_NAV.map((group, groupIndex) => (
+    <div className="sv-dashboard-nav-group" key={groupIndex}>
+      {group.heading ? <p className="sv-dashboard-nav-heading">{group.heading}</p> : null}
+      {group.items.filter((item) => !item.ownerOnly || isOwner).map((item) => {
+        const name = "name" in item ? item.name : item.label;
+        return (
+          <Link key={item.to} to={item.to}
+            className={mobile ? "sv-mobile-nav-link" : "sv-app-nav-link"}
+            aria-label={name} title={item.label}
+            data-testid={!mobile && item.to === "/app/board" ? "dashboard-board-link" : undefined}
+            aria-current={`${pathname}${search}` === item.to || (pathname === "/app/configure" && item.to === pathname) ? "page" : undefined}
+            onClick={mobile ? close : undefined}>
+            <Icon name={item.icon} size={17} />
+            <span className="sv-dashboard-link-label">{item.label}</span>
+          </Link>
+        );
+      })}
+    </div>
+  ));
+
+  const workspaceMenuButton = (
+    <button
+      type="button"
+      className="skeuo-pill-tab sv-nav-toggle"
+      data-testid="app-mobile-menu-btn"
+      aria-expanded={mobileMenuOpen}
+      aria-controls={drawerId}
+      aria-label={mobileMenuOpen ? "Close workspace menu" : "Open workspace menu"}
+      onClick={toggle}
+    >
+      <Icon name={mobileMenuOpen ? "close" : "menu"} size={20} />
+    </button>
+  );
+
   return (
-    <div className="sv-root">
+    <div className={[
+      "sv-root",
+      dashboard ? "sv-dashboard-shell" : "",
+      dashboard && railCollapsed ? "sv-dashboard-rail-collapsed" : "",
+      dashboard && mobileMenuOpen ? "sv-dashboard-menu-open" : ""
+    ].filter(Boolean).join(" ")}>
       <header className="sv-app-topbar" data-testid="app-header">
         <div className="sv-container sv-app-topbar-inner">
           <Link
             to="/app"
             className="sv-brand-link"
+            aria-label="Virality"
             onClick={close}
           >
             <ViralityPixelLogo size={24} />
@@ -86,18 +186,40 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Typography>
           </Link>
 
+          {dashboard ? (
+            <>
+              <button
+                type="button"
+                className="sv-dashboard-rail-toggle"
+                aria-label={railCollapsed ? "Expand sidebar" : "Minimize sidebar"}
+                title={railCollapsed ? "Expand sidebar" : "Minimize sidebar"}
+                aria-expanded={!railCollapsed}
+                aria-controls="dashboard-workspace-tools"
+                onClick={toggleRail}
+              >
+                <Icon name="chevron_right" size={20} />
+              </button>
+              <div className="sv-dashboard-mobile-trigger">{workspaceMenuButton}</div>
+              <div className="sv-dashboard-workspace" id="dashboard-workspace-tools"><DashboardWorkspaceMenu /></div>
+            </>
+          ) : null}
+
           <nav
             className="sv-nav sv-app-nav-gap"
             aria-label="Workspace navigation"
           >
-            {visibleNavItems.map((item) => (
+            {dashboard ? renderStudioNavigation(false) : visibleNavItems.map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
                 className="sv-app-nav-link"
+                aria-label={dashboard ? item.label : undefined}
+                title={dashboard ? item.label : undefined}
+                data-testid={dashboard && item.to === "/app/board" ? "dashboard-board-link" : undefined}
                 aria-current={pathname === item.to ? "page" : undefined}
               >
-                {item.label}
+                {dashboard ? <Icon name={item.icon} size={18} /> : null}
+                <span className="sv-dashboard-link-label">{item.label}</span>
               </Link>
             ))}
           </nav>
@@ -117,7 +239,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             </SkeuoBadge>
 
-            <SkeuoBadge
+            {!dashboard || !isHome ? <SkeuoBadge
               variant="well"
               size="sm"
               data-testid="header-minutes-badge"
@@ -127,32 +249,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="sv-tabular">
                 {remainingMinutes.toLocaleString()} min
               </span>
-            </SkeuoBadge>
+            </SkeuoBadge> : null}
 
-            <WorkspaceSwitcher />
+            {!dashboard ? <WorkspaceSwitcher /> : null}
 
             <SkeuoButton
               variant="tab"
               size="sm"
               onClick={() => void handleLogout()}
+              aria-label="Sign out"
             >
               <Icon name="logout" size={15} />
               <span>Sign out</span>
             </SkeuoButton>
 
-            <button
-              type="button"
-              className="skeuo-pill-tab sv-nav-toggle"
-              data-testid="app-mobile-menu-btn"
-              aria-expanded={mobileMenuOpen}
-              aria-controls={drawerId}
-              aria-label={
-                mobileMenuOpen ? "Close workspace menu" : "Open workspace menu"
-              }
-              onClick={toggle}
-            >
-              <Icon name={mobileMenuOpen ? "close" : "menu"} size={18} />
-            </button>
+            {!dashboard ? workspaceMenuButton : null}
           </div>
         </div>
 
@@ -164,7 +275,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <div className="skeuo-chassis sv-mobile-drawer">
               <nav aria-label="Mobile workspace navigation" className="sv-mobile-nav">
-                {visibleNavItems.map((item) => (
+                {dashboard ? renderStudioNavigation(true) : visibleNavItems.map((item) => (
                   <Link
                     key={`mobile-${item.to}`}
                     to={item.to}
@@ -186,10 +297,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         ) : null}
       </header>
 
-      <PlanBanner />
+      <PlanBanner compact={dashboard} />
 
       <main className="sv-app-main">
-        <div className="sv-container">{children}</div>
+        <div className="sv-container">{typeof children === "function" ? children(remainingMinutes) : children}</div>
       </main>
     </div>
   );

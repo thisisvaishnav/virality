@@ -1,0 +1,102 @@
+.sv-studio-support {
+  width: min(100%, 720px);
+  margin-inline: auto;
+  padding-block: clamp(1.5rem, 4vw, 3rem);
+  display: grid;
+  gap: 1.25rem;
+  color: var(--sv-dark-on-surface);
+}
+
+.sv-studio-support-heading {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.sv-studio-support-panel {
+  margin: 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--sv-dark-outline-variant);
+  border-radius: var(--sv-radius-md);
+  background: var(--sv-dark-surface-container);
+}
+
+.sv-studio-support-panel p,
+.sv-studio-support-panel li {
+  color: var(--sv-dark-on-surface-variant);
+}
+
+.sv-studio-support-panel a {
+  color: var(--sv-acid-lime);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.sv-studio-support-links {
+  display: grid;
+  gap: 1rem;
+  list-style: none;
+}
+
+.sv-studio-support-links p {
+  margin-top: 0.2rem;
+}
+
+.sv-studio-shortcuts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding-block: 0.625rem;
+}
+
+.sv-studio-shortcuts > div + div {
+  border-top: 1px solid var(--sv-dark-outline-variant);
+}
+
+.sv-studio-shortcuts dd {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.sv-studio-shortcuts kbd {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--sv-dark-outline-variant);
+  border-radius: var(--sv-radius-sm);
+  background: var(--sv-dark-surface-high);
+  font-family: var(--sv-font-label);
+}
+
+.sv-studio-help ol {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding-inline-start: 1.25rem;
+}
+
+.sv-studio-report {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.sv-studio-report textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 0.75rem;
+  border: 1px solid var(--sv-dark-outline);
+  border-radius: var(--sv-radius-sm);
+  background: var(--sv-dark-surface);
+  color: var(--sv-dark-on-surface);
+  font: inherit;
+  line-height: 1.5;
+}
+
+.sv-studio-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}

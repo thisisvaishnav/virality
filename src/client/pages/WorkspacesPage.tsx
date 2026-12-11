@@ -29,6 +29,7 @@ import {
 } from "../components/workspaces/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useLocation } from "../lib/router.js";
 import { clearStoredPendingSource } from "../lib/pending-source.js";
 import { navigate } from "../lib/router.js";
 import "./workspaces-billing.css";
@@ -43,6 +44,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
  */
 export function WorkspacesPage() {
   const { session, refreshSession, switchWorkspace, logout } = useAuth();
+  const { search } = useLocation();
 
   const [overviews, setOverviews] = useState<WorkspaceOverviewItemDto[]>([]);
   const [limits, setLimits] = useState<WorkspaceLimitsDto | null>(null);
@@ -95,6 +97,13 @@ export function WorkspacesPage() {
     overviews.find((item) => item.workspace.id === session?.activeWorkspace.id) ??
     overviews[0] ??
     null;
+
+  const hasSelectedWorkspace = Boolean(selectedOverview);
+  useEffect(() => {
+    if (hasSelectedWorkspace && new URLSearchParams(search).get("view") === "templates") {
+      document.getElementById("workspace-templates")?.scrollIntoView({ block: "start" });
+    }
+  }, [hasSelectedWorkspace, search]);
 
   const selectWorkspaceForEdit = (ws: WorkspaceDto) => {
     setCreateMode(false);
@@ -468,6 +477,7 @@ export function WorkspacesPage() {
               />
 
               {selectedOverview ? (
+                <div id="workspace-templates" className="sv-workspace-templates-anchor">
                 <WorkspacePresetsPanel
                   overview={selectedOverview}
                   busyKey={busyKey}
@@ -479,6 +489,7 @@ export function WorkspacesPage() {
                     void handleDeletePreset(wsId, presetId)
                   }
                 />
+                </div>
               ) : null}
             </div>
           </div>

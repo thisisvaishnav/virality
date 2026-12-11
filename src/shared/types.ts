@@ -342,11 +342,17 @@ export const PROJECT_STATUSES = [
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export const CAPTION_STYLES = [
-  { id: "bold_lime", label: "Bold Lime Highlight" },
-  { id: "clean_minimal", label: "Clean Minimal Sans" },
-  { id: "high_contrast", label: "High-Contrast Broadcast" },
-  { id: "boxed_word", label: "Boxed Word Pop" }
+  { id: "bold_lime", label: "Bold Lime Highlight", description: "Bold type with a lime accent" },
+  { id: "clean_minimal", label: "Clean Minimal Sans", description: "Simple, understated type" },
+  { id: "high_contrast", label: "High-Contrast Broadcast", description: "White type on a black plate" },
+  { id: "boxed_word", label: "Boxed Word Pop", description: "Bold type with a boxed accent" },
+  { id: "editorial_serif", label: "Editorial Serif", description: "Warm cream serif text" },
+  { id: "cyan_outline", label: "Cyan Outline", description: "Bright cyan type with a dark outline" }
 ] as const;
+
+export function hasFixedCaptionPalette(style: string): boolean {
+  return style === "editorial_serif" || style === "cyan_outline";
+}
 
 export const SPLIT_SCREEN_PRESETS = [
   { id: "kinetic_abstract", label: "Kinetic Abstract Loop" },

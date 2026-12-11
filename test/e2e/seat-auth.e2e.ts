@@ -155,7 +155,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await memberPage.getByTestId("app-mobile-menu-btn").click();
     const memberDrawer = memberPage.getByTestId("app-mobile-drawer");
     await memberDrawer.waitFor({ state: "visible" });
-    assert.equal(await memberDrawer.getByRole("link", { name: "Billing" }).count(), 0);
+    assert.equal(await memberDrawer.locator('a[href="/app/billing"]').count(), 0);
     await memberPage.getByTestId("app-mobile-menu-btn").click();
     await memberPage.setViewportSize({ width: 1280, height: 720 });
 
@@ -225,11 +225,11 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
 
     // Member switches to Client Beta independently without changing Owner's active workspace
     await memberPage.reload({ waitUntil: "networkidle" });
-    await memberPage.getByLabel("Active workspace").selectOption(betaWsId);
-    await memberPage.waitForFunction((expectedId: string) => {
-      const select = document.querySelector("#active-workspace-select") as HTMLSelectElement | null;
-      return select?.value === expectedId;
-    }, betaWsId);
+    await memberPage.getByRole("button", { name: /^Change workspace\. Current:/ }).click();
+    await memberPage.getByRole("group", { name: "Choose a workspace" })
+      .getByRole("button", { name: "Client Beta", exact: true }).click();
+    await memberPage.getByRole("button", { name: "Change workspace. Current: Client Beta" })
+      .waitFor({ state: "visible" });
 
     await ownerPage.reload({ waitUntil: "networkidle" });
     assert.equal(
