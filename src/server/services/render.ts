@@ -376,6 +376,8 @@ export class RenderService {
           clipId: clip.id,
           momentId: clip.momentId,
           sourceId: input.sourceId,
+          accountId: input.userId,
+          workspaceId: clip.workspaceId,
           title: clip.title,
           startSec: clip.startSec,
           endSec: clip.endSec,

@@ -124,6 +124,8 @@ export interface RenderClipInput {
   clipId: string;
   momentId?: string | null;
   sourceId: string;
+  accountId?: string;
+  workspaceId?: string;
   title: string;
   startSec: number;
   endSec: number;

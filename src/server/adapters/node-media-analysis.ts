@@ -28,6 +28,7 @@ const empty = (): TranscriptionScoringResult => ({ cues: [], candidates: [] });
 const inputOptions = ["-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpegts,mpeg,ogg"];
 
 function sourceArgs(format?: ResolvedSource["inputFormat"]): string[] {
+  if (format === "mov") return [...inputOptions, "-f", format, "-enable_drefs", "0", "-use_absolute_path", "0"];
   return format ? [...inputOptions, "-f", format] : inputOptions;
 }
 

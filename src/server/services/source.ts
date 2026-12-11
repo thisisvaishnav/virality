@@ -383,6 +383,7 @@ export class SourceService {
         `;
         if (!locked) return;
         await remove(locked.file_path);
+        await tx`DELETE FROM cached_transcripts WHERE source_id = ${row.id}`;
         await tx`
           UPDATE sources SET file_path = NULL,
             failure_code = CASE WHEN status = 'expired' THEN 'MEDIA_PURGED' ELSE failure_code END
