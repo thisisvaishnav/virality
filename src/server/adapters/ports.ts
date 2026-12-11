@@ -16,7 +16,8 @@ export type YouTubeFailureCode =
   | "invalid_url"
   | "private"
   | "deleted"
-  | "region_restricted";
+  | "region_restricted"
+  | "metadata_unavailable";
 
 export type YouTubeMetadataResult =
   | {
@@ -34,6 +35,7 @@ export type YouTubeMetadataResult =
 
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
+  acquire?(videoId: string): Promise<MediaUploadResult>;
 }
 
 export interface MediaUploadInput {
@@ -41,6 +43,7 @@ export interface MediaUploadInput {
   mimeType: string;
   sizeBytes: number;
   durationHintSec?: number;
+  file?: Blob;
 }
 
 export type MediaUploadResult =
@@ -57,6 +60,9 @@ export type MediaUploadResult =
     };
 
 export interface MediaUploadPort {
+  readonly maxBytes?: number;
+  exists?(filePath: string): Promise<boolean>;
+  remove?(filePath: string): Promise<void>;
   inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult>;
 }
 

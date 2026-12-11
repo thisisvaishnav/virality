@@ -133,7 +133,7 @@ function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
     title: row.title,
     thumbnailUrl: row.thumbnail_url,
     durationSec: row.duration_sec,
-    filePath: row.file_path,
+    filePath: row.file_path?.startsWith("media:") ? null : row.file_path,
     status: row.status,
     failureCode: row.failure_code,
     failureReason: row.failure_reason,
@@ -255,6 +255,8 @@ function mapYouTubeFailure(code: YouTubeFailureCode): {
       return { status: 422, apiCode: "DELETED_VIDEO", persistFailure: true };
     case "region_restricted":
       return { status: 422, apiCode: "REGION_RESTRICTED", persistFailure: true };
+    case "metadata_unavailable":
+      return { status: 422, apiCode: "YOUTUBE_UNAVAILABLE", persistFailure: false };
     case "invalid_url":
       return { status: 400, apiCode: "INVALID_YOUTUBE_URL", persistFailure: false };
   }
@@ -344,6 +346,52 @@ export class SourceService {
     };
   }
 
+  get maxUploadBytes(): number | undefined {
+    return this.mediaUpload.maxBytes;
+  }
+
+  async assertMediaAvailable(sourceId: string, userId: string): Promise<void> {
+    if (!this.mediaUpload.exists) return;
+    const [row] = await requirePg(this.pg)<Array<{ file_path: string | null }>>`
+      SELECT file_path FROM sources WHERE id = ${sourceId} AND account_id = ${userId}
+        AND status = 'ready' AND deleted_at IS NULL
+    `;
+    if (!row?.file_path || !(await this.mediaUpload.exists(row.file_path))) {
+      throw new AppError(422, "SOURCE_MEDIA_UNAVAILABLE", "This source has no available video. Upload the original file to continue.", {
+        fallbackAction: "manual_upload"
+      });
+    }
+  }
+
+  // Contact storage only after the source is expired or logically deleted. A
+  // locked row prevents a concurrent plan upgrade from restoring purged media.
+  async purgeInactiveMedia(sourceId: string | null = null): Promise<void> {
+    const remove = this.mediaUpload.remove?.bind(this.mediaUpload);
+    if (!remove) return;
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ id: string }>>`
+      SELECT id FROM sources WHERE file_path LIKE 'media:%'
+        AND status IN ('expired', 'deleted')
+        AND (${sourceId}::uuid IS NULL OR id = ${sourceId}::uuid)
+      ORDER BY seq LIMIT 100
+    `;
+    for (const row of rows) {
+      await runPgTransaction(sql, async (tx) => {
+        const [locked] = await tx<Array<{ file_path: string; status: string }>>`
+          SELECT file_path, status FROM sources WHERE id = ${row.id} AND file_path LIKE 'media:%'
+            AND status IN ('expired', 'deleted') FOR UPDATE
+        `;
+        if (!locked) return;
+        await remove(locked.file_path);
+        await tx`
+          UPDATE sources SET file_path = NULL,
+            failure_code = CASE WHEN status = 'expired' THEN 'MEDIA_PURGED' ELSE failure_code END
+          WHERE id = ${row.id}
+        `;
+      });
+    }
+  }
+
   async ingestYouTube(input: {
     userId: string;
     workspaceId: string;
@@ -405,50 +453,65 @@ export class SourceService {
       ? null
       : addDaysIso(this.clock.now(), PAID_SOURCE_RETENTION_DAYS);
     const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
-    const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
+    const acquired = await this.youtubeMetadata.acquire?.(result.videoId);
+    if (acquired && !acquired.ok) {
+      throw new AppError(422, "YOUTUBE_MEDIA_UNAVAILABLE", acquired.reason, {
+        fallbackAction: "manual_upload",
+        youtubeUrl: trimmedUrl,
+        youtubeVideoId: result.videoId
+      });
+    }
+    const mediaKey = acquired?.ok ? acquired.filePath : null;
+    const durationSec = acquired?.ok ? acquired.durationSec : result.durationSec;
+    const defaultConfig = buildDefaultConfigFromWorkspace(workspace, durationSec);
 
-    await runPgTransaction(sql, async (tx) => {
-      await tx`
-        INSERT INTO sources (
-          id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
-          title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
-        ) VALUES (
-          ${sourceId},
-          ${workspace.id},
-          ${input.userId},
-          'youtube',
-          ${trimmedUrl},
-          ${result.videoId},
-          ${result.title},
-          ${result.thumbnailUrl},
-          ${result.durationSec},
-          NULL,
-          'ready',
-          ${sourceRetentionAt},
-          ${nowIso}
-        )
-      `;
+    try {
+      await runPgTransaction(sql, async (tx) => {
+        await tx`
+          INSERT INTO sources (
+            id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
+            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+          ) VALUES (
+            ${sourceId},
+            ${workspace.id},
+            ${input.userId},
+            'youtube',
+            ${trimmedUrl},
+            ${result.videoId},
+            ${result.title},
+            ${result.thumbnailUrl},
+            ${durationSec},
+            ${mediaKey},
+            'ready',
+            ${sourceRetentionAt},
+            ${nowIso}
+          )
+        `;
 
-      await tx`
-        INSERT INTO projects (
-          id, workspace_id, account_id, source_id, title, is_trial, status, config,
-          expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
-        ) VALUES (
-          ${projectId},
-          ${workspace.id},
-          ${input.userId},
-          ${sourceId},
-          ${result.title},
-          ${isTrial},
-          'configuring',
-          ${tx.json(toPgJsonValue(defaultConfig))},
-          ${trialExpiresAt},
-          ${paidSourceRetentionAt},
-          NULL,
-          ${nowIso}
-        )
-      `;
-    });
+        await tx`
+          INSERT INTO projects (
+            id, workspace_id, account_id, source_id, title, is_trial, status, config,
+            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+          ) VALUES (
+            ${projectId},
+            ${workspace.id},
+            ${input.userId},
+            ${sourceId},
+            ${result.title},
+            ${isTrial},
+            'configuring',
+            ${tx.json(toPgJsonValue(defaultConfig))},
+            ${trialExpiresAt},
+            ${paidSourceRetentionAt},
+            NULL,
+            ${nowIso}
+          )
+        `;
+      });
+    } catch (error) {
+      if (mediaKey) await this.mediaUpload.remove?.(mediaKey).catch(() => undefined);
+      throw error;
+    }
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
@@ -479,15 +542,6 @@ export class SourceService {
       throw new AppError(404, "USER_NOT_FOUND", "User not found.");
     }
     const workspace = await this.resolveWorkspace(input.userId, input.workspaceId);
-    const result = await this.mediaUpload.inspectUpload(input.upload);
-    if (!result.ok) {
-      throw new AppError(
-        422,
-        result.code === "unsupported_format" ? "UNSUPPORTED_FORMAT" : "INVALID_FILE",
-        result.reason
-      );
-    }
-
     const nowIso = this.clock.now().toISOString();
     const sourceId = randomUUID();
     const projectId = randomUUID();
@@ -497,51 +551,64 @@ export class SourceService {
       ? null
       : addDaysIso(this.clock.now(), PAID_SOURCE_RETENTION_DAYS);
     const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
-    const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
     const sql = requirePg(this.pg);
+    const result = await this.mediaUpload.inspectUpload(input.upload);
+    if (!result.ok) {
+      throw new AppError(
+        422,
+        result.code === "unsupported_format" ? "UNSUPPORTED_FORMAT" : "INVALID_FILE",
+        result.reason
+      );
+    }
+    const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
-    await runPgTransaction(sql, async (tx) => {
-      await tx`
-        INSERT INTO sources (
-          id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
-          title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
-        ) VALUES (
-          ${sourceId},
-          ${workspace.id},
-          ${input.userId},
-          'upload',
-          NULL,
-          NULL,
-          ${result.title},
-          NULL,
-          ${result.durationSec},
-          ${result.filePath},
-          'ready',
-          ${sourceRetentionAt},
-          ${nowIso}
-        )
-      `;
+    try {
+      await runPgTransaction(sql, async (tx) => {
+        await tx`
+          INSERT INTO sources (
+            id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
+            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+          ) VALUES (
+            ${sourceId},
+            ${workspace.id},
+            ${input.userId},
+            'upload',
+            NULL,
+            NULL,
+            ${result.title},
+            NULL,
+            ${result.durationSec},
+            ${result.filePath},
+            'ready',
+            ${sourceRetentionAt},
+            ${nowIso}
+          )
+        `;
 
-      await tx`
-        INSERT INTO projects (
-          id, workspace_id, account_id, source_id, title, is_trial, status, config,
-          expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
-        ) VALUES (
-          ${projectId},
-          ${workspace.id},
-          ${input.userId},
-          ${sourceId},
-          ${result.title},
-          ${isTrial},
-          'configuring',
-          ${tx.json(toPgJsonValue(defaultConfig))},
-          ${trialExpiresAt},
-          ${paidSourceRetentionAt},
-          NULL,
-          ${nowIso}
-        )
-      `;
-    });
+        await tx`
+          INSERT INTO projects (
+            id, workspace_id, account_id, source_id, title, is_trial, status, config,
+            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+          ) VALUES (
+            ${projectId},
+            ${workspace.id},
+            ${input.userId},
+            ${sourceId},
+            ${result.title},
+            ${isTrial},
+            'configuring',
+            ${tx.json(toPgJsonValue(defaultConfig))},
+            ${trialExpiresAt},
+            ${paidSourceRetentionAt},
+            NULL,
+            ${nowIso}
+          )
+        `;
+      });
+    } catch (error) {
+      if (result.filePath) await this.mediaUpload.remove?.(result.filePath).catch(() => undefined);
+      throw error;
+    }
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
@@ -917,7 +984,7 @@ export class SourceService {
         UPDATE sources
         SET status = 'deleted',
             deleted_at = ${nowIso},
-            file_path = NULL
+            file_path = CASE WHEN file_path LIKE 'media:%' THEN file_path ELSE NULL END
         WHERE id = ${sourceId} AND account_id = ${userId}
       `;
 
@@ -926,6 +993,7 @@ export class SourceService {
       `;
     });
 
+    await this.purgeInactiveMedia(sourceId);
     return {
       ok: true,
       deleted: true,
@@ -999,7 +1067,7 @@ export class SourceService {
         UPDATE sources
         SET status = 'deleted',
             deleted_at = ${nowIso},
-            file_path = NULL
+            file_path = CASE WHEN file_path LIKE 'media:%' THEN file_path ELSE NULL END
         WHERE id = ${row.source_id} AND account_id = ${userId}
       `;
 
@@ -1012,6 +1080,7 @@ export class SourceService {
       `;
     });
 
+    await this.purgeInactiveMedia(row.source_id);
     return {
       ok: true,
       deleted: true,

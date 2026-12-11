@@ -363,6 +363,8 @@ export class AnalysisService {
       );
     }
 
+    await this.sourceService.assertMediaAvailable(details.source.id, input.userId);
+
     const effectiveStartSec =
       input.overrides?.timeframeStartSec ?? details.config.timeframeStartSec;
     const effectiveEndSec =
