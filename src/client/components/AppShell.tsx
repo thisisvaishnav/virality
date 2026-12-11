@@ -102,6 +102,7 @@ export function AppShell({ children, dashboard = false }: {
                 key={item.to}
                 to={item.to}
                 className="sv-app-nav-link"
+                data-testid={dashboard && item.to === "/app/board" ? "dashboard-board-link" : undefined}
                 aria-current={pathname === item.to ? "page" : undefined}
               >
                 {dashboard ? <Icon name={item.icon} size={17} /> : null}

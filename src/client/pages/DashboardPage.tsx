@@ -414,7 +414,7 @@ export function DashboardPage({
               <Typography as="h2" variant="title-lg" tone="default">
                 Needs Approval
               </Typography>
-              <SkeuoButton to="/app/board" variant="tab" size="sm" data-testid="dashboard-board-link">
+              <SkeuoButton to="/app/board" variant="tab" size="sm">
                 Open board{pendingApprovalClipCount > 0 ? ` (${pendingApprovalClipCount})` : ""}
               </SkeuoButton>
             </div>
