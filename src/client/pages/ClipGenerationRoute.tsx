@@ -6,6 +6,7 @@ import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { navigate } from "../lib/router.js";
 import { loadWaitingGame, preloadWaitingGame } from "../lib/waiting-game-loader.js";
+import { DashboardPage } from "./DashboardPage.js";
 import { ConfigurePage } from "./ConfigurePage.js";
 import { JobWaitPage } from "./JobWaitPage.js";
 
@@ -21,10 +22,11 @@ class GameBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
-export function ClipGenerationRoute({ jobId }: { jobId?: string }) {
+export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: string; dashboard?: boolean }) {
   const { session, refreshSession } = useAuth();
   const canShowGame = session?.user.hideWaitingGame === false;
-  const [launch, setLaunch] = useState<{ jobId: string | null } | null>(null);
+  const workspaceId = session?.activeWorkspace.id;
+  const [launch, setLaunch] = useState<{ path: string; workspaceId?: string; jobId: string | null } | null>(null);
   const [status, setStatus] = useState<{
     id: string;
     data: JobStatusResponseDto | null;
@@ -32,15 +34,26 @@ export function ClipGenerationRoute({ jobId }: { jobId?: string }) {
   } | null>(null);
   const [locallyHidden, setLocallyHidden] = useState(false);
   const [hiding, setHiding] = useState(false);
-  const starting = !jobId && launch?.jobId === null;
+  const launchPath = dashboard ? "/app" : "/app/configure";
+  const starting = !jobId && launch?.jobId === null && launch.path === launchPath && launch.workspaceId === workspaceId;
   const startingStatus = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setLaunch((current) => {
+      if (!current || current.jobId !== null) return current;
+      return jobId || current.path !== launchPath || current.workspaceId !== workspaceId ? null : current;
+    });
+  }, [jobId, launchPath, workspaceId]);
 
   useEffect(() => {
     if (canShowGame && !jobId) void preloadWaitingGame({ hideWaitingGame: false });
   }, [canShowGame, jobId]);
 
   useEffect(() => {
-    if (starting) startingStatus.current?.focus();
+    if (starting) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      startingStatus.current?.focus({ preventScroll: true });
+    }
   }, [starting]);
 
   const reportStatus = useCallback((id: string, data: JobStatusResponseDto | null) => {
@@ -73,43 +86,51 @@ export function ClipGenerationRoute({ jobId }: { jobId?: string }) {
     }
   };
 
+  const launchHandlers = {
+    onStartAnalysis: () => setLaunch({ path: launchPath, workspaceId, jobId: null }),
+    onAnalysisNotStarted: () => setLaunch((current) => current?.path === launchPath && current.jobId === null ? null : current),
+    onAnalysisQueued: (id: string) => {
+      if (window.location.pathname !== launchPath) return;
+      setLaunch({ path: launchPath, workspaceId, jobId: id });
+      navigate(`/app/jobs/${id}`);
+    }
+  };
+
   return (
-    <AppShell>
-      {starting || showGame ? (
-        <div className="sv-stack-lg sv-wait-layout">
-          {starting ? (
-            <div ref={startingStatus} tabIndex={-1} role="status" data-testid="clip-analysis-starting">
-              <LoadingChassis label="Starting clip analysis..." />
+    <AppShell dashboard={dashboard}>
+      {(remainingMinutes) => (
+        <>
+          {starting || showGame ? (
+            <div className="sv-stack-lg sv-wait-layout">
+              {starting ? (
+                <div ref={startingStatus} tabIndex={-1} role="status" data-testid="clip-analysis-starting">
+                  <LoadingChassis label="Starting clip analysis..." />
+                </div>
+              ) : null}
+              {showGame ? (
+                <GameBoundary key={starting || completesLaunch ? "current-launch" : jobId}>
+                  <Suspense fallback={<LoadingChassis label="Loading waiting mini-game..." />}>
+                    <LazyWaitingGame
+                      completed={job?.status === "completed"}
+                      projectId={job?.projectId ?? ""}
+                      onHidePermanently={hideGame}
+                      hiding={hiding}
+                    />
+                  </Suspense>
+                </GameBoundary>
+              ) : null}
             </div>
           ) : null}
-          {showGame ? (
-            <GameBoundary key={starting || completesLaunch ? "current-launch" : jobId}>
-              <Suspense fallback={<LoadingChassis label="Loading waiting mini-game..." />}>
-                <LazyWaitingGame
-                  completed={job?.status === "completed"}
-                  projectId={job?.projectId ?? ""}
-                  onHidePermanently={hideGame}
-                  hiding={hiding}
-                />
-              </Suspense>
-            </GameBoundary>
-          ) : null}
-        </div>
-      ) : null}
-      {jobId ? (
-        <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} />
-      ) : (
-        <div hidden={starting}>
-          <ConfigurePage
-            onStartAnalysis={() => setLaunch({ jobId: null })}
-            onAnalysisNotStarted={() => setLaunch(null)}
-            onAnalysisQueued={(id) => {
-              if (window.location.pathname !== "/app/configure") return;
-              setLaunch({ jobId: id });
-              navigate(`/app/jobs/${id}`);
-            }}
-          />
-        </div>
+          {jobId ? (
+            <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} />
+          ) : (
+            <div hidden={starting}>
+              {dashboard ? <DashboardPage key={session?.activeWorkspace.id} {...launchHandlers} remainingMinutes={remainingMinutes} /> : (
+                <ConfigurePage {...launchHandlers} />
+              )}
+            </div>
+          )}
+        </>
       )}
     </AppShell>
   );

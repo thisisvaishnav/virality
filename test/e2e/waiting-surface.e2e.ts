@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright-core";
+import type { SourceIngestResultDto } from "../../src/shared/types.js";
 import type { SentEmail, TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
 import { StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
 import {
@@ -479,6 +480,67 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         gate.releaseTranscribe();
         await server.instance.services.queue.waitForIdle();
       } finally {
+        await context.close();
+        await server.close();
+      }
+    }
+
+    // One click from Home should use the imported project's defaults and keep
+    // the same game alive before and after the queue's initial response.
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext({ viewport: { width: 390, height: 700 }, hasTouch: true });
+      const page = await context.newPage();
+      let releaseEnqueue!: () => void;
+      const holdEnqueue = new Promise<void>((resolve) => { releaseEnqueue = resolve; });
+      let enqueueCount = 0;
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.quick-start@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+        const home = page.getByTestId("dashboard-intake-panel");
+        await home.waitFor({ state: "visible" });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+        const example = page.locator("#dashboard-samples summary").first();
+        await example.click();
+        assert.equal(await example.locator("..").getAttribute("open"), "");
+        await page.route("**/api/projects/*/analyze", async (route) => {
+          enqueueCount += 1;
+          assert.deepEqual(route.request().postDataJSON(), { async: true });
+          await holdEnqueue;
+          await route.continue();
+        });
+        const importResponse = page.waitForResponse((res) =>
+          res.url().endsWith("/api/sources/youtube") && res.request().method() === "POST");
+        await home.getByRole("textbox", { name: "Paste a YouTube link to analyze" }).fill(
+          "https://www.youtube.com/watch?v=long_vid_quick"
+        );
+        await home.getByRole("button", { name: "Find moments" }).tap();
+        const imported = await (await importResponse).json() as SourceIngestResultDto;
+        assert.equal(imported.config.aspectRatio, "9:16");
+        assert.equal(imported.config.timeframeEndSec, imported.source.durationSec);
+        await page.getByTestId("clip-analysis-starting").waitFor({ state: "visible" });
+        await page.getByTestId("waiting-game-start").tap();
+        assert.equal(new URL(page.url()).pathname, "/app");
+        await page.getByTestId("waiting-game-canvas").evaluate((canvas) => { canvas.dataset.quickRound = "original"; });
+        releaseEnqueue();
+        await page.waitForURL("**/app/jobs/**");
+        assert.equal(await page.getByTestId("waiting-game-canvas").getAttribute("data-quick-round"), "original");
+        await gate.waitForTranscribe();
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+        await page.getByTestId("waiting-game-view-clips-btn").waitFor({ state: "visible" });
+        assert.equal(enqueueCount, 1);
+        assert.match(page.url(), /\/app\/jobs\//);
+        await page.getByTestId("waiting-game-view-clips-btn").click();
+        await page.waitForURL("**/app/projects/**");
+      } finally {
+        releaseEnqueue();
+        gate.releaseTranscribe();
         await context.close();
         await server.close();
       }

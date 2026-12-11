@@ -156,20 +156,19 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     // 3. Run #1 (with default workspace settings): render 2 clips
     await ingestAnalyzeAndRenderTopN(page, 2);
 
-    // 4. Paid Dashboard prioritizes Processing Queue & Needs Approval above secondary history/defaults
+    // 4. Paid Dashboard prioritizes real work over history, without an empty queue
     await page.getByRole("link", { name: "Dashboard" }).click();
     await page.waitForURL("**/app");
-    await page.getByTestId("dashboard-processing-queue").waitFor({ state: "visible" });
     await page.getByTestId("dashboard-projects-section").waitFor({ state: "visible" });
     await page.getByTestId("dashboard-secondary-section").waitFor({ state: "visible" });
 
-    const queueBox = await page.getByTestId("dashboard-processing-queue").boundingBox();
+    assert.equal(await page.getByTestId("dashboard-processing-queue").count(), 0);
     const approvalBox = await page.getByTestId("dashboard-projects-section").boundingBox();
     const secondaryBox = await page.getByTestId("dashboard-secondary-section").boundingBox();
-    assert.ok(queueBox && approvalBox && secondaryBox);
+    assert.ok(approvalBox && secondaryBox);
     assert.ok(
-      queueBox.y < secondaryBox.y && approvalBox.y < secondaryBox.y,
-      "Processing Queue and Needs Approval must appear above secondary recent history/analytics"
+      approvalBox.y < secondaryBox.y,
+      "Needs Approval must appear above secondary recent history/analytics"
     );
 
     // Quick link to Approval Board works

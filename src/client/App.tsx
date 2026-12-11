@@ -8,7 +8,6 @@ import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
 import { ClipGenerationRoute } from "./pages/ClipGenerationRoute.js";
-import { DashboardPage } from "./pages/DashboardPage.js";
 import { FaqPage } from "./pages/FaqPage.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
@@ -68,11 +67,11 @@ function RouterView() {
   const { pathname } = useLocation();
 
   const jobMatch = pathname.match(/^\/app\/jobs\/([^/]+)$/);
-  if (jobMatch || pathname === "/app/configure") {
+  if (jobMatch || pathname === "/app/configure" || pathname === "/app") {
     const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
     return (
       <RequireAuth>
-        <ClipGenerationRoute jobId={jobId} />
+        <ClipGenerationRoute jobId={jobId} dashboard={pathname === "/app"} />
       </RequireAuth>
     );
   }
@@ -108,12 +107,6 @@ function RouterView() {
       return <FaqPage />;
     case "/privacy":
       return <PrivacyPage />;
-    case "/app":
-      return (
-        <RequireAuth>
-          <DashboardPage />
-        </RequireAuth>
-      );
     case "/app/board":
       return (
         <RequireAuth>

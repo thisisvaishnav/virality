@@ -162,16 +162,16 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await page.waitForURL((url) => url.pathname === "/app");
       await page.getByTestId("default-workspace-summary").waitFor({ state: "visible" });
 
-      // Dashboard YouTube intake bar validates and hands off to /app/configure
+      // Dashboard rejects invalid input; optional customization preserves the valid link
       const intakePanel = page.getByTestId("dashboard-intake-panel");
       await intakePanel.waitFor({ state: "visible" });
       await intakePanel.getByPlaceholder("Paste a YouTube link...").fill("not-a-valid-url");
-      await intakePanel.getByRole("button", { name: "Configure clips" }).click();
+      await intakePanel.getByRole("button", { name: "Find moments" }).click();
       await intakePanel.getByRole("alert").waitFor({ state: "visible" });
 
       const dashIntakeUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       await intakePanel.getByPlaceholder("Paste a YouTube link...").fill(dashIntakeUrl);
-      await intakePanel.getByRole("button", { name: "Configure clips" }).click();
+      await intakePanel.getByRole("button", { name: "Customize clip settings" }).click();
       await page.waitForURL("**/app/configure");
       assert.equal(await page.getByLabel("YouTube source URL").inputValue(), dashIntakeUrl);
     } finally {

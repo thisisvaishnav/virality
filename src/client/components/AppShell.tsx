@@ -17,14 +17,17 @@ import {
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 
 const APP_NAV_ITEMS = [
-  { to: "/app", label: "Dashboard", ownerOnly: false },
-  { to: "/app/configure", label: "Configure", ownerOnly: false },
-  { to: "/app/board", label: "Approval Board", ownerOnly: false },
-  { to: "/app/workspaces", label: "Workspaces", ownerOnly: false },
-  { to: "/app/billing", label: "Billing", ownerOnly: true }
+  { to: "/app", label: "Dashboard", icon: "movie", ownerOnly: false },
+  { to: "/app/configure", label: "Configure", icon: "tune", ownerOnly: false },
+  { to: "/app/board", label: "Approval Board", icon: "content_cut", ownerOnly: false },
+  { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false },
+  { to: "/app/billing", label: "Billing", icon: "credit_card", ownerOnly: true }
 ] as const;
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({ children, dashboard = false }: {
+  children: ReactNode | ((remainingMinutes: number) => ReactNode);
+  dashboard?: boolean;
+}) {
   const { session, logout } = useAuth();
   const { pathname } = useLocation();
   const { isOpen: mobileMenuOpen, drawerId, close, toggle } = useMobileDrawer(pathname);
@@ -68,7 +71,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="sv-root">
+    <div className={dashboard ? "sv-root sv-dashboard-shell" : "sv-root"}>
       <header className="sv-app-topbar" data-testid="app-header">
         <div className="sv-container sv-app-topbar-inner">
           <Link
@@ -86,6 +89,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Typography>
           </Link>
 
+          {dashboard ? (
+            <div className="sv-dashboard-workspace"><WorkspaceSwitcher /></div>
+          ) : null}
+
           <nav
             className="sv-nav sv-app-nav-gap"
             aria-label="Workspace navigation"
@@ -97,6 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className="sv-app-nav-link"
                 aria-current={pathname === item.to ? "page" : undefined}
               >
+                {dashboard ? <Icon name={item.icon} size={17} /> : null}
                 {item.label}
               </Link>
             ))}
@@ -117,7 +125,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             </SkeuoBadge>
 
-            <SkeuoBadge
+            {!dashboard ? <SkeuoBadge
               variant="well"
               size="sm"
               data-testid="header-minutes-badge"
@@ -127,14 +135,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="sv-tabular">
                 {remainingMinutes.toLocaleString()} min
               </span>
-            </SkeuoBadge>
+            </SkeuoBadge> : null}
 
-            <WorkspaceSwitcher />
+            {!dashboard ? <WorkspaceSwitcher /> : null}
 
             <SkeuoButton
               variant="tab"
               size="sm"
               onClick={() => void handleLogout()}
+              aria-label="Sign out"
             >
               <Icon name="logout" size={15} />
               <span>Sign out</span>
@@ -186,10 +195,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         ) : null}
       </header>
 
-      <PlanBanner />
+      <PlanBanner compact={dashboard} />
 
       <main className="sv-app-main">
-        <div className="sv-container">{children}</div>
+        <div className="sv-container">{typeof children === "function" ? children(remainingMinutes) : children}</div>
       </main>
     </div>
   );
