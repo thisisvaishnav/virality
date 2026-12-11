@@ -67,7 +67,7 @@ function brightTopRight(file: string, width: number, height: number): number {
 }
 
 describe("Node clip rendering", () => {
-  it.skipIf(!nativeAvailable)("renders real paid and trial MP4, relative cues and the trial-only watermark", async () => {
+  it.skipIf(!nativeAvailable && process.env.VIRALITY_REAL_MEDIA_TESTS !== "1")("renders real paid and trial MP4, relative cues and the trial-only watermark", async () => {
     const directory = await mkdtemp(join(tmpdir(), "virality-render-fixture-"));
     try {
       const source = join(directory, "clip's source.mp4");

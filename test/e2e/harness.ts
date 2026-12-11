@@ -23,7 +23,8 @@ export interface E2eServerHandle {
 }
 
 export async function startE2eServer(
-  overrides: AppOverrides = {}
+  overrides: AppOverrides = {},
+  mediaOverrides?: (pg: PgTestContext["sql"]) => AppOverrides
 ): Promise<E2eServerHandle> {
   const pgCtx = await createPgTestContext();
   let rootApp: Hono | null = null;
@@ -76,6 +77,7 @@ export async function startE2eServer(
       },
       authAdmin: new SupabaseAuthAdminAdapter(baseUrl, E2E_SECRET_KEY),
       enableDevOutbox: true,
+      ...(mediaOverrides?.(pgCtx.sql) ?? {}),
       ...overrides
     });
 

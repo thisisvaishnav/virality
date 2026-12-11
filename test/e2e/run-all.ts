@@ -9,6 +9,7 @@ import { runPublishingBoardE2e } from "./publishing-board.e2e.js";
 import { runRenderEditorE2e } from "./render-editor.e2e.js";
 import { runRetentionDeletionE2e } from "./retention-deletion.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
+import { runRealClippingE2e } from "./real-clipping.e2e.js";
 import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
 import { runWorkspacesE2e } from "./workspaces.e2e.js";
 import { runSeatAuthE2e } from "./seat-auth.e2e.js";
@@ -16,7 +17,8 @@ import { runAnalyticsBenchmarkE2e } from "./analytics-benchmark.e2e.js";
 import { runDesignSystemAuditE2e } from "./design-system-audit.e2e.js";
 
 async function main(): Promise<void> {
-  execSync("pnpm vite build", { stdio: "inherit" });
+  const args = process.argv.slice(2);
+  if (!args.includes("--skip-build")) execSync("pnpm vite build", { stdio: "inherit" });
 
   const browser = await launchBrowser();
   try {
@@ -79,11 +81,18 @@ async function main(): Promise<void> {
       }
     ];
 
-    const filters = process.argv.slice(2).map((arg) => arg.trim().toLowerCase()).filter(Boolean);
+    if (process.env.VIRALITY_REAL_MEDIA_TESTS === "1") {
+      suites.push({ name: "real-clipping", run: () => runRealClippingE2e(browser) });
+    }
+    const filters = args.filter((arg) => arg !== "--skip-build").map((arg) => arg.trim().toLowerCase()).filter(Boolean);
     const selectedSuites =
       filters.length > 0
         ? suites.filter((s) => filters.some((f) => s.name.includes(f)))
         : suites;
+
+    if (selectedSuites.length === 0) {
+      throw new Error("No matching E2E suites. Set VIRALITY_REAL_MEDIA_TESTS=1 to include real-clipping.");
+    }
 
     for (const suite of selectedSuites) {
       const startedAt = Date.now();

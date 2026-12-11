@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,8 @@ async function fixture(audio: string, name: string) {
   return path;
 }
 const source = () => ({ path: video, durationSec: 10, inputFormat: "mov" as const });
-describe("offline Node media analysis", () => {
+const hasMediaBinaries = ["ffmpeg", "ffprobe"].every((command) => spawnSync(command, ["-version"]).status === 0);
+describe.runIf(hasMediaBinaries || process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline Node media analysis", () => {
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "virality-media-analysis-"));
     video = await fixture("aevalsrc=if(between(t\\,2\\,8)\\,0.5*sin(2*PI*440*t)\\,0):s=8000:d=10", "tone.mp4");
