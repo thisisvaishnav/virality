@@ -4,6 +4,7 @@ import {
   DitheredCanvas,
   GlassSheen,
   HardwareChassis,
+  Icon,
   RecessedWell,
   SkeuoBadge,
   StatusLed,
@@ -51,6 +52,10 @@ export function HeroSection() {
                 href: "#multiply-clips"
               }}
             />
+            <a href="#multiply-clips" className="sv-hero-mobile-samples">
+              <Icon name="movie" size={16} />
+              Explore sample clips
+            </a>
           </div>
 
           {/* Hero Studio Preview Frame (Hardware Monitor Chassis) */}

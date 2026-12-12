@@ -15,6 +15,8 @@ import {
 } from "../components/layout/index.js";
 import { bottomPixelGradient, heroPixelGradient } from "../components/ui/index.js";
 
+import "../components/landing/mobile-homepage.css";
+
 const HEADER_NAV_LINKS: readonly MarketingNavLinkItem[] = [
   { label: "Features", href: "#features" },
   { label: "How it works", href: "#how-it-works" },
@@ -39,7 +41,7 @@ export function LandingPage() {
   }, []);
 
   return (
-    <div className="sv-root">
+    <div className="sv-root sv-homepage">
       {/* Unified Top Atmospheric Wrapper: Header + Hero share the dark pixel gradient */}
       <AtmosphericSection
         canvasId="hero-pixel-gradient"

@@ -560,6 +560,16 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const heroInput = page
         .getByTestId("hero-section")
         .getByPlaceholder("Paste a YouTube link...");
+      const mobileHero = page.getByTestId("hero-section");
+      const mobileSubmit = mobileHero.getByRole("button", { name: "Create my clips" });
+      const inputBox = await heroInput.boundingBox();
+      const submitBox = await mobileSubmit.boundingBox();
+      assert.ok(inputBox && submitBox);
+      assert.ok(submitBox.y >= inputBox.y + inputBox.height, "Keep the entire YouTube field above its button on phones");
+      assert.ok(inputBox.height >= 44 && submitBox.height >= 44);
+      const mobileSampleLink = mobileHero.getByRole("link", { name: "Explore sample clips" });
+      assert.equal(await mobileSampleLink.getAttribute("href"), "#multiply-clips");
+      await mobileSampleLink.waitFor({ state: "visible" });
       await heroInput.focus();
       const isFocused = await heroInput.evaluate((el) => document.activeElement === el);
       assert.equal(isFocused, true);
