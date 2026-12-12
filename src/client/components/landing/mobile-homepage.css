@@ -1,0 +1,206 @@
+.sv-hero-mobile-copy,
+.sv-hero-cover-wall,
+.sv-hero-mobile-samples {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .sv-homepage .sv-header-inner {
+    padding-block: 12px;
+  }
+
+  .sv-homepage .sv-header-actions > a[href="/signup"] {
+    min-height: 44px;
+    background: transparent;
+    border: 1px solid var(--sv-dark-outline-variant);
+    box-shadow: none;
+    text-shadow: none;
+  }
+
+  .sv-homepage .sv-header-actions > a[href="/signup"] .sv-tone-inverse,
+  .sv-homepage .sv-header-actions > a[href="/signup"] svg {
+    color: var(--sv-dark-on-surface);
+  }
+
+  .sv-homepage .sv-header-actions > a[href="/signup"]::before,
+  .sv-homepage .sv-header-actions > a[href="/signup"] svg {
+    display: none;
+  }
+
+  .sv-homepage .sv-nav-toggle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sv-homepage .sv-hero-inner {
+    padding-top: 24px;
+    padding-bottom: 30px;
+  }
+
+  .sv-homepage .sv-hero-desktop-copy,
+  .sv-homepage .sv-hero-preview {
+    display: none;
+  }
+
+  .sv-homepage .sv-hero-mobile-copy {
+    display: inline;
+  }
+
+  .sv-homepage .sv-hero-cover-wall {
+    display: grid;
+    gap: 9px;
+  }
+
+  .sv-hero-cover-wall ul {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .sv-hero-cover-wall a {
+    display: grid;
+    gap: 5px;
+    color: var(--sv-dark-on-surface);
+    font-size: 12px;
+    line-height: 1.25;
+    text-decoration: none;
+  }
+
+  .sv-hero-cover-wall img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 9 / 16;
+    object-fit: cover;
+    border: 1px solid var(--sv-dark-outline-variant);
+    border-radius: 8px;
+    background: var(--sv-dark-surface);
+  }
+
+  .sv-hero-cover-wall a:focus-visible {
+    outline: 2px solid var(--sv-acid-lime);
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+
+  .sv-hero-cover-wall p {
+    margin: 0;
+    font-size: 12px;
+  }
+
+  .sv-homepage .sv-hero-copy > :is(h1, p),
+  .sv-hero-cover-wall :is(a, p) {
+    text-shadow: 0 1px 2px #111, 0 0 6px #111;
+  }
+
+  .sv-homepage .sv-hero-copy {
+    gap: 14px;
+  }
+
+  .sv-homepage .sv-hero-copy h1 {
+    max-width: 15ch;
+    font-size: clamp(33px, 9.25vw, 49px);
+    line-height: 1.03;
+    letter-spacing: -0.045em;
+    text-wrap: balance;
+  }
+
+  .sv-homepage .sv-hero-copy > p {
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .sv-homepage .sv-hero .sv-folder-tab,
+  .sv-homepage .sv-hero .sv-pill-lime-rail {
+    display: none;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    border-radius: 13px;
+    padding: 12px;
+    border: 1px solid var(--sv-dark-outline-variant);
+    background: #11130e;
+    box-shadow: none;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-form:has(.sv-pill-input:focus-visible) {
+    box-shadow: var(--sv-focus-ring);
+  }
+
+  .sv-homepage .sv-hero .sv-pill-form > label {
+    grid-column: 1 / -1;
+    position: static;
+    clip: auto;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-form > svg {
+    display: none;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-input {
+    min-height: 46px;
+    padding-inline: 10px;
+    border: 1px solid var(--sv-dark-outline-variant);
+    border-radius: 7px;
+    background: var(--sv-dark-surface);
+    font-size: 16px;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-form > button {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-height: 48px;
+    justify-content: center;
+    border-radius: 11px;
+    box-shadow: none;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-helper-row {
+    padding-left: 0;
+    margin-top: 4px;
+  }
+
+  .sv-homepage .sv-hero .sv-pill-helper-row .sv-upload-fallback-link,
+  .sv-homepage .sv-hero-mobile-samples {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+
+  .sv-homepage .sv-hero-mobile-samples {
+    margin-top: -12px;
+    color: var(--sv-lime-soft);
+    font-size: 13px;
+    text-decoration: none;
+  }
+
+  .sv-homepage .sv-hero-mobile-samples:focus-visible {
+    outline: 2px solid var(--sv-acid-lime);
+    outline-offset: 3px;
+  }
+
+  .sv-homepage .sv-section {
+    padding-block: 48px;
+  }
+
+  .sv-homepage .sv-podcast-hook {
+    line-height: 1.3;
+  }
+
+  .sv-homepage .sv-podcast-credit {
+    padding-top: 10px;
+  }
+}

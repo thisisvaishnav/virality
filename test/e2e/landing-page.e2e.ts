@@ -124,6 +124,30 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         return { left, right, viewport: window.innerWidth };
       });
       assert.ok(outputLayout.left >= 0 && outputLayout.right <= outputLayout.viewport);
+
+      const gallery = page.getByRole("region", { name: "Podcast covers" });
+      await gallery.scrollIntoViewIfNeeded();
+      const covers = gallery.getByRole("link", { name: /Watch the original on YouTube/ });
+      assert.equal(await covers.count(), 6);
+      const verifyCovers = () => covers.evaluateAll(async (links) => Promise.all(links.map(async (link) => {
+        const img = link.querySelector("img");
+        await img?.decode();
+        const { left, right } = link.getBoundingClientRect();
+        return {
+          href: link.getAttribute("href"),
+          target: link.getAttribute("target"),
+          portrait: img?.naturalWidth === 360 && img.naturalHeight === 640,
+          fits: left >= 0 && right <= window.innerWidth
+        };
+      })));
+      for (const cover of await verifyCovers()) {
+        assert.match(cover.href ?? "", /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+        assert.equal(cover.target, "_blank");
+        assert.ok(cover.portrait && cover.fits);
+      }
+      assert.equal(await gallery.locator("iframe, video").count(), 0);
+      assert.match(await gallery.innerText(), /Not endorsements or Virality exports/);
+
       await page.setViewportSize({ width: 1280, height: 900 });
 
       assert.match(rootText, /One long video\. Four ready-to-post clips\./);
@@ -156,6 +180,8 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         .first()
         .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
       assert.equal(heroImgLoaded, true, "Hero studio preview image must load cleanly");
+
+      assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
 
       // Clip preview monitor is scaled down (~520px vs ~693px) with a wider gap from hero copy
       const heroLayout = await page.evaluate(() => {
@@ -536,6 +562,39 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const heroInput = page
         .getByTestId("hero-section")
         .getByPlaceholder("Paste a YouTube link...");
+      await page.locator("#hero-pixel-gradient").waitFor({ state: "visible" });
+      const mobileHero = page.getByTestId("hero-section");
+      const mobileSubmit = mobileHero.getByRole("button", { name: "Create my clips" });
+      const wall = mobileHero.getByTestId("mobile-cover-wall");
+      const covers = wall.getByRole("link", { name: /watch the original on YouTube/i });
+      assert.equal(await covers.count(), 3);
+      assert.equal(await mobileHero.getByTestId("hero-studio-preview").isVisible(), false);
+      assert.equal(await mobileHero.getByRole("heading", { name: "Shorts worth stopping for." }).isVisible(), true);
+      for (const width of [320, 375, 390, 430]) {
+        await page.setViewportSize({ width, height: 812 });
+        for (const cover of await covers.all()) {
+          const art = cover.locator("img");
+          await art.evaluate((img: HTMLImageElement) => img.decode());
+          const box = await art.boundingBox();
+          assert.ok(box && Math.abs(box.width / box.height - 9 / 16) < 0.01);
+          assert.ok(box.x >= 0 && box.x + box.width <= width);
+          assert.match(await cover.getAttribute("href") ?? "", /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+          assert.equal(await cover.getAttribute("target"), "_blank");
+        }
+        const wallBox = await wall.boundingBox();
+        const field = await heroInput.boundingBox();
+        assert.ok(wallBox && field && wallBox.y + wallBox.height <= field.y, "Show the covers before the YouTube input");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+      await page.setViewportSize({ width: 375, height: 812 });
+      const inputBox = await heroInput.boundingBox();
+      const submitBox = await mobileSubmit.boundingBox();
+      assert.ok(inputBox && submitBox);
+      assert.ok(submitBox.y >= inputBox.y + inputBox.height, "Keep the entire YouTube field above its button on phones");
+      assert.ok(inputBox.height >= 44 && submitBox.height >= 44);
+      const mobileSampleLink = mobileHero.getByRole("link", { name: "Explore sample clips" });
+      assert.equal(await mobileSampleLink.getAttribute("href"), "#multiply-clips");
+      await mobileSampleLink.waitFor({ state: "visible" });
       await heroInput.focus();
       const isFocused = await heroInput.evaluate((el) => document.activeElement === el);
       assert.equal(isFocused, true);

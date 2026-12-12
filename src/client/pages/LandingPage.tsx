@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { PodcastCovers } from "../components/PodcastCovers.js";
 import { ClipDeliverablesSection } from "../components/landing/ClipDeliverablesSection.js";
 import { CtaSection } from "../components/landing/CtaSection.js";
 import { DistributionSection } from "../components/landing/DistributionSection.js";
@@ -13,6 +14,8 @@ import {
   type MarketingNavLinkItem
 } from "../components/layout/index.js";
 import { bottomPixelGradient, heroPixelGradient } from "../components/ui/index.js";
+
+import "../components/landing/mobile-homepage.css";
 
 const HEADER_NAV_LINKS: readonly MarketingNavLinkItem[] = [
   { label: "Features", href: "#features" },
@@ -38,7 +41,7 @@ export function LandingPage() {
   }, []);
 
   return (
-    <div className="sv-root">
+    <div className="sv-root sv-homepage">
       {/* Unified Top Atmospheric Wrapper: Header + Hero share the dark pixel gradient */}
       <AtmosphericSection
         canvasId="hero-pixel-gradient"
@@ -59,6 +62,7 @@ export function LandingPage() {
       <main className="sv-main">
         <FeaturesSection />
         <ClipDeliverablesSection />
+        <PodcastCovers />
         <DistributionSection />
         <HowItWorksSection />
         <FaqSection />

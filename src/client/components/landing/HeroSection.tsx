@@ -1,9 +1,11 @@
 import heroSurferImg from "../../assets/hero-surfer.jpg";
+import { MobilePodcastCoverWall } from "../PodcastCovers.js";
 import { YouTubeLinkForm } from "../YouTubeLinkForm.js";
 import {
   DitheredCanvas,
   GlassSheen,
   HardwareChassis,
+  Icon,
   RecessedWell,
   SkeuoBadge,
   StatusLed,
@@ -28,7 +30,8 @@ export function HeroSection() {
               tone="default"
               data-component-id="typography-display"
             >
-              One long video. Endless short-form content.
+              <span className="sv-hero-desktop-copy">One long video. Endless short-form content.</span>
+              <span className="sv-hero-mobile-copy">Shorts worth stopping for.</span>
             </Typography>
 
             <Typography
@@ -38,9 +41,16 @@ export function HeroSection() {
               style={{ maxWidth: "65ch" }}
               data-component-id="typography-body"
             >
-              Find the best moments, add captions, and create scroll-stopping shorts without
-              hours of editing.
+              <span className="sv-hero-desktop-copy">
+                Find the best moments, add captions, and create scroll-stopping shorts without
+                hours of editing.
+              </span>
+              <span className="sv-hero-mobile-copy">
+                See how long-form podcasts can look as vertical clips.
+              </span>
             </Typography>
+
+            <MobilePodcastCoverWall />
 
             <YouTubeLinkForm
               inputId="hero-youtube-url"
@@ -51,6 +61,10 @@ export function HeroSection() {
                 href: "#multiply-clips"
               }}
             />
+            <a href="#multiply-clips" className="sv-hero-mobile-samples">
+              <Icon name="movie" size={16} />
+              Explore sample clips
+            </a>
           </div>
 
           {/* Hero Studio Preview Frame (Hardware Monitor Chassis) */}
