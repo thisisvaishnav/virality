@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   MutableClock,
@@ -213,6 +214,29 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     expect(job?.status).toBe("completed");
     expect(job?.settled_minutes).toBeGreaterThan(0);
     expect(await harness.ctx.sql`SELECT id FROM minute_ledger WHERE entry_type = 'refund'`).toHaveLength(0);
+  });
+
+  it("replays a retried launch without reserving minutes twice", async () => {
+    const owner = await createOwnerWithPlan(harness, "retry.queue@example.com");
+    const source = await ingestVideo(harness, owner.headers, "https://youtu.be/tryclip0001");
+    const requestId = randomUUID();
+    const enqueue = () => harness.instance.app.request(`/api/projects/${source.projectId}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ async: true, requestId })
+    });
+    const responses = await Promise.all([enqueue(), enqueue()]);
+    responses.push(await enqueue());
+    for (const response of responses) {
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ job: { id: requestId, projectId: source.projectId } });
+    }
+    const reservations = await harness.ctx.sql`
+      SELECT minutes_delta FROM minute_ledger
+      WHERE account_id = ${owner.userId} AND entry_type = 'reserve'
+    `;
+    expect(reservations).toHaveLength(1);
+    await harness.instance.waitForBackgroundTasks();
   });
 
   it("orders Agency > Pro > Free under congestion while keeping normal-load speed equal across Pro and Agency", async () => {
