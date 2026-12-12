@@ -31,6 +31,7 @@ const APP_NAV_ITEMS = [
   { to: "/app", label: "Dashboard", icon: "movie", ownerOnly: false },
   { to: "/app/configure", label: "Configure", icon: "tune", ownerOnly: false },
   { to: "/app/board", label: "Approval Board", icon: "content_cut", ownerOnly: false },
+  { to: "/app/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
   { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false },
   { to: "/app/billing", label: "Billing", icon: "credit_card", ownerOnly: true }
 ] as const;
@@ -51,6 +52,7 @@ const STUDIO_NAV = [
     heading: "Tools",
     items: [
       { to: "/app/workspaces?view=templates", label: "Brand Templates", icon: "auto_awesome", ownerOnly: false },
+      { to: "/app/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
       { to: "/app/board?view=schedule", label: "Social Scheduler", icon: "schedule", ownerOnly: false },
       { to: "/app/billing", label: "Minute Usage", name: "Billing and Minute Usage", icon: "credit_card", ownerOnly: true },
       { to: "/app/configure", label: "Clip Settings", name: "Clip Settings · Configure", icon: "tune", ownerOnly: false },

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
 import { StubSocialPublishAdapter } from "../../src/server/adapters/stubs.js";
@@ -332,6 +333,46 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
       .waitFor({ state: "visible" });
     assert.equal(socialPublish.publishedPosts.length, 3);
     assert.equal(socialPublish.publishedPosts[2]?.platform, "instagram");
+
+    // The publishing calendar reads this workspace's real publish jobs and reuses the schedule form.
+    await page.goto(`${server.baseUrl}/app/calendar`, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "Calendar", exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Calendar", exact: true }).getAttribute("aria-current"), "page");
+    const month = page.locator(".sv-calendar-month h2");
+    const initialMonth = await month.innerText();
+    await page.getByRole("button", { name: "Next month" }).click();
+    assert.notEqual(await month.innerText(), initialMonth);
+    await page.getByRole("button", { name: "Previous month" }).click();
+    assert.equal(await month.innerText(), initialMonth);
+    await page.getByRole("button", { name: "Today", exact: true }).click();
+    assert.equal(await month.innerText(), initialMonth);
+    assert.equal(await page.locator('.sv-calendar-grid time[aria-current="date"]').count(), 1);
+    await page.getByRole("button", { name: "Schedule post", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Choose a clip to schedule" });
+    await picker.locator(".sv-calendar-picker button").first().click();
+    await page.getByTestId("publish-schedule-input").waitFor();
+    await page.getByTestId("publish-toggle-instagram").uncheck();
+    const scheduledFor = new Date(Date.now() + 25 * 3_600_000).toISOString().slice(0, 16);
+    await page.getByTestId("publish-schedule-input").fill(scheduledFor);
+    const scheduledTitle = "How to find the hook in a long podcast";
+    await page.getByTestId("publish-youtube-title").fill(scheduledTitle);
+    await page.getByTestId("publish-submit-btn").click();
+    await page.getByTestId("publish-modal").waitFor({ state: "detached" });
+    await page.locator('.sv-calendar-grid .sv-calendar-post[data-state="scheduled"]').filter({ hasText: scheduledTitle }).waitFor();
+    assert.equal(socialPublish.publishedPosts.length, 4);
+
+    const previewDir = process.env.VIRALITY_CALENDAR_PREVIEW_DIR;
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    if (previewDir) await page.screenshot({ path: join(previewDir, "virality-calendar-desktop.png"), fullPage: true });
+    await page.setViewportSize({ width: 320, height: 840 });
+    await page.getByRole("region", { name: "Posts this month" }).getByText(scheduledTitle).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.setViewportSize({ width: 390, height: 950 });
+    if (previewDir) await page.screenshot({ path: join(previewDir, "virality-calendar-mobile.png") });
+    await page.getByRole("link", { name: "Upload local video" }).click();
+    await page.waitForURL("**/app/configure?source=upload");
+    await page.getByLabel("Upload video file").waitFor({ state: "visible" });
+    assert.equal(await page.getByLabel("Upload video file").evaluate((input) => input === document.activeElement), true);
 
     // 8. Run #2 and Run #3 with unchanged defaults -> Auto-Generate proposal appears and requires explicit approval
     await ingestAnalyzeAndRenderTopN(page, 1);
