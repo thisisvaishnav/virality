@@ -81,7 +81,7 @@ describe("flappy-renderer", () => {
     const playingCtx = createFakeCanvasContext();
     drawFlappyFrame(playingCtx, sim, 1.5, false);
     expect(playingCtx.setTransform).toHaveBeenCalledWith(1.5, 0, 0, 1.5, 0, 0);
-    expect(playingCtx.fillText).toHaveBeenCalledWith("0", 320, 12);
+    expect(playingCtx.fillText).toHaveBeenCalledWith("0", sim.config.worldWidth / 2, 12);
 
     const reducedCtx = createFakeCanvasContext();
     drawFlappyFrame(reducedCtx, sim, 1, true);

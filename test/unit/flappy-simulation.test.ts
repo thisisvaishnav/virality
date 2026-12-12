@@ -5,6 +5,15 @@ import {
 } from "../../src/client/lib/flappy-simulation.js";
 
 describe("flappy-simulation", () => {
+  it("uses a 9:16 field and keeps randomized gaps within a playable vertical band", () => {
+    let next = 0;
+    const sim = createFlappySimulation({ rng: () => { next = 1 - next; return next; } });
+    expect(sim.config.worldWidth * 16).toBe(sim.config.worldHeight * 9);
+    expect(sim.pipes[0]!.x).toBeGreaterThan(sim.config.worldWidth);
+    expect(sim.birdX).toBeLessThan(sim.config.worldWidth / 2);
+    const gapCenters = sim.pipes.map((pipe) => pipe.gapCenterY);
+    expect(Math.max(...gapCenters) - Math.min(...gapCenters)).toBeLessThanOrEqual(150);
+  });
   it("starts in ready phase with a pre-allocated obstacle pool and ignores gravity before first flap", () => {
     const sim = createFlappySimulation();
     const initialY = sim.birdY;
@@ -107,6 +116,7 @@ describe("flappy-simulation", () => {
     const sim = createFlappySimulation({
       gravity: 900,
       flapVelocity: -360,
+      worldHeight: 240,
       firstPipeX: 900,
       callbacks: { onCrash: () => { crashes += 1; } }
     });
@@ -153,13 +163,15 @@ describe("flappy-simulation", () => {
   });
 
   it("detects top and bottom pipe collisions and preserves session bestScore across resets", () => {
-    // Bird at readyY (~103) hits top pipe when gap is near the bottom (rng -> 1)
+    // Bird hits the top pipe when the gap is near the bottom (rng -> 1)
     const topCrashSim = createFlappySimulation({
       gravity: 0,
       flapVelocity: 0,
       pipeSpeed: 200,
       pipeGap: 60,
       firstPipeX: 160,
+      birdX: 132,
+      worldHeight: 240,
       rng: () => 1
     });
     topCrashSim.flap();
@@ -177,6 +189,8 @@ describe("flappy-simulation", () => {
       pipeGap: 70,
       pipeSpacing: 150,
       firstPipeX: 160,
+      birdX: 132,
+      worldHeight: 240,
       rng: () => {
         call += 1;
         // First pipe centered (0.5 -> bird clears it), second pipe at top (0 -> bird hits bottom pipe)

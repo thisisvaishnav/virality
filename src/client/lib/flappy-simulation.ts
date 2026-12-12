@@ -1,5 +1,5 @@
-export const FLAPPY_WORLD_WIDTH = 640;
-export const FLAPPY_WORLD_HEIGHT = 240;
+export const FLAPPY_WORLD_WIDTH = 360;
+export const FLAPPY_WORLD_HEIGHT = 640;
 export const FLAPPY_GROUND_HEIGHT = 26;
 export const FLAPPY_PIPE_POOL_SIZE = 4;
 export const FLAPPY_MAX_DT = 0.05;
@@ -79,8 +79,9 @@ export interface FlappySimulation {
  * pre-allocated pipe pool recycled in place with zero per-frame allocations.
  */
 export function createFlappySimulation(userConfig: FlappyConfig = {}): FlappySimulation {
+  const worldWidth = userConfig.worldWidth ?? FLAPPY_WORLD_WIDTH;
   const config: ResolvedFlappyConfig = {
-    worldWidth: userConfig.worldWidth ?? FLAPPY_WORLD_WIDTH,
+    worldWidth,
     worldHeight: userConfig.worldHeight ?? FLAPPY_WORLD_HEIGHT,
     groundHeight: userConfig.groundHeight ?? FLAPPY_GROUND_HEIGHT,
     pipePoolSize: userConfig.pipePoolSize ?? FLAPPY_PIPE_POOL_SIZE,
@@ -88,10 +89,10 @@ export function createFlappySimulation(userConfig: FlappyConfig = {}): FlappySim
     flapVelocity: userConfig.flapVelocity ?? -245,
     pipeSpeed: userConfig.pipeSpeed ?? 145,
     pipeWidth: userConfig.pipeWidth ?? 46,
-    pipeGap: userConfig.pipeGap ?? 84,
+    pipeGap: userConfig.pipeGap ?? 150,
     pipeSpacing: userConfig.pipeSpacing ?? 195,
-    firstPipeX: userConfig.firstPipeX ?? 460,
-    birdX: userConfig.birdX ?? 132,
+    firstPipeX: userConfig.firstPipeX ?? worldWidth + 15,
+    birdX: userConfig.birdX ?? Math.round(worldWidth * 0.25),
     birdRadius: userConfig.birdRadius ?? 11,
     maxDt: userConfig.maxDt ?? FLAPPY_MAX_DT
   };
@@ -137,7 +138,9 @@ export function createFlappySimulation(userConfig: FlappyConfig = {}): FlappySim
   }
 
   function sampleGapCenterY(): number {
-    const minMargin = 24;
+    // Keep neighboring gaps within a playable climb on the taller field.
+    const maxCenterTravel = 150;
+    const minMargin = Math.max(24, (groundTopY - config.pipeGap - maxCenterTravel) * 0.5);
     const halfGap = config.pipeGap * 0.5;
     const minCenter = minMargin + halfGap;
     const maxCenter = Math.max(minCenter, groundTopY - minMargin - halfGap);
