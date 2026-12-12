@@ -27,6 +27,7 @@ import {
 
 export interface PublishClipModalProps {
   clipId: string | null;
+  initialMode?: "publish" | "schedule";
   onClose: () => void;
   onPublished: (result: PublishClipResponseDto) => void;
 }
@@ -162,6 +163,7 @@ function PublishPlatformColumn({
 
 export function PublishClipModal({
   clipId,
+  initialMode = "publish",
   onClose,
   onPublished
 }: PublishClipModalProps) {
@@ -205,7 +207,8 @@ export function PublishClipModal({
     setLoadError(null);
     setSubmitError(null);
     setMissingPlatforms([]);
-    setPublishMode("publish");
+    setPublishMode(initialMode);
+    setScheduleDateTime(new Date(Date.now() + 24 * 3_600_000).toISOString().slice(0, 16));
     setSelectedAdvisoryTime(null);
     setIncludeYouTube(true);
     setIncludeInstagram(true);
@@ -238,7 +241,7 @@ export function PublishClipModal({
     return () => {
       cancelled = true;
     };
-  }, [clipId]);
+  }, [clipId, initialMode]);
 
   const buildTargets = (): PublishPlatformTargetInput[] => {
     const targets: PublishPlatformTargetInput[] = [];

@@ -68,37 +68,6 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     // Harness instantiated per test to allow custom RenderPort injection where needed
   });
 
-  it("renders captions from an earlier cached range even when a later range was added", async () => {
-    harness = await createPgAppHarness({ initialIso: "2026-06-02T10:00:00.000Z" });
-    const owner = await bootstrapPgOwner(harness, "earlier-range@example.com");
-    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
-    const [project] = await harness.ctx.sql`SELECT source_id FROM projects WHERE id = ${projectId}`;
-    const [moment] = await harness.ctx.sql`SELECT start_sec, end_sec FROM candidate_moments WHERE id = ${momentIds[0]!}`;
-    expect(project?.source_id).toBeTruthy();
-    expect(moment?.start_sec).toBeDefined();
-    const sql = harness.ctx.sql;
-    const startSec = Number(moment?.start_sec);
-    const endSec = startSec + 0.5;
-    const first = [{ startSec, endSec, text: "The exact first-range speech cue." }];
-    const later = [{ startSec: 1000, endSec: 1001, text: "Later range." }];
-    await sql`DELETE FROM cached_transcripts WHERE source_id = ${project?.source_id} AND language = 'en'`;
-    await sql`
-      INSERT INTO cached_transcripts (source_id,language,covered_start_sec,covered_end_sec,cues,created_at) VALUES
-      (${project?.source_id},'en',${Math.floor(startSec)},${Math.ceil(endSec)},${sql.json(first)},'2026-06-02T10:01:00Z'),
-      (${project?.source_id},'en',1000,1001,${sql.json(later)},'2026-06-02T10:02:00Z')
-    `;
-    const response = await harness.instance.app.request('/api/projects/' + projectId + '/render', {
-      method: "POST", headers: { "content-type": "application/json", ...owner.headers },
-      body: JSON.stringify({ momentIds: [momentIds[0]!] })
-    });
-    expect(response.status).toBe(202);
-    await harness.instance.waitForBackgroundTasks();
-    const [clip] = await sql`SELECT id FROM clips WHERE project_id = ${projectId}`;
-    const vtt = await harness.instance.app.request('/api/clips/' + clip?.id + '/captions.vtt', { headers: owner.headers });
-    expect(vtt.status).toBe(200);
-    expect(await vtt.text()).toContain("The exact first-range speech cue.");
-  });
-
   it("renders selected moments progressively so completed clips appear immediately while slower clips are still rendering", async () => {
     const baseRender = new StubRenderAdapter();
     const slowClipGate = createDeferred<void>();

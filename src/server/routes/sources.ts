@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { AppError } from "../services/errors.js";
 import type { SourceService } from "../services/source.js";
@@ -36,13 +35,6 @@ export function createSourceRoutes(
   const requireAuth = createAuthMiddleware(authDeps);
 
   router.use("*", requireAuth);
-  const maxUploadBytes = sourceService.maxUploadBytes;
-  if (maxUploadBytes !== undefined) {
-    router.use("/upload", bodyLimit({
-      maxSize: maxUploadBytes + 64 * 1024,
-      onError: () => { throw new AppError(413, "FILE_TOO_LARGE", "That video exceeds the upload size limit."); }
-    }));
-  }
 
   router.post("/youtube/inspect", async (c) => {
     const rawBody = await c.req.json().catch(() => null);
@@ -75,7 +67,6 @@ export function createSourceRoutes(
     const auth = c.get("auth");
     const contentType = c.req.header("content-type") ?? "";
 
-    let file: Blob | undefined;
     let fileName: string;
     let mimeType: string;
     let sizeBytes: number;
@@ -84,14 +75,11 @@ export function createSourceRoutes(
     let resumePending = false;
 
     if (contentType.includes("multipart/form-data")) {
-      const body = await c.req.parseBody().catch(() => {
-        throw new AppError(400, "INVALID_FILE", "The video upload could not be read.");
-      });
+      const body = await c.req.parseBody();
       const fileField = body["file"];
       if (!fileField || typeof fileField === "string") {
         throw new AppError(400, "INVALID_FILE", "Select a video file to upload.");
       }
-      file = fileField;
       fileName = fileField.name;
       mimeType = fileField.type || "application/octet-stream";
       sizeBytes = fileField.size;
@@ -134,7 +122,6 @@ export function createSourceRoutes(
         fileName,
         mimeType,
         sizeBytes,
-        ...(file ? { file } : {}),
         ...(durationHintSec !== undefined ? { durationHintSec } : {})
       }
     });

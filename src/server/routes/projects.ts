@@ -33,7 +33,6 @@ const analyzeBodySchema = z
     timeframeStartSec: z.number().min(0).optional(),
     timeframeEndSec: z.number().min(1).optional(),
     async: z.boolean().optional(),
-    requestId: z.uuid().optional(),
     mode: z.enum(["sync", "async"]).optional()
   })
   .optional();
@@ -184,13 +183,12 @@ export function createProjectRoutes(
 
     const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
     const isAsync = parsed.data?.async === true || parsed.data?.mode === "async";
-    const body = parsed.data;
-    const overrides = body && (body.clipType || body.qualityMode || body.timeframeStartSec !== undefined || body.timeframeEndSec !== undefined)
+    const overrides = parsed.data
       ? {
-          clipType: body.clipType,
-          qualityMode: body.qualityMode,
-          timeframeStartSec: body.timeframeStartSec,
-          timeframeEndSec: body.timeframeEndSec
+          clipType: parsed.data.clipType,
+          qualityMode: parsed.data.qualityMode,
+          timeframeStartSec: parsed.data.timeframeStartSec,
+          timeframeEndSec: parsed.data.timeframeEndSec
         }
       : undefined;
 
@@ -199,8 +197,7 @@ export function createProjectRoutes(
         projectId,
         userId: auth.user.id,
         overrides,
-        fingerprint,
-        requestId: parsed.data?.requestId
+        fingerprint
       });
       return c.json(queued, 202);
     }

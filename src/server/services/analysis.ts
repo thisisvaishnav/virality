@@ -363,8 +363,6 @@ export class AnalysisService {
       );
     }
 
-    await this.sourceService.assertMediaAvailable(details.source.id, input.userId);
-
     const effectiveStartSec =
       input.overrides?.timeframeStartSec ?? details.config.timeframeStartSec;
     const effectiveEndSec =
@@ -524,14 +522,10 @@ export class AnalysisService {
   }
 
   async executeTranscriptionScoring(
-    context: PreparedAnalysisContext,
-    signal?: AbortSignal,
-    onProgress?: (fraction: number) => Promise<void>
+    context: PreparedAnalysisContext
   ): Promise<TranscriptionScoringResult> {
     return this.transcriptionScoring.analyze({
       sourceId: context.source.id,
-      accountId: context.project.userId,
-      workspaceId: context.project.workspaceId,
       youtubeVideoId: context.source.youtubeVideoId,
       title: context.source.title,
       timeframeStartSec: context.config.timeframeStartSec,
@@ -542,23 +536,20 @@ export class AnalysisService {
       durationMode: context.config.durationMode,
       durationMinSec: context.config.resolvedDurationMinSec,
       durationMaxSec: context.config.resolvedDurationMaxSec,
-      signal,
-      onProgress,
       cachedCues: context.cachedCues.length > 0 ? context.cachedCues : undefined
     });
   }
 
   async consumeTrialAttemptForContext(
     context: PreparedAnalysisContext,
-    fingerprint?: RequestFingerprint,
-    tx?: PgQueryable
+    fingerprint?: RequestFingerprint
   ): Promise<void> {
     await this.trial.consumeTrialAttempt({
       userId: context.project.userId,
       projectId: context.project.id,
       sourceId: context.source.id,
       fingerprint
-    }, tx);
+    });
   }
 
   async filterAndRankCandidates(
@@ -604,23 +595,6 @@ export class AnalysisService {
     tx: PgQueryable
   ): Promise<void> {
     const { jobId, context, analysisOutput, qualifying, weaker, nowIso } = input;
-
-    // Deletion and expiry must win over a media result produced while the job was in flight.
-    const [activeSource] = await tx<Array<{ id: string }>>`
-      SELECT id FROM sources WHERE id = ${context.source.id} AND account_id = ${context.project.userId}
-        AND status = 'ready' AND deleted_at IS NULL
-        AND (retention_expires_at IS NULL OR retention_expires_at > ${nowIso}::timestamptz)
-      FOR UPDATE
-    `;
-    const [activeProject] = await tx<Array<{ id: string }>>`
-      SELECT id FROM projects WHERE id = ${context.project.id} AND account_id = ${context.project.userId}
-        AND source_id = ${context.source.id} AND status NOT IN ('expired', 'deleted') AND deleted_at IS NULL
-        AND (expires_at IS NULL OR expires_at > ${nowIso}::timestamptz)
-      FOR UPDATE
-    `;
-    if (!activeSource || !activeProject) {
-      throw new AppError(410, "SOURCE_MEDIA_UNAVAILABLE", "The source or project is no longer available.");
-    }
 
     const persistCandidate = async (
       candidate: ScoredCandidate,
@@ -887,73 +861,61 @@ export class AnalysisService {
 
     const nowIso = this.clock.now().toISOString();
 
-    try {
-      await runPgTransaction(sql, async (tx) => {
-        await tx`
-          INSERT INTO analysis_jobs (
-            id, project_id, workspace_id, account_id, config,
-            timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
-            reserved_minutes, settled_minutes, billing_meta, status, friendly_stage,
-            technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
-            is_congested, started_at, completed_at, created_at
-          ) VALUES (
-            ${jobId},
-            ${project.id},
-            ${project.workspaceId},
-            ${input.userId},
-            ${tx.json(toPgJsonValue(config))},
-            ${config.timeframeStartSec},
-            ${config.timeframeEndSec},
-            ${costPreview.reusedMinutes},
-            ${costPreview.billedMinutes},
-            ${costPreview.billedMinutes},
-            ${costPreview.billedMinutes},
-            ${tx.json(toPgJsonValue(billingMeta))},
-            'completed',
-            'Moments ready',
-            ${`ClipType=${config.clipType}; Quality=${config.qualityMode}; Candidates=${qualifying.length}`},
-            100,
-            ${queueTier},
-            0,
-            0,
-            false,
-            ${nowIso},
-            ${nowIso},
-            ${nowIso}
-          )
-        `;
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        INSERT INTO analysis_jobs (
+          id, project_id, workspace_id, account_id, config,
+          timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
+          reserved_minutes, settled_minutes, billing_meta, status, friendly_stage,
+          technical_detail, progress_pct, queue_tier, queue_position, eta_seconds,
+          is_congested, started_at, completed_at, created_at
+        ) VALUES (
+          ${jobId},
+          ${project.id},
+          ${project.workspaceId},
+          ${input.userId},
+          ${tx.json(toPgJsonValue(config))},
+          ${config.timeframeStartSec},
+          ${config.timeframeEndSec},
+          ${costPreview.reusedMinutes},
+          ${costPreview.billedMinutes},
+          ${costPreview.billedMinutes},
+          ${costPreview.billedMinutes},
+          ${tx.json(toPgJsonValue(billingMeta))},
+          'completed',
+          'Moments ready',
+          ${`ClipType=${config.clipType}; Quality=${config.qualityMode}; Candidates=${qualifying.length}`},
+          100,
+          ${queueTier},
+          0,
+          0,
+          false,
+          ${nowIso},
+          ${nowIso},
+          ${nowIso}
+        )
+      `;
 
-        await this.settleMinutesForJob(
-          input.userId,
+      await this.settleMinutesForJob(
+        input.userId,
+        jobId,
+        costPreview.billedMinutes,
+        billingMeta,
+        tx
+      );
+
+      await this.persistCandidatesAndCache(
+        {
           jobId,
-          costPreview.billedMinutes,
-          billingMeta,
-          tx
-        );
-
-        await this.persistCandidatesAndCache(
-          {
-            jobId,
-            context,
-            analysisOutput,
-            qualifying,
-            weaker,
-            nowIso
-          },
-          tx
-        );
-      });
-    } catch (error) {
-      if (error instanceof AppError && error.code === "SOURCE_MEDIA_UNAVAILABLE") {
-        await runPgTransaction(sql, (tx) =>
-          this.refundMinutesForJob(input.userId, jobId, costPreview.billedMinutes, billingMeta, "Source expired or was deleted before results were stored", tx)
-        );
-        await this.restoreTrialAttemptOnFailure({
-          userId: input.userId, projectId: project.id, sourceId: context.source.id
-        });
-      }
-      throw error;
-    }
+          context,
+          analysisOutput,
+          qualifying,
+          weaker,
+          nowIso
+        },
+        tx
+      );
+    });
 
     await this.notifyJobCompleted({ jobId, context, qualifying });
 
