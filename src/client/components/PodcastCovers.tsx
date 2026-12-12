@@ -7,13 +7,36 @@ import obrien from "../assets/podcast-covers/obrien.webp";
 import "./podcast-covers.css";
 
 const PODCASTS = [
-  { show: "The Joe Rogan Experience", host: "Joe Rogan", guest: "Elon Musk", hook: "Elon Musk on Rogan", id: "7qZl_5xHoBw", art: rogan },
+  { show: "The Joe Rogan Experience", host: "Joe Rogan", guest: "Elon Musk", hook: "Elon Musk on Rogan", coverWallLabel: "Rogan × Musk", id: "7qZl_5xHoBw", art: rogan },
   { show: "Lex Fridman Podcast", host: "Lex Fridman", guest: "Mark Zuckerberg", hook: "Inside the metaverse", id: "MVYrJJNdrEg", art: fridman },
-  { show: "Modern Wisdom", host: "Chris Williamson", guest: "Naval Ravikant", hook: "44 harsh truths", id: "KyfUysrNaco", art: williamson },
+  { show: "Modern Wisdom", host: "Chris Williamson", guest: "Naval Ravikant", hook: "44 harsh truths", coverWallLabel: "Williamson × Naval", id: "KyfUysrNaco", art: williamson },
   { show: "The Tim Ferriss Show", host: "Tim Ferriss", guest: "Andrew Huberman", hook: "The performance playbook", id: "wGG3WRJuPUE", art: ferriss },
-  { show: "The Diary of a CEO", host: "Steven Bartlett", guest: "Simon Sinek", hook: "What real friendship looks like", id: "sIRLxjw9hAk", art: bartlett },
+  { show: "The Diary of a CEO", host: "Steven Bartlett", guest: "Simon Sinek", hook: "What real friendship looks like", coverWallLabel: "Bartlett × Sinek", id: "sIRLxjw9hAk", art: bartlett },
   { show: "Conan O’Brien Needs a Friend", host: "Conan O’Brien", guest: "Ken Burns", hook: "A conversation with Ken Burns", id: "PSmSpuAHEEg", art: obrien },
 ];
+
+export function MobilePodcastCoverWall() {
+  return (
+    <div className="sv-hero-cover-wall" data-testid="mobile-cover-wall">
+      <ul aria-label="Illustrated podcast cover examples">
+        {PODCASTS.map((podcast) => "coverWallLabel" in podcast ? (
+          <li key={podcast.id}>
+            <a
+              href={`https://www.youtube.com/watch?v=${podcast.id}`}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`${podcast.host} and ${podcast.guest}: watch the original on YouTube (opens in a new tab)`}
+            >
+              <img src={podcast.art} alt="" width={360} height={640} loading="lazy" decoding="async" />
+              <span>{podcast.coverWallLabel}</span>
+            </a>
+          </li>
+        ) : null)}
+      </ul>
+      <p>Cover studies · Not Virality exports</p>
+    </div>
+  );
+}
 
 export function PodcastCovers() {
   return (

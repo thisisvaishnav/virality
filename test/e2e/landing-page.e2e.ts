@@ -181,6 +181,8 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
       assert.equal(heroImgLoaded, true, "Hero studio preview image must load cleanly");
 
+      assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
+
       // Clip preview monitor is scaled down (~520px vs ~693px) with a wider gap from hero copy
       const heroLayout = await page.evaluate(() => {
         const copy = document.querySelector(".sv-hero-copy")?.getBoundingClientRect();
@@ -563,6 +565,28 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.locator("#hero-pixel-gradient").waitFor({ state: "visible" });
       const mobileHero = page.getByTestId("hero-section");
       const mobileSubmit = mobileHero.getByRole("button", { name: "Create my clips" });
+      const wall = mobileHero.getByTestId("mobile-cover-wall");
+      const covers = wall.getByRole("link", { name: /watch the original on YouTube/i });
+      assert.equal(await covers.count(), 3);
+      assert.equal(await mobileHero.getByTestId("hero-studio-preview").isVisible(), false);
+      assert.equal(await mobileHero.getByRole("heading", { name: "Shorts worth stopping for." }).isVisible(), true);
+      for (const width of [320, 375, 390, 430]) {
+        await page.setViewportSize({ width, height: 812 });
+        for (const cover of await covers.all()) {
+          const art = cover.locator("img");
+          await art.evaluate((img: HTMLImageElement) => img.decode());
+          const box = await art.boundingBox();
+          assert.ok(box && Math.abs(box.width / box.height - 9 / 16) < 0.01);
+          assert.ok(box.x >= 0 && box.x + box.width <= width);
+          assert.match(await cover.getAttribute("href") ?? "", /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+          assert.equal(await cover.getAttribute("target"), "_blank");
+        }
+        const wallBox = await wall.boundingBox();
+        const field = await heroInput.boundingBox();
+        assert.ok(wallBox && field && wallBox.y + wallBox.height <= field.y, "Show the covers before the YouTube input");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+      await page.setViewportSize({ width: 375, height: 812 });
       const inputBox = await heroInput.boundingBox();
       const submitBox = await mobileSubmit.boundingBox();
       assert.ok(inputBox && submitBox);
