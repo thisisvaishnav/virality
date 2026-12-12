@@ -26,6 +26,7 @@ interface SocialDestinationRowProps {
   workspace: WorkspaceDto;
   platform: SocialPlatform;
   connection: SocialConnectionDto | undefined;
+  canConnect: boolean;
   busyKey: string | null;
   onConnect: (ws: WorkspaceDto, platform: SocialPlatform) => void;
   onDisconnect: (ws: WorkspaceDto, platform: SocialPlatform) => void;
@@ -35,6 +36,7 @@ function SocialDestinationRow({
   workspace,
   platform,
   connection,
+  canConnect,
   busyKey,
   onConnect,
   onDisconnect
@@ -48,14 +50,14 @@ function SocialDestinationRow({
         <Typography variant="label-lg" tone="default">
           <strong>{meta.label}</strong>{" "}
         </Typography>
-        {connection ? (
+        {connection && canConnect ? (
           <SkeuoBadge variant="lime" size="sm">
             <StatusLed size={7} tone="lime" />
             <span>{connection.handle}</span>
           </SkeuoBadge>
         ) : (
           <Typography variant="label-sm" tone="muted">
-            Disconnected
+            {canConnect ? "Disconnected" : "Unavailable"}
           </Typography>
         )}
       </div>
@@ -67,14 +69,14 @@ function SocialDestinationRow({
           disabled={busyKey === `disconn_${workspace.id}_${platform}`}
           onClick={() => onDisconnect(workspace, platform)}
         >
-          Disconnect {shortUpper}
+          {canConnect ? `Disconnect ${shortUpper}` : "Remove saved destination"}
         </SkeuoButton>
       ) : (
         <SkeuoButton
           variant="tab"
           size="sm"
           data-testid={`connect-${meta.shortCode}-${workspace.id}`}
-          disabled={busyKey === `conn_${workspace.id}_${platform}`}
+          disabled={!canConnect || busyKey === `conn_${workspace.id}_${platform}`}
           onClick={() => onConnect(workspace, platform)}
         >
           Connect {shortUpper}
@@ -95,6 +97,7 @@ export interface WorkspaceRosterListProps {
   onSelectWorkspace: (ws: WorkspaceDto) => void;
   onDuplicateWorkspace: (ws: WorkspaceDto) => void;
   onDeleteWorkspace: (ws: WorkspaceDto) => void;
+  canConnectSocial: boolean;
   onConnectSocial: (ws: WorkspaceDto, platform: SocialPlatform) => void;
   onDisconnectSocial: (ws: WorkspaceDto, platform: SocialPlatform) => void;
 }
@@ -114,6 +117,7 @@ export function WorkspaceRosterList({
   onSelectWorkspace,
   onDuplicateWorkspace,
   onDeleteWorkspace,
+  canConnectSocial,
   onConnectSocial,
   onDisconnectSocial
 }: WorkspaceRosterListProps) {
@@ -187,6 +191,7 @@ export function WorkspaceRosterList({
                 workspace={ws}
                 platform="youtube"
                 connection={ytConn}
+                canConnect={canConnectSocial}
                 busyKey={busyKey}
                 onConnect={onConnectSocial}
                 onDisconnect={onDisconnectSocial}
@@ -195,6 +200,7 @@ export function WorkspaceRosterList({
                 workspace={ws}
                 platform="instagram"
                 connection={igConn}
+                canConnect={canConnectSocial}
                 busyKey={busyKey}
                 onConnect={onConnectSocial}
                 onDisconnect={onDisconnectSocial}

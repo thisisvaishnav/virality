@@ -9,7 +9,12 @@ import {
 
 export function CtaSection() {
   return (
-    <section id="cta" className="sv-cta-section" data-testid="final-cta-section">
+    <section
+      id="cta"
+      className="sv-cta-section"
+      data-testid="final-cta-section"
+      aria-labelledby="landing-cta-heading"
+    >
       <div className="sv-container">
         <HardwareChassis showScrews screwSize="md" className="sv-cta-card">
           <DitheredCanvas
@@ -34,7 +39,7 @@ export function CtaSection() {
               gap: 24
             }}
           >
-            <Typography as="h2" variant="headline-lg" tone="default">
+            <Typography as="h2" id="landing-cta-heading" variant="headline-lg" tone="default">
               Turn your next upload into ready-to-post shorts.
             </Typography>
             <Typography as="p" variant="body-lg" tone="muted">

@@ -34,7 +34,12 @@ export function DataTable<T>({
   }
 
   return (
-    <div className={["skeuo-well", "sv-table-wrap", className ?? ""].filter(Boolean).join(" ")}>
+    <div
+      className={["skeuo-well", "sv-table-wrap", className ?? ""].filter(Boolean).join(" ")}
+      tabIndex={0}
+      role={caption ? "region" : undefined}
+      aria-label={caption}
+    >
       <table className="sv-table" data-testid={testId}>
         {caption ? <caption className="sv-sr-only">{caption}</caption> : null}
         <thead>

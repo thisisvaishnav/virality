@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MEDIA_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
 import { formatDuration } from "../../shared/marketing.js";
 import type { YouTubeMetadataPreviewDto } from "../../shared/types.js";
 import { api, ApiClientError } from "../lib/api.js";
+import { useMediaUnavailable } from "../lib/media-availability.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
 import {
@@ -36,6 +38,7 @@ export function YouTubeLinkForm({
   submitLabel = "Create my clips",
   folderTab
 }: YouTubeLinkFormProps) {
+  const mediaUnavailable = useMediaUnavailable();
   const [sourceUrl, setSourceUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<YouTubeMetadataPreviewDto | null>(null);
@@ -97,7 +100,7 @@ export function YouTubeLinkForm({
       debounceRef.current = null;
     }
 
-    if (!trimmed) {
+    if (mediaUnavailable || !trimmed) {
       setPreview(null);
       setErrorMessage(null);
       setShowUploadFallback(false);
@@ -124,10 +127,11 @@ export function YouTubeLinkForm({
         debounceRef.current = null;
       }
     };
-  }, [sourceUrl]);
+  }, [sourceUrl, mediaUnavailable]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (mediaUnavailable) return;
     const trimmed = sourceUrl.trim();
     if (!trimmed) {
       navigate("/signup");
@@ -237,8 +241,11 @@ export function YouTubeLinkForm({
       submitLabel={submitLabel}
       submitLoadingLabel="Inspecting..."
       loading={submitting}
+      disabled={mediaUnavailable}
       onSubmit={(event) => void handleSubmit(event)}
-      belowHint={
+      belowHint={mediaUnavailable ? (
+        <p role="status">{MEDIA_UNAVAILABLE_MESSAGE}</p>
+      ) : (
         <>
           <Link to="/signup?mode=upload" className="sv-upload-fallback-link">
             Or upload a video file manually
@@ -249,8 +256,8 @@ export function YouTubeLinkForm({
             </Typography>
           ) : null}
         </>
-      }
-      feedback={feedbackNode}
+      )}
+      feedback={mediaUnavailable ? null : feedbackNode}
     />
   );
 }

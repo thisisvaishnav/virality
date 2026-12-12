@@ -79,7 +79,7 @@ function toUserDto(raw: unknown): UserDto {
  */
 export class BillingService {
   private readonly pg: PgSql | null;
-  private readonly billingPort: BillingPort;
+  private readonly billingPort: BillingPort | null;
   private readonly ledger: LedgerService;
   private readonly analytics: AnalyticsService;
   private readonly clock: Clock;
@@ -88,7 +88,7 @@ export class BillingService {
 
   constructor(
     pg: PgSql | null,
-    billingPort: BillingPort,
+    billingPort: BillingPort | null,
     ledger: LedgerService,
     analytics: AnalyticsService,
     clock: Clock = DEFAULT_CLOCK,
@@ -102,6 +102,13 @@ export class BillingService {
     this.clock = clock;
     this.authAdmin = authAdmin;
     this.appUrl = appUrl.replace(/\/+$/, "");
+  }
+
+  private requireBillingPort(): BillingPort {
+    if (!this.billingPort) {
+      throw new AppError(503, "BILLING_UNAVAILABLE", "Billing purchases are not available on this deployment.");
+    }
+    return this.billingPort;
   }
 
   private async getUser(userId: string, queryable?: PgQueryable): Promise<UserDto> {
@@ -207,10 +214,11 @@ export class BillingService {
     annualTotalCents: number | null;
     summary: BillingSummaryDto;
   }> {
+    const billing = this.requireBillingPort();
     const prevUser = await this.getUser(input.userId);
     const planDef = PLANS[input.plan];
 
-    const checkout = await this.billingPort.checkoutPlan({
+    const checkout = await billing.checkoutPlan({
       userId: input.userId,
       plan: input.plan,
       interval: input.interval
@@ -343,6 +351,7 @@ export class BillingService {
     pack: TopupPackDto;
     summary: BillingSummaryDto;
   }> {
+    const billing = this.requireBillingPort();
     const packDef = getTopupPackByCode(input.packCode);
     if (!packDef) {
       throw new AppError(400, "INVALID_TOPUP_PACK", "Unknown top-up pack code.");
@@ -357,7 +366,7 @@ export class BillingService {
       );
     }
 
-    const payment = await this.billingPort.purchaseTopup({
+    const payment = await billing.purchaseTopup({
       userId: input.userId,
       packCode: packDef.code,
       priceCents: packDef.priceCents
@@ -385,6 +394,7 @@ export class BillingService {
     monthlySeatAddonCents: number;
     summary: BillingSummaryDto;
   }> {
+    const billing = this.requireBillingPort();
     const user = await this.getUser(input.userId);
     if (user.plan !== "agency") {
       throw new AppError(
@@ -394,7 +404,7 @@ export class BillingService {
       );
     }
 
-    const payment = await this.billingPort.addExtraSeats({
+    const payment = await billing.addExtraSeats({
       userId: input.userId,
       seats: input.addSeats
     });

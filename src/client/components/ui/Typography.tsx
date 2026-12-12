@@ -20,6 +20,7 @@ export interface TypographyProps {
   tone?: TypographyTone;
   tabularNums?: boolean;
   tokenAttr?: string;
+  id?: string;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -31,6 +32,7 @@ export function Typography({
   tone = "default",
   tabularNums = false,
   tokenAttr,
+  id,
   className,
   style,
   children
@@ -46,6 +48,7 @@ export function Typography({
 
   return (
     <Component
+      id={id}
       className={classes}
       style={style}
       data-design-text-token={tokenAttr ?? variant}

@@ -933,7 +933,7 @@ export class WorkspaceService {
   ): Promise<SocialConnectionDto> {
     const workspace = await this.requireWorkspace(workspaceId, userId);
     if (!this.socialPublish) {
-      throw new AppError(500, "SOCIAL_PORT_UNAVAILABLE", "Social publish adapter is not configured.");
+      throw new AppError(503, "SOCIAL_PUBLISHING_UNAVAILABLE", "Social publishing is not available on this deployment.");
     }
 
     const info = await this.socialPublish.connectAccount({

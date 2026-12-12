@@ -50,7 +50,7 @@ export function FaqPage() {
         gradient={heroPixelGradient}
       >
         <PublicHeader />
-        <section className="sv-container sv-public-hero">
+        <section className="sv-container sv-public-hero" aria-label="FAQ introduction">
           <PageHeader
             className="sv-public-hero-header"
             eyebrow="FREQUENTLY ASKED QUESTIONS"

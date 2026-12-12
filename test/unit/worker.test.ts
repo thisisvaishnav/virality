@@ -63,6 +63,40 @@ describe("Cloudflare Worker fetch entry", () => {
     await Promise.all(pending);
   });
 
+  it("rejects unsupported media before opening a job, ingesting a source, or editing a clip", async () => {
+    const { ctx, pending } = createTestCtx();
+    const origin = "https://virality.example";
+    const cfg = await worker.fetch(new Request(origin + "/api/public/config"), {}, ctx);
+    expect(await cfg.json()).toMatchObject({ mediaGenerationAvailable: false });
+
+    for (const [method, path] of [
+      ["POST", "/api/public/youtube-metadata"],
+      ["POST", "/api/sources/youtube/inspect"],
+      ["POST", "/api/sources/youtube"],
+      ["POST", "/api/sources/upload"],
+      ["POST", "/api/projects/project-id/analyze"],
+      ["POST", "/api/projects/project-id/render"],
+      ["POST", "/api/clips/clip-id/retry"],
+      ["PATCH", "/api/clips/clip-id"]
+    ]) {
+      const response = await worker.fetch(new Request(origin + path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: "malformed request body"
+      }), {}, ctx);
+      expect(response.status, path).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: { code: "MEDIA_UNAVAILABLE", message: expect.stringContaining("No processing minutes") }
+      });
+    }
+
+    for (const path of ["/api/projects", "/api/clips/clip-id/download"]) {
+      const response = await worker.fetch(new Request(origin + path), {}, ctx);
+      expect(response.status, path).toBe(401);
+    }
+    await Promise.all(pending);
+  });
+
   it("delegates non-API requests to env.ASSETS when bound", async () => {
     const { ctx, pending } = createTestCtx();
     const assetRequests: string[] = [];

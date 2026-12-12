@@ -124,12 +124,15 @@ export function MomentDetailPanel({
         </RecessedWell>
 
         <div className="sv-stack-sm">
-          <Typography as="h3" variant="title-md" tone="default">
+          <Typography as="h3" id="moment-transcript-heading" variant="title-md" tone="default">
             Transcript around moment
           </Typography>
           <RecessedWell
             className="sv-well-pad sv-stack-xs sv-review-transcript-box"
             data-testid="moment-transcript-excerpt"
+            tabIndex={0}
+            role="region"
+            aria-labelledby="moment-transcript-heading"
           >
             {transcriptCues.length > 0 ? (
               transcriptCues.map((cue, idx) => {

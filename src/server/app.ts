@@ -3,6 +3,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError } from "zod";
+import { browserRouteTitle } from "../shared/browser-routes.js";
 import { canonicalDashboardUrl } from "../shared/dashboard-path.js";
 import { getAppUrl, getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
 import type { PgSql } from "./db/pg-client.js";
@@ -35,6 +36,7 @@ import {
   SupabaseAuthAdminAdapter
 } from "./adapters/supabase-auth.js";
 import { AnalyticsService } from "./services/analytics.js";
+import { MEDIA_UNAVAILABLE_MESSAGE } from "../shared/media-availability.js";
 import { AnalysisService } from "./services/analysis.js";
 import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
@@ -112,6 +114,7 @@ export interface AppOverrides {
   clientDistDir?: string;
   assetsFetcher?: AssetsFetcher | null;
   enableDevOutbox?: boolean;
+  mediaGenerationAvailable?: boolean;
   env?: Record<string, string | undefined>;
 }
 
@@ -134,19 +137,39 @@ const MIME_BY_EXT: Record<string, string> = {
   ".woff2": "font/woff2"
 };
 
+function unavailableMedia(): never {
+  throw new AppError(503, "MEDIA_UNAVAILABLE", MEDIA_UNAVAILABLE_MESSAGE);
+}
+
 export function createApp(overrides: AppOverrides = {}): AppInstance {
   const clock = overrides.clock ?? new SystemClock();
-  const youtubeMetadata = overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter();
-  const mediaUpload = overrides.mediaUpload ?? new StubMediaUploadAdapter();
-  const transcriptionScoring =
-    overrides.transcriptionScoring ?? new StubTranscriptionScoringAdapter();
-  const render = overrides.render ?? new StubRenderAdapter();
+  const env = overrides.env ?? (typeof process !== "undefined" ? process.env : {});
+  const mediaGenerationAvailable = overrides.mediaGenerationAvailable ?? (
+    env.NODE_ENV !== "production" ||
+    Boolean(overrides.youtubeMetadata && overrides.mediaUpload && overrides.transcriptionScoring && overrides.render)
+  );
+  const youtubeMetadata = mediaGenerationAvailable
+    ? overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter()
+    : { inspectUrl: async () => unavailableMedia() };
+  const mediaUpload = mediaGenerationAvailable
+    ? overrides.mediaUpload ?? new StubMediaUploadAdapter()
+    : { inspectUpload: async () => unavailableMedia() };
+  const transcriptionScoring = mediaGenerationAvailable
+    ? overrides.transcriptionScoring ?? new StubTranscriptionScoringAdapter()
+    : { analyze: async () => unavailableMedia() };
+  const render = mediaGenerationAvailable
+    ? overrides.render ?? new StubRenderAdapter()
+    : { renderClip: async () => unavailableMedia() };
   const email = overrides.email ?? new StubEmailAdapter(clock);
   const socialPublish = overrides.socialPublish ?? new StubSocialPublishAdapter(clock);
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const pg = overrides.pg ?? null;
-  const env = overrides.env ?? (typeof process !== "undefined" ? process.env : {});
+  const allowFixtureIntegrations = env.NODE_ENV !== "production" && !overrides.assetsFetcher;
+  const providerAvailability = {
+    billing: allowFixtureIntegrations || !(billing instanceof StubBillingAdapter),
+    socialPublishing: allowFixtureIntegrations || !(socialPublish instanceof StubSocialPublishAdapter)
+  };
   const appUrl = (overrides.appUrl ?? getAppUrl(env)).replace(/\/+$/, "");
   const envPublicConfig = getSupabasePublicConfig(env);
   const supabaseConfig = {
@@ -175,7 +198,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     pg,
     clock,
     analytics,
-    socialPublish,
+    providerAvailability.socialPublishing ? socialPublish : undefined,
     email,
     authAdmin,
     appUrl
@@ -183,7 +206,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const ledger = new LedgerService(pg, clock);
   const billingService = new BillingService(
     pg,
-    billing,
+    providerAvailability.billing ? billing : null,
     ledger,
     analytics,
     clock,
@@ -247,7 +270,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const publishingService = new PublishingService({
     pg,
     clock,
-    socialPublish,
+    socialPublish: providerAvailability.socialPublishing ? socialPublish : null,
     workspaces,
     sourceService: source,
     queueService: queue,
@@ -333,6 +356,22 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     return c.json({ ok: true, time: clock.now().toISOString() }, 200);
   });
 
+  // Reject before parsing an upload, creating a project, editing a clip, or reserving minutes.
+  // Unavailable adapters above also protect any work already queued on this deployment.
+  if (!mediaGenerationAvailable) {
+    const mediaPostRoutes = [
+      "/api/public/youtube-metadata",
+      "/api/sources/youtube/inspect",
+      "/api/sources/youtube",
+      "/api/sources/upload",
+      "/api/projects/:id/analyze",
+      "/api/projects/:id/render",
+      "/api/clips/:id/retry"
+    ];
+    for (const route of mediaPostRoutes) app.post(route, () => unavailableMedia());
+    app.patch("/api/clips/:id", () => unavailableMedia());
+  }
+
   const authDeps = { jwtVerifier, pgAuth };
 
   app.route(
@@ -341,7 +380,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       youtubeMetadata,
       analytics,
       trustClaims,
+      providerAvailability,
       supabaseConfig,
+      mediaGenerationAvailable,
       pg,
       clock
     })
@@ -381,12 +422,24 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   if (overrides.assetsFetcher) {
     const assetsFetcher = overrides.assetsFetcher;
-    app.all("*", (c) => {
+    app.all("*", async (c) => {
       const canonical = canonicalDashboardUrl(c.req.path);
       if ((c.req.method === "GET" || c.req.method === "HEAD") && canonical !== c.req.path) {
         return c.redirect(canonical + new URL(c.req.url).search, 308);
       }
-      return assetsFetcher.fetch(c.req.raw);
+      const asset = await assetsFetcher.fetch(c.req.raw);
+      const read = c.req.method === "GET" || c.req.method === "HEAD";
+      if (!read || asset.status !== 404) return asset;
+      const title = browserRouteTitle(c.req.path);
+      if (!title && extname(c.req.path)) return asset;
+
+      const shell = await assetsFetcher.fetch(new URL("/", c.req.url), { method: c.req.method });
+      if (!shell.ok) return asset;
+      if (title) return shell;
+      return new Response(shell.body, {
+        status: 404,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
+      });
     });
   } else if (overrides.assetsFetcher === undefined) {
     const clientDistDir = resolve(
@@ -417,9 +470,10 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
           }
         }
 
-        if (existsSync(indexPath)) {
+        const title = browserRouteTitle(c.req.path);
+        if ((title || !extname(c.req.path)) && existsSync(indexPath)) {
           const html = readFileSync(indexPath, "utf-8");
-          return c.html(html, 200);
+          return c.html(html, title ? 200 : 404);
         }
 
         return c.text("Not Found", 404);

@@ -105,7 +105,7 @@ export function StudioHelpPage({ mode }: { mode: StudioHelpMode }) {
           <Card className="sv-studio-support-panel sv-studio-help">
             <ol>
               <li>Add a video from the dashboard and configure the clips you want.</li>
-              <li>Select Generate clips, then open the suggested moments when they’re ready.</li>
+              <li>Select Get Clips, then open the suggested moments when they’re ready.</li>
               <li>Review a moment, adjust the crop or captions, and export an MP4.</li>
             </ol>
             <Link to="/faq">Read the FAQ</Link>

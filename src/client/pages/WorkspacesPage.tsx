@@ -29,6 +29,7 @@ import {
 } from "../components/workspaces/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useProviderAvailability } from "../lib/provider-availability.js";
 import { useLocation } from "../lib/router.js";
 import { clearStoredPendingSource } from "../lib/pending-source.js";
 import { navigate } from "../lib/router.js";
@@ -45,6 +46,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 export function WorkspacesPage() {
   const { session, refreshSession, switchWorkspace, logout } = useAuth();
   const { search } = useLocation();
+  const providers = useProviderAvailability();
 
   const [overviews, setOverviews] = useState<WorkspaceOverviewItemDto[]>([]);
   const [limits, setLimits] = useState<WorkspaceLimitsDto | null>(null);
@@ -442,6 +444,7 @@ export function WorkspacesPage() {
               onSelectWorkspace={selectWorkspaceForEdit}
               onDuplicateWorkspace={(ws) => void handleDuplicate(ws)}
               onDeleteWorkspace={(ws) => void handleDeleteWorkspace(ws)}
+              canConnectSocial={providers?.socialPublishing === true}
               onConnectSocial={(ws, platform) =>
                 void handleConnectSocial(ws, platform)
               }
@@ -490,6 +493,7 @@ export function WorkspacesPage() {
               onAddSeat={handleAddSeat}
               onRemoveSeat={(seatId) => void handleRemoveSeat(seatId)}
               onResendInvite={(seatId) => void handleResendInvite(seatId)}
+              canBuyExtraSeat={providers?.billing === true}
               onBuyExtraSeat={() => void handleBuyExtraSeat()}
             />
           </div>

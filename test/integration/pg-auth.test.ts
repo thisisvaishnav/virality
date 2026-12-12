@@ -51,6 +51,8 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
     expect(body).toEqual({
       supabaseUrl: "https://example.supabase.co",
       supabasePublishableKey: "sb_publishable_test_key",
+      providerAvailability: { billing: true, socialPublishing: true },
+      mediaGenerationAvailable: true,
       trustClaims: {
         noModelTraining: true,
         deleteAnytime: true,
@@ -75,6 +77,8 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
       expect(JSON.parse(envText)).toEqual({
         supabaseUrl: "https://env-project.supabase.co",
         supabasePublishableKey: "sb_publishable_from_env",
+        providerAvailability: { billing: true, socialPublishing: true },
+        mediaGenerationAvailable: true,
         trustClaims: {
           noModelTraining: true,
           deleteAnytime: true,

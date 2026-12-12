@@ -45,7 +45,7 @@ function PricingTierCard({ tier }: { tier: PricingTierConfig }) {
       <div className="sv-stack-md">
         <div className="sv-stack-sm">
           <div className="sv-public-row">
-            <Typography as="h3" variant="title-lg" tone="default">
+            <Typography as="h2" variant="title-lg" tone="default">
               {tier.name}
             </Typography>
             {tier.badge}

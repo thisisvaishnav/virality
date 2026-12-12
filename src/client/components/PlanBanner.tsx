@@ -53,6 +53,8 @@ export function PlanBanner({ compact = false }: { compact?: boolean } = {}) {
 
     return (
       <div
+        role="region"
+        aria-label="Workspace plan"
         className={
           trial.isExpired ? "sv-plan-banner sv-plan-banner-expired" : "sv-plan-banner"
         }
@@ -97,7 +99,12 @@ export function PlanBanner({ compact = false }: { compact?: boolean } = {}) {
   }
 
   return (
-    <div className={compact ? "sv-plan-banner sv-dashboard-paid-plan" : "sv-plan-banner"} data-testid="plan-banner">
+    <div
+      role="region"
+      aria-label="Workspace plan"
+      className={compact ? "sv-plan-banner sv-dashboard-paid-plan" : "sv-plan-banner"}
+      data-testid="plan-banner"
+    >
       <div className="sv-container sv-row-between-wrap">
         <div className="sv-cluster sv-gap-10 sv-min-0">
           <SkeuoBadge variant="lime" size="sm">

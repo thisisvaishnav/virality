@@ -27,7 +27,7 @@ export function PrivacyPage() {
         gradient={heroPixelGradient}
       >
         <PublicHeader />
-        <section className="sv-container sv-public-hero">
+        <section className="sv-container sv-public-hero" aria-label="Privacy policy introduction">
           <PageHeader
             className="sv-public-hero-header"
             eyebrow="PRIVACY & OPERATIONAL POLICY"

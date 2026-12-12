@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type {
+  ProviderAvailabilityDto,
   PublicConfigDto,
   TrustClaimsDto,
   YouTubeMetadataPreviewDto
@@ -19,6 +20,8 @@ export interface PublicRouteDeps {
   youtubeMetadata: YouTubeMetadataPort;
   analytics: AnalyticsService;
   trustClaims: TrustClaimsDto;
+  providerAvailability: ProviderAvailabilityDto;
+  mediaGenerationAvailable: boolean;
   supabaseConfig: {
     url: string;
     publishableKey: string;
@@ -34,7 +37,9 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
     const payload: PublicConfigDto = {
       supabaseUrl: deps.supabaseConfig.url,
       supabasePublishableKey: deps.supabaseConfig.publishableKey,
-      trustClaims: deps.trustClaims
+      trustClaims: deps.trustClaims,
+      providerAvailability: deps.providerAvailability,
+      mediaGenerationAvailable: deps.mediaGenerationAvailable
     };
     return c.json(payload, 200);
   });

@@ -321,6 +321,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     return (
       <AppShell>
         <HardwareChassis className="sv-card-pad sv-stack-md">
+          <Typography as="h1" variant="headline-md" tone="default">
+            Could not open project
+          </Typography>
           <Banner tone="danger" role="alert">
             {error ?? "Project not found."}
           </Banner>

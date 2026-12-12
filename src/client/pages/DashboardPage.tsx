@@ -28,6 +28,8 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { MEDIA_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
+import { useMediaUnavailable } from "../lib/media-availability.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
 
@@ -92,14 +94,33 @@ function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
   );
 }
 
+type DashboardRead = {
+  board: BoardResponseDto | null;
+  projects: ProjectDto[];
+  jobs: AnalysisJobDto[];
+  loading: boolean;
+  projectsUnavailable: boolean;
+  jobsUnavailable: boolean;
+};
+
+const emptyDashboard: DashboardRead = {
+  board: null,
+  projects: [],
+  jobs: [],
+  loading: true,
+  projectsUnavailable: false,
+  jobsUnavailable: false
+};
+
 export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }) {
   const { session, refreshSession } = useAuth();
-  const [board, setBoard] = useState<BoardResponseDto | null>(null);
-  const [projects, setProjects] = useState<ProjectDto[]>([]);
-  const [jobs, setJobs] = useState<AnalysisJobDto[]>([]);
+  const [dashboard, setDashboard] = useState(emptyDashboard);
+  const { board, projects, jobs, loading, projectsUnavailable, jobsUnavailable } = dashboard;
+  const dashboardRequest = useRef(0);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
+  const mediaUnavailable = useMediaUnavailable();
   const [intakeUrl, setIntakeUrl] = useState("");
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
@@ -111,31 +132,44 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
   }, []);
 
   const ws = session?.activeWorkspace;
+  const workspaceId = ws?.id;
 
   const loadDashboard = useCallback(async () => {
-    if (!ws) {
-      return;
-    }
+    if (!workspaceId) return;
+    const request = ++dashboardRequest.current;
+    setDashboard((previous) => ({ ...previous, loading: true }));
     try {
-      const boardRes = await api.getBoard({ workspaceId: ws.id });
-      setBoard(boardRes);
-      setProjects(boardRes.recentProjects);
-      setJobs(boardRes.activeJobs);
+      const board = await api.getBoard({ workspaceId });
+      if (dashboardRequest.current !== request) return;
+      setDashboard({
+        board,
+        projects: board.recentProjects,
+        jobs: board.activeJobs,
+        loading: false,
+        projectsUnavailable: false,
+        jobsUnavailable: false
+      });
     } catch {
-      // Fallback to individual endpoints if needed
-      void api
-        .listProjects(ws.id)
-        .then((res) => setProjects(res.projects))
-        .catch(() => {});
-      void api
-        .listJobs(ws.id)
-        .then((res) => setJobs(res.jobs))
-        .catch(() => {});
+      if (dashboardRequest.current !== request) return;
+      const [projects, jobs] = await Promise.allSettled([
+        api.listProjects(workspaceId),
+        api.listJobs(workspaceId)
+      ]);
+      if (dashboardRequest.current !== request) return;
+      setDashboard((previous) => ({
+        board: null,
+        projects: projects.status === "fulfilled" ? projects.value.projects : previous.projects,
+        jobs: jobs.status === "fulfilled" ? jobs.value.jobs : previous.jobs,
+        loading: false,
+        projectsUnavailable: projects.status === "rejected",
+        jobsUnavailable: jobs.status === "rejected"
+      }));
     }
-  }, [ws?.id]);
+  }, [workspaceId]);
 
   useEffect(() => {
     void loadDashboard();
+    return () => { dashboardRequest.current += 1; };
   }, [loadDashboard]);
 
   if (!session || !ws) {
@@ -144,7 +178,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
   const handleIntakeSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (intakeInFlight.current) return;
+    if (mediaUnavailable || intakeInFlight.current) return;
     const trimmed = intakeUrl.trim();
     if (!extractYouTubeVideoId(trimmed)) {
       setIntakeError("Paste a valid YouTube video link to continue.");
@@ -179,6 +213,9 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
     }
   };
 
+  const unavailableReads = projectsUnavailable && jobsUnavailable
+    ? "recent projects or the processing queue"
+    : projectsUnavailable ? "recent projects" : "the processing queue";
   const activeQueueJobs = jobs.filter((j) => j.status !== "completed" && j.status !== "failed");
   const needingApprovalProjects = board?.projectsNeedingApproval ??
     projects.filter((p) => !p.isExpired && p.status === "needs_review");
@@ -207,7 +244,9 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
           <Card as="section" className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
               <h2 id="dashboard-intake-title">Start with YouTube</h2>
-              <p>Paste a video link to preview it and choose your clip settings.</p>
+              <p role={mediaUnavailable ? "status" : undefined}>
+                {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : "Paste a video link to preview it and choose your clip settings."}
+              </p>
             </div>
 
             <div className="sv-input-wrap">
@@ -216,20 +255,20 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                 <YouTubeBadgeIcon width={24} height={17} />
                 <label className="sr-only" htmlFor="dashboard-youtube-url">Paste a YouTube link to analyze</label>
                 <Input className="sv-dashboard-input" id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube link..."
-                  value={intakeUrl} aria-invalid={Boolean(intakeError)}
+                  value={intakeUrl} disabled={mediaUnavailable} aria-invalid={Boolean(intakeError)}
                   aria-describedby={intakeError ? "dashboard-intake-error" : undefined}
                   onChange={(event) => {
                     setIntakeUrl(event.target.value);
                     setIntakeError(null);
                     setIntakeUploadFallback(false);
                   }} />
-                <Button className="sv-dashboard-button" type="submit" disabled={intakeLoading}>
+                <Button className="sv-dashboard-button" type="submit" disabled={intakeLoading || mediaUnavailable}>
                   {intakeLoading ? "Checking link…" : "Continue"}
                   <Icon name="chevron_right" size={18} />
                 </Button>
               </form>
               <div className="sv-dashboard-intake-options">
-                <Link to="/dashboard/configure">Upload a file</Link>
+                {mediaUnavailable ? null : <Link to="/dashboard/configure">Upload a file</Link>}
                 <Link to="/dashboard/configure" aria-label="Add video & configure">Open Configure</Link>
                 <a href="#dashboard-samples">See an example</a>
               </div>
@@ -249,7 +288,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
           </Card>
         </div>
 
-        {session.pendingSource ? (
+        {session.pendingSource && !mediaUnavailable ? (
           <Banner
             tone="lime"
             testId="dashboard-pending-source"
@@ -402,14 +441,16 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
         {/* Secondary Section: Recent History, Board Summary & Workspace Defaults */}
         <div className="sv-stack-lg" data-testid="dashboard-secondary-section">
-          {projects.length ? <Card as="section"
+          <Card as="section"
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-recent-history"
+            aria-labelledby="dashboard-history-title"
+            aria-busy={loading}
           >
             <div className="sv-row-between sv-row-wrap sv-gap-md">
-              <Typography as="h2" variant="title-lg" tone="default">
-                Recent projects
-              </Typography>
+              <h2 id="dashboard-history-title">
+                <Typography variant="title-lg" tone="default">Recent projects</Typography>
+              </h2>
               {board ? (
                 <div className="sv-cluster sv-gap-xs">
                   <SkeuoBadge variant="neutral" size="sm">
@@ -428,6 +469,27 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
               ) : null}
             </div>
 
+            {projectsUnavailable || jobsUnavailable ? (
+              <Banner
+                tone="danger"
+                role="alert"
+                actions={(
+                  <SkeuoButton variant="tab" size="sm" disabled={loading} onClick={() => void loadDashboard()}>
+                    Retry
+                  </SkeuoButton>
+                )}
+              >
+                <p>Couldn’t load {unavailableReads}.</p>
+                {projectsUnavailable && projects.length > 0 ? <p>Showing the last loaded projects.</p> : null}
+                {jobsUnavailable && activeQueueJobs.length > 0 ? <p>The processing queue shows its last loaded status.</p> : null}
+              </Banner>
+            ) : null}
+            {loading && projects.length === 0 ? (
+              <p role="status"><Typography variant="body-md" tone="muted">Loading recent projects…</Typography></p>
+            ) : !projectsUnavailable && projects.length === 0 ? (
+              <Typography as="p" variant="body-md" tone="muted">No projects yet in this workspace.</Typography>
+            ) : null}
+            {projects.length > 0 ? (
               <div className="sv-stack-sm">
                 {projects.slice(0, 5).map((proj) => {
                   const expired = proj.isExpired || proj.status === "expired";
@@ -501,7 +563,8 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                   );
                 })}
               </div>
-          </Card> : null}
+            ) : null}
+          </Card>
 
           <DashboardSampleClips />
 
@@ -583,7 +646,11 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
         onDeleted={({ target, preservedPublishedPostsCount }) => {
           setDeleteTarget(null);
           if (target.kind === "project") {
-            setProjects((prev) => prev.filter((proj) => proj.id !== target.id));
+            setDashboard((previous) => ({
+              ...previous,
+              board: null,
+              projects: previous.projects.filter((project) => project.id !== target.id)
+            }));
           }
           setActionNotice(
             preservedPublishedPostsCount > 0
