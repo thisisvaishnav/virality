@@ -291,17 +291,7 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
         }
       }
     };
-    const [res1, res2] = await Promise.all([
-      instance.app.request("/api/auth/bootstrap", {
-        method: "POST",
-        headers: {
-          authorization: "Bearer tok-new-owner",
-          "content-type": "application/json",
-          "x-device-id": "device-alpha",
-          "x-forwarded-for": "203.0.113.10"
-        },
-        body: JSON.stringify(payload)
-      }),
+    const responses = await Promise.all(Array.from({ length: 8 }, () =>
       instance.app.request("/api/auth/bootstrap", {
         method: "POST",
         headers: {
@@ -312,10 +302,11 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
         },
         body: JSON.stringify(payload)
       })
-    ]);
-
-    expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
+    ));
+    for (const response of responses) {
+      expect(response.status, await response.clone().text()).toBe(200);
+    }
+    const [res1, res2] = responses as [Response, Response, ...Response[]];
 
     const body1 = (await res1.json()) as {
       user: { id: string; email: string; trialIneligible?: boolean };
