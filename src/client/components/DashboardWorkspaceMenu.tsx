@@ -5,7 +5,7 @@ import { Link } from "../lib/router.js";
 import { Icon } from "./ui/index.js";
 import "./dashboard-sidebar.css";
 
-export function DashboardWorkspaceMenu() {
+export function DashboardWorkspaceMenu({ showDestinations = false }: { showDestinations?: boolean } = {}) {
   const { session, switchWorkspace } = useAuth();
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
@@ -40,6 +40,9 @@ export function DashboardWorkspaceMenu() {
 
   if (!session) return null;
   const { activeWorkspace, workspaces } = session;
+  const destinations = session.activeWorkspaceConnections?.map(({ platform, handle }) =>
+    `${platform === "youtube" ? "YT" : "IG"}: ${handle}`
+  ).join(" · ");
 
   const select = async (workspaceId: string) => {
     if (working) return;
@@ -62,7 +65,7 @@ export function DashboardWorkspaceMenu() {
   };
 
   return (
-    <div data-testid="workspace-switcher" className="sv-dashboard-workspace-picker">
+    <div data-testid="workspace-switcher" data-workspace-id={activeWorkspace.id} className="sv-dashboard-workspace-picker">
       <button
         ref={triggerRef}
         type="button"
@@ -91,6 +94,11 @@ export function DashboardWorkspaceMenu() {
         </span>
         <Icon name="expand_more" size={17} className="sv-dashboard-workspace-chevron" />
       </button>
+      {showDestinations ? (
+        <p className="sv-studio-destinations" data-testid="workspace-switcher-destinations">
+          {destinations || "Destinations disconnected"}
+        </p>
+      ) : null}
       {position ? createPortal(
         <div id={menuId} ref={panelRef} className="sv-dashboard-workspace-popup"
           role="group" aria-label="Choose a workspace" style={position}>
@@ -98,7 +106,7 @@ export function DashboardWorkspaceMenu() {
           <div className="sv-dashboard-workspace-list">
             {workspaces.map((workspace) => (
               <button key={workspace.id} type="button" disabled={Boolean(working)}
-                aria-current={workspace.id === activeWorkspace.id}
+                data-workspace-id={workspace.id} aria-current={workspace.id === activeWorkspace.id}
                 onClick={() => void select(workspace.id)}>
                 <span>{workspace.name}</span>
                 {workspace.id === activeWorkspace.id ? <Icon name="check" size={16} /> :

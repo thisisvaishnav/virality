@@ -1,14 +1,14 @@
-/* Keep the calmer dashboard treatment scoped to Home. */
+/* Shared dashboard shell and studio surface tokens. */
 .sv-dashboard-shell {
+  --dashboard-border: #303236;
+  --dashboard-panel: #191a1c;
+  --dashboard-muted: #acafb3;
+  --dashboard-accent: #b3c8a6;
   min-height: 100svh;
   background: #101112;
 }
 
 .sv-dashboard-home {
-  --dashboard-border: #303236;
-  --dashboard-panel: #191a1c;
-  --dashboard-muted: #acafb3;
-  --dashboard-accent: #b3c8a6;
   width: min(100%, 1180px);
   margin-inline: auto;
   gap: clamp(28px, 4vw, 52px);

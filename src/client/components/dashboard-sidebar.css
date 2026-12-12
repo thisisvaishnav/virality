@@ -104,3 +104,13 @@
 }
 
 .sv-workspace-templates-anchor { scroll-margin-top: 100px; }
+
+.sv-studio-destinations {
+  margin: 6px 0 0;
+  color: var(--dashboard-muted, #acafb3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1024px) {
+  .sv-dashboard-rail-collapsed .sv-studio-destinations { display: none; }
+}

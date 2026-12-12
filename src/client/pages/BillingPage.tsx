@@ -229,12 +229,12 @@ export function BillingPage() {
 
   if (session && !isOwner) {
     return (
-      <AppShell>
+      <AppShell dashboard settingsPage>
         <HardwareChassis
           as="section"
           showScrews
           screwSize="md"
-          className="sv-card-pad sv-stack-md"
+          className="sv-card-pad sv-stack-md sv-dashboard-panel"
           data-testid="billing-owner-only-guard"
         >
           <div className="sv-stack-sm">
@@ -267,7 +267,7 @@ export function BillingPage() {
 
   if (loading) {
     return (
-      <AppShell>
+      <AppShell dashboard settingsPage>
         <LoadingChassis label="Loading billing & minute ledger..." />
       </AppShell>
     );
@@ -275,8 +275,8 @@ export function BillingPage() {
 
   if (!summary) {
     return (
-      <AppShell>
-        <HardwareChassis className="sv-card-pad">
+      <AppShell dashboard settingsPage>
+        <HardwareChassis className="sv-card-pad sv-dashboard-panel">
           <Banner tone="danger" role="alert">
             {error ?? "Could not load billing summary."}
           </Banner>
@@ -299,12 +299,12 @@ export function BillingPage() {
     summary.user.plan === "agency" && summary.user.billingInterval === interval;
 
   return (
-    <AppShell>
-      <div className="sv-stack-lg">
+    <AppShell dashboard settingsPage>
+      <div className="sv-stack-lg sv-studio-settings">
         <PageHeader
           eyebrow="Account Owner Console"
           title="Billing & Processing Minutes"
-          description="Metered by processed source minutes, never per generated clip. Rendering is included with zero surprise overages."
+          description="Manage your plan and track the minutes used to process source videos."
           actions={
             <SkeuoBadge
               variant="lime"

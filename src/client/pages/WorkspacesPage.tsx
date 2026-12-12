@@ -396,12 +396,12 @@ export function WorkspacesPage() {
   const isOwner = session.actor.isOwner;
 
   return (
-    <AppShell>
-      <div className="sv-stack-lg">
+    <AppShell dashboard settingsPage>
+      <div className="sv-stack-lg sv-studio-settings">
         <PageHeader
           eyebrow="Workspace Management"
           title="Client Workspaces & Brand Kits"
-          description="Every client gets their own isolated setup, saved styles, named Configure presets, and credential-safe duplication—even to prepare before upgrading."
+          description="Manage client workspaces, brand kits, and saved clip presets."
           actions={
             <SkeuoButton
               variant="lime"
@@ -425,21 +425,6 @@ export function WorkspacesPage() {
           <Banner tone="lime" testId="workspace-created-banner">
             {notice}
           </Banner>
-        ) : null}
-
-        {limits ? (
-          <div className="sv-grid-2" data-testid="workspaces-capacity-panel">
-            <WorkspaceCapacityCard limits={limits} isOwner={isOwner} />
-            <AccountSeatsCard
-              seats={seats}
-              isOwner={isOwner}
-              busyKey={busyKey}
-              onAddSeat={handleAddSeat}
-              onRemoveSeat={(seatId) => void handleRemoveSeat(seatId)}
-              onResendInvite={(seatId) => void handleResendInvite(seatId)}
-              onBuyExtraSeat={() => void handleBuyExtraSeat()}
-            />
-          </div>
         ) : null}
 
         {loading ? (
@@ -494,6 +479,21 @@ export function WorkspacesPage() {
             </div>
           </div>
         )}
+
+        {limits ? (
+          <div className="sv-grid-2 sv-wb-account-cards" data-testid="workspaces-capacity-panel">
+            <WorkspaceCapacityCard limits={limits} isOwner={isOwner} />
+            <AccountSeatsCard
+              seats={seats}
+              isOwner={isOwner}
+              busyKey={busyKey}
+              onAddSeat={handleAddSeat}
+              onRemoveSeat={(seatId) => void handleRemoveSeat(seatId)}
+              onResendInvite={(seatId) => void handleResendInvite(seatId)}
+              onBuyExtraSeat={() => void handleBuyExtraSeat()}
+            />
+          </div>
+        ) : null}
 
         {isOwner ? (
           <AccountDeletionSection
