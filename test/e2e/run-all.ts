@@ -9,7 +9,7 @@ import { runPublishingBoardE2e } from "./publishing-board.e2e.js";
 import { runRenderEditorE2e } from "./render-editor.e2e.js";
 import { runRetentionDeletionE2e } from "./retention-deletion.e2e.js";
 import { runSourceConfigureE2e } from "./source-configure.e2e.js";
-import { runRealClippingE2e } from "./real-clipping.e2e.js";
+import { runRealClippingE2e, runRealSpeechUploadE2e } from "./real-clipping.e2e.js";
 import { runWaitingSurfaceE2e } from "./waiting-surface.e2e.js";
 import { runWorkspacesE2e } from "./workspaces.e2e.js";
 import { runSeatAuthE2e } from "./seat-auth.e2e.js";
@@ -83,6 +83,9 @@ async function main(): Promise<void> {
 
     if (process.env.VIRALITY_REAL_MEDIA_TESTS === "1") {
       suites.push({ name: "real-clipping", run: () => runRealClippingE2e(browser) });
+    }
+    if (process.env.VIRALITY_REAL_STT === "1") {
+      suites.push({ name: "real-speech-upload", run: () => runRealSpeechUploadE2e(browser) });
     }
     const filters = args.filter((arg) => arg !== "--skip-build").map((arg) => arg.trim().toLowerCase()).filter(Boolean);
     const selectedSuites =
