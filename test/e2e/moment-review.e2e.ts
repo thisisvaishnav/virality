@@ -21,6 +21,8 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/dashboard/configure");
 
+      await page.getByLabel("1. Clip type").waitFor({ state: "visible" });
+
       // Verify only the 4 launch clip types exist
       const clipOptions = await page
         .locator("#configure-clip-type option")
