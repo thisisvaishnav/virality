@@ -331,7 +331,7 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
     expect(body1.user.trialIneligible).toBe(false);
     expect(body1.trial.trialIneligible).toBe(false);
     expect(body1.trial.capabilities.canAnalyze).toBe(true);
-    expect(body1.redirectTo).toBe("/app/configure");
+    expect(body1.redirectTo).toBe("/dashboard/configure");
     expect(body1.pendingSource?.url).toBe(preview.url);
 
     // Repeat call without pendingSource returns /app
@@ -345,7 +345,7 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
     });
     expect(res3.status).toBe(200);
     const body3 = (await res3.json()) as typeof body1;
-    expect(body3.redirectTo).toBe("/app");
+    expect(body3.redirectTo).toBe("/dashboard");
 
     // Verify exact row counts in Postgres
     const accountRows = await ctx.sql`

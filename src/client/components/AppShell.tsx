@@ -28,45 +28,45 @@ function readRailPreference(): boolean {
 }
 
 const APP_NAV_ITEMS = [
-  { to: "/app", label: "Dashboard", icon: "movie", ownerOnly: false },
-  { to: "/app/configure", label: "Configure", icon: "tune", ownerOnly: false },
-  { to: "/app/board", label: "Approval Board", icon: "content_cut", ownerOnly: false },
-  { to: "/app/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
-  { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false },
-  { to: "/app/billing", label: "Billing", icon: "credit_card", ownerOnly: true }
+  { to: "/dashboard", label: "Dashboard", icon: "movie", ownerOnly: false },
+  { to: "/dashboard/configure", label: "Configure", icon: "tune", ownerOnly: false },
+  { to: "/dashboard/board", label: "Approval Board", icon: "content_cut", ownerOnly: false },
+  { to: "/dashboard/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
+  { to: "/dashboard/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false },
+  { to: "/dashboard/billing", label: "Billing", icon: "credit_card", ownerOnly: true }
 ] as const;
 
 const STUDIO_NAV = [
   {
     heading: null,
-    items: [{ to: "/app", label: "Home", name: "Home · Dashboard", icon: "movie", ownerOnly: false }]
+    items: [{ to: "/dashboard", label: "Home", name: "Home · Dashboard", icon: "movie", ownerOnly: false }]
   },
   {
     heading: "Library",
     items: [
-      { to: "/app/library", label: "All Clips", icon: "content_cut", ownerOnly: false },
-      { to: "/app/library/favorites", label: "Favorites", icon: "star", ownerOnly: false }
+      { to: "/dashboard/library", label: "All Clips", icon: "content_cut", ownerOnly: false },
+      { to: "/dashboard/library/favorites", label: "Favorites", icon: "star", ownerOnly: false }
     ]
   },
   {
     heading: "Tools",
     items: [
-      { to: "/app/workspaces?view=templates", label: "Brand Templates", icon: "auto_awesome", ownerOnly: false },
-      { to: "/app/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
-      { to: "/app/board?view=schedule", label: "Social Scheduler", icon: "schedule", ownerOnly: false },
-      { to: "/app/billing", label: "Minute Usage", name: "Billing and Minute Usage", icon: "credit_card", ownerOnly: true },
-      { to: "/app/configure", label: "Clip Settings", name: "Clip Settings · Configure", icon: "tune", ownerOnly: false },
-      { to: "/app/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false }
+      { to: "/dashboard/workspaces?view=templates", label: "Brand Templates", icon: "auto_awesome", ownerOnly: false },
+      { to: "/dashboard/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
+      { to: "/dashboard/board?view=schedule", label: "Social Scheduler", icon: "schedule", ownerOnly: false },
+      { to: "/dashboard/billing", label: "Minute Usage", name: "Billing and Minute Usage", icon: "credit_card", ownerOnly: true },
+      { to: "/dashboard/configure", label: "Clip Settings", name: "Clip Settings · Configure", icon: "tune", ownerOnly: false },
+      { to: "/dashboard/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false }
     ]
   },
   {
     heading: null,
     items: [
-      { to: "/app/settings", label: "Settings", icon: "settings", ownerOnly: false },
-      { to: "/app/shortcuts", label: "Shortcuts", icon: "bolt", ownerOnly: false },
-      { to: "/app/help", label: "Get Help", icon: "info", ownerOnly: false },
-      { to: "/app/board", label: "Review", name: "Review · Approval Board", icon: "check_circle", ownerOnly: false },
-      { to: "/app/report-issue", label: "Report Issue", icon: "error", ownerOnly: false }
+      { to: "/dashboard/settings", label: "Settings", icon: "settings", ownerOnly: false },
+      { to: "/dashboard/shortcuts", label: "Shortcuts", icon: "bolt", ownerOnly: false },
+      { to: "/dashboard/help", label: "Get Help", icon: "info", ownerOnly: false },
+      { to: "/dashboard/board", label: "Review", name: "Review · Approval Board", icon: "check_circle", ownerOnly: false },
+      { to: "/dashboard/report-issue", label: "Report Issue", icon: "error", ownerOnly: false }
     ]
   }
 ] as const;
@@ -118,7 +118,7 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
   }
 
   const isOwner = session.actor.isOwner;
-  const isHome = pathname === "/app";
+  const isHome = pathname === "/dashboard";
   const visibleNavItems = APP_NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
   const remainingMinutes =
     balance?.remainingMinutes ?? PLANS[session.user.plan].monthlyMinutes;
@@ -131,10 +131,10 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
   };
 
   const currentStudioDestination =
-    pathname === "/app/workspaces" && new URLSearchParams(search).get("view") === "templates"
-      ? "/app/workspaces?view=templates"
-      : pathname === "/app/board" && new URLSearchParams(search).get("view") === "schedule"
-        ? "/app/board?view=schedule"
+    pathname === "/dashboard/workspaces" && new URLSearchParams(search).get("view") === "templates"
+      ? "/dashboard/workspaces?view=templates"
+      : pathname === "/dashboard/board" && new URLSearchParams(search).get("view") === "schedule"
+        ? "/dashboard/board?view=schedule"
         : pathname;
 
   const renderStudioNavigation = (mobile: boolean) => STUDIO_NAV.map((group, groupIndex) => (
@@ -146,7 +146,7 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
           <Link key={item.to} to={item.to}
             className={mobile ? "sv-mobile-nav-link" : "sv-app-nav-link"}
             aria-label={name} title={item.label}
-            data-testid={!mobile && item.to === "/app/board" ? "dashboard-board-link" : undefined}
+            data-testid={!mobile && item.to === "/dashboard/board" ? "dashboard-board-link" : undefined}
             aria-current={currentStudioDestination === item.to ? "page" : undefined}
             onClick={mobile ? close : undefined}>
             <Icon name={item.icon} size={17} />
@@ -181,7 +181,7 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
       <header className="sv-app-topbar" data-testid="app-header">
         <div className="sv-container sv-app-topbar-inner">
           <Link
-            to="/app"
+            to="/dashboard"
             className="sv-brand-link"
             aria-label="Virality"
             onClick={close}
@@ -225,7 +225,7 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
                 className="sv-app-nav-link"
                 aria-label={dashboard ? item.label : undefined}
                 title={dashboard ? item.label : undefined}
-                data-testid={dashboard && item.to === "/app/board" ? "dashboard-board-link" : undefined}
+                data-testid={dashboard && item.to === "/dashboard/board" ? "dashboard-board-link" : undefined}
                 aria-current={pathname === item.to ? "page" : undefined}
               >
                 {dashboard ? <Icon name={item.icon} size={18} /> : null}

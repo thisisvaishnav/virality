@@ -28,11 +28,11 @@ const AUTH_ROUTES = [
 ] as const;
 
 const WORKSPACE_ROUTES = [
-  "/app",
-  "/app/configure",
-  "/app/workspaces",
-  "/app/billing",
-  "/app/board"
+  "/dashboard",
+  "/dashboard/configure",
+  "/dashboard/workspaces",
+  "/dashboard/billing",
+  "/dashboard/board"
 ] as const;
 
 function createGatedScoringPort(): {
@@ -161,13 +161,13 @@ async function auditRouteAtViewport(
     "rgb(7, 7, 7)",
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
-  const isStudioSettings = route === "/app/workspaces" || route === "/app/billing";
-  const usesStudioSidebar = route === "/app" || route === "/app/configure" || route.startsWith("/app/jobs/") || isStudioSettings;
+  const isStudioSettings = route === "/dashboard/workspaces" || route === "/dashboard/billing";
+  const usesStudioSidebar = route === "/dashboard" || route === "/dashboard/configure" || route.startsWith("/dashboard/jobs/") || isStudioSettings;
   if (isStudioSettings) {
     const desktop = viewport.width >= 1024;
     if (!desktop) await page.getByRole("button", { name: "Open workspace menu" }).click();
     const nav = page.getByRole("navigation", { name: desktop ? "Workspace navigation" : "Mobile workspace navigation", exact: true });
-    const expected = route === "/app/workspaces" ? "Workspaces" : "Billing and Minute Usage";
+    const expected = route === "/dashboard/workspaces" ? "Workspaces" : "Billing and Minute Usage";
     const active = nav.getByRole("link", { name: expected, exact: true });
     assert.equal(await active.getAttribute("aria-current"), "page");
     assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
@@ -348,14 +348,14 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
       }
     }
 
-    // Create a real Configure -> Job (/app/jobs/:id) -> Project (/app/projects/:id) flow
+    // Create a real Configure -> Job (/dashboard/jobs/:id) -> Project (/dashboard/projects/:id) flow
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+    await page.goto(`${server.baseUrl}/dashboard/configure`, { waitUntil: "networkidle" });
     await page
       .getByLabel("YouTube source URL")
       .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL("**/app/jobs/**");
+    await page.waitForURL("**/dashboard/jobs/**");
     await gate.waitForTranscribe();
     await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
 
@@ -381,7 +381,7 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
     };
     assert.equal(jobStatusJson.job.status, "completed");
 
-    const projectRoute = `/app/projects/${jobStatusJson.job.projectId}`;
+    const projectRoute = `/dashboard/projects/${jobStatusJson.job.projectId}`;
     for (const viewport of VIEWPORTS) {
       await auditRouteAtViewport(page, server.baseUrl, projectRoute, viewport, {
         expectPrimaryNav: true,

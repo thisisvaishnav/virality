@@ -8,6 +8,7 @@ import {
   type ProjectDto
 } from "../../shared/types.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { Badge, Button, Card, Input } from "../components/shadcn/dashboard-controls.js";
 import { DashboardSampleClips } from "../components/DashboardSampleClips.js";
 import { AutoGenerateProposalBanner } from "../components/AutoGenerateProposalBanner.js";
 import {
@@ -16,10 +17,8 @@ import {
 } from "../components/DeleteConfirmationModal.js";
 import {
   Banner,
-  HardwareChassis,
   Icon,
   ProgressBar,
-  RecessedInputBar,
   RecessedWell,
   SkeuoBadge,
   SkeuoButton,
@@ -163,7 +162,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
       if (!intakeInFlight.current) return;
       savePendingSource(toPendingSourceFromPreview(preview));
       await refreshSession();
-      if (intakeInFlight.current) navigate("/app/configure");
+      if (intakeInFlight.current) navigate("/dashboard/configure");
     } catch (err: unknown) {
       if (!intakeInFlight.current) return;
       if (err instanceof ApiClientError) {
@@ -199,60 +198,56 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
               <p className="sv-dashboard-kicker">CLIP STUDIO</p>
               <h1>{firstName ? `Hey, ${firstName}` : "Your dashboard"}</h1>
             </div>
-            <span className="sv-dashboard-minutes" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
+            <Badge className="sv-dashboard-minutes" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
               <span className="sv-dashboard-plan-label">{PLANS[session.user.plan].name}</span>
               <Icon name="schedule" size={15} />
               <span className="sv-tabular" data-testid="header-minutes-badge">{remainingMinutes.toLocaleString()} min</span>
-            </span>
+            </Badge>
           </header>
 
-          <section className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
+          <Card className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
               <h2 id="dashboard-intake-title">Start with YouTube</h2>
               <p>Paste a video link to preview it and choose your clip settings.</p>
             </div>
 
-            <RecessedInputBar
-              leadingIcon={<YouTubeBadgeIcon width={24} height={17} />}
-              inputProps={{
-                id: "dashboard-youtube-url",
-                type: "url",
-                "aria-label": "Paste a YouTube link to analyze",
-                placeholder: "Paste a YouTube link...",
-                value: intakeUrl,
-                onChange: (event) => {
-                  setIntakeUrl(event.target.value);
-                  setIntakeError(null);
-                  setIntakeUploadFallback(false);
-                }
-              }}
-              submitLabel="Continue"
-              submitLoadingLabel="Checking link…"
-              loading={intakeLoading}
-              onSubmit={(event) => void handleIntakeSubmit(event)}
-              belowHint={
-                <div className="sv-dashboard-intake-options">
-                  <Link to="/app/configure">Upload a file</Link>
-                  <Link to="/app/configure" aria-label="Add video & configure">Open Configure</Link>
-                  <a href="#dashboard-samples">See an example</a>
-                </div>
-              }
-              feedback={intakeError ? (
-                <Banner
-                  tone="danger"
-                  role="alert"
+            <div className="sv-input-wrap">
+              <form noValidate aria-busy={intakeLoading} className="sv-dashboard-intake-form"
+                onSubmit={(event) => void handleIntakeSubmit(event)}>
+                <YouTubeBadgeIcon width={24} height={17} />
+                <label className="sr-only" htmlFor="dashboard-youtube-url">Paste a YouTube link to analyze</label>
+                <Input id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube link..."
+                  value={intakeUrl} aria-invalid={Boolean(intakeError)}
+                  aria-describedby={intakeError ? "dashboard-intake-error" : undefined}
+                  onChange={(event) => {
+                    setIntakeUrl(event.target.value);
+                    setIntakeError(null);
+                    setIntakeUploadFallback(false);
+                  }} />
+                <Button type="submit" disabled={intakeLoading}>
+                  {intakeLoading ? "Checking link…" : "Continue"}
+                  <Icon name="chevron_right" size={18} />
+                </Button>
+              </form>
+              <div className="sv-dashboard-intake-options">
+                <Link to="/dashboard/configure">Upload a file</Link>
+                <Link to="/dashboard/configure" aria-label="Add video & configure">Open Configure</Link>
+                <a href="#dashboard-samples">See an example</a>
+              </div>
+              {intakeError ? (
+                <Banner tone="danger" role="alert"
                   actions={intakeUploadFallback ? (
-                    <SkeuoButton to="/app/configure" variant="tab" size="sm">Upload file instead</SkeuoButton>
+                    <SkeuoButton to="/dashboard/configure" variant="tab" size="sm">Upload file instead</SkeuoButton>
                   ) : undefined}
                 >
-                  {intakeError}
+                  <span id="dashboard-intake-error">{intakeError}</span>
                 </Banner>
               ) : null}
-            />
+            </div>
             <p className="sv-dashboard-defaults-note">
               {CLIP_TYPE_LABELS[ws.defaultClipType]} · {ws.aspectRatio} defaults · No minutes used until Get Clips.
             </p>
-          </section>
+          </Card>
         </div>
 
         {session.pendingSource ? (
@@ -261,7 +256,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
             testId="dashboard-pending-source"
             title="Pending video ready to configure"
             actions={
-              <SkeuoButton to="/app/configure" variant="lime" size="sm">
+              <SkeuoButton to="/dashboard/configure" variant="lime" size="sm">
                 Resume in Configure
               </SkeuoButton>
             }
@@ -290,8 +285,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
         {/* Primary Operational Work: Processing Queue + Projects/Clips Needing Approval */}
         {activeQueueJobs.length || needingApprovalProjects.length ? (
         <div className="sv-dashboard-activity">
-          {activeQueueJobs.length ? <HardwareChassis
-            as="section"
+          {activeQueueJobs.length ? <Card
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-processing-queue"
           >
@@ -314,7 +308,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                           </Typography>
                         </div>
                         <SkeuoButton
-                          to={`/app/jobs/${job.id}`}
+                          to={`/dashboard/jobs/${job.id}`}
                           variant="lime"
                           size="sm"
                         >
@@ -337,10 +331,9 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                   );
                 })}
               </div>
-          </HardwareChassis> : null}
+          </Card> : null}
 
-          {needingApprovalProjects.length ? <HardwareChassis
-            as="section"
+          {needingApprovalProjects.length ? <Card
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-projects-section"
           >
@@ -348,7 +341,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
               <Typography as="h2" variant="title-lg" tone="default">
                 Needs Approval
               </Typography>
-              <SkeuoButton to="/app/board" variant="tab" size="sm">
+              <SkeuoButton to="/dashboard/board" variant="tab" size="sm">
                 Open board{pendingApprovalClipCount > 0 ? ` (${pendingApprovalClipCount})` : ""}
               </SkeuoButton>
             </div>
@@ -393,7 +386,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                           </Typography>
                         </div>
                         <SkeuoButton
-                          to={`/app/projects/${proj.id}`}
+                          to={`/dashboard/projects/${proj.id}`}
                           variant={expired ? "tab" : "lime"}
                           size="sm"
                         >
@@ -404,14 +397,13 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                   );
                 })}
               </div>
-          </HardwareChassis> : null}
+          </Card> : null}
         </div>
         ) : null}
 
         {/* Secondary Section: Recent History, Board Summary & Workspace Defaults */}
         <div className="sv-stack-lg" data-testid="dashboard-secondary-section">
-          {projects.length ? <HardwareChassis
-            as="section"
+          {projects.length ? <Card
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-recent-history"
           >
@@ -477,8 +469,8 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                           <SkeuoButton
                             to={
                               proj.status === "configuring" && !expired
-                                ? `/app/configure?projectId=${proj.id}`
-                                : `/app/projects/${proj.id}`
+                                ? `/dashboard/configure?projectId=${proj.id}`
+                                : `/dashboard/projects/${proj.id}`
                             }
                             variant="tab"
                             size="sm"
@@ -510,12 +502,11 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                   );
                 })}
               </div>
-          </HardwareChassis> : null}
+          </Card> : null}
 
           <DashboardSampleClips />
 
-          <HardwareChassis
-            as="section"
+          <Card
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="default-workspace-summary"
           >
@@ -583,7 +574,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                 </RecessedWell>
               ))}
             </div>
-          </HardwareChassis>
+          </Card>
         </div>
       </div>
 

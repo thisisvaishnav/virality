@@ -183,11 +183,11 @@ export function ApprovalBoardPage() {
           }
           actions={
             <>
-              <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
+              <SkeuoButton to="/dashboard/workspaces" variant="tab" size="sm">
                 <Icon name="workspaces" size={15} />
                 <span>Manage destinations</span>
               </SkeuoButton>
-              <SkeuoButton to="/app/configure" variant="lime" size="sm">
+              <SkeuoButton to="/dashboard/configure" variant="lime" size="sm">
                 <Icon name="add" size={15} />
                 <span>Add video &amp; configure</span>
               </SkeuoButton>
@@ -305,7 +305,7 @@ export function ApprovalBoardPage() {
                 title={`No clips in ${ws.name} yet`}
                 description="Add a video, run moment discovery, and render clips to track approvals and publish to YouTube Shorts & Instagram Reels."
                 action={
-                  <SkeuoButton to="/app/configure" variant="lime" size="sm">
+                  <SkeuoButton to="/dashboard/configure" variant="lime" size="sm">
                     Add video &amp; configure
                   </SkeuoButton>
                 }
@@ -446,7 +446,7 @@ export function ApprovalBoardPage() {
 
                                 <div className="sv-cluster sv-gap-xs">
                                   <SkeuoButton
-                                    to={`/app/projects/${clip.projectId}`}
+                                    to={`/dashboard/projects/${clip.projectId}`}
                                     variant="tab"
                                     size="sm"
                                   >

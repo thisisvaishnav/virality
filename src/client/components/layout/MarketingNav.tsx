@@ -98,7 +98,7 @@ export function MarketingNav({
   const auth = useOptionalAuth();
   const publicIdentity = resolvePublicIdentity(auth);
   const resolvedPrimaryCta: MarketingNavLinkItem = publicIdentity
-    ? { label: "Go to app", href: "/app" }
+    ? { label: "Go to app", href: "/dashboard" }
     : primaryCta;
 
   return (

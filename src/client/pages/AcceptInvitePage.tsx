@@ -116,7 +116,7 @@ export function AcceptInvitePage() {
               return;
             }
             setSession(accepted);
-            navigate("/app", { replace: true });
+            navigate("/dashboard", { replace: true });
             return;
           } catch (err: unknown) {
             if (!active) {
@@ -182,7 +182,7 @@ export function AcceptInvitePage() {
         seatId: metadataSeatId
       });
       setSession(accepted);
-      navigate("/app", { replace: true });
+      navigate("/dashboard", { replace: true });
     } catch (err: unknown) {
       if (err instanceof ApiClientError && err.code === "SEAT_SUSPENDED") {
         setPageError(err.message);

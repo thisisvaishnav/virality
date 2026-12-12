@@ -83,9 +83,9 @@ export function StudioHelpPage({ mode }: { mode: StudioHelpMode }) {
 
         {mode === "settings" && (
           <ul className="sv-studio-support-panel sv-studio-support-links" role="list">
-            <li><Link to="/app/workspaces">Workspace settings</Link><p>Manage workspaces, presets, and connected accounts.</p></li>
+            <li><Link to="/dashboard/workspaces">Workspace settings</Link><p>Manage workspaces, presets, and connected accounts.</p></li>
             {session?.actor.isOwner && (
-              <li><Link to="/app/billing">Billing and plan</Link><p>Review your plan and available minutes.</p></li>
+              <li><Link to="/dashboard/billing">Billing and plan</Link><p>Review your plan and available minutes.</p></li>
             )}
             <li><Link to="/privacy">Privacy policy</Link><p>Read how Virality handles your data.</p></li>
           </ul>

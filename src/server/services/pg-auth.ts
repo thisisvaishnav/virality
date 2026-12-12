@@ -636,7 +636,7 @@ export class PgAuthService {
     return {
       ...session,
       pendingSource,
-      redirectTo: pendingSource ? "/app/configure" : "/app"
+      redirectTo: pendingSource ? "/dashboard/configure" : "/dashboard"
     };
   }
 

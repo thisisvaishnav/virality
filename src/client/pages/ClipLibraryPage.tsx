@@ -97,8 +97,8 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
         </p>
       </header>
       <nav className="sv-clip-library-tabs" aria-label="Clip library">
-        <Link to="/app/library" aria-current={mode === "all" ? "page" : undefined}>All Clips</Link>
-        <Link to="/app/library/favorites" aria-current={mode === "favorites" ? "page" : undefined}>Favorites</Link>
+        <Link to="/dashboard/library" aria-current={mode === "all" ? "page" : undefined}>All Clips</Link>
+        <Link to="/dashboard/library/favorites" aria-current={mode === "favorites" ? "page" : undefined}>Favorites</Link>
       </nav>
       <p className="sv-clip-library-storage" role="status">
         {favorites.works
@@ -149,7 +149,7 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
                     {formatDuration(clip.durationSec)} · {clip.resolution}
                     {" · "}{clip.isExpired ? "Expired" : STATUS_LABELS[clip.approvalStatus]}
                   </p>
-                  <Link to={`/app/projects/${encodeURIComponent(clip.projectId)}`}
+                  <Link to={`/dashboard/projects/${encodeURIComponent(clip.projectId)}`}
                     aria-label={`Review project for ${clip.title}`}>Review project</Link>
                 </div>
               </li>
@@ -164,7 +164,7 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
               ? "Star a clip in All Clips to find it here."
               : "Clips appear here after they finish rendering."}
           </p>
-          <Link to={mode === "favorites" ? "/app/library" : "/app"}>
+          <Link to={mode === "favorites" ? "/dashboard/library" : "/dashboard"}>
             {mode === "favorites" ? "Browse all clips" : "Go to dashboard"}
           </Link>
         </div>

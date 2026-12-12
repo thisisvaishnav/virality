@@ -1,23 +1,34 @@
 import { useCallback, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
+import { canonicalDashboardUrl } from "../../shared/dashboard-path.js";
+
 export interface RouteLocation {
   pathname: string;
   search: string;
+  hash: string;
 }
 
 function readLocation(): RouteLocation {
   if (typeof window === "undefined") {
-    return { pathname: "/", search: "" };
+    return { pathname: "/", search: "", hash: "" };
   }
   return {
-    pathname: window.location.pathname || "/",
-    search: window.location.search || ""
+    pathname: canonicalDashboardUrl(window.location.pathname || "/"),
+    search: window.location.search || "",
+    hash: window.location.hash || ""
   };
 }
 
 const listeners = new Set<() => void>();
 
+function replaceLegacyDashboardUrl(): void {
+  const { pathname, search, hash } = window.location;
+  const canonical = canonicalDashboardUrl(pathname);
+  if (canonical !== pathname) window.history.replaceState(window.history.state, "", canonical + search + hash);
+}
+
 export function navigate(to: string, options?: { replace?: boolean }): void {
+  to = canonicalDashboardUrl(to);
   if (options?.replace) {
     window.history.replaceState(null, "", to);
   } else {
@@ -32,12 +43,18 @@ export function useLocation(): RouteLocation {
   const [loc, setLoc] = useState<RouteLocation>(() => readLocation());
 
   useEffect(() => {
-    const sync = () => setLoc(readLocation());
+    const sync = () => {
+      replaceLegacyDashboardUrl();
+      setLoc(readLocation());
+    };
     listeners.add(sync);
+    replaceLegacyDashboardUrl();
     window.addEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
     return () => {
       listeners.delete(sync);
       window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
     };
   }, []);
 
@@ -68,5 +85,5 @@ export function Link({ to, onClick, ...rest }: LinkProps) {
     [onClick, to]
   );
 
-  return <a href={to} onClick={handleClick} {...rest} />;
+  return <a href={canonicalDashboardUrl(to)} onClick={handleClick} {...rest} />;
 }

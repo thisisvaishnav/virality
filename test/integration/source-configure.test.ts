@@ -197,7 +197,7 @@ describe("Source ingestion and prefilled Configure", () => {
     });
 
     expect(owner.bootstrapBody.pendingSource?.url).toBe(pendingUrl);
-    expect(owner.bootstrapBody.redirectTo).toBe("/app/configure");
+    expect(owner.bootstrapBody.redirectTo).toBe("/dashboard/configure");
 
     // Unsupported format rejected cleanly
     const badForm = new FormData();

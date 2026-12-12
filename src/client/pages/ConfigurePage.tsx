@@ -1367,7 +1367,7 @@ export function ConfigurePage({
                       Switch between saved client setups or save these overrides as a reusable preset.
                     </Typography>
                   </div>
-                  <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
+                  <SkeuoButton to="/dashboard/workspaces" variant="tab" size="sm">
                     Manage workspaces &amp; presets
                   </SkeuoButton>
                 </div>

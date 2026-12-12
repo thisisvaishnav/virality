@@ -63,7 +63,7 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
   const availableClips = calendarData?.clips.filter((clip) => clip.renderStatus === "ready" && !clip.isExpired) ?? [];
 
   const renderPost = ({ clip, job, time }: CalendarPost) => (
-    <Link className="sv-calendar-post" to={`/app/projects/${clip.projectId}`} key={job.id} data-state={job.status}>
+    <Link className="sv-calendar-post" to={`/dashboard/projects/${clip.projectId}`} key={job.id} data-state={job.status}>
       <span className="sv-calendar-post-title">{job.title}</span>
       <span>{timeFormat.format(time)} · {job.platform === "youtube" ? "YouTube" : "Instagram"}</span>
       <span className="sv-calendar-post-status">{STATUS_LABEL[job.status]}</span>
@@ -75,7 +75,7 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
       <section className="sv-publishing-calendar">
         <PageHeader eyebrow="Publishing" title="Calendar" description="See what’s scheduled and what’s already live."
           actions={<>
-            <SkeuoButton variant="tab" to="/app/configure?source=upload"><Icon name="upload" size={16} /> Upload local video</SkeuoButton>
+            <SkeuoButton variant="tab" to="/dashboard/configure?source=upload"><Icon name="upload" size={16} /> Upload local video</SkeuoButton>
             <SkeuoButton variant="lime" onClick={() => canPost ? setPickerOpen(true) : setPaywallOpen(true)}>
               <Icon name="add" size={17} /> Schedule post
             </SkeuoButton>
@@ -128,7 +128,7 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
           {loadFailed ? <p>Unable to load clips. Try again from the calendar.</p>
           : !calendarData ? <p role="status">Loading clips…</p>
           : !availableClips.length ? <><p>No rendered clips are ready in this workspace yet.</p>
-            <SkeuoButton to="/app/library" variant="tab">Open clip library</SkeuoButton></>
+            <SkeuoButton to="/dashboard/library" variant="tab">Open clip library</SkeuoButton></>
           : availableClips.map((clip) => <button key={clip.id} type="button" onClick={() => {
               setPickerOpen(false);
               setClipId(clip.id);

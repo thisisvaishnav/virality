@@ -30,14 +30,14 @@ async function signupAndVerify(
   }
 
   await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
+  await page.waitForURL((url) => url.pathname === "/dashboard");
 }
 
 async function ingestAnalyzeAndRenderTopN(
   page: Page,
   topN: number
 ): Promise<void> {
-  await page.goto(`${new URL(page.url()).origin}/app/configure`, {
+  await page.goto(`${new URL(page.url()).origin}/dashboard/configure`, {
     waitUntil: "networkidle"
   });
   await page
@@ -80,7 +80,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await ingestAnalyzeAndRenderTopN(page, 2);
 
     await page.getByTestId("review-board-link").click();
-    await page.waitForURL("**/app/board");
+    await page.waitForURL("**/dashboard/board");
     await page.getByTestId("board-destinations-banner").waitFor({ state: "visible" });
 
     await page.locator('[data-testid^="board-publish-btn-"]').first().click();
@@ -134,7 +134,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
 
     // 2. Upgrade to Pro and create a new client workspace "Creator Studio" (no social connections yet)
     await page.getByRole("link", { name: "Billing" }).click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
     await page.getByTestId("checkout-pro-btn").click();
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="billing-current-plan-badge"]');
@@ -142,7 +142,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     });
 
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await page.waitForURL("**/app/workspaces");
+    await page.waitForURL("**/dashboard/workspaces");
     await page.getByTestId("new-workspace-btn").click();
     await page.getByLabel("Workspace name").fill("Creator Studio");
     await page.getByLabel("Creator name").fill("Sam Creator");
@@ -156,7 +156,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
 
     // 4. Paid Dashboard prioritizes real work over history, without an empty queue
     await page.getByRole("link", { name: "Dashboard" }).click();
-    await page.waitForURL("**/app");
+    await page.waitForURL("**/dashboard");
     await page.getByTestId("dashboard-projects-section").waitFor({ state: "visible" });
     await page.getByTestId("dashboard-secondary-section").waitFor({ state: "visible" });
 
@@ -171,7 +171,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
 
     // Quick link to Approval Board works
     await page.getByTestId("dashboard-board-link").click();
-    await page.waitForURL("**/app/board");
+    await page.waitForURL("**/dashboard/board");
 
     // 5. Approval Board displays destination labels, excludes TikTok, and allows status transitions
     const destBannerText =
@@ -335,7 +335,8 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     assert.equal(socialPublish.publishedPosts[2]?.platform, "instagram");
 
     // The publishing calendar reads this workspace's real publish jobs and reuses the schedule form.
-    await page.goto(`${server.baseUrl}/app/calendar`, { waitUntil: "networkidle" });
+    await page.goto(`${server.baseUrl}/app/calendar?view=month#calendar`, { waitUntil: "networkidle" });
+    await page.waitForURL("**/dashboard/calendar?view=month#calendar");
     await page.getByRole("heading", { name: "Calendar", exact: true }).waitFor();
     assert.equal(await page.getByRole("link", { name: "Calendar", exact: true }).getAttribute("aria-current"), "page");
     const month = page.locator(".sv-calendar-month h2");
@@ -370,7 +371,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await page.setViewportSize({ width: 390, height: 950 });
     if (previewDir) await page.screenshot({ path: join(previewDir, "virality-calendar-mobile.png") });
     await page.getByRole("link", { name: "Upload local video" }).click();
-    await page.waitForURL("**/app/configure?source=upload");
+    await page.waitForURL("**/dashboard/configure?source=upload");
     await page.getByLabel("Upload video file").waitFor({ state: "visible" });
     assert.equal(await page.getByLabel("Upload video file").evaluate((input) => input === document.activeElement), true);
 
@@ -379,7 +380,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await ingestAnalyzeAndRenderTopN(page, 1);
 
     await page.getByTestId("review-board-link").click();
-    await page.waitForURL("**/app/board");
+    await page.waitForURL("**/dashboard/board");
     const proposalBanner = page.getByTestId("auto-generate-proposal-banner");
     await proposalBanner.waitFor({ state: "visible" });
 

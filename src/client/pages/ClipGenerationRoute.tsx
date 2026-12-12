@@ -36,7 +36,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   } | null>(null);
   const [locallyHidden, setLocallyHidden] = useState(false);
   const [hiding, setHiding] = useState(false);
-  const launchPath = dashboard ? "/app" : "/app/configure";
+  const launchPath = dashboard ? "/dashboard" : "/dashboard/configure";
   const starting = !jobId && launch?.jobId === null && launch.path === launchPath && launch.workspaceId === workspaceId;
   const startingStatus = useRef<HTMLDivElement>(null);
 
@@ -98,7 +98,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
     onAnalysisQueued: (id: string) => {
       if (window.location.pathname !== launchPath) return;
       setLaunch((current) => current?.path === launchPath ? { ...current, jobId: id } : current);
-      navigate(`/app/jobs/${id}`);
+      navigate(`/dashboard/jobs/${id}`);
     }
   };
 
@@ -108,8 +108,8 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
         <div className={jobId || starting ? "sv-job-studio" : undefined}>
           {jobId || starting ? (
             <nav aria-label="Breadcrumb" className="sv-job-breadcrumb">
-              <Link to="/app">Dashboard</Link><span aria-hidden="true">/</span>
-              <Link to="/app/library">Clips</Link><span aria-hidden="true">/</span>
+              <Link to="/dashboard">Dashboard</Link><span aria-hidden="true">/</span>
+              <Link to="/dashboard/library">Clips</Link><span aria-hidden="true">/</span>
               <span aria-current="page">Processing</span>
             </nav>
           ) : null}

@@ -15,7 +15,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { resolvePostAuthRedirect } from "../lib/auth-helpers.js";
+import { consumeDashboardReturn, resolvePostAuthRedirect } from "../lib/auth-helpers.js";
 import { readPendingAuthIntent, readStoredPendingSource } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
 import { getSupabaseClient } from "../lib/supabase.js";
@@ -70,7 +70,8 @@ export function LoginPage() {
         pendingSource: session.pendingSource ?? pendingSource,
         pendingIntent
       });
-      navigate(nextRoute);
+      const returnTo = consumeDashboardReturn();
+      navigate(returnTo ?? nextRoute, { replace: Boolean(returnTo) });
     } catch (error) {
       if (error instanceof ApiClientError) {
         setErrorMessage(error.message);

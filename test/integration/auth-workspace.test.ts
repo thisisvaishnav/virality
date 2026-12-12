@@ -88,7 +88,7 @@ describe("Auth bootstrap, verification, and default workspace", () => {
 
     expect(verified.user.email).toBe("creator@example.com");
     expect(verified.user.plan).toBe("free_trial");
-    expect(verified.redirectTo).toBe("/app");
+    expect(verified.redirectTo).toBe("/dashboard");
     expect(verified.pendingSource).toBeNull();
     expect(verified.workspaces).toHaveLength(1);
     expect(verified.activeWorkspace.isDefault).toBe(true);
@@ -115,7 +115,7 @@ describe("Auth bootstrap, verification, and default workspace", () => {
     expect(repeatBody.workspaces).toHaveLength(1);
   });
 
-  it("preserves pending source URL/metadata across bootstrap, resumes to /app/configure, and attributes landing analytics", async () => {
+  it("preserves pending source URL/metadata across bootstrap, resumes to /dashboard/configure, and attributes landing analytics", async () => {
     const sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
     const pasteRes = await harness.instance.app.request("/api/public/youtube-metadata", {
       method: "POST",
@@ -145,7 +145,7 @@ describe("Auth bootstrap, verification, and default workspace", () => {
       }
     });
 
-    expect(owner.bootstrapBody.redirectTo).toBe("/app/configure");
+    expect(owner.bootstrapBody.redirectTo).toBe("/dashboard/configure");
     expect(owner.bootstrapBody.pendingSource?.url).toBe(sourceUrl);
     expect(owner.bootstrapBody.pendingSource?.meta?.videoId).toBe("dQw4w9WgXcQ");
 

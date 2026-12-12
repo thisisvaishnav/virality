@@ -325,7 +325,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             {error ?? "Project not found."}
           </Banner>
           <div>
-            <SkeuoButton to="/app/configure" variant="lime" size="md">
+            <SkeuoButton to="/dashboard/configure" variant="lime" size="md">
               Back to Configure
             </SkeuoButton>
           </div>
@@ -546,7 +546,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         onDeleted={({ target, preservedPublishedPostsCount }) => {
           setDeleteTarget(null);
           if (target.kind === "project") {
-            navigate("/app");
+            navigate("/dashboard");
             return;
           }
           if (target.kind === "clip") {

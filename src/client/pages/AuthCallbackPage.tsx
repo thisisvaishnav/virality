@@ -15,7 +15,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { parseAuthCallbackParams, resolvePostAuthRedirect } from "../lib/auth-helpers.js";
+import { consumeDashboardReturn, parseAuthCallbackParams, resolvePostAuthRedirect } from "../lib/auth-helpers.js";
 import {
   readPendingAuthIntent,
   readStoredPendingSource
@@ -30,7 +30,7 @@ type CallbackOutcome =
   | {
       kind: "session";
       session: VerifyEmailResultDto;
-      redirectTo: "/app/configure" | "/app";
+      redirectTo: "/dashboard/configure" | "/dashboard";
     };
 
 async function processCallbackOnce(key: string, search: string, hash: string): Promise<CallbackOutcome> {
@@ -72,7 +72,7 @@ async function processCallbackOnce(key: string, search: string, hash: string): P
     return {
       kind: "session",
       session: mergedSession,
-      redirectTo: redirectTo === "/app/configure" ? "/app/configure" : "/app"
+      redirectTo: redirectTo === "/dashboard/configure" ? "/dashboard/configure" : "/dashboard"
     };
   })();
 
@@ -115,7 +115,7 @@ export function AuthCallbackPage() {
           activeWorkspaceConnections: outcome.session.activeWorkspaceConnections
         });
         setStatus("verified");
-        navigate(outcome.redirectTo, { replace: true });
+        navigate(consumeDashboardReturn() ?? outcome.redirectTo, { replace: true });
       })
       .catch((error: unknown) => {
         if (!active) {

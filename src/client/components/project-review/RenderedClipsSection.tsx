@@ -354,7 +354,7 @@ export function RenderedClipsSection({
             </SkeuoBadge>
           ) : null}
           <SkeuoButton
-            to="/app/board"
+            to="/dashboard/board"
             variant="tab"
             size="sm"
             data-testid="review-board-link"

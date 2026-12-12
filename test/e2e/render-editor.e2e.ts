@@ -23,7 +23,7 @@ function createDeferred<T>() {
 
 async function analyzeDefaultVideo(page: Page): Promise<void> {
   await page.getByRole("link", { name: "Add video & configure" }).click();
-  await page.waitForURL("**/app/configure");
+  await page.waitForURL("**/dashboard/configure");
 
   await page
     .getByLabel("YouTube source URL")

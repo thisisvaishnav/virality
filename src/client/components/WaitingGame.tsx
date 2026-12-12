@@ -392,7 +392,7 @@ export function WaitingGame({
               Game paused.
             </Typography>
             <SkeuoButton
-              to={`/app/projects/${projectId}`}
+              to={`/dashboard/projects/${projectId}`}
               variant="lime"
               size="md"
               data-testid="waiting-game-view-clips-btn"

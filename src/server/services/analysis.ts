@@ -732,7 +732,7 @@ export class AnalysisService {
           to: userRows[0].email,
           projectId: context.project.id,
           projectTitle: context.project.title,
-          projectUrl: `/app/projects/${context.project.id}`,
+          projectUrl: `/dashboard/projects/${context.project.id}`,
           clipCount: qualifying.length
         });
       }

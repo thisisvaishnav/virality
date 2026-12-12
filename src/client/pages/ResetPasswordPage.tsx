@@ -95,7 +95,7 @@ export function ResetPasswordPage() {
       }
       setSuccess(true);
       await refreshSession();
-      navigate("/app", { replace: true });
+      navigate("/dashboard", { replace: true });
     } catch (err: unknown) {
       setErrorMessage(
         err instanceof Error ? err.message : "Could not update password. Please try again."
@@ -152,7 +152,7 @@ export function ResetPasswordPage() {
                 <Typography as="p" variant="body-md" tone="muted">
                   Your password has been updated. Redirecting to your Workspace...
                 </Typography>
-                <SkeuoButton variant="lime" size="lg" to="/app">
+                <SkeuoButton variant="lime" size="lg" to="/dashboard">
                   Continue to Virality
                 </SkeuoButton>
               </div>

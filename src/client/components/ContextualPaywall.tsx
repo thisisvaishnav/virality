@@ -122,7 +122,7 @@ export function ContextualPaywall({
         // Non-fatal analytics failure
       });
     onClose();
-    navigate("/app/billing");
+    navigate("/dashboard/billing");
   };
 
   return (

@@ -1,3 +1,4 @@
+import { canonicalDashboardUrl } from "../../shared/dashboard-path.js";
 import type { PendingSource } from "../../shared/types.js";
 import type { PendingAuthIntent, StorageLike } from "./pending-source.js";
 
@@ -32,21 +33,21 @@ export function parseAuthCallbackParams(search: string, hash: string): AuthCallb
 
 export function resolvePostAuthRedirect(input: {
   isRecovery?: boolean;
-  bootstrapRedirectTo?: "/app/configure" | "/app";
+  bootstrapRedirectTo?: "/dashboard/configure" | "/dashboard" | "/app/configure" | "/app";
   pendingSource: PendingSource | null;
   pendingIntent: PendingAuthIntent | null;
-}): "/reset-password" | "/app/configure" | "/app" {
+}): "/reset-password" | "/dashboard/configure" | "/dashboard" {
   if (input.isRecovery) {
     return "/reset-password";
   }
   if (
-    input.bootstrapRedirectTo === "/app/configure" ||
+    (input.bootstrapRedirectTo && canonicalDashboardUrl(input.bootstrapRedirectTo) === "/dashboard/configure") ||
     input.pendingSource !== null ||
     input.pendingIntent === "upload"
   ) {
-    return "/app/configure";
+    return "/dashboard/configure";
   }
-  return "/app";
+  return "/dashboard";
 }
 
 function resolveLocalStorage(storage?: StorageLike | null): StorageLike | null {
@@ -115,4 +116,34 @@ export function buildRequestHeaders(
     headers.set("content-type", "application/json");
   }
   return headers;
+}
+
+const DASHBOARD_RETURN_KEY = "virality.dashboardReturn";
+
+export function safeDashboardReturn(path: string | null): string | null {
+  if (!path || path.includes("\\")) return null;
+  const canonical = canonicalDashboardUrl(path);
+  if (!/^\/dashboard(?:\/|\?|#|$)/.test(canonical)) return null;
+  const parsed = new URL(canonical, "https://virality.invalid");
+  return /^\/dashboard(?:\/|$)/.test(parsed.pathname) ? canonical : null;
+}
+
+export function rememberDashboardReturn(path: string): void {
+  const valid = safeDashboardReturn(path);
+  if (!valid) return;
+  try {
+    window.sessionStorage.setItem(DASHBOARD_RETURN_KEY, valid);
+  } catch {
+    // Sign-in still works when storage is unavailable.
+  }
+}
+
+export function consumeDashboardReturn(): string | null {
+  try {
+    const saved = window.sessionStorage.getItem(DASHBOARD_RETURN_KEY);
+    window.sessionStorage.removeItem(DASHBOARD_RETURN_KEY);
+    return safeDashboardReturn(saved);
+  } catch {
+    return null;
+  }
 }

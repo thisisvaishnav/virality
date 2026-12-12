@@ -51,7 +51,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await page.goto(`${server.baseUrl}${verificationEmail.verifyUrl}`, {
       waitUntil: "networkidle"
     });
-    await page.waitForURL("**/app/configure");
+    await page.waitForURL("**/dashboard/configure");
 
     // Wait for configure-context (configure_viewed) to settle
     await page.waitForFunction(() => {
@@ -110,11 +110,11 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
       (await postTrialEventsRes.json()) as AnalyticsEventsResponseDto;
     assert.equal(postTrialEvents.summary.trialClipDownloaded, true);
 
-    // 7. Click Post (contextual paywall) -> click Upgrade -> upgrade_clicked -> /app/billing
+    // 7. Click Post (contextual paywall) -> click Upgrade -> upgrade_clicked -> /dashboard/billing
     await page.locator('[data-testid^="post-clip-btn-"]').first().click();
     await page.getByTestId("contextual-paywall").waitFor({ state: "visible" });
     await page.getByTestId("paywall-upgrade-btn").click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
 
     // 8. Checkout Pro -> upgrade_completed
     await page.getByTestId("checkout-pro-btn").click();
@@ -125,7 +125,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
 
     // 9. Create client workspace -> workspace_created
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await page.waitForURL("**/app/workspaces");
+    await page.waitForURL("**/dashboard/workspaces");
     await page.getByTestId("new-workspace-btn").click();
     await page.getByLabel("Workspace name").fill("Benchmark Client Studio");
     await page.getByLabel("Creator name").fill("Alex Benchmark");
@@ -133,7 +133,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await assertActiveCreatorWorkspace(page, "Benchmark Client Studio", "Alex Benchmark");
 
     // 10. Generate & render in new client workspace, publish -> publish_clicked & publish_completed
-    await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+    await page.goto(`${server.baseUrl}/dashboard/configure`, { waitUntil: "networkidle" });
     await page
       .getByLabel("YouTube source URL")
       .fill("https://www.youtube.com/watch?v=pub_bench_01");
@@ -143,7 +143,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await openCompletedClips(page);
     await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
-    const proProjectId = page.url().split("/app/projects/")[1]!;
+    const proProjectId = page.url().split("/dashboard/projects/")[1]!;
 
     await page.getByLabel("Top N:").fill("1");
     await page.getByTestId("generate-top-n-btn").click();
@@ -159,7 +159,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     });
 
     await page.getByTestId("review-board-link").click();
-    await page.waitForURL("**/app/board");
+    await page.waitForURL("**/dashboard/board");
     await page.locator('[data-testid^="board-publish-btn-"]').first().click();
     await page.getByTestId("publish-modal").waitFor({ state: "visible" });
     await page.getByTestId("publish-submit-btn").click();
@@ -185,7 +185,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     );
     assert.equal(failRenderRes.status(), 202);
 
-    await page.goto(`${server.baseUrl}/app/projects/${proProjectId}`, {
+    await page.goto(`${server.baseUrl}/dashboard/projects/${proProjectId}`, {
       waitUntil: "networkidle"
     });
     await page.waitForFunction(() => {

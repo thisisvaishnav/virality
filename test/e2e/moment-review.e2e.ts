@@ -19,7 +19,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       // Moment Review multi-run & 20-clip ceiling tests exercise paid Pro capacity
       await upgradeToProViaApi(page, server.baseUrl);
       await page.getByRole("link", { name: "Add video & configure" }).click();
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
 
       // Verify only the 4 launch clip types exist
       const clipOptions = await page
@@ -174,7 +174,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
 
       // Switch to Topic Clips and verify #1 moment shifts visibly
       await page.getByRole("link", { name: "Adjust settings in Configure" }).click();
-      await page.waitForURL("**/app/configure?projectId=**");
+      await page.waitForURL("**/dashboard/configure?projectId=**");
       await page.getByLabel("1. Clip type").selectOption("topic_clips");
       await page.getByTestId("generate-clips-btn").click();
       await openCompletedClips(page);
@@ -200,7 +200,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await signupAndVerifyOwner(page, server.baseUrl, "zero.and.cap.e2e@example.com");
       await upgradeToProViaApi(page, server.baseUrl);
       await page.getByRole("link", { name: "Add video & configure" }).click();
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
 
       await page
         .getByLabel("YouTube source URL")
@@ -234,7 +234,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
         headers: await getBearerHeaders(page),
         data: { plan: "pro", interval: "monthly" }
       });
-      await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+      await page.goto(`${server.baseUrl}/dashboard/configure`, { waitUntil: "networkidle" });
       await page
         .getByLabel("YouTube source URL")
         .fill("https://www.youtube.com/watch?v=long_vid_001");
