@@ -209,6 +209,7 @@ export class RenderService {
     ledger: LedgerService,
     analytics: AnalyticsService,
     trial: TrialService,
+    private readonly readSourceCues: (sourceId: string, language: string) => Promise<TranscriptCueDto[]>,
     workspaces?: WorkspaceService
   ) {
     this.pg = pg;
@@ -250,46 +251,15 @@ export class RenderService {
     return { resolution: "720p", watermarked: true };
   }
 
-  private async getCachedCues(
-    sourceId: string,
-    language: string
-  ): Promise<TranscriptCueDto[]> {
-    if (!isUuid(sourceId)) {
-      return [];
-    }
-    const sql = requirePg(this.pg);
-    const rows = await sql<Array<{ cues: unknown }>>`
-      SELECT cues
-      FROM cached_transcripts
-      WHERE source_id = ${sourceId} AND language = ${language}
-      ORDER BY created_at DESC
-      LIMIT 1
-    `;
-    if (!rows[0]) return [];
-    return parseJsonSafe(rows[0].cues, z.array(captionCueSchema), []);
-  }
-
   private buildInitialCues(
     cachedCues: TranscriptCueDto[],
     moment: MomentCandidateRow
   ): TranscriptCueDto[] {
-    const overlapping = cachedCues.filter(
-      (cue) => cue.endSec >= moment.start_sec && cue.startSec <= moment.end_sec
+    // Keep the original source timing for later edits. The renderer alone shifts
+    // it into the final clip's clock; a boundary-touching cue has zero overlap.
+    return cachedCues.filter((cue) =>
+      cue.endSec > moment.start_sec && cue.startSec < moment.end_sec
     );
-    if (overlapping.length > 0) {
-      return overlapping.map((cue) => ({
-        startSec: Math.max(moment.start_sec, cue.startSec),
-        endSec: Math.min(moment.end_sec, Math.max(moment.start_sec + 1, cue.endSec)),
-        text: cue.text
-      }));
-    }
-    return [
-      {
-        startSec: moment.start_sec,
-        endSec: moment.end_sec,
-        text: moment.transcript_excerpt || moment.summary
-      }
-    ];
   }
 
   private async getOwnedClipContext(
@@ -376,6 +346,8 @@ export class RenderService {
           clipId: clip.id,
           momentId: clip.momentId,
           sourceId: input.sourceId,
+          accountId: input.userId,
+          workspaceId: clip.workspaceId,
           title: clip.title,
           startSec: clip.startSec,
           endSec: clip.endSec,
@@ -417,15 +389,41 @@ export class RenderService {
         const mediaUrl = `/api/clips/${input.clipId}/download`;
         const renderOutput = result;
         const shouldTrackFirstClip = await runPgTransaction(sql, async (tx) => {
-          await tx`
+          // Lock in the same clip → source order as project deletion.
+          const [liveClip] = await tx<Array<{ id: string }>>`
+            SELECT id FROM clips WHERE id = ${input.clipId} AND deleted_at IS NULL
+              AND render_status = 'rendering' FOR UPDATE
+          `;
+          if (!liveClip) return false;
+          const [liveSource] = await tx<Array<{ id: string }>>`
+            SELECT id FROM sources WHERE id = ${input.sourceId} AND account_id = ${input.userId}
+              AND deleted_at IS NULL AND status = 'ready'
+              AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
+            FOR SHARE
+          `;
+          if (!liveSource) {
+            await tx`
+              UPDATE clips SET render_status = 'failed', render_error = 'Source media is no longer available.'
+              WHERE id = ${input.clipId}
+            `;
+            return false;
+          }
+          const [updated] = await tx<Array<{ id: string }>>`
             UPDATE clips
             SET render_status = 'ready',
                 auto_retry_count = ${autoRetryCount},
                 render_error = NULL,
                 media_url = ${mediaUrl},
                 vtt_content = ${renderOutput.vttContent}
-            WHERE id = ${input.clipId}
+            WHERE id = ${input.clipId} AND deleted_at IS NULL AND render_status = 'rendering'
+              AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
+              AND EXISTS (
+                SELECT 1 FROM projects p WHERE p.id = clips.project_id AND p.account_id = ${input.userId}
+                  AND p.status NOT IN ('expired', 'deleted') AND p.deleted_at IS NULL
+              )
+            RETURNING id
           `;
+          if (!updated) return false;
           await this.mediaStorage.putRenderedMedia(
             input.clipId,
             renderOutput.mediaBytes,
@@ -610,7 +608,7 @@ export class RenderService {
     await this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
 
     const { resolution, watermarked } = await this.resolveOutputTierForUser(input.userId);
-    const cachedCues = await this.getCachedCues(details.source.id, details.config.language);
+    const cachedCues = await this.readSourceCues(details.source.id, details.config.language);
     const defaultAppearance: ClipAppearanceDto = {
       captionStyle: details.config.captionStyle,
       fontFamily: details.config.fontFamily,
@@ -771,7 +769,7 @@ export class RenderService {
     const nextStart = input.startSec ?? clip.startSec;
     const nextEnd = input.endSec ?? clip.endSec;
 
-    if (nextStart < 0 || nextEnd <= nextStart) {
+    if (!Number.isFinite(nextStart) || !Number.isFinite(nextEnd) || nextStart < 0 || nextEnd <= nextStart) {
       throw new AppError(
         400,
         "INVALID_BOUNDARIES",

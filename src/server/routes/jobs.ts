@@ -57,6 +57,7 @@ export function createJobRoutes(
     const auth = c.get("auth");
     const jobId = c.req.param("id");
     const status = await queueService.getJobStatus(jobId, auth.user.id, auth.actor.seatId);
+    queueService.resumeQueuedWork(status.job);
     return c.json(status, 200);
   });
 
