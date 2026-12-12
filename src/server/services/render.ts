@@ -209,6 +209,7 @@ export class RenderService {
     ledger: LedgerService,
     analytics: AnalyticsService,
     trial: TrialService,
+    private readonly readSourceCues: (sourceId: string, language: string) => Promise<TranscriptCueDto[]>,
     workspaces?: WorkspaceService
   ) {
     this.pg = pg;
@@ -248,25 +249,6 @@ export class RenderService {
       return { resolution: "1080p", watermarked: false };
     }
     return { resolution: "720p", watermarked: true };
-  }
-
-  private async getCachedCues(
-    sourceId: string,
-    language: string
-  ): Promise<TranscriptCueDto[]> {
-    if (!isUuid(sourceId)) {
-      return [];
-    }
-    const sql = requirePg(this.pg);
-    const rows = await sql<Array<{ cues: unknown }>>`
-      SELECT cues
-      FROM cached_transcripts
-      WHERE source_id = ${sourceId} AND language = ${language}
-      ORDER BY created_at DESC
-      LIMIT 1
-    `;
-    if (!rows[0]) return [];
-    return parseJsonSafe(rows[0].cues, z.array(captionCueSchema), []);
   }
 
   private buildInitialCues(
@@ -626,7 +608,7 @@ export class RenderService {
     await this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
 
     const { resolution, watermarked } = await this.resolveOutputTierForUser(input.userId);
-    const cachedCues = await this.getCachedCues(details.source.id, details.config.language);
+    const cachedCues = await this.readSourceCues(details.source.id, details.config.language);
     const defaultAppearance: ClipAppearanceDto = {
       captionStyle: details.config.captionStyle,
       fontFamily: details.config.fontFamily,
