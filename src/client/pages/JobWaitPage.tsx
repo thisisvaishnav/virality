@@ -70,6 +70,7 @@ export function JobWaitPage({
 }) {
   const [data, setData] = useState<JobStatusResponseDto | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
   const [tipIndex, setTipIndex] = useState(0);
@@ -84,6 +85,7 @@ export function JobWaitPage({
     let cancelled = false;
     let timerId: number | null = null;
     let hasStatus = false;
+    let retryDelay = 1000;
 
     const poll = async () => {
       try {
@@ -91,6 +93,8 @@ export function JobWaitPage({
         if (cancelled) return;
         hasStatus = true;
         setData(next);
+        setRetrying(false);
+        retryDelay = 1000;
         setError(null);
         reportStatus(jobId, next);
         if (next.job.status !== "completed" && next.job.status !== "failed") {
@@ -98,8 +102,15 @@ export function JobWaitPage({
         }
       } catch (err: unknown) {
         if (cancelled) return;
-        setError(err instanceof ApiClientError ? err.message : "Unable to load processing status.");
-        if (!hasStatus) reportStatus(jobId, null);
+        if (!(err instanceof ApiClientError) || err.status === 429 || err.status >= 500) {
+          setRetrying(true);
+          timerId = window.setTimeout(() => void poll(), retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 8000);
+        } else {
+          setRetrying(false);
+          setError(err.message);
+          if (!hasStatus) reportStatus(jobId, null);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -173,7 +184,7 @@ export function JobWaitPage({
     );
   }
 
-  if (error && !data) {
+  if (error) {
     return (
       <>
         <div className="sv-wait-layout">
@@ -193,7 +204,13 @@ export function JobWaitPage({
   }
 
   if (!data) {
-    return null;
+    return retrying ? (
+      <div className="sv-wait-layout">
+        <Banner tone="warning" role="status" testId="job-status-reconnecting">
+          Reconnecting to processing status…
+        </Banner>
+      </div>
+    ) : null;
   }
 
   const { job, project, source, congestionNotice } = data;
@@ -204,6 +221,11 @@ export function JobWaitPage({
   return (
     <>
       <div className="sv-stack-lg sv-wait-layout" data-testid="job-wait-page">
+        {retrying ? (
+          <Banner tone="warning" role="status" testId="job-status-reconnecting">
+            Reconnecting to processing status…
+          </Banner>
+        ) : null}
         <div className="sv-row-between sv-row-wrap sv-gap-lg">
           <div className="sv-stack-xs sv-min-0">
             <div className="sv-cluster sv-gap-sm">

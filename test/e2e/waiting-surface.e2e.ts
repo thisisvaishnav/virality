@@ -358,12 +358,38 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         return document.querySelector('[data-testid="waiting-game-ready-overlay"]') === null;
       });
 
-      // Complete job while playing -> clear "Your clips are ready" interruption + paused redirect + title update
+      // Lose one status response mid-job, then finish without reloading.
+      let interrupted = false;
+      await page.route("**/api/jobs/**", async (route) => {
+        if (!interrupted && route.request().method() === "GET") {
+          interrupted = true;
+          await route.abort("connectionreset");
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByTestId("job-status-reconnecting").waitFor({ state: "visible" });
+      assert.equal(interrupted, true);
+
+      // Complete job while playing: freeze the last frame until View clips is clicked.
       gate.releaseTranscribe();
       await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
       const interruptionText =
         (await page.getByTestId("waiting-game-ready-interruption").textContent()) ?? "";
       assert.match(interruptionText, /Your clips are ready/);
+      assert.equal(await page.getByTestId("job-status-reconnecting").count(), 0);
+      const canvas = page.getByTestId("waiting-game-canvas");
+      const getFrame = () => canvas.evaluate((el) => {
+        const frame = el as HTMLCanvasElement;
+        return {
+          image: frame.toDataURL(),
+          alpha: frame.getContext("2d")?.getImageData(2, 2, 1, 1).data[3]
+        };
+      });
+      const frozen = await getFrame();
+      assert.equal(frozen.alpha, 255, "Completion must keep the rendered game frame");
+      await page.keyboard.press("Space");
+      assert.deepEqual(await getFrame(), frozen, "A flap must not alter the completed frame");
       assert.match(await page.title(), /Your clips are ready/);
       await page.waitForTimeout(350);
       assert.match(page.url(), /\/app\/jobs\//);
@@ -951,13 +977,12 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
       assert.equal(await soundBtn.isDisabled(), true);
 
-      const canvasCleared = await page.evaluate(() => {
-        const canvas = document.querySelector(
-          '[data-testid="waiting-game-canvas"]'
-        ) as HTMLCanvasElement | null;
-        return canvas !== null && canvas.width === 0 && canvas.height === 0;
-      });
-      assert.equal(canvasCleared, true);
+      const completedCanvas = page.getByTestId("waiting-game-canvas");
+      assert.equal(await completedCanvas.getAttribute("tabindex"), "-1");
+      assert.equal(await completedCanvas.evaluate((el) => {
+        const canvas = el as HTMLCanvasElement;
+        return canvas.getContext("2d")?.getImageData(2, 2, 1, 1).data[3];
+      }), 255, "Tearing down listeners and audio must retain the paused frame");
 
       // Run 4b: Teardown on navigation unmount (leave wait page safely)
       await server.instance.services.queue.waitForIdle();

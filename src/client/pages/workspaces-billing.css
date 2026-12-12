@@ -46,11 +46,6 @@
   align-items: start;
 }
 
-@media (min-width: 960px) {
-  .sv-wb-workspaces-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  }
-}
 
 .sv-wb-ws-card-selected {
   border-color: rgba(184, 248, 66, 0.58);
@@ -79,4 +74,104 @@
   font-family: var(--sv-font-label);
   font-weight: 700;
   color: var(--sv-status-danger);
+}
+
+/* Use the same surface and type hierarchy as dashboard panels. */
+.sv-studio-settings {
+  container-type: inline-size;
+  width: min(100%, 1180px);
+  margin-inline: auto;
+  gap: clamp(14px, 2.5vw, 26px);
+}
+
+.sv-studio-settings .sv-page-header {
+  margin: 0;
+  gap: 12px 18px;
+}
+
+.sv-studio-settings .sv-page-header h1 {
+  font-size: clamp(28px, 4vw, 38px);
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.sv-studio-settings .sv-page-header .sv-tone-lime {
+  color: var(--dashboard-accent);
+}
+
+.sv-studio-settings .sv-page-header p {
+  color: var(--dashboard-muted);
+  max-width: 64ch;
+}
+
+.sv-studio-settings .skeuo-chassis.sv-card-pad {
+  border: 1px solid var(--dashboard-border);
+  border-radius: 14px;
+  background: var(--dashboard-panel);
+  box-shadow: none;
+  padding: clamp(14px, 2.4vw, 24px);
+}
+
+.sv-studio-settings .skeuo-screw { display: none; }
+
+.sv-studio-settings div.skeuo-well:not(.sv-input-shell) {
+  background: #151618;
+  border-color: var(--dashboard-border);
+  box-shadow: none;
+}
+
+.sv-studio-settings .skeuo-well.sv-pricing-card-featured,
+.sv-studio-settings .skeuo-chassis.sv-wb-ws-card-selected {
+  border-color: #657b48;
+}
+
+.sv-studio-settings .sv-grid-2 {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.sv-studio-settings .sv-grid-auto {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+  gap: 10px;
+}
+
+@container (min-width: 640px) {
+  .sv-studio-settings .sv-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 820px) {
+  .sv-studio-settings .sv-wb-workspaces-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .sv-studio-settings .sv-page-header button,
+  .sv-studio-settings .sv-wb-inline-form button,
+  .sv-studio-settings .sv-wb-list-item button {
+    min-height: 44px;
+  }
+}
+
+.sv-studio-settings .sv-wb-account-cards {
+  align-items: start;
+}
+
+.sv-studio-settings .skeuo-btn-lime.sv-btn {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--sv-acid-lime);
+  text-shadow: none;
+}
+
+.sv-studio-settings .skeuo-btn-lime.sv-btn:not(:focus-visible) {
+  box-shadow: none;
+}
+
+.sv-studio-settings .skeuo-btn-lime.sv-btn:hover:not(:disabled) {
+  background: var(--sv-lime-soft);
 }

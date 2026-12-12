@@ -158,7 +158,6 @@ export function WaitingGame({
       if (resetUiSound) {
         setSoundEnabled(false);
       }
-      clearFlappyCanvas(canvasRef.current);
     },
     [removeKeydownListener]
   );
@@ -172,6 +171,7 @@ export function WaitingGame({
       await onHidePermanently();
       if (mountedRef.current) {
         teardownResources(true);
+        clearFlappyCanvas(canvasRef.current);
       }
     } catch {
       // Keep the waiting game functional and recoverable if hiding fails
@@ -335,7 +335,9 @@ export function WaitingGame({
             </SkeuoBadge>
           </div>
           <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
-            Play while Virality finds clips. Your video keeps processing in the background.
+            {completed
+              ? "Processing is complete. Open your clips to review the results."
+              : "Play while Virality finds clips. Your video keeps processing in the background."}
           </Typography>
         </div>
 
@@ -354,7 +356,7 @@ export function WaitingGame({
             variant="tab"
             size="sm"
             data-testid="hide-waiting-game-btn"
-            disabled={hiding}
+            disabled={hiding || completed}
             onClick={() => void handleHideClick()}
           >
             {hiding ? "Hiding..." : "Hide game permanently"}
@@ -365,12 +367,13 @@ export function WaitingGame({
       <RecessedWell className="sv-waiting-game-stage">
         <canvas
           ref={canvasRef}
-          tabIndex={0}
+          tabIndex={completed ? -1 : 0}
           aria-label="Flappy Virality waiting game stage"
           className="sv-waiting-game-canvas"
           data-testid="waiting-game-canvas"
           onKeyDown={handleCanvasKeyDown}
           onPointerDown={(event) => {
+            if (completed) return;
             event.preventDefault();
             focusAndFlap();
           }}
@@ -378,7 +381,7 @@ export function WaitingGame({
 
         {completed ? (
           <div
-            className="sv-waiting-game-overlay"
+            className="sv-waiting-game-overlay sv-waiting-game-overlay-completed"
             role="status"
             data-testid="waiting-game-ready-interruption"
           >

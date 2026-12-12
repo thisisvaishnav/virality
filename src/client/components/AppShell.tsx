@@ -69,9 +69,10 @@ const STUDIO_NAV = [
   }
 ] as const;
 
-export function AppShell({ children, dashboard = false }: {
+export function AppShell({ children, dashboard = false, settingsPage = false }: {
   children: ReactNode | ((remainingMinutes: number) => ReactNode);
   dashboard?: boolean;
+  settingsPage?: boolean;
 }) {
   const { session, logout } = useAuth();
   const { pathname, search } = useLocation();
@@ -127,6 +128,13 @@ export function AppShell({ children, dashboard = false }: {
     navigate("/login");
   };
 
+  const currentStudioDestination =
+    pathname === "/app/workspaces" && new URLSearchParams(search).get("view") === "templates"
+      ? "/app/workspaces?view=templates"
+      : pathname === "/app/board" && new URLSearchParams(search).get("view") === "schedule"
+        ? "/app/board?view=schedule"
+        : pathname;
+
   const renderStudioNavigation = (mobile: boolean) => STUDIO_NAV.map((group, groupIndex) => (
     <div className="sv-dashboard-nav-group" key={groupIndex}>
       {group.heading ? <p className="sv-dashboard-nav-heading">{group.heading}</p> : null}
@@ -137,7 +145,7 @@ export function AppShell({ children, dashboard = false }: {
             className={mobile ? "sv-mobile-nav-link" : "sv-app-nav-link"}
             aria-label={name} title={item.label}
             data-testid={!mobile && item.to === "/app/board" ? "dashboard-board-link" : undefined}
-            aria-current={`${pathname}${search}` === item.to || (pathname === "/app/configure" && item.to === pathname) ? "page" : undefined}
+            aria-current={currentStudioDestination === item.to ? "page" : undefined}
             onClick={mobile ? close : undefined}>
             <Icon name={item.icon} size={17} />
             <span className="sv-dashboard-link-label">{item.label}</span>
@@ -200,7 +208,7 @@ export function AppShell({ children, dashboard = false }: {
                 <Icon name="chevron_right" size={20} />
               </button>
               <div className="sv-dashboard-mobile-trigger">{workspaceMenuButton}</div>
-              <div className="sv-dashboard-workspace" id="dashboard-workspace-tools"><DashboardWorkspaceMenu /></div>
+              <div className="sv-dashboard-workspace" id="dashboard-workspace-tools"><DashboardWorkspaceMenu showDestinations={settingsPage} /></div>
             </>
           ) : null}
 

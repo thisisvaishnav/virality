@@ -76,8 +76,9 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       return el?.textContent?.includes("2/3 workspaces") ?? false;
     });
 
-    // Identify Client Alpha ID from switcher value
-    const alphaId = await page.getByLabel("Active workspace").inputValue();
+    // Identify Client Alpha from the shared workspace switcher
+    const alphaId = await page.getByTestId("workspace-switcher").getAttribute("data-workspace-id");
+    assert.ok(alphaId);
 
     // Connect YouTube & Instagram on Client Alpha
     await page.getByTestId(`connect-yt-${alphaId}`).click();
@@ -154,11 +155,14 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     assert.match(dupNotice, /2 preset\(s\) copied; social destinations are disconnected/);
 
     // Switch active workspace via WorkspaceSwitcher to the duplicate
-    const dupOptionValue = await page
-      .locator('#active-workspace-select option', { hasText: "Client Alpha (Copy)" })
-      .getAttribute("value");
+    await page.getByRole("button", { name: /^Change workspace\. Current:/ }).click();
+    const duplicate = page.getByRole("group", { name: "Choose a workspace" })
+      .getByRole("button", { name: "Client Alpha (Copy)", exact: true });
+    const dupOptionValue = await duplicate.getAttribute("data-workspace-id");
     assert.ok(dupOptionValue, "Expected Client Alpha (Copy) option in switcher");
-    await page.getByLabel("Active workspace").selectOption(dupOptionValue);
+    await duplicate.click();
+    await page.getByRole("button", { name: "Change workspace. Current: Client Alpha (Copy)" })
+      .waitFor({ state: "visible" });
 
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="workspace-switcher-destinations"]');

@@ -161,7 +161,27 @@ async function auditRouteAtViewport(
     "rgb(7, 7, 7)",
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
-  const usesStudioSidebar = route === "/app" || route === "/app/configure";
+  const isStudioSettings = route === "/app/workspaces" || route === "/app/billing";
+  const usesStudioSidebar = route === "/app" || route === "/app/configure" || isStudioSettings;
+  if (isStudioSettings) {
+    const desktop = viewport.width >= 1024;
+    if (!desktop) await page.getByRole("button", { name: "Open workspace menu" }).click();
+    const nav = page.getByRole("navigation", { name: desktop ? "Workspace navigation" : "Mobile workspace navigation", exact: true });
+    const expected = route === "/app/workspaces" ? "Workspaces" : "Billing and Minute Usage";
+    const active = nav.getByRole("link", { name: expected, exact: true });
+    assert.equal(await active.getAttribute("aria-current"), "page");
+    assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
+    assert.equal(await nav.getByRole("link", { name: "Home · Dashboard" }).count(), 1);
+    if (desktop) {
+      await page.getByRole("button", { name: "Minimize sidebar" }).click();
+      await page.getByRole("button", { name: "Expand sidebar" }).click();
+    } else {
+      const header = page.getByTestId("app-header");
+      assert.equal(await header.getByRole("button", { name: /^Change workspace/ }).count(), 1);
+      assert.equal(await header.getByRole("button", { name: "Sign out" }).count(), 1);
+      await page.keyboard.press("Escape");
+    }
+  }
   const expectedRootBg = usesStudioSidebar ? "rgb(16, 17, 18)" : "rgb(7, 7, 7)";
   assert.equal(
     metrics.rootBg,
