@@ -21,7 +21,7 @@ import {
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta } from "./ledger.js";
-import { toProjectDto, toSourceDto, type SourceService } from "./source.js";
+import type { SourceService } from "./source.js";
 import type { RequestFingerprint } from "./trial.js";
 
 export interface QueueOptions {
@@ -131,10 +131,8 @@ export class QueueService {
   private forceCongested: boolean;
 
   private closed = false;
-  private readonly processingAbort = new AbortController();
   private processing = false;
   private currentLoopPromise: Promise<void> | null = null;
-  private readonly postEnqueueTasks = new Set<Promise<void>>();
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTimerResolve: (() => void) | null = null;
   private onAnalysisCompleted?: (input: {
@@ -204,7 +202,6 @@ export class QueueService {
 
   stop(): void {
     this.closed = true;
-    this.processingAbort.abort();
     if (this.pendingTimer) {
       clearTimeout(this.pendingTimer);
       this.pendingTimer = null;
@@ -215,71 +212,81 @@ export class QueueService {
     }
   }
 
-  private async getQueueEstimates(sql: PgSql) {
-    const rows = await sql<Array<{
-      id: string;
-      status: string;
-      queue_tier: QueueTier;
-      timeframe_start_sec: number;
-      timeframe_end_sec: number;
-    }>>`
-      SELECT id, status, queue_tier, timeframe_start_sec, timeframe_end_sec
-      FROM analysis_jobs
-      WHERE status = 'queued' OR status = ANY(${ACTIVE_STATUSES}::text[])
-      ORDER BY (status = 'queued'), CASE queue_tier WHEN 'agency' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END DESC,
-        created_at ASC, seq ASC
-    `;
-    const isCongested = this.forceCongested || rows.length >= this.congestionThreshold;
-    let aheadSec = 0;
-    let position = 0;
-    return rows.map((row) => {
-      const baseSec = computeBaseEtaSeconds(row.timeframe_start_sec, row.timeframe_end_sec);
-      const queued = row.status === "queued";
-      const remaining = queued ? baseSec : Math.max(1, Math.round(baseSec * (REMAINING_FACTOR_BY_STATUS[row.status] ?? 0.5)));
-      const queuePosition = queued ? ++position : 0;
-      const etaSeconds = queued
-        ? aheadSec + remaining + (isCongested && row.queue_tier === "free" ? 15 : 0)
-        : remaining;
-      aheadSec += remaining;
-      return { id: row.id, status: row.status, queuePosition, etaSeconds, isCongested };
-    });
-  }
-
+  /**
+   * Recomputes congestion state, priority queue positions (`agency > pro > free`),
+   * and honest ETA estimates across all queued and active jobs.
+   */
   async recalculateQueueMetrics(): Promise<void> {
-    if (this.closed || !this.pg) return;
-    const sql = this.pg;
-    try {
-      const estimates = await this.getQueueEstimates(sql);
-      if (this.closed || estimates.length === 0) return;
-      await sql`
-        WITH estimates AS (
-          SELECT * FROM jsonb_to_recordset(${sql.json(toPgJsonValue(estimates))}::jsonb)
-          AS e(id uuid, status text, "queuePosition" int, "etaSeconds" int, "isCongested" boolean)
-        ),
-        unlocked AS (
-          SELECT j.id, e.status, e."queuePosition", e."etaSeconds", e."isCongested"
-          FROM analysis_jobs j JOIN estimates e ON j.id = e.id AND j.status = e.status
-          FOR UPDATE OF j SKIP LOCKED
-        )
-        UPDATE analysis_jobs j SET queue_position = u."queuePosition",
-          eta_seconds = u."etaSeconds", is_congested = u."isCongested"
-        FROM unlocked u WHERE j.id = u.id AND j.status = u.status
-      `;
-    } catch (error) {
-      if (!this.closed) throw error;
+    if (this.closed || !this.pg) {
+      return;
     }
-  }
+    const sql = this.pg;
 
-  private async getAcceptedJob(jobId: string, projectId: string, userId: string): Promise<EnqueueAnalysisResultDto | null> {
-    const sql = requirePg(this.pg);
-    const [row] = await sql`
-      SELECT * FROM analysis_jobs WHERE id = ${jobId} AND project_id = ${projectId} AND account_id = ${userId}
-    `;
-    if (!row) return null;
-    const job = toAnalysisJobDto(row);
-    const { project, source } = await this.sourceService.getProjectAndSource(projectId, userId);
-    this.resumeQueuedWork(job);
-    return { job, project, source, congestionNotice: buildCongestionNotice(job) };
+    try {
+      const activeRows = await sql`
+        SELECT * FROM analysis_jobs
+        WHERE status = ANY(${ACTIVE_STATUSES}::text[])
+        ORDER BY started_at ASC NULLS LAST, seq ASC
+      `;
+
+      const queuedRows = await sql`
+        SELECT * FROM analysis_jobs
+        WHERE status = 'queued'
+        ORDER BY
+          CASE queue_tier WHEN 'agency' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END DESC,
+          created_at ASC,
+          seq ASC
+      `;
+
+      if (this.closed) {
+        return;
+      }
+
+      const activeJobs = activeRows.map(toAnalysisJobDto);
+      const queuedJobs = queuedRows.map(toAnalysisJobDto);
+      const totalPending = activeJobs.length + queuedJobs.length;
+      const isCongested =
+        this.forceCongested || totalPending >= this.congestionThreshold;
+
+      let activeRemainingSec = 0;
+
+      for (const job of activeJobs) {
+        if (this.closed) return;
+        const baseSec = computeBaseEtaSeconds(job.timeframeStartSec, job.timeframeEndSec);
+        const factor = REMAINING_FACTOR_BY_STATUS[job.status] ?? 0.5;
+        const remaining = Math.max(1, Math.round(baseSec * factor));
+        activeRemainingSec += remaining;
+        await sql`
+          UPDATE analysis_jobs
+          SET queue_position = 0,
+              eta_seconds = ${remaining},
+              is_congested = ${isCongested}
+          WHERE id = ${job.id}
+        `;
+      }
+
+      let aheadSec = activeRemainingSec;
+      for (let index = 0; index < queuedJobs.length; index++) {
+        if (this.closed) return;
+        const job = queuedJobs[index]!;
+        const baseSec = computeBaseEtaSeconds(job.timeframeStartSec, job.timeframeEndSec);
+        const congestionPenalty = isCongested && job.queueTier === "free" ? 15 : 0;
+        const eta = aheadSec + baseSec + congestionPenalty;
+        await sql`
+          UPDATE analysis_jobs
+          SET queue_position = ${index + 1},
+              eta_seconds = ${eta},
+              is_congested = ${isCongested}
+          WHERE id = ${job.id}
+        `;
+        aheadSec += baseSec;
+      }
+    } catch (err) {
+      if (this.closed) {
+        return;
+      }
+      throw err;
+    }
   }
 
   async enqueueJob(input: {
@@ -287,22 +294,13 @@ export class QueueService {
     userId: string;
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
-    requestId?: string;
   }): Promise<EnqueueAnalysisResultDto> {
-    const replay = () => input.requestId ? this.getAcceptedJob(input.requestId, input.projectId, input.userId) : null;
-    const prior = await replay();
-    if (prior) return prior;
-    const context = await this.analysisService.prepareAnalysisContext(input).then((value) => {
-      this.analysisService.assertWithinBalance(value.costPreview);
-      return value;
-    }).catch(async (error: unknown) => {
-      const committed = await replay();
-      if (committed) return committed;
-      throw error;
-    });
-    if ("job" in context) return context;
+    const context = await this.analysisService.prepareAnalysisContext(input);
     const { project, config, costPreview, queueTier } = context;
-    const jobId = input.requestId ?? randomUUID();
+
+    this.analysisService.assertWithinBalance(costPreview);
+
+    const jobId = randomUUID();
     const nowIso = this.clock.now().toISOString();
     const initialEta = computeBaseEtaSeconds(
       config.timeframeStartSec,
@@ -310,12 +308,7 @@ export class QueueService {
     );
     const sql = requirePg(this.pg);
 
-    const accepted = await runPgTransaction(sql, async (tx) => {
-      if (input.requestId) {
-        await tx`SELECT id FROM projects WHERE id = ${project.id} AND account_id = ${input.userId} FOR UPDATE`;
-        const [existing] = await tx`SELECT id FROM analysis_jobs WHERE id = ${jobId} AND project_id = ${project.id} AND account_id = ${input.userId}`;
-        if (existing) return null;
-      }
+    await runPgTransaction(sql, async (tx) => {
       const billingMeta = await this.analysisService.reserveMinutesForJob(
         input.userId,
         jobId,
@@ -323,7 +316,7 @@ export class QueueService {
         tx
       );
 
-      const [jobRow] = await tx`
+      await tx`
         INSERT INTO analysis_jobs (
           id, project_id, workspace_id, account_id, config,
           timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
@@ -355,38 +348,18 @@ export class QueueService {
           NULL,
           NULL,
           ${nowIso}
-        ) RETURNING *
+        )
       `;
 
-      await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint, tx);
-      const [projectRow] = await tx`
+      await tx`
         UPDATE projects
         SET status = 'queued'
         WHERE id = ${project.id} AND account_id = ${input.userId}
-        RETURNING *
       `;
-      const [sourceRow] = await tx`
-        SELECT * FROM sources WHERE id = ${context.source.id} AND account_id = ${input.userId}
-      `;
-      const now = this.clock.now().getTime();
-      const job = toAnalysisJobDto(jobRow);
-      return {
-        job,
-        project: toProjectDto(projectRow, now),
-        source: toSourceDto(sourceRow, now),
-        congestionNotice: buildCongestionNotice(job)
-      };
     });
 
-    if (!accepted) {
-      const committed = await replay();
-      if (committed) return committed;
-      throw new AppError(409, "JOB_NOT_FOUND", "The original job is no longer available.");
-    }
-    if (this.autoStart) {
-      this.startBackgroundProcessing();
-    }
-    this.trackPostEnqueue("analytics", () => this.analytics.track({
+    await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
+    await this.analytics.track({
       userId: input.userId,
       workspaceId: project.workspaceId,
       projectId: project.id,
@@ -398,21 +371,22 @@ export class QueueService {
         reusedMinutes: costPreview.reusedMinutes,
         async: true
       }
-    }));
-    this.trackPostEnqueue("metrics", () => this.recalculateQueueMetrics());
+    });
 
-    return accepted;
-  }
+    await this.recalculateQueueMetrics();
 
-  private trackPostEnqueue(name: string, work: () => Promise<unknown>): void {
-    const task = work().then(() => undefined, (error: unknown) => {
-      console.warn("Queue post-enqueue task failed", { task: name, errorType: error instanceof Error ? error.name : "unknown" });
-    }).finally(() => this.postEnqueueTasks.delete(task));
-    this.postEnqueueTasks.add(task);
-  }
+    const status = await this.getJobStatus(jobId, input.userId);
 
-  resumeQueuedWork(job: AnalysisJobDto): void {
-    if (this.autoStart && job.status === "queued") this.startBackgroundProcessing();
+    if (this.autoStart) {
+      this.startBackgroundProcessing();
+    }
+
+    return {
+      job: status.job,
+      project: status.project,
+      source: status.source,
+      congestionNotice: status.congestionNotice
+    };
   }
 
   async getJobStatus(
@@ -435,15 +409,8 @@ export class QueueService {
       throw new AppError(404, "JOB_NOT_FOUND", "Processing job not found.");
     }
 
-    let job = toAnalysisJobDto(rawJob);
-    if (job.status === "queued" || ACTIVE_STATUSES.includes(job.status)) {
-      const estimate = (await this.getQueueEstimates(sql)).find((entry) => entry.id === job.id && entry.status === job.status);
-      if (estimate) {
-        const { queuePosition, etaSeconds, isCongested } = estimate;
-        job = { ...job, queuePosition, etaSeconds, isCongested };
-      }
-    }
-    const details = await this.sourceService.getProjectAndSource(job.projectId, userId);
+    const job = toAnalysisJobDto(rawJob);
+    const details = await this.sourceService.getProjectDetails(job.projectId, userId);
 
     let hideWaitingGame = false;
     if (seatId !== null && isUuid(seatId)) {
@@ -565,15 +532,12 @@ export class QueueService {
     const sql = this.pg;
 
     const rows = await sql`
-      SELECT aj.*, p.source_id AS processing_source_id FROM analysis_jobs aj
-      JOIN projects p ON p.id = aj.project_id AND p.account_id = aj.account_id
-      WHERE aj.id = ${jobId} AND aj.status = 'queued' LIMIT 1
+      SELECT * FROM analysis_jobs WHERE id = ${jobId} LIMIT 1
     `;
     const raw = rows[0] as
       | (Record<string, unknown> & {
           reserved_minutes?: number;
           billing_meta?: unknown;
-          processing_source_id: string;
         })
       | undefined;
     if (!raw || this.closed) {
@@ -587,6 +551,27 @@ export class QueueService {
       ? (unwrappedMeta as JobBillingMeta)
       : { monthlyReserved: reservedMinutes, topupAllocations: [], renderRefundedMinutes: 0 };
 
+    const context = await this.analysisService.prepareAnalysisContext({
+      projectId: job.projectId,
+      userId: job.userId,
+      validateTrial: false
+    });
+    if (this.closed) {
+      return;
+    }
+
+    const startedAt = this.clock.now().toISOString();
+    await sql`
+      UPDATE analysis_jobs
+      SET started_at = COALESCE(started_at, ${startedAt})
+      WHERE id = ${job.id}
+    `;
+    await sql`
+      UPDATE projects
+      SET status = 'processing'
+      WHERE id = ${job.projectId} AND account_id = ${job.userId}
+    `;
+
     const delayMs = this.getStageDelayMsForTier(job.queueTier, job.isCongested);
 
     let analysisOutput: TranscriptionScoringResult | null = null;
@@ -596,28 +581,11 @@ export class QueueService {
     let qualifying: FilteredCandidates["qualifying"] = [];
     let weaker: FilteredCandidates["weaker"] = [];
 
-    let settled = false;
     try {
-      const claimed = await sql`
-        UPDATE analysis_jobs
-        SET started_at = COALESCE(started_at, ${this.clock.now().toISOString()}),
-            status = 'fetching'
-        WHERE id = ${job.id} AND status = 'queued'
-        RETURNING id
-      `;
-      if (claimed.length === 0) return;
-      this.processingAbort.signal.throwIfAborted();
-      const context = await this.analysisService.prepareAnalysisContext({
-        projectId: job.projectId, userId: job.userId, validateTrial: false
-      });
-      this.processingAbort.signal.throwIfAborted();
-      await sql`
-        UPDATE projects SET status = 'processing'
-        WHERE id = ${job.projectId} AND account_id = ${job.userId}
-          AND status IN ('queued', 'processing')
-      `;
       for (const stage of PIPELINE_STAGES) {
-        this.processingAbort.signal.throwIfAborted();
+        if (this.closed) {
+          return;
+        }
 
         const detail = this.buildStageTechnicalDetail(
           stage.status,
@@ -644,18 +612,7 @@ export class QueueService {
 
         if (stage.status === "transcribing") {
           analysisOutput =
-            await this.analysisService.executeTranscriptionScoring(
-              context, this.processingAbort.signal, async (fraction) => {
-                this.processingAbort.signal.throwIfAborted();
-                if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
-                const nextProgress = stage.progressPct + Math.floor(fraction * 21);
-                await sql`
-                  UPDATE analysis_jobs
-                  SET progress_pct = GREATEST(progress_pct, ${nextProgress})
-                  WHERE id = ${job.id} AND status = 'transcribing'
-                `;
-              }
-            );
+            await this.analysisService.executeTranscriptionScoring(context);
         } else if (stage.status === "scoring" && analysisOutput) {
           const filtered = await this.analysisService.filterAndRankCandidates(
             analysisOutput,
@@ -684,7 +641,9 @@ export class QueueService {
         await this.waitDelay(delayMs);
       }
 
-      this.processingAbort.signal.throwIfAborted();
+      if (this.closed) {
+        return;
+      }
 
       const completedAt = this.clock.now().toISOString();
       await runPgTransaction(sql, async (tx) => {
@@ -711,7 +670,6 @@ export class QueueService {
         );
       });
 
-      settled = true;
       await this.recalculateQueueMetrics();
       if (this.closed) {
         return;
@@ -730,16 +688,15 @@ export class QueueService {
         qualifyingCount: qualifying.length
       });
     } catch (err: unknown) {
-      if (settled) {
-        console.warn("Analysis completed, but a post-completion action failed.");
+      if (this.closed) {
         return;
       }
-      const reason = this.processingAbort.signal.aborted ? "Analysis was cancelled during local shutdown."
-        : err instanceof Error ? err.message : "Unexpected processing failure.";
+      const reason =
+        err instanceof Error ? err.message : "Unexpected processing failure.";
       const failedAt = this.clock.now().toISOString();
       try {
-        const failed = await runPgTransaction(sql, async (tx) => {
-          const updated = await tx`
+        await runPgTransaction(sql, async (tx) => {
+          await tx`
             UPDATE analysis_jobs
             SET status = 'failed',
                 friendly_stage = 'Processing failed',
@@ -748,10 +705,8 @@ export class QueueService {
                 eta_seconds = 0,
                 settled_minutes = 0,
                 completed_at = ${failedAt}
-            WHERE id = ${job.id} AND status NOT IN ('completed', 'failed')
-            RETURNING id
+            WHERE id = ${job.id}
           `;
-          if (updated.length === 0) return false;
 
           await this.analysisService.refundMinutesForJob(
             job.userId,
@@ -761,14 +716,12 @@ export class QueueService {
             "Automatic refund after Virality background processing failure",
             tx
           );
-          return true;
         });
-        if (!failed) return;
 
         await this.analysisService.restoreTrialAttemptOnFailure({
           userId: job.userId,
           projectId: job.projectId,
-          sourceId: raw.processing_source_id
+          sourceId: context.source.id
         });
 
         await this.analytics.track({
@@ -837,6 +790,8 @@ export class QueueService {
   }
 
   async waitForIdle(): Promise<void> {
-    await Promise.all([this.currentLoopPromise, ...this.postEnqueueTasks]);
+    if (this.currentLoopPromise) {
+      await this.currentLoopPromise;
+    }
   }
 }

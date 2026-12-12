@@ -1,4 +1,3 @@
-import { YouTubeDataMetadataAdapter } from "./adapters/youtube-data-metadata.js";
 import { createApp } from "./app.js";
 import { getDatabaseUrl } from "./db/env.js";
 import { createPgClient, type PgSql } from "./db/pg-client.js";
@@ -24,13 +23,11 @@ export interface WorkerEnv {
   SUPABASE_SECRET_KEY?: string;
   APP_URL?: string;
   NODE_ENV?: string;
-  YOUTUBE_METADATA_API_KEY?: string;
   VIRALITY_NO_TRAINING_VERIFIED?: string;
   ASSETS?: WorkerAssetsBinding;
 }
 
 export interface WorkerHandlerDeps {
-  metadataFetch?: typeof fetch;
   createPg?: (
     connectionString: string,
     options?: { isHyperdrive?: boolean }
@@ -98,20 +95,6 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       env: WorkerEnv,
       ctx: WorkerExecutionContext
     ): Promise<Response> {
-      const production = env.NODE_ENV === "production";
-      const pathname = new URL(request.url).pathname.replace(/\/+$/, "");
-      const mutatesMedia = (
-        request.method === "POST" && (
-          pathname === "/api/sources/upload" ||
-          /^\/api\/projects\/[^/]+\/(?:analyze|render)$/.test(pathname) ||
-          /^\/api\/clips\/[^/]+\/retry$/.test(pathname)
-        )
-      ) || (request.method === "PATCH" && /^\/api\/clips\/[^/]+$/.test(pathname));
-      if (production && mutatesMedia) {
-        return Response.json({
-          error: { code: "MEDIA_RUNTIME_UNAVAILABLE", message: "Real clip processing is not available on this server." }
-        }, { status: 503 });
-      }
       const stringEnv = toStringEnv(env);
       const dbTarget = resolveWorkerDatabase(env, stringEnv);
       const pg = dbTarget
@@ -120,13 +103,6 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const instance = createApp({
         pg,
         env: stringEnv,
-        ...(production ? {
-          queueOptions: { autoStart: false },
-          youtubeMetadata: new YouTubeDataMetadataAdapter({
-            apiKey: env.YOUTUBE_METADATA_API_KEY,
-            fetcher: deps.metadataFetch
-          })
-        } : {}),
         assetsFetcher: env.ASSETS ?? null
       });
 

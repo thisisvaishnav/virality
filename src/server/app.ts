@@ -226,7 +226,6 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics,
     trial,
-    analysis.getCachedCues.bind(analysis),
     workspaces
   );
   queue.setOnAnalysisCompleted(

@@ -518,19 +518,26 @@ export const api = {
     );
   },
 
-  enqueueAnalysis(projectId: string, requestId: string): Promise<EnqueueAnalysisResultDto> {
+  enqueueAnalysis(
+    projectId: string,
+    overrides?: {
+      clipType?: ClipType;
+      qualityMode?: QualityMode;
+      timeframeStartSec?: number;
+      timeframeEndSec?: number;
+    }
+  ): Promise<EnqueueAnalysisResultDto> {
     return requestJson<EnqueueAnalysisResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/analyze`,
       {
         method: "POST",
-        body: JSON.stringify({ requestId, async: true }),
-        signal: AbortSignal.timeout(30_000)
+        body: JSON.stringify({ ...(overrides ?? {}), async: true })
       }
     );
   },
 
-  getJobStatus(jobId: string, signal?: AbortSignal): Promise<JobStatusResponseDto> {
-    return requestJson<JobStatusResponseDto>(`/api/jobs/${encodeURIComponent(jobId)}`, { signal });
+  getJobStatus(jobId: string): Promise<JobStatusResponseDto> {
+    return requestJson<JobStatusResponseDto>(`/api/jobs/${encodeURIComponent(jobId)}`);
   },
 
   listJobs(workspaceId?: string): Promise<{ jobs: AnalysisJobDto[] }> {

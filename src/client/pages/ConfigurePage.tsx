@@ -79,7 +79,6 @@ export function ConfigurePage({
   onAnalysisQueued: (jobId: string) => void;
 }) {
   const analysisInFlight = useRef(false);
-  const pendingAnalysis = useRef<{ projectId: string; requestId: string } | null>(null);
   useEffect(() => () => {
     analysisInFlight.current = false;
   }, []);
@@ -471,9 +470,7 @@ export function ConfigurePage({
           err.code === "PRIVATE_VIDEO" ||
           err.code === "DELETED_VIDEO" ||
           err.code === "REGION_RESTRICTED" ||
-          err.code === "INVALID_YOUTUBE_URL" ||
-          err.code === "YOUTUBE_MEDIA_UNAVAILABLE" ||
-          err.code === "YOUTUBE_UNAVAILABLE"
+          err.code === "INVALID_YOUTUBE_URL"
         ) {
           setYoutubeFailure({ code: err.code, message: err.message });
         }
@@ -521,29 +518,17 @@ export function ConfigurePage({
         setOomOptions(updated.costPreview.outOfMinutes);
         return;
       }
-      const projectId = updated.project.id;
-      const requestId = pendingAnalysis.current?.projectId === projectId
-        ? pendingAnalysis.current.requestId
-        : crypto.randomUUID();
-      pendingAnalysis.current = { projectId, requestId };
-      const queued = await api.enqueueAnalysis(projectId, requestId).catch(async (error: unknown) => {
-        if (error instanceof ApiClientError && (error.status < 500 || error.code === "MEDIA_RUNTIME_UNAVAILABLE")) {
-          pendingAnalysis.current = null;
-          throw error;
-        }
-        const recovered = await api.getJobStatus(requestId, AbortSignal.timeout(10_000)).catch(() => null);
-        if (recovered) return recovered;
-        throw new Error("Analysis could not be confirmed.");
+      const queued = await api.enqueueAnalysis(updated.project.id, {
+        clipType,
+        qualityMode,
+        timeframeStartSec: updated.config.timeframeStartSec,
+        timeframeEndSec: updated.config.timeframeEndSec
       });
-      pendingAnalysis.current = null;
       if (analysisInFlight.current) onAnalysisQueued(queued.job.id);
       enqueued = true;
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
-        const details = err.details as { options?: OutOfMinutesOptionsDto; fallbackAction?: string } | undefined;
-        if (details?.fallbackAction === "manual_upload") {
-          setYoutubeFailure({ code: err.code, message: err.message });
-        }
+        const details = err.details as { options?: OutOfMinutesOptionsDto } | undefined;
         if (err.status === 402 && details?.options) {
           setOomOptions(details.options);
         } else {
@@ -560,9 +545,7 @@ export function ConfigurePage({
           }
         }
       } else {
-        setSaveError(pendingAnalysis.current
-          ? "Couldn’t confirm the analysis request. Try Get Clips again to resume it without reserving minutes twice."
-          : "Moment analysis failed. Please try again.");
+        setSaveError("Moment analysis failed. Please try again.");
       }
     } finally {
       if (analysisInFlight.current) {

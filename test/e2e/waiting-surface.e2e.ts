@@ -117,12 +117,6 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await page
         .getByLabel("YouTube source URL")
         .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-      const dropCommittedResponse = async (route: import("playwright-core").Route) => {
-        const upstream = await route.fetch();
-        assert.equal(upstream.status(), 202);
-        await route.abort("connectionreset");
-      };
-      await page.route("**/api/projects/*/analyze", dropCommittedResponse, { times: 1 });
       await page.getByTestId("generate-clips-btn").click();
       await page.waitForURL("**/app/jobs/**");
       await gate.waitForTranscribe();

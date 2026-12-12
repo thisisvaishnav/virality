@@ -31,22 +31,3 @@ _Avoid_: Principal, session user
 **Workspace**:
 An isolated creator or client setup within an **Account** containing brand styling, Configure presets, social destinations, sources, projects, and clips.
 _Avoid_: Client account, team, folder, channel
-
-**Source Media Object**:
-The private video bytes for a source, addressed by an opaque storage key that is
-never supplied by the browser. Stored metadata is not evidence that bytes exist.
-
-**Node Media Runtime**:
-The FFmpeg-capable adapter boundary used for probing, analysis, and rendering.
-The application remains responsible for authorized job state and processing
-minutes; a Cloudflare Worker cannot run the native media processes itself.
-
-**Timed Transcript**:
-Speech text with source-relative segment timing, derived from captions or a
-local speech-to-text model. The renderer shifts cues to clip-relative time
-exactly once, after the clip's final trim boundaries have been applied.
-
-**Sentence-Boundary Moment**:
-A candidate upload excerpt that starts and ends on available timed sentence
-edges and fits the configured duration within 15–60 seconds. A partial cue
-is not interpolated to fabricate a usable boundary.
