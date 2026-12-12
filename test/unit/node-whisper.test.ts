@@ -1,0 +1,77 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { describe, expect, it, vi } from "vitest";
+import { createLocalSpeechToText, LocalWhisperAdapter, parseWhisperCues } from "../../src/server/adapters/node-whisper.js";
+
+const exec = promisify(execFile);
+const media = process.env.VIRALITY_REAL_MEDIA_TESTS === "1";
+const real = process.env.VIRALITY_REAL_STT === "1";
+const params = { sourceId: "fixture", language: "en", inputFormat: "mov" as const, timeframeStartSec: 1, timeframeEndSec: 4 };
+const json = JSON.stringify({ transcription: [
+  { offsets: { from: 900, to: 1200 }, text: "Second." },
+  { offsets: { from: 100, to: 900 }, text: " First." },
+  { offsets: { from: 1800, to: 2500 }, text: "[MUSIC]" }
+] });
+
+describe("local Whisper", () => {
+  it("converts milliseconds, sorts, clips malformed bounds, and skips non-speech labels", () => {
+    expect(parseWhisperCues(json, 10, 11)).toEqual([
+      { startSec: 10.1, endSec: 10.9, text: "First." },
+      { startSec: 10.9, endSec: 11, text: "Second." }
+    ]);
+    expect(() => parseWhisperCues('{"transcription":[{"text":"bad"}]}', 0, 1)).toThrow();
+  });
+
+  it("reports disabled STT and returns no cues when configuration is missing", async () => {
+    const report = vi.fn();
+    const adapter = await createLocalSpeechToText({ WHISPER_MODEL_PATH: "/missing-model.ggml" }, report);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("unavailable"));
+    await expect(adapter.transcribe({ ...params, path: "/not-read.mp4" })).resolves.toEqual([]);
+  });
+
+  it.runIf(media)("extracts local 16 kHz mono PCM and parses a fake Whisper executable", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-fake-whisper-"));
+    try {
+      const path = join(dir, "source.mp4");
+      const binary = join(dir, "fake-whisper");
+      const tempRoot = join(dir, "scratch");
+      await mkdir(tempRoot);
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=128x72:d=5", "-f", "lavfi", "-i", "sine=d=5", "-c:v", "libx264", "-c:a", "aac", path]);
+      await writeFile(binary, [
+        "#!/bin/sh", "set -eu",
+        'while [ "$#" -gt 0 ]; do case "$1" in -f) wav="$2"; shift;; --output-file) output="$2"; shift;; esac; shift; done',
+        'test "$(ffprobe -v error -show_entries stream=sample_rate,channels -of csv=p=0 "$wav")" = "16000,1"',
+        'cat > "$output.json" <<\'JSON\'', json, "JSON", ""
+      ].join("\n"), { mode: 0o700 });
+      const adapter = new LocalWhisperAdapter({ binary, model: join(dir, "dummy-model"), tempRoot });
+      await expect(adapter.transcribe({ ...params, path })).resolves.toEqual([
+        { startSec: 1.1, endSec: 1.9, text: "First." },
+        { startSec: 1.9, endSec: 2.2, text: "Second." }
+      ]);
+      expect(await readdir(tempRoot)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(real)("recognizes actual timed speech offline on a supplied local video", async () => {
+    const path = process.env.VIRALITY_STT_SAMPLE;
+    if (!path) throw new Error("Set VIRALITY_STT_SAMPLE to a local MP4.");
+    const report = vi.fn();
+    const adapter = await createLocalSpeechToText(process.env, report);
+    expect(report).toHaveBeenCalledWith("Local speech-to-text enabled.");
+    const { stdout } = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]);
+    const duration = Number(stdout.trim());
+    expect(duration).toBeGreaterThan(0);
+    const cues = await adapter.transcribe({ ...params, path, timeframeStartSec: 0, timeframeEndSec: duration });
+    expect(cues.length).toBeGreaterThan(0);
+    for (const [i, cue] of cues.entries()) {
+      expect(cue.startSec).toBeGreaterThanOrEqual(cues[i - 1]?.startSec ?? 0);
+      expect(cue.endSec).toBeGreaterThan(cue.startSec);
+      expect(cue.endSec).toBeLessThanOrEqual(duration);
+    }
+  }, 180_000);
+});

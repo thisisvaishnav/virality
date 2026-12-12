@@ -13,6 +13,7 @@ export interface SpeechToTextPort {
     path: string;
     youtubeVideoId?: string | null;
     language: string;
+    inputFormat?: ResolvedSource["inputFormat"];
     timeframeStartSec: number;
     timeframeEndSec: number;
   }): Promise<TranscriptCue[]>;
@@ -139,7 +140,7 @@ export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
     let cues = clipCues([...(input.cachedCues ?? []), ...(source.cues ?? [])], start, end);
     if (cues.length === 0 && media.hasAudio && this.options.speechToText) {
       cues = clipCues(await this.options.speechToText.transcribe({
-        ...lookup, path: source.path, youtubeVideoId: input.youtubeVideoId, language: input.language, timeframeStartSec: start, timeframeEndSec: end
+        ...lookup, path: source.path, inputFormat: source.inputFormat, youtubeVideoId: input.youtubeVideoId, language: input.language, timeframeStartSec: start, timeframeEndSec: end
       }), start, end);
     }
     if (cues.length === 0) {

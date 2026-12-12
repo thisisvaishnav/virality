@@ -1,0 +1,125 @@
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { NoopSpeechToTextAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
+import type { TranscriptCue } from "./ports.js";
+
+const exec = promisify(execFile);
+const maxJsonBytes = 1024 * 1024;
+const sampleBytesPerSecond = 32_000;
+const maxWindowSec = 30 * 60;
+const whisperJson = z.object({
+  transcription: z.array(z.object({
+    offsets: z.object({ from: z.number().int(), to: z.number().int() }),
+    text: z.string()
+  })).max(10_000)
+});
+
+type Request = Parameters<SpeechToTextPort["transcribe"]>[0];
+interface Options {
+  binary: string;
+  model: string;
+  tempRoot?: string;
+  timeoutMs?: number;
+}
+
+async function usableFile(path: string, mode: number): Promise<boolean> {
+  try {
+    if (!(await stat(path)).isFile()) return false;
+    await access(path, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function createLocalSpeechToText(
+  env: NodeJS.ProcessEnv,
+  report: (message: string) => void = console.info
+): Promise<SpeechToTextPort> {
+  const disabled = (reason: string) => {
+    report(reason);
+    return new NoopSpeechToTextAdapter();
+  };
+  const model = env.WHISPER_MODEL_PATH?.trim();
+  if (!model) return disabled("Local speech-to-text disabled: WHISPER_MODEL_PATH is not set.");
+  if (!isAbsolute(model) || !(await usableFile(model, constants.R_OK))) {
+    return disabled("Local speech-to-text unavailable: WHISPER_MODEL_PATH must name a readable local model.");
+  }
+  const name = env.WHISPER_BIN?.trim() || "whisper-cli";
+  const candidates = isAbsolute(name) ? [name]
+    : name.includes("/") ? []
+    : (env.PATH ?? "").split(delimiter).filter(isAbsolute).map((dir) => join(dir, name));
+  for (const binary of candidates) {
+    if (await usableFile(binary, constants.X_OK)) {
+      report("Local speech-to-text enabled.");
+      return new LocalWhisperAdapter({ binary, model });
+    }
+  }
+  return disabled("Local speech-to-text unavailable: executable WHISPER_BIN not found.");
+}
+
+export function parseWhisperCues(json: string, start: number, end: number): TranscriptCue[] {
+  const { transcription } = whisperJson.parse(JSON.parse(json));
+  const cues: TranscriptCue[] = [];
+  for (const { offsets, text: raw } of transcription) {
+    const text = raw.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim();
+    if (!text || !/[\p{L}\p{N}]/u.test(text) || /^(?:\[[^\]]+\]|\([^)]+\)|\*[^*]+\*)$/u.test(text)) continue;
+    const startSec = start + offsets.from / 1000;
+    const endSec = Math.min(end, start + offsets.to / 1000);
+    if (offsets.from < 0 || endSec <= startSec) continue;
+    cues.push({ startSec, endSec, text: text.slice(0, 1_000) });
+  }
+  return cues.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+}
+
+export class LocalWhisperAdapter implements SpeechToTextPort {
+  constructor(private readonly options: Options) {}
+
+  async transcribe(input: Request): Promise<TranscriptCue[]> {
+    const { path, inputFormat, timeframeStartSec: start, timeframeEndSec: end } = input;
+    if (!isAbsolute(path) || (inputFormat !== "mov" && inputFormat !== "matroska")) {
+      throw new Error("Local speech-to-text requires an available source video.");
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end || end - start > maxWindowSec) {
+      throw new Error("The speech-to-text window is outside the supported range.");
+    }
+    const directory = await mkdtemp(join(this.options.tempRoot ?? tmpdir(), "virality-whisper-"));
+    try {
+      const wav = join(directory, "input.wav");
+      const output = join(directory, "segments");
+      const byteLimit = Math.ceil((end - start) * sampleBytesPerSecond) + 4096;
+      const opts = { timeout: this.options.timeoutMs ?? 120_000, maxBuffer: maxJsonBytes, killSignal: "SIGKILL" } as const;
+      await exec("ffmpeg", [
+        "-nostdin", "-v", "error", "-n", "-threads", "2",
+        "-protocol_whitelist", "file", "-f", inputFormat,
+        ...(inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
+        "-ss", String(start), "-i", path, "-t", String(end - start),
+        "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1",
+        "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+        "-fs", String(byteLimit), "-f", "wav", wav
+      ], opts);
+      const wavSize = (await stat(wav)).size;
+      if (wavSize <= 100) return [];
+      if (wavSize > byteLimit) throw new Error("Audio exceeded the local processing limit.");
+      const requested = input.language.toLowerCase().split("-")[0] ?? "auto";
+      const language = /^[a-z]{2,3}$/u.test(requested) && requested !== "all" ? requested : "auto";
+      await exec(this.options.binary, [
+        "-m", this.options.model, "-f", wav, "-l", language, "-t", "4",
+        "--no-prints", "--no-fallback", "--output-json", "--output-file", output
+      ], opts);
+      const jsonPath = output + ".json";
+      if ((await stat(jsonPath)).size > maxJsonBytes) throw new Error("Transcript exceeded the local processing limit.");
+      return parseWhisperCues(await readFile(jsonPath, "utf8"), start, end);
+    } catch {
+      // Native diagnostics can contain private paths and transcript fragments.
+      throw new Error("Local speech-to-text could not process this source.");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+}

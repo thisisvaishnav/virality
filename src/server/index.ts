@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { resolve } from "node:path";
 import { makeNodeMediaAdapters, reconcileNodeSourceStorage } from "./adapters/node-real-media.js";
+import { createLocalSpeechToText } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
 import { getDatabaseUrl, loadDotEnv } from "./db/env.js";
 import { createPgClient } from "./db/pg-client.js";
@@ -14,6 +15,7 @@ if (mode !== "stub" && mode !== "node") {
   throw new Error("VIRALITY_MEDIA_MODE must be stub or node in the Node app.");
 }
 const nodeMedia = mode === "node" ? makeNodeMediaAdapters(pg, {
+  speechToText: await createLocalSpeechToText(process.env),
   rootDir: resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media"),
   youtube: {
     apiKey: process.env.YOUTUBE_METADATA_API_KEY,
