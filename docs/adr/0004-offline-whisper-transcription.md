@@ -33,3 +33,11 @@ Use a local executable fixture for normal tests. Gate actual recognition
 behind `VIRALITY_REAL_STT=1`; it requires a locally stored model and speech
 fixture. No test downloads models, videos or tools. Hosted runtimes,
 live YouTube and remote storage are outside this decision.
+
+Use 60-second core chunks and three seconds of neighbor context. Keep the
+segment from the chunk containing its midpoint and discard overlapping
+duplicates. At most two native transcription jobs run at a time per
+adapter. A single chunk has a two-minute subprocess budget; a job is
+bounded to 30 minutes of elapsed work and a four-hour source window.
+Scratch space is capped per chunk and released before the next chunk.
+For selected subranges, short context margins are not stored or billed.

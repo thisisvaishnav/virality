@@ -182,7 +182,7 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
         speechToText: {
           transcribe: async (input) => {
             assert.equal(input.timeframeStartSec, 0);
-            assert.equal(input.timeframeEndSec, 18);
+            assert.equal(input.timeframeEndSec, 21);
             transcribedPaths.push(input.path);
             return fakeWhisper.transcribe(input);
           }

@@ -110,7 +110,7 @@ describe("Node clip rendering", () => {
 
       const edited = await adapter.renderClip({ ...renderInput, startSec: 1.25, endSec: 2.75 });
       if (!edited.ok) throw new Error(edited.reason);
-      expect(edited.vttContent).toContain("00:00:00.000 --> 00:00:00.500\\nfirst cue".replace("\\n", "\n"));
+      expect(edited.vttContent).toContain("00:00:00.000 --> 00:00:00.500\nfirst cue");
       expect(edited.vttContent).toContain("00:00:01.250 --> 00:00:01.500");
       const tiny = await new NodeClipRenderAdapter({ resolveSource, maxOutputBytes: 256 }).renderClip(renderInput);
       expect(tiny.ok).toBe(false);

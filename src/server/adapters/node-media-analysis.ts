@@ -146,11 +146,14 @@ export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
     let firstCueMayStartSentence = start === 0;
     if (cues.length === 0 && media.hasAudio && this.options.speechToText) {
       const extractionStart = localUpload ? Math.max(0, start - 3) : start;
+      // Small context margins avoid turning an artificial selection edge into
+      // a sentence boundary. Only in-range cues are returned and cached.
+      const extractionEnd = localUpload ? Math.min(source.durationSec, media.duration, end + 3) : end;
       firstCueMayStartSentence = extractionStart === 0;
       rawCues = await this.options.speechToText.transcribe({
         ...lookup, signal: input.signal, onProgress: input.onProgress, path: source.path, inputFormat: source.inputFormat,
         youtubeVideoId: input.youtubeVideoId, language: input.language,
-        timeframeStartSec: extractionStart, timeframeEndSec: end
+        timeframeStartSec: extractionStart, timeframeEndSec: extractionEnd
       });
       cues = clipCues(rawCues, start, end);
     }
