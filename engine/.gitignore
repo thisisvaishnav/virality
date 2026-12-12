@@ -1,0 +1,6 @@
+output/
+.jobs/
+*.mp4
+*.vtt
+*.srt
+*.zip

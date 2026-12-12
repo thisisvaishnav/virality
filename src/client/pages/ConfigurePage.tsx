@@ -468,7 +468,9 @@ export function ConfigurePage({
           err.code === "PRIVATE_VIDEO" ||
           err.code === "DELETED_VIDEO" ||
           err.code === "REGION_RESTRICTED" ||
-          err.code === "INVALID_YOUTUBE_URL"
+          err.code === "INVALID_YOUTUBE_URL" ||
+          err.code === "YOUTUBE_MEDIA_UNAVAILABLE" ||
+          err.code === "YOUTUBE_UNAVAILABLE"
         ) {
           setYoutubeFailure({ code: err.code, message: err.message });
         }
@@ -516,7 +518,10 @@ export function ConfigurePage({
       enqueued = true;
     } catch (err: unknown) {
       if (err instanceof ApiClientError) {
-        const details = err.details as { options?: OutOfMinutesOptionsDto } | undefined;
+        const details = err.details as { options?: OutOfMinutesOptionsDto; fallbackAction?: string } | undefined;
+        if (details?.fallbackAction === "manual_upload") {
+          setYoutubeFailure({ code: err.code, message: err.message });
+        }
         if (err.status === 402 && details?.options) {
           setOomOptions(details.options);
         } else {

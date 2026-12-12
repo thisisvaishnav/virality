@@ -141,6 +141,80 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     expect(await harness.instance.services.queue.stepNextJob()).toBeNull();
   });
 
+  it("reports progress during transcription and refunds once if local processing shuts down", async () => {
+    const local: PgAppHarness = await createPgAppHarness({
+      queueOptions: { autoStart: false, stageDelayMs: 0 },
+      transcriptionScoring: { async analyze(input) {
+        await input.onProgress?.(0.5);
+        const [current] = await local.ctx.sql`SELECT status, progress_pct FROM analysis_jobs`;
+        expect(current).toEqual({ status: "transcribing", progress_pct: 70 });
+        local.instance.close();
+        input.signal?.throwIfAborted();
+        throw new Error("Expected shutdown cancellation");
+      } }
+    });
+    try {
+      const owner = await createOwnerWithPlan(local, "cancel-local@example.com", "pro");
+      const source = await ingestVideo(local, owner.headers, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+      const before = await local.instance.services.ledger.getBalanceSummary(owner.userId);
+      const response = await local.instance.app.request('/api/projects/' + source.projectId + '/analyze', {
+        method: "POST", headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ async: true })
+      });
+      expect(response.status).toBe(202);
+      await local.instance.services.queue.stepNextJob();
+      const [job] = await local.ctx.sql`SELECT status, failure_reason, settled_minutes FROM analysis_jobs`;
+      expect(job).toMatchObject({ status: "failed", settled_minutes: 0, failure_reason: expect.stringContaining("cancelled") });
+      const refunds = await local.ctx.sql`SELECT id FROM minute_ledger WHERE entry_type = 'refund'`;
+      expect(refunds).toHaveLength(1);
+      expect((await local.instance.services.ledger.getBalanceSummary(owner.userId)).remainingMinutes).toBe(before.remainingMinutes);
+    } finally {
+      local.instance.close();
+      await local.ctx.cleanup();
+    }
+  });
+
+  it("fails and refunds a source that becomes unavailable while queued without blocking the next job", async () => {
+    const first = await createOwnerWithPlan(harness, "stale-source@example.com", "pro");
+    const second = await createOwnerWithPlan(harness, "healthy-source@example.com", "pro");
+    const stale = await ingestVideo(harness, first.headers, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    const healthy = await ingestVideo(harness, second.headers, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    const enqueue = (projectId: string, headers: { authorization: string }) => harness.instance.app.request(
+      '/api/projects/' + projectId + '/analyze', {
+        method: "POST", headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({ async: true })
+      }
+    );
+    expect((await enqueue(stale.projectId, first.headers)).status).toBe(202);
+    expect((await enqueue(healthy.projectId, second.headers)).status).toBe(202);
+    await harness.ctx.sql`UPDATE sources SET status = 'error' WHERE id = ${stale.sourceId}`;
+    await harness.instance.services.queue.stepNextJob();
+    await harness.instance.services.queue.stepNextJob();
+    const jobs = await harness.ctx.sql`SELECT project_id, status FROM analysis_jobs ORDER BY seq`;
+    expect(jobs).toEqual([
+      { project_id: stale.projectId, status: "failed" },
+      { project_id: healthy.projectId, status: "completed" }
+    ]);
+    expect(await harness.ctx.sql`SELECT id FROM minute_ledger WHERE account_id = ${first.userId} AND entry_type = 'refund'`)
+      .toHaveLength(1);
+  });
+
+  it("does not refund completed work when a post-commit callback fails", async () => {
+    const owner = await createOwnerWithPlan(harness, "post-commit@example.com", "pro");
+    const { projectId } = await ingestVideo(harness, owner.headers, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    harness.instance.services.queue.setOnAnalysisCompleted(() => { throw new Error("Callback failed"); });
+    const response = await harness.instance.app.request('/api/projects/' + projectId + '/analyze', {
+      method: "POST", headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ async: true })
+    });
+    expect(response.status).toBe(202);
+    await harness.instance.services.queue.stepNextJob();
+    const [job] = await harness.ctx.sql`SELECT status, settled_minutes FROM analysis_jobs`;
+    expect(job?.status).toBe("completed");
+    expect(job?.settled_minutes).toBeGreaterThan(0);
+    expect(await harness.ctx.sql`SELECT id FROM minute_ledger WHERE entry_type = 'refund'`).toHaveLength(0);
+  });
+
   it("orders Agency > Pro > Free under congestion while keeping normal-load speed equal across Pro and Agency", async () => {
     const freeUser = await createOwnerWithPlan(harness, "free.queue@example.com", "free_trial");
     const proUser = await createOwnerWithPlan(harness, "pro.queue@example.com", "pro");

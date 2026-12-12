@@ -16,7 +16,8 @@ export type YouTubeFailureCode =
   | "invalid_url"
   | "private"
   | "deleted"
-  | "region_restricted";
+  | "region_restricted"
+  | "metadata_unavailable";
 
 export type YouTubeMetadataResult =
   | {
@@ -34,6 +35,8 @@ export type YouTubeMetadataResult =
 
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
+  acquire?(videoId: string): Promise<MediaUploadResult>;
+  captions?(videoId: string, language: string): Promise<TranscriptCue[]>;
 }
 
 export interface MediaUploadInput {
@@ -41,6 +44,7 @@ export interface MediaUploadInput {
   mimeType: string;
   sizeBytes: number;
   durationHintSec?: number;
+  file?: Blob;
 }
 
 export type MediaUploadResult =
@@ -57,6 +61,9 @@ export type MediaUploadResult =
     };
 
 export interface MediaUploadPort {
+  readonly maxBytes?: number;
+  exists?(filePath: string): Promise<boolean>;
+  remove?(filePath: string): Promise<void>;
   inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult>;
 }
 
@@ -90,6 +97,8 @@ export interface ScoredCandidate {
 
 export interface TranscriptionScoringInput {
   sourceId: string;
+  accountId?: string;
+  workspaceId?: string;
   youtubeVideoId: string | null;
   title: string;
   timeframeStartSec: number;
@@ -101,6 +110,8 @@ export interface TranscriptionScoringInput {
   durationMinSec: number;
   durationMaxSec: number;
   cachedCues?: TranscriptCue[];
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => Promise<void>;
 }
 
 export interface TranscriptionScoringResult {
@@ -116,6 +127,8 @@ export interface RenderClipInput {
   clipId: string;
   momentId?: string | null;
   sourceId: string;
+  accountId?: string;
+  workspaceId?: string;
   title: string;
   startSec: number;
   endSec: number;
