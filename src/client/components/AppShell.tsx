@@ -14,6 +14,7 @@ import {
   Typography,
   ViralityPixelLogo
 } from "./ui/index.js";
+import { StudioPrimitives } from "./shadcn/primitives.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 import { DashboardWorkspaceMenu } from "./DashboardWorkspaceMenu.js";
 
@@ -172,8 +173,9 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
   );
 
   return (
+    <StudioPrimitives.Provider value>
     <div className={[
-      "sv-root",
+      "sv-root sv-studio-primitives",
       dashboard ? "sv-dashboard-shell" : "",
       dashboard && railCollapsed ? "sv-dashboard-rail-collapsed" : "",
       dashboard && mobileMenuOpen ? "sv-dashboard-menu-open" : ""
@@ -313,5 +315,6 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
         <div className="sv-container">{typeof children === "function" ? children(remainingMinutes) : children}</div>
       </main>
     </div>
+    </StudioPrimitives.Provider>
   );
 }

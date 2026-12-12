@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ApprovalStatus, BoardClipDto } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import { Button, Card } from "../components/shadcn/primitives.js";
 import { Icon } from "../components/ui/index.js";
 import { api, ApiClientError } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
@@ -108,9 +109,9 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
       {data.state === "loading" ? (
         <p className="sv-clip-library-notice" role="status">Loading clips…</p>
       ) : data.state === "error" ? (
-        <div className="sv-clip-library-empty">
+        <Card className="sv-clip-library-empty">
           <p role="alert">{data.message}</p>
-          <button
+          <Button
             type="button"
             onClick={() => {
               setData({ state: "loading" });
@@ -118,17 +119,17 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
             }}
           >
             Try again
-          </button>
-        </div>
+          </Button>
+        </Card>
       ) : visibleClips.length ? (
         <ul className="sv-clip-library-grid" aria-label={title}>
           {visibleClips.map((clip) => {
             const starred = favorites.clips.has(clip.id);
             return (
-              <li key={clip.id} className="sv-clip-library-card" data-testid={`library-clip-${clip.id}`}>
+              <Card as="li" key={clip.id} className="sv-clip-library-card" data-testid={`library-clip-${clip.id}`}>
                 <div className="sv-clip-library-card-header">
                   <span className="sv-clip-library-icon" aria-hidden="true"><Icon name="movie" size={21} /></span>
-                  <button
+                  <Button
                     type="button"
                     className="sv-clip-library-star"
                     aria-label={`Favorite ${clip.title}`}
@@ -140,7 +141,7 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
                       <path d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.3-5.6-3-5.6 3 1-6.3-4.5-4.4 6.3-.9L12 2.8Z"
                         fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
                     </svg>
-                  </button>
+                  </Button>
                 </div>
                 <h2>{clip.title}</h2>
                 <p className="sv-clip-library-project">{clip.projectTitle}</p>
@@ -152,12 +153,12 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
                   <Link to={`/dashboard/projects/${encodeURIComponent(clip.projectId)}`}
                     aria-label={`Review project for ${clip.title}`}>Review project</Link>
                 </div>
-              </li>
+              </Card>
             );
           })}
         </ul>
       ) : (
-        <div className="sv-clip-library-empty">
+        <Card className="sv-clip-library-empty">
           <h2>{mode === "favorites" ? "No favorites yet" : "No clips yet"}</h2>
           <p>
             {mode === "favorites"
@@ -167,7 +168,7 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
           <Link to={mode === "favorites" ? "/dashboard/library" : "/dashboard"}>
             {mode === "favorites" ? "Browse all clips" : "Go to dashboard"}
           </Link>
-        </div>
+        </Card>
       )}
     </section>
   );

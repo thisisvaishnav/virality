@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { AppShell } from "../components/AppShell.js";
+import { Card, Textarea } from "../components/shadcn/primitives.js";
 import { SkeuoButton, Typography } from "../components/ui/index.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link } from "../lib/router.js";
@@ -44,10 +45,10 @@ function IssueReport() {
   }
 
   return (
-    <div className="sv-studio-support-panel sv-studio-report">
+    <Card className="sv-studio-support-panel sv-studio-report">
       <label className="sv-type-title-md" htmlFor="studio-issue-draft">Issue details</label>
       <p id="studio-issue-hint">Include where it happened, what you expected, and what happened instead. Leave out passwords and private video links.</p>
-      <textarea
+      <Textarea
         id="studio-issue-draft"
         ref={fieldRef}
         aria-describedby="studio-issue-hint"
@@ -65,7 +66,7 @@ function IssueReport() {
         </SkeuoButton>
         <span role="status">{copyStatus}</span>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -82,33 +83,33 @@ export function StudioHelpPage({ mode }: { mode: StudioHelpMode }) {
         </div>
 
         {mode === "settings" && (
-          <ul className="sv-studio-support-panel sv-studio-support-links" role="list">
+          <Card as="ul" className="sv-studio-support-panel sv-studio-support-links" role="list">
             <li><Link to="/dashboard/workspaces">Workspace settings</Link><p>Manage workspaces, presets, and connected accounts.</p></li>
             {session?.actor.isOwner && (
               <li><Link to="/dashboard/billing">Billing and plan</Link><p>Review your plan and available minutes.</p></li>
             )}
             <li><Link to="/privacy">Privacy policy</Link><p>Read how Virality handles your data.</p></li>
-          </ul>
+          </Card>
         )}
 
         {mode === "shortcuts" && (
-          <dl className="sv-studio-support-panel sv-studio-shortcuts">
+          <Card as="dl" className="sv-studio-support-panel sv-studio-shortcuts">
             <div><dt>Move between controls</dt><dd><kbd>Tab</kbd></dd></div>
             <div><dt>Activate a focused link or button</dt><dd><kbd>Enter</kbd></dd></div>
             <div><dt>Close the mobile navigation menu</dt><dd><kbd>Esc</kbd></dd></div>
             <div><dt>Flap in the waiting game</dt><dd><kbd>Space</kbd><span>or</span><kbd>↑</kbd></dd></div>
-          </dl>
+          </Card>
         )}
 
         {mode === "help" && (
-          <div className="sv-studio-support-panel sv-studio-help">
+          <Card className="sv-studio-support-panel sv-studio-help">
             <ol>
               <li>Add a video from the dashboard and configure the clips you want.</li>
               <li>Select Generate clips, then open the suggested moments when they’re ready.</li>
               <li>Review a moment, adjust the crop or captions, and export an MP4.</li>
             </ol>
             <Link to="/faq">Read the FAQ</Link>
-          </div>
+          </Card>
         )}
 
         {mode === "report" && <IssueReport />}

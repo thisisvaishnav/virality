@@ -176,7 +176,7 @@
   font-size: 13px;
 }
 
-.sv-dashboard-card.sv-dashboard-panel {
+.sv-dashboard-panel[data-slot="card"] {
   border: 1px solid var(--dashboard-border);
   border-radius: 14px;
   background: var(--dashboard-panel);

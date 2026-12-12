@@ -3647,3 +3647,18 @@ button:disabled {
   overflow-wrap: anywhere;
   text-shadow: 0 1px 2px #0a0c12, 0 2px 5px #0a0c12;
 }
+
+/* Signed-in shadcn slots share the same corner treatment across Studio pages.
+   Keep existing status tones and accessible focus indicators. */
+.sv-studio-primitives {
+  --sv-studio-card-radius: 14px;
+  --sv-studio-control-radius: 10px;
+}
+
+.sv-studio-primitives :is(.skeuo-chassis, .sv-dashboard-panel, .sv-studio-support-panel, .sv-clip-library-card, .sv-clip-library-empty)[data-slot="card"] {
+  border-radius: var(--sv-studio-card-radius);
+}
+
+.sv-studio-primitives :is(.sv-btn, .sv-input, .sv-textarea, .sv-select)[data-slot]:not(.sv-btn-ghost) {
+  border-radius: var(--sv-studio-control-radius);
+}

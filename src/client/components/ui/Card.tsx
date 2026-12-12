@@ -1,5 +1,7 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 
+import { Card, useStudioPrimitives } from "../shadcn/primitives.js";
+
 export type StatusLedTone = "lime" | "success" | "warning" | "danger" | "info" | "muted";
 
 export interface HardwareChassisProps extends Omit<HTMLAttributes<HTMLElement>, "children"> {
@@ -13,7 +15,7 @@ export interface HardwareChassisProps extends Omit<HTMLAttributes<HTMLElement>, 
 }
 
 export function HardwareChassis({
-  as: Component = "div",
+  as = "div",
   id,
   screwSize = "sm",
   showScrews = false,
@@ -22,11 +24,14 @@ export function HardwareChassis({
   children,
   ...rest
 }: HardwareChassisProps) {
+  const isStudio = useStudioPrimitives();
+  const Component = isStudio ? Card : as;
   const screwDim = screwSize === "md" ? 10 : 8;
   const screwOffset = screwSize === "md" ? 14 : 10;
 
   return (
     <Component
+      as={isStudio ? as : undefined}
       id={id}
       className={["skeuo-chassis", className ?? ""].filter(Boolean).join(" ")}
       style={style}

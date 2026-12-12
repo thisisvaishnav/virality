@@ -32,7 +32,11 @@ const WORKSPACE_ROUTES = [
   "/dashboard/configure",
   "/dashboard/workspaces",
   "/dashboard/billing",
-  "/dashboard/board"
+  "/dashboard/board",
+  "/dashboard/library",
+  "/dashboard/library/favorites",
+  "/dashboard/settings",
+  "/dashboard/report-issue"
 ] as const;
 
 function createGatedScoringPort(): {
@@ -162,7 +166,20 @@ async function auditRouteAtViewport(
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
   const isStudioSettings = route === "/dashboard/workspaces" || route === "/dashboard/billing";
-  const usesStudioSidebar = route === "/dashboard" || route === "/dashboard/configure" || route.startsWith("/dashboard/jobs/") || isStudioSettings;
+  const usesStudioSidebar = route === "/dashboard" || route === "/dashboard/configure" || route.startsWith("/dashboard/jobs/") ||
+    route.startsWith("/dashboard/library") || route === "/dashboard/settings" || route === "/dashboard/report-issue" || isStudioSettings;
+  if (WORKSPACE_ROUTES.some((candidate) => candidate === route)) {
+    assert.ok(await page.locator('main [data-slot="card"]').count(), "[" + viewport.label + " " + route + "] expected a shared studio Card");
+    if (route === "/dashboard/configure") {
+      assert.equal(await page.getByLabel("YouTube source URL").getAttribute("data-slot"), "input");
+    }
+    if (route === "/dashboard/report-issue") {
+      assert.equal(await page.getByLabel("Issue details").getAttribute("data-slot"), "textarea");
+      assert.equal(await page.getByRole("button", { name: "Copy report" }).getAttribute("data-slot"), "button");
+    }
+  } else if (route === "/") {
+    assert.equal(await page.locator('[data-slot="card"]').count(), 0, "Studio primitives must not affect the public landing page");
+  }
   if (isStudioSettings) {
     const desktop = viewport.width >= 1024;
     if (!desktop) await page.getByRole("button", { name: "Open workspace menu" }).click();

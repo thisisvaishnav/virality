@@ -8,7 +8,7 @@ import {
   type ProjectDto
 } from "../../shared/types.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
-import { Badge, Button, Card, Input } from "../components/shadcn/dashboard-controls.js";
+import { Badge, Button, Card, Input } from "../components/shadcn/primitives.js";
 import { DashboardSampleClips } from "../components/DashboardSampleClips.js";
 import { AutoGenerateProposalBanner } from "../components/AutoGenerateProposalBanner.js";
 import {
@@ -205,7 +205,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
             </Badge>
           </header>
 
-          <Card className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
+          <Card as="section" className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
               <h2 id="dashboard-intake-title">Start with YouTube</h2>
               <p>Paste a video link to preview it and choose your clip settings.</p>
@@ -216,7 +216,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                 onSubmit={(event) => void handleIntakeSubmit(event)}>
                 <YouTubeBadgeIcon width={24} height={17} />
                 <label className="sr-only" htmlFor="dashboard-youtube-url">Paste a YouTube link to analyze</label>
-                <Input id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube link..."
+                <Input className="sv-dashboard-input" id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube link..."
                   value={intakeUrl} aria-invalid={Boolean(intakeError)}
                   aria-describedby={intakeError ? "dashboard-intake-error" : undefined}
                   onChange={(event) => {
@@ -224,7 +224,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                     setIntakeError(null);
                     setIntakeUploadFallback(false);
                   }} />
-                <Button type="submit" disabled={intakeLoading}>
+                <Button className="sv-dashboard-button" type="submit" disabled={intakeLoading}>
                   {intakeLoading ? "Checking link…" : "Continue"}
                   <Icon name="chevron_right" size={18} />
                 </Button>
@@ -285,7 +285,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
         {/* Primary Operational Work: Processing Queue + Projects/Clips Needing Approval */}
         {activeQueueJobs.length || needingApprovalProjects.length ? (
         <div className="sv-dashboard-activity">
-          {activeQueueJobs.length ? <Card
+          {activeQueueJobs.length ? <Card as="section"
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-processing-queue"
           >
@@ -333,7 +333,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
               </div>
           </Card> : null}
 
-          {needingApprovalProjects.length ? <Card
+          {needingApprovalProjects.length ? <Card as="section"
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-projects-section"
           >
@@ -403,7 +403,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
         {/* Secondary Section: Recent History, Board Summary & Workspace Defaults */}
         <div className="sv-stack-lg" data-testid="dashboard-secondary-section">
-          {projects.length ? <Card
+          {projects.length ? <Card as="section"
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-recent-history"
           >
@@ -506,7 +506,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
           <DashboardSampleClips />
 
-          <Card
+          <Card as="section"
             className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="default-workspace-summary"
           >
