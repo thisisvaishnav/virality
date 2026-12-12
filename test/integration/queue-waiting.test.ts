@@ -62,6 +62,55 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     await harness.ctx.cleanup();
   });
 
+  it("returns the committed job ID while another account's queue row is locked", async () => {
+    const first = await createOwnerWithPlan(harness, "earlier.queue@example.com", "pro");
+    const next = await createOwnerWithPlan(harness, "next.queue@example.com", "pro");
+    const earlier = await ingestVideo(harness, first.headers, "https://youtu.be/earlier0001");
+    const current = await ingestVideo(harness, next.headers, "https://youtu.be/current0001");
+    const enqueue = (projectId: string, owner: BootstrappedOwner) =>
+      harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ async: true })
+      });
+
+    const initial = await enqueue(earlier.projectId, first);
+    expect(initial.status).toBe(202);
+    const { job: { id } } = (await initial.json()) as { job: { id: string } };
+    await harness.instance.waitForBackgroundTasks();
+
+    let lockReady!: () => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<void>((resolve) => { lockReady = resolve; });
+    const released = new Promise<void>((resolve) => { releaseLock = resolve; });
+    const transaction = harness.ctx.sql.begin(async (tx) => {
+      await tx`SELECT id FROM analysis_jobs WHERE id = ${id} FOR UPDATE`;
+      lockReady();
+      await released;
+    });
+    await locked;
+    const request = enqueue(current.projectId, next);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const accepted = await Promise.race([
+        request,
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 1500); })
+      ]);
+      expect(accepted?.status, "the new job should not wait on another account's job").toBe(202);
+      const { job } = (await accepted!.json()) as { job: { id: string; projectId: string } };
+      expect(job.projectId).toBe(current.projectId);
+      expect(job.id).not.toBe(id);
+      const rows = await harness.ctx.sql`SELECT status FROM analysis_jobs WHERE id = ${job.id}`;
+      expect(rows[0]?.status).toBe("queued");
+    } finally {
+      clearTimeout(timer);
+      releaseLock();
+      await transaction;
+      await request;
+      await harness.instance.waitForBackgroundTasks();
+    }
+  });
+
   it("orders Agency > Pro > Free under congestion while keeping normal-load speed equal across Pro and Agency", async () => {
     const freeUser = await createOwnerWithPlan(harness, "free.queue@example.com", "free_trial");
     const proUser = await createOwnerWithPlan(harness, "pro.queue@example.com", "pro");
