@@ -4,9 +4,8 @@ import "./studio-route-loading.css";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { rememberDashboardReturn } from "./lib/auth-helpers.js";
 import { navigate, useLocation } from "./lib/router.js";
+import { DashboardRoute } from "./pages/DashboardRoute.js";
 
-const loadDashboard = () => import("./pages/DashboardRoute.js").then(({ DashboardRoute }) => ({ default: DashboardRoute }));
-const DashboardRoute = lazy(loadDashboard);
 const AcceptInvitePage = lazy(() => import("./pages/AcceptInvitePage.js").then(({ AcceptInvitePage }) => ({ default: AcceptInvitePage })));
 const PublishingCalendarPage = lazy(() => import("./pages/PublishingCalendarPage.js").then(({ PublishingCalendarPage }) => ({ default: PublishingCalendarPage })));
 const ApprovalBoardPage = lazy(() => import("./pages/ApprovalBoardPage.js").then(({ ApprovalBoardPage }) => ({ default: ApprovalBoardPage })));
@@ -58,7 +57,7 @@ class RouteLoadBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
-function RequireAuth({ children, warmDashboard = false }: { children: ReactNode; warmDashboard?: boolean }) {
+function RequireAuth({ children }: { children: ReactNode }) {
   const { session, loading, suspendedError, logout } = useAuth();
   const { pathname, search, hash } = useLocation();
 
@@ -68,12 +67,6 @@ function RequireAuth({ children, warmDashboard = false }: { children: ReactNode;
       navigate("/login", { replace: true });
     }
   }, [hash, loading, pathname, search, session, suspendedError]);
-
-  useEffect(() => {
-    // Code-only warm-up in parallel with session lookup. The component cannot
-    // mount or fetch Workspace data until RequireAuth has verified the session.
-    if (loading && warmDashboard) void loadDashboard().catch(() => {});
-  }, [loading, warmDashboard]);
 
   if (loading) return <RouteLoading studio />;
 
@@ -103,7 +96,7 @@ function RouterView() {
   const { pathname } = useLocation();
 
   const jobMatch = pathname.match(/^\/dashboard\/jobs\/([^/]+)$/);
-  if (pathname === "/dashboard") return <RequireAuth warmDashboard><DashboardRoute /></RequireAuth>;
+  if (pathname === "/dashboard") return <RequireAuth><DashboardRoute /></RequireAuth>;
   if (jobMatch || pathname === "/dashboard/configure") {
     const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
     return (

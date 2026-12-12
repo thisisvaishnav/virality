@@ -9,4 +9,4 @@ Signed-in pages use the local shadcn-style Card, Badge, Button, Input, Textarea,
 
 References: [shadcn component patterns](https://ui.shadcn.com/docs) and [theming](https://ui.shadcn.com/docs/theming).
 
-Keep route modules lazy so opening the Dashboard does not download the editor, billing, or publishing UI. Dashboard code can load while authentication is checked, but the route must not mount or request Workspace data before authentication. Keep sample media off the initial route and preload the waiting game only after entering Configure, so it is ready when generation starts. Verify both sides with the `waiting-surface` browser suite.
+Keep noninitial route modules lazy so opening the Dashboard does not download the editor, billing, or publishing UI. The Dashboard is in the entry bundle so the first Studio action does not wait for a separate route download. It must not mount or request Workspace data before authentication. Keep sample media off the initial route and preload the waiting game only after entering Configure, so it is ready when generation starts. Verify both sides with the `waiting-surface` browser suite.
