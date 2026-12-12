@@ -115,7 +115,7 @@ export async function startE2eServer(
 
 export async function openCompletedClips(
   page: Page,
-  projectUrl = "**/app/projects/**"
+  projectUrl = "**/dashboard/projects/**"
 ): Promise<void> {
   await page.getByTestId("view-clips-btn").click();
   await page.waitForURL(projectUrl);
@@ -182,11 +182,11 @@ export async function signupAndVerifyOwner(
   emailAddress: string,
   options?: {
     password?: string;
-    expectedRedirect?: "/app" | "/app/configure";
+    expectedRedirect?: "/dashboard" | "/dashboard/configure";
   }
 ): Promise<void> {
   const password = options?.password ?? "super-secure-password";
-  const expectedRedirect = options?.expectedRedirect ?? "/app";
+  const expectedRedirect = options?.expectedRedirect ?? "/dashboard";
 
   await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
   await page.getByLabel("Work email").fill(emailAddress);

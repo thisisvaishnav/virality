@@ -1,4 +1,5 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import { Button, useStudioPrimitives } from "../shadcn/primitives.js";
 import { Link } from "../../lib/router.js";
 
 export type SkeuoButtonVariant = "lime" | "tab" | "tab-active" | "ghost" | "danger";
@@ -70,6 +71,7 @@ export function SkeuoButton(props: SkeuoButtonProps) {
     ...rest
   } = props;
 
+  const isStudio = useStudioPrimitives();
   const classes = buildButtonClass(variant, size, tightGap, fullWidth, className);
 
   if ("to" in props && props.to !== undefined) {
@@ -78,7 +80,7 @@ export function SkeuoButton(props: SkeuoButtonProps) {
       "href"
     > & { to: string };
     return (
-      <Link to={to} className={classes} {...linkRest}>
+      <Link to={to} data-slot={isStudio ? "button" : undefined} className={classes} {...linkRest}>
         {children}
       </Link>
     );
@@ -89,16 +91,17 @@ export function SkeuoButton(props: SkeuoButtonProps) {
       href: string;
     };
     return (
-      <a href={href} className={classes} {...anchorRest}>
+      <a href={href} data-slot={isStudio ? "button" : undefined} className={classes} {...anchorRest}>
         {children}
       </a>
     );
   }
 
   const buttonRest = rest as ButtonHTMLAttributes<HTMLButtonElement>;
+  const ButtonSurface = isStudio ? Button : "button";
   return (
-    <button type={buttonRest.type ?? "button"} className={classes} {...buttonRest}>
+    <ButtonSurface type={buttonRest.type ?? "button"} className={classes} {...buttonRest}>
       {children}
-    </button>
+    </ButtonSurface>
   );
 }

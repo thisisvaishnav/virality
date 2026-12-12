@@ -528,13 +528,13 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(ownerOpenHtml).toContain('aria-expanded="true"');
     expect(ownerOpenHtml).toContain('role="menu"');
     expect(ownerOpenHtml).toContain('title="very.long.account.owner.email@example.com"');
-    expect(ownerOpenHtml).toContain('href="/app"');
+    expect(ownerOpenHtml).toContain('href="/dashboard"');
     expect(ownerOpenHtml).toContain("Dashboard");
-    expect(ownerOpenHtml).toContain('href="/app/workspaces"');
+    expect(ownerOpenHtml).toContain('href="/dashboard/workspaces"');
     expect(ownerOpenHtml).toContain("Workspaces");
-    expect(ownerOpenHtml).toContain('href="/app/board"');
+    expect(ownerOpenHtml).toContain('href="/dashboard/board"');
     expect(ownerOpenHtml).toContain("Approval Board");
-    expect(ownerOpenHtml).toContain('href="/app/billing"');
+    expect(ownerOpenHtml).toContain('href="/dashboard/billing"');
     expect(ownerOpenHtml).toContain("Billing");
     expect(ownerOpenHtml).toContain('role="separator"');
     expect(ownerOpenHtml).toContain('role="menuitem"');
@@ -562,7 +562,7 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(memberOpenHtml).toContain("Approval Board");
     expect(memberOpenHtml).toContain("Sign out");
     expect(memberOpenHtml).not.toContain("Billing");
-    expect(memberOpenHtml).not.toContain("/app/billing");
+    expect(memberOpenHtml).not.toContain("/dashboard/billing");
 
     const suspendedOpenHtml = renderToStaticMarkup(
       h(PublicIdentityMenu, {
@@ -577,7 +577,7 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(suspendedOpenHtml).toContain('role="menu"');
     expect(suspendedOpenHtml).toContain('title="suspended.member@example.com"');
     expect(suspendedOpenHtml).toContain("suspended.member@example.com");
-    expect(suspendedOpenHtml).toContain('href="/app"');
+    expect(suspendedOpenHtml).toContain('href="/dashboard"');
     expect(suspendedOpenHtml).toContain("View seat status");
     expect(suspendedOpenHtml).toContain('role="separator"');
     expect(suspendedOpenHtml).toContain("Sign out");
@@ -585,9 +585,9 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
     expect(suspendedOpenHtml).not.toContain("Workspaces");
     expect(suspendedOpenHtml).not.toContain("Approval Board");
     expect(suspendedOpenHtml).not.toContain("Billing");
-    expect(suspendedOpenHtml).not.toContain("/app/workspaces");
-    expect(suspendedOpenHtml).not.toContain("/app/board");
-    expect(suspendedOpenHtml).not.toContain("/app/billing");
+    expect(suspendedOpenHtml).not.toContain("/dashboard/workspaces");
+    expect(suspendedOpenHtml).not.toContain("/dashboard/board");
+    expect(suspendedOpenHtml).not.toContain("/dashboard/billing");
 
     const suspendedNullEmailHtml = renderToStaticMarkup(
       h(PublicIdentityMenu, {

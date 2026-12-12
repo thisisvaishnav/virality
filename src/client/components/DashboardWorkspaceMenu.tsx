@@ -115,7 +115,7 @@ export function DashboardWorkspaceMenu({ showDestinations = false }: { showDesti
             ))}
           </div>
           {error ? <p role="alert">Couldn’t switch workspaces. Try again.</p> : null}
-          <Link to="/app/workspaces" onClick={() => setPosition(null)}>Manage workspaces</Link>
+          <Link to="/dashboard/workspaces" onClick={() => setPosition(null)}>Manage workspaces</Link>
         </div>,
         document.body
       ) : null}

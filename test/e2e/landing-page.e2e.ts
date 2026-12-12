@@ -44,7 +44,7 @@ async function assertSignedInPublicHeader(page: Page): Promise<void> {
   const header = page.locator("header");
   assert.equal(
     await header.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-    "/app"
+    "/dashboard"
   );
   assert.equal(await header.getByRole("link", { name: "Sign in" }).count(), 0);
   assert.equal(await header.getByRole("link", { name: /Generate video/i }).count(), 0);
@@ -253,7 +253,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(analyzeCalls, 0, "Metadata preview must not trigger transcription/scoring");
       assert.equal(renderCalls, 0, "Metadata preview must not trigger rendering");
 
-      // Submit from Hero -> /signup preserves full metadata through email verification -> /app/configure
+      // Submit from Hero -> /signup preserves full metadata through email verification -> /dashboard/configure
       await heroSection.getByRole("button", { name: "Create my clips" }).click();
       await page.waitForURL("**/signup**");
 
@@ -287,7 +287,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       }
 
       await page.goto(`${server.baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
 
       const configurePending = page.getByTestId("configure-pending-source");
       await configurePending.waitFor({ state: "visible" });
@@ -315,18 +315,18 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const emailHeaderRow = identityMenu.locator('[title="pro.clipper@example.com"]');
       await emailHeaderRow.waitFor({ state: "visible" });
       assert.equal(await emailHeaderRow.getAttribute("role"), null);
-      assert.equal(await identityMenu.getByRole("menuitem", { name: "Dashboard" }).getAttribute("href"), "/app");
+      assert.equal(await identityMenu.getByRole("menuitem", { name: "Dashboard" }).getAttribute("href"), "/dashboard");
       assert.equal(
         await identityMenu.getByRole("menuitem", { name: "Workspaces" }).getAttribute("href"),
-        "/app/workspaces"
+        "/dashboard/workspaces"
       );
       assert.equal(
         await identityMenu.getByRole("menuitem", { name: "Approval Board" }).getAttribute("href"),
-        "/app/board"
+        "/dashboard/board"
       );
       assert.equal(
         await identityMenu.getByRole("menuitem", { name: "Billing" }).getAttribute("href"),
-        "/app/billing"
+        "/dashboard/billing"
       );
       assert.equal(await identityMenu.getByRole("separator").count(), 1);
       await identityMenu.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
@@ -346,7 +346,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       // Selecting a navigation item closes dropdown and navigates
       await identityTrigger.click();
       await identityMenu.getByRole("menuitem", { name: "Workspaces" }).click();
-      await page.waitForURL("**/app/workspaces");
+      await page.waitForURL("**/dashboard/workspaces");
 
       // Final CTA & footer remain unchanged while signed in
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
@@ -711,7 +711,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         await mobileHeader.getByTestId("public-identity-trigger").waitFor({ state: "visible" });
         assert.equal(
           await mobileHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-          "/app"
+          "/dashboard"
         );
         await mobileHeader.getByRole("button", { name: /navigation menu/i }).waitFor({ state: "visible" });
         assert.equal(await mobileHeader.getByRole("link", { name: "Sign in" }).count(), 0);

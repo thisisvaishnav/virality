@@ -1,5 +1,7 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 
+import { Badge, useStudioPrimitives } from "../shadcn/primitives.js";
+
 export type SkeuoBadgeVariant =
   | "chassis"
   | "well"
@@ -45,6 +47,7 @@ export function SkeuoBadge({
   children,
   ...rest
 }: SkeuoBadgeProps) {
+  const BadgeSurface = useStudioPrimitives() ? Badge : "span";
   const surfaceClass = VARIANT_CLASSES[variant];
 
   const radius =
@@ -55,7 +58,7 @@ export function SkeuoBadge({
         : "var(--sv-radius-full)";
 
   return (
-    <span
+    <BadgeSurface
       className={[surfaceClass, size ? `sv-badge-${size}` : "", className ?? ""]
         .filter(Boolean)
         .join(" ")}
@@ -63,6 +66,6 @@ export function SkeuoBadge({
       {...rest}
     >
       {children}
-    </span>
+    </BadgeSurface>
   );
 }

@@ -141,7 +141,7 @@ export function ProjectReviewHeader({
             <>
               {source.status !== "expired" && source.status !== "deleted" ? (
                 <SkeuoButton
-                  to={`/app/configure?projectId=${project.id}`}
+                  to={`/dashboard/configure?projectId=${project.id}`}
                   variant="tab"
                   size="sm"
                 >
@@ -194,7 +194,7 @@ export function ProjectReviewHeader({
           title="Trial expired after 24 hours — project actions are locked"
           actions={
             <>
-              <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
+              <SkeuoButton to="/dashboard/workspaces" variant="tab" size="sm">
                 Prepare workspaces
               </SkeuoButton>
               <SkeuoButton

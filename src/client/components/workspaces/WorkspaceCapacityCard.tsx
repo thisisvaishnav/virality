@@ -53,7 +53,7 @@ export function WorkspaceCapacityCard({
           <Typography variant="label-sm" tone="muted" tabularNums>
             Workspace limit reached ({limits.usedWorkspaces}/{limits.maxWorkspaces}).
           </Typography>
-          <SkeuoButton to="/app/billing" variant="lime" size="sm">
+          <SkeuoButton to="/dashboard/billing" variant="lime" size="sm">
             Upgrade plan
           </SkeuoButton>
         </RecessedWell>

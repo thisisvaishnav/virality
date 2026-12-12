@@ -5,6 +5,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes
 } from "react";
+import { Input as StudioInput, NativeSelect, Textarea as StudioTextarea, useStudioPrimitives } from "../shadcn/primitives.js";
 import { Icon } from "./Icon.js";
 
 export interface FieldProps {
@@ -74,6 +75,7 @@ export function Input({
   ...rest
 }: InputProps) {
   const hasError = Boolean(error);
+  const InputSurface = useStudioPrimitives() ? StudioInput : "input";
 
   if (leadingIcon || trailingElement) {
     return (
@@ -88,7 +90,7 @@ export function Input({
           .join(" ")}
       >
         {leadingIcon ? <span className="sv-input-adornment">{leadingIcon}</span> : null}
-        <input
+        <InputSurface
           className={["sv-input-inner", className ?? ""].filter(Boolean).join(" ")}
           aria-invalid={hasError || rest["aria-invalid"] ? true : undefined}
           {...rest}
@@ -101,7 +103,7 @@ export function Input({
   }
 
   return (
-    <input
+    <InputSurface
       className={[
         "skeuo-well",
         "sv-input",
@@ -122,9 +124,10 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
 
 export function Textarea({ error, className, ...rest }: TextareaProps) {
   const hasError = Boolean(error);
+  const TextareaSurface = useStudioPrimitives() ? StudioTextarea : "textarea";
 
   return (
-    <textarea
+    <TextareaSurface
       className={[
         "skeuo-well",
         "sv-textarea",
@@ -160,12 +163,13 @@ export function Select({
   ...rest
 }: SelectProps) {
   const hasError = Boolean(error);
+  const SelectSurface = useStudioPrimitives() ? NativeSelect : "select";
 
   return (
     <div
       className={["sv-select-wrap", wrapperClassName ?? ""].filter(Boolean).join(" ")}
     >
-      <select
+      <SelectSurface
         className={[
           "skeuo-well",
           "sv-select",
@@ -183,7 +187,7 @@ export function Select({
               {opt.label}
             </option>
           ))}
-      </select>
+      </SelectSurface>
       <Icon name="expand_more" size={16} className="sv-select-chevron" />
     </div>
   );

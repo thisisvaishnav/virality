@@ -32,7 +32,7 @@ async function signupAndVerify(
   }
 
   await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
+  await page.waitForURL((url) => url.pathname === "/dashboard");
 }
 
 export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
@@ -49,7 +49,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
 
       // Upgrade to Pro
       await page.getByRole("link", { name: "Billing" }).click();
-      await page.waitForURL("**/app/billing");
+      await page.waitForURL("**/dashboard/billing");
       await page.getByTestId("checkout-pro-btn").click();
       await page.waitForFunction(() => {
         const el = document.querySelector('[data-testid="billing-current-plan-badge"]');
@@ -57,7 +57,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
       });
 
       // Ingest, analyze, render 2 clips
-      await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+      await page.goto(`${server.baseUrl}/dashboard/configure`, { waitUntil: "networkidle" });
       await page
         .getByLabel("YouTube source URL")
         .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
@@ -108,7 +108,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
 
       // Verify countdowns on DashboardPage
       await page.getByRole("link", { name: "Dashboard" }).click();
-      await page.waitForURL("**/app");
+      await page.waitForURL("**/dashboard");
       const dashSourceBadge =
         (await page
           .getByTestId(`project-source-retention-${projectId}`)
@@ -124,7 +124,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
 
       // Go to Approval Board, verify countdowns, and publish Clip #1 to YT Shorts + IG Reels
       await page.getByTestId("dashboard-board-link").click();
-      await page.waitForURL("**/app/board");
+      await page.waitForURL("**/dashboard/board");
       assert.match(
         (await page.getByTestId(`board-clip-retention-${clip1Id}`).textContent()) ?? "",
         /90d left/
@@ -160,7 +160,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
       assert.equal(await page.getByTestId(`board-clip-${clip1Id}`).count(), 1);
 
       // Navigate to ProjectReviewPage and delete the Source asset with confirmation
-      await page.goto(`${server.baseUrl}/app/projects/${projectId}`, {
+      await page.goto(`${server.baseUrl}/dashboard/projects/${projectId}`, {
         waitUntil: "networkidle"
       });
       await page.getByTestId("delete-source-btn").click();
@@ -176,7 +176,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
 
       // Navigate to DashboardPage and delete the entire project with confirmation
       await page.getByRole("link", { name: "Dashboard" }).click();
-      await page.waitForURL("**/app");
+      await page.waitForURL("**/dashboard");
       await page.getByTestId(`dashboard-delete-project-${projectId}`).click();
       await page.getByTestId("delete-confirmation-modal").waitFor({ state: "visible" });
 
@@ -225,7 +225,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
 
       // Confirm Approval Board no longer lists the deleted project's clips, while published external posts are untouched!
       await page.getByTestId("dashboard-board-link").click();
-      await page.waitForURL("**/app/board");
+      await page.waitForURL("**/dashboard/board");
       await page.getByTestId("board-empty-state").waitFor({ state: "visible" });
       assert.deepEqual([...socialPublish.publishedPosts], publishedSnapshot);
 

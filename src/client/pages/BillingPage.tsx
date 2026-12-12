@@ -253,10 +253,10 @@ export function BillingPage() {
             </Typography>
           </div>
           <div className="sv-cluster">
-            <SkeuoButton to="/app" variant="lime" size="md">
+            <SkeuoButton to="/dashboard" variant="lime" size="md">
               Back to Dashboard
             </SkeuoButton>
-            <SkeuoButton to="/app/workspaces" variant="tab" size="md">
+            <SkeuoButton to="/dashboard/workspaces" variant="tab" size="md">
               Go to Workspaces
             </SkeuoButton>
           </div>

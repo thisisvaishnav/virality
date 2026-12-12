@@ -3,6 +3,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError } from "zod";
+import { canonicalDashboardUrl } from "../shared/dashboard-path.js";
 import { getAppUrl, getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
 import type { PgSql } from "./db/pg-client.js";
 import type {
@@ -380,13 +381,23 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   if (overrides.assetsFetcher) {
     const assetsFetcher = overrides.assetsFetcher;
-    app.all("*", (c) => assetsFetcher.fetch(c.req.raw));
+    app.all("*", (c) => {
+      const canonical = canonicalDashboardUrl(c.req.path);
+      if ((c.req.method === "GET" || c.req.method === "HEAD") && canonical !== c.req.path) {
+        return c.redirect(canonical + new URL(c.req.url).search, 308);
+      }
+      return assetsFetcher.fetch(c.req.raw);
+    });
   } else if (overrides.assetsFetcher === undefined) {
     const clientDistDir = resolve(
       overrides.clientDistDir ?? join(process.cwd(), "dist", "client")
     );
     if (existsSync(clientDistDir)) {
       app.get("*", (c) => {
+        const canonical = canonicalDashboardUrl(c.req.path);
+        if (canonical !== c.req.path) {
+          return c.redirect(canonical + new URL(c.req.url).search, 308);
+        }
         const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
         const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
         const candidatePath = resolve(clientDistDir, `.${safeRel}`);

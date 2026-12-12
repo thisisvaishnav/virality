@@ -3,6 +3,7 @@ import type { BoardResponseDto } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { PublishClipModal } from "../components/PublishClipModal.js";
+import { Button, Card } from "../components/shadcn/primitives.js";
 import { PageHeader } from "../components/layout/index.js";
 import { Icon, Modal, SkeuoButton } from "../components/ui/index.js";
 import { api } from "../lib/api.js";
@@ -63,7 +64,7 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
   const availableClips = calendarData?.clips.filter((clip) => clip.renderStatus === "ready" && !clip.isExpired) ?? [];
 
   const renderPost = ({ clip, job, time }: CalendarPost) => (
-    <Link className="sv-calendar-post" to={`/app/projects/${clip.projectId}`} key={job.id} data-state={job.status}>
+    <Link className="sv-calendar-post" to={`/dashboard/projects/${clip.projectId}`} key={job.id} data-state={job.status}>
       <span className="sv-calendar-post-title">{job.title}</span>
       <span>{timeFormat.format(time)} · {job.platform === "youtube" ? "YouTube" : "Instagram"}</span>
       <span className="sv-calendar-post-status">{STATUS_LABEL[job.status]}</span>
@@ -75,23 +76,23 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
       <section className="sv-publishing-calendar">
         <PageHeader eyebrow="Publishing" title="Calendar" description="See what’s scheduled and what’s already live."
           actions={<>
-            <SkeuoButton variant="tab" to="/app/configure?source=upload"><Icon name="upload" size={16} /> Upload local video</SkeuoButton>
+            <SkeuoButton variant="tab" to="/dashboard/configure?source=upload"><Icon name="upload" size={16} /> Upload local video</SkeuoButton>
             <SkeuoButton variant="lime" onClick={() => canPost ? setPickerOpen(true) : setPaywallOpen(true)}>
               <Icon name="add" size={17} /> Schedule post
             </SkeuoButton>
           </>} />
         {notice ? <p role="status" className="sv-calendar-note">{notice}</p> : null}
-        <section className="sv-calendar-panel" aria-label={`Publishing calendar for ${workspaceName}`}>
+        <Card as="section" className="sv-calendar-panel" aria-label={`Publishing calendar for ${workspaceName}`}>
           <header className="sv-calendar-toolbar">
-            <button className="sv-calendar-nav sv-calendar-today" type="button" onClick={() => setMonth(calendarMonth(today))}>Today</button>
+            <Button className="sv-calendar-nav sv-calendar-today" type="button" onClick={() => setMonth(calendarMonth(today))}>Today</Button>
             <div className="sv-calendar-month">
-              <button className="sv-calendar-nav sv-calendar-prev" type="button" aria-label="Previous month" onClick={() => setMonth(stepMonth(month, -1))}>
+              <Button className="sv-calendar-nav sv-calendar-prev" type="button" aria-label="Previous month" onClick={() => setMonth(stepMonth(month, -1))}>
                 <Icon name="chevron_right" size={18} />
-              </button>
+              </Button>
               <h2 aria-live="polite">{monthLabel}</h2>
-              <button className="sv-calendar-nav" type="button" aria-label="Next month" onClick={() => setMonth(stepMonth(month, 1))}>
+              <Button className="sv-calendar-nav" type="button" aria-label="Next month" onClick={() => setMonth(stepMonth(month, 1))}>
                 <Icon name="chevron_right" size={18} />
-              </button>
+              </Button>
             </div>
             <div className="sv-calendar-timezone"><Icon name="schedule" size={15} /> {timezone.replaceAll("_", " ")}</div>
           </header>
@@ -109,7 +110,7 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
             })}
           </div>
           {loadFailed ? <div className="sv-calendar-note" role="alert">Calendar posts couldn’t load.{" "}
-            <button type="button" onClick={() => setRevision((value) => value + 1)}>Try again</button></div>
+            <Button type="button" onClick={() => setRevision((value) => value + 1)}>Try again</Button></div>
           : !calendarData ? <p className="sv-calendar-note" role="status">Loading posts…</p>
           : !monthPosts.length ? <p className="sv-calendar-note">No posts this month. Scheduled and published clips will appear here.</p>
           : <section className="sv-calendar-agenda" aria-label="Posts this month">
@@ -121,18 +122,18 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
                 </div>
               ))}
             </section>}
-        </section>
+        </Card>
       </section>
       <Modal open={pickerOpen} onClose={() => setPickerOpen(false)} title="Choose a clip to schedule" size="sm">
         <div className="sv-calendar-picker">
           {loadFailed ? <p>Unable to load clips. Try again from the calendar.</p>
           : !calendarData ? <p role="status">Loading clips…</p>
           : !availableClips.length ? <><p>No rendered clips are ready in this workspace yet.</p>
-            <SkeuoButton to="/app/library" variant="tab">Open clip library</SkeuoButton></>
-          : availableClips.map((clip) => <button key={clip.id} type="button" onClick={() => {
+            <SkeuoButton to="/dashboard/library" variant="tab">Open clip library</SkeuoButton></>
+          : availableClips.map((clip) => <Button key={clip.id} type="button" onClick={() => {
               setPickerOpen(false);
               setClipId(clip.id);
-            }}><span>{clip.title}</span><span>{clip.projectTitle}</span></button>)}
+            }}><span>{clip.title}</span><span>{clip.projectTitle}</span></Button>)}
         </div>
       </Modal>
       {paywallOpen ? <ContextualPaywall feature="post" onClose={() => setPaywallOpen(false)} /> : null}

@@ -4,7 +4,7 @@ import type { SentEmail } from "../../src/server/adapters/ports.js";
 import { signupAndVerifyOwner, startE2eServer } from "./harness.js";
 
 export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
-  // Flow 1: Landing -> paste YouTube URL -> Signup -> Email verify -> /app/configure with pending source & default workspace
+  // Flow 1: Landing -> paste YouTube URL -> Signup -> Email verify -> /dashboard/configure with pending source & default workspace
   {
     const server = await startE2eServer();
     const context = await browser.newContext();
@@ -51,7 +51,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
         waitUntil: "networkidle"
       });
 
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
 
       const configurePending = page.getByTestId("configure-pending-source");
       await configurePending.waitFor({ state: "visible" });
@@ -89,7 +89,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
         false
       );
 
-      // Reload /app/configure to confirm Supabase session and pending source persist
+      // Reload /dashboard/configure to confirm Supabase session and pending source persist
       await page.reload({ waitUntil: "networkidle" });
       await page.getByTestId("configure-pending-source").waitFor({ state: "visible" });
       assert.equal(await page.getByLabel("YouTube source URL").inputValue(), targetUrl);
@@ -146,7 +146,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await page.getByLabel("New password").fill("new-secure-password-2026");
       await page.getByLabel("Confirm password").fill("new-secure-password-2026");
       await page.getByTestId("reset-password-submit").click();
-      await page.waitForURL((url) => url.pathname === "/app");
+      await page.waitForURL((url) => url.pathname === "/dashboard");
 
       // Sign out and verify old password fails while new password succeeds
       await page.getByRole("button", { name: "Sign out" }).click();
@@ -159,12 +159,45 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
 
       await page.getByLabel("Password").fill("new-secure-password-2026");
       await page.getByRole("button", { name: "Sign in" }).click();
-      await page.waitForURL((url) => url.pathname === "/app");
+      await page.waitForURL((url) => url.pathname === "/dashboard");
       await page.getByTestId("default-workspace-summary").waitFor({ state: "visible" });
+
+      const legacyResponse = await page.request.get(
+        server.baseUrl + "/app/board?view=schedule", { maxRedirects: 0 }
+      );
+      assert.equal(legacyResponse.status(), 308);
+      assert.equal(legacyResponse.headers().location, "/dashboard/board?view=schedule");
+
+      // Client inside an SPA host can canonicalize an old navigation without a server redirect.
+      await page.evaluate(() => {
+        history.pushState(null, "", "/app/workspaces?view=templates#brands");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await page.waitForURL("**/dashboard/workspaces?view=templates#brands");
+
+      // Signed-out bookmarks retain route, query and anchor through password sign-in.
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.waitForURL("**/login");
+      await page.goto(server.baseUrl + "/app/board?view=schedule#destinations");
+      await page.waitForURL("**/login");
+      await page.getByLabel("Email").fill(emailAddress);
+      await page.getByLabel("Password").fill("new-secure-password-2026");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.waitForURL("**/dashboard/board?view=schedule#destinations");
+      await page.goto(server.baseUrl + "/dashboard");
 
       // Dashboard rejects invalid input; optional customization preserves the valid link
       const intakePanel = page.getByTestId("dashboard-intake-panel");
       await intakePanel.waitFor({ state: "visible" });
+      assert.equal(await intakePanel.getAttribute("data-slot"), "card");
+      assert.equal(await intakePanel.getByPlaceholder("Paste a YouTube link...").getAttribute("data-slot"), "input");
+      await page.setViewportSize({ width: 320, height: 820 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      const continueButton = intakePanel.getByRole("button", { name: "Continue" });
+      assert.equal(await continueButton.getAttribute("data-slot"), "button");
+      await intakePanel.getByPlaceholder("Paste a YouTube link...").focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await continueButton.evaluate((button) => button === document.activeElement && button.matches(":focus-visible")));
       await intakePanel.getByPlaceholder("Paste a YouTube link...").fill("not-a-valid-url");
       await intakePanel.getByRole("button", { name: "Continue" }).click();
       await intakePanel.getByRole("alert").waitFor({ state: "visible" });
@@ -172,7 +205,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       const dashIntakeUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       await intakePanel.getByPlaceholder("Paste a YouTube link...").fill(dashIntakeUrl);
       await intakePanel.getByRole("button", { name: "Continue" }).click();
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
       assert.equal(await page.getByLabel("YouTube source URL").inputValue(), dashIntakeUrl);
     } finally {
       await context.close();
@@ -195,7 +228,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await page.goto(`${server.baseUrl}/signup`, { waitUntil: "networkidle" });
       await page.getByTestId("google-oauth-button").click();
 
-      await page.waitForURL((url) => url.pathname === "/app");
+      await page.waitForURL((url) => url.pathname === "/dashboard");
       await page.getByTestId("default-workspace-summary").waitFor({ state: "visible" });
       assert.match(
         (await page.getByTestId("actor-badge").getAttribute("title")) ?? "",
@@ -206,7 +239,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.waitForURL("**/login");
       await page.getByTestId("google-oauth-button").click();
-      await page.waitForURL((url) => url.pathname === "/app");
+      await page.waitForURL((url) => url.pathname === "/dashboard");
       await page.getByTestId("default-workspace-summary").waitFor({ state: "visible" });
     } finally {
       await context.close();

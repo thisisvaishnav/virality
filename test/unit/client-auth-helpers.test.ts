@@ -4,6 +4,7 @@ import {
   parseAuthCallbackParams,
   readActiveWorkspacePreference,
   resolvePostAuthRedirect,
+  safeDashboardReturn,
   saveActiveWorkspacePreference
 } from "../../src/client/lib/auth-helpers.js";
 import type { StorageLike } from "../../src/client/lib/pending-source.js";
@@ -22,6 +23,16 @@ function createMemoryStorage(): StorageLike {
 }
 
 describe("Client auth helpers", () => {
+  it("keeps legacy deep links, queries and hashes without external or escaping redirects", () => {
+    expect(safeDashboardReturn("/app/board?view=schedule#section")).toBe("/dashboard/board?view=schedule#section");
+    expect(safeDashboardReturn("/dashboard/library/favorites")).toBe("/dashboard/library/favorites");
+    expect(safeDashboardReturn("//outside.example/dashboard")).toBeNull();
+    expect(safeDashboardReturn("/dashboard/%2e%2e/login")).toBeNull();
+    expect(safeDashboardReturn("/api/app/board")).toBeNull();
+    expect(resolvePostAuthRedirect({ pendingSource: null, pendingIntent: null, bootstrapRedirectTo: "/app/configure" }))
+      .toBe("/dashboard/configure");
+  });
+
   it("parses PKCE code, recovery type, and OAuth error parameters from search and hash", () => {
     expect(parseAuthCallbackParams("?code=abc-123&type=signup", "")).toEqual({
       code: "abc-123",
@@ -54,7 +65,7 @@ describe("Client auth helpers", () => {
     expect(
       resolvePostAuthRedirect({
         isRecovery: true,
-        bootstrapRedirectTo: "/app/configure",
+        bootstrapRedirectTo: "/dashboard/configure",
         pendingSource: { url: "https://youtu.be/abc", meta: null },
         pendingIntent: null
       })
@@ -62,35 +73,35 @@ describe("Client auth helpers", () => {
 
     expect(
       resolvePostAuthRedirect({
-        bootstrapRedirectTo: "/app/configure",
+        bootstrapRedirectTo: "/dashboard/configure",
         pendingSource: null,
         pendingIntent: null
       })
-    ).toBe("/app/configure");
+    ).toBe("/dashboard/configure");
 
     expect(
       resolvePostAuthRedirect({
-        bootstrapRedirectTo: "/app",
+        bootstrapRedirectTo: "/dashboard",
         pendingSource: { url: "https://youtu.be/abc", meta: null },
         pendingIntent: null
       })
-    ).toBe("/app/configure");
+    ).toBe("/dashboard/configure");
 
     expect(
       resolvePostAuthRedirect({
-        bootstrapRedirectTo: "/app",
+        bootstrapRedirectTo: "/dashboard",
         pendingSource: null,
         pendingIntent: "upload"
       })
-    ).toBe("/app/configure");
+    ).toBe("/dashboard/configure");
 
     expect(
       resolvePostAuthRedirect({
-        bootstrapRedirectTo: "/app",
+        bootstrapRedirectTo: "/dashboard",
         pendingSource: null,
         pendingIntent: null
       })
-    ).toBe("/app");
+    ).toBe("/dashboard");
   });
 
   it("stores and reads active workspace preference isolated per actor key", () => {

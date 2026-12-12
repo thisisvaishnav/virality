@@ -462,14 +462,14 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       expect(completedBody.job.progressPct).toBe(100);
       expect(completedBody.job.etaSeconds).toBe(0);
 
-      // Completion email sent with direct link to /app/projects/:id
+      // Completion email sent with direct link to /dashboard/projects/:id
       const completionEmails = customEmail.outbox.filter(
         (m) => m.kind === "job_complete" && m.projectId === p1.projectId
       );
       expect(completionEmails).toHaveLength(1);
       if (completionEmails[0]?.kind === "job_complete") {
-        expect(completionEmails[0].projectUrl).toBe(`/app/projects/${p1.projectId}`);
-        expect(completionEmails[0].text).toContain(`/app/projects/${p1.projectId}`);
+        expect(completionEmails[0].projectUrl).toBe(`/dashboard/projects/${p1.projectId}`);
+        expect(completionEmails[0].text).toContain(`/dashboard/projects/${p1.projectId}`);
       }
 
       // Persist permanent hide-waiting-game preference

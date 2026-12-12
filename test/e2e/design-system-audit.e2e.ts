@@ -28,11 +28,16 @@ const AUTH_ROUTES = [
 ] as const;
 
 const WORKSPACE_ROUTES = [
-  "/app",
-  "/app/configure",
-  "/app/workspaces",
-  "/app/billing",
-  "/app/board"
+  "/dashboard",
+  "/dashboard/configure",
+  "/dashboard/workspaces",
+  "/dashboard/billing",
+  "/dashboard/board",
+  "/dashboard/calendar",
+  "/dashboard/library",
+  "/dashboard/library/favorites",
+  "/dashboard/settings",
+  "/dashboard/report-issue"
 ] as const;
 
 function createGatedScoringPort(): {
@@ -161,13 +166,26 @@ async function auditRouteAtViewport(
     "rgb(7, 7, 7)",
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
-  const isStudioSettings = route === "/app/workspaces" || route === "/app/billing";
-  const usesStudioSidebar = route === "/app" || route === "/app/configure" || route.startsWith("/app/jobs/") || isStudioSettings;
+  const isStudioSettings = route === "/dashboard/workspaces" || route === "/dashboard/billing";
+  const usesStudioSidebar = route === "/dashboard" || route === "/dashboard/configure" || route.startsWith("/dashboard/jobs/") ||
+    route.startsWith("/dashboard/library") || route === "/dashboard/settings" || route === "/dashboard/calendar" || route === "/dashboard/report-issue" || isStudioSettings;
+  if (WORKSPACE_ROUTES.some((candidate) => candidate === route)) {
+    assert.ok(await page.locator('main [data-slot="card"]').count(), "[" + viewport.label + " " + route + "] expected a shared studio Card");
+    if (route === "/dashboard/configure") {
+      assert.equal(await page.getByLabel("YouTube source URL").getAttribute("data-slot"), "input");
+    }
+    if (route === "/dashboard/report-issue") {
+      assert.equal(await page.getByLabel("Issue details").getAttribute("data-slot"), "textarea");
+      assert.equal(await page.getByRole("button", { name: "Copy report" }).getAttribute("data-slot"), "button");
+    }
+  } else if (route === "/") {
+    assert.equal(await page.locator('[data-slot="card"]').count(), 0, "Studio primitives must not affect the public landing page");
+  }
   if (isStudioSettings) {
     const desktop = viewport.width >= 1024;
     if (!desktop) await page.getByRole("button", { name: "Open workspace menu" }).click();
     const nav = page.getByRole("navigation", { name: desktop ? "Workspace navigation" : "Mobile workspace navigation", exact: true });
-    const expected = route === "/app/workspaces" ? "Workspaces" : "Billing and Minute Usage";
+    const expected = route === "/dashboard/workspaces" ? "Workspaces" : "Billing and Minute Usage";
     const active = nav.getByRole("link", { name: expected, exact: true });
     assert.equal(await active.getAttribute("aria-current"), "page");
     assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
@@ -348,14 +366,14 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
       }
     }
 
-    // Create a real Configure -> Job (/app/jobs/:id) -> Project (/app/projects/:id) flow
+    // Create a real Configure -> Job (/dashboard/jobs/:id) -> Project (/dashboard/projects/:id) flow
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });
+    await page.goto(`${server.baseUrl}/dashboard/configure`, { waitUntil: "networkidle" });
     await page
       .getByLabel("YouTube source URL")
       .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByTestId("generate-clips-btn").click();
-    await page.waitForURL("**/app/jobs/**");
+    await page.waitForURL("**/dashboard/jobs/**");
     await gate.waitForTranscribe();
     await page.getByTestId("job-stage-card").waitFor({ state: "visible" });
 
@@ -381,7 +399,7 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
     };
     assert.equal(jobStatusJson.job.status, "completed");
 
-    const projectRoute = `/app/projects/${jobStatusJson.job.projectId}`;
+    const projectRoute = `/dashboard/projects/${jobStatusJson.job.projectId}`;
     for (const viewport of VIEWPORTS) {
       await auditRouteAtViewport(page, server.baseUrl, projectRoute, viewport, {
         expectPrimaryNav: true,

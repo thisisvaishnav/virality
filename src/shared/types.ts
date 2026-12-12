@@ -313,7 +313,7 @@ export interface SignupResultDto {
 }
 
 export interface VerifyEmailResultDto extends AuthSessionDto {
-  redirectTo: "/app/configure" | "/app";
+  redirectTo: "/dashboard/configure" | "/dashboard";
 }
 
 export interface ApiErrorBody {

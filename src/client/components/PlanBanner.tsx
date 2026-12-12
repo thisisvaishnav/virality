@@ -31,7 +31,7 @@ export function PlanBanner({ compact = false }: { compact?: boolean } = {}) {
       .catch(() => {
         // Non-fatal analytics tracking error
       });
-    navigate("/app/billing");
+    navigate("/dashboard/billing");
   };
 
   if (session.user.plan === "free_trial") {
@@ -121,7 +121,7 @@ export function PlanBanner({ compact = false }: { compact?: boolean } = {}) {
           </Typography>
         </div>
         {isOwner ? (
-          <SkeuoButton to="/app/billing" variant="tab" size="sm">
+          <SkeuoButton to="/dashboard/billing" variant="tab" size="sm">
             Manage plan
           </SkeuoButton>
         ) : (

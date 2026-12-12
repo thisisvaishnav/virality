@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { SuspendedSeatScreen } from "./components/SuspendedSeatScreen.js";
 import { LoadingChassis } from "./components/ui/index.js";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
+import { rememberDashboardReturn } from "./lib/auth-helpers.js";
 import { navigate, useLocation } from "./lib/router.js";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
 import { PublishingCalendarPage } from "./pages/PublishingCalendarPage.js";
@@ -25,12 +26,14 @@ import { WorkspacesPage } from "./pages/WorkspacesPage.js";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { session, loading, suspendedError, logout } = useAuth();
+  const { pathname, search, hash } = useLocation();
 
   useEffect(() => {
     if (!loading && !session && !suspendedError) {
+      rememberDashboardReturn(pathname + search + hash);
       navigate("/login", { replace: true });
     }
-  }, [loading, session, suspendedError]);
+  }, [hash, loading, pathname, search, session, suspendedError]);
 
   if (loading) {
     return (
@@ -69,17 +72,17 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function RouterView() {
   const { pathname } = useLocation();
 
-  const jobMatch = pathname.match(/^\/app\/jobs\/([^/]+)$/);
-  if (jobMatch || pathname === "/app/configure" || pathname === "/app") {
+  const jobMatch = pathname.match(/^\/dashboard\/jobs\/([^/]+)$/);
+  if (jobMatch || pathname === "/dashboard/configure" || pathname === "/dashboard") {
     const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
     return (
       <RequireAuth>
-        <ClipGenerationRoute jobId={jobId} dashboard={pathname === "/app"} />
+        <ClipGenerationRoute jobId={jobId} dashboard={pathname === "/dashboard"} />
       </RequireAuth>
     );
   }
 
-  const projectMatch = pathname.match(/^\/app\/projects\/([^/]+)$/);
+  const projectMatch = pathname.match(/^\/dashboard\/projects\/([^/]+)$/);
   if (projectMatch) {
     const projectId = decodeURIComponent(projectMatch[1]!);
     return (
@@ -90,20 +93,20 @@ function RouterView() {
   }
 
   const studioHelp = {
-    "/app/settings": "settings",
-    "/app/shortcuts": "shortcuts",
-    "/app/help": "help",
-    "/app/report-issue": "report"
+    "/dashboard/settings": "settings",
+    "/dashboard/shortcuts": "shortcuts",
+    "/dashboard/help": "help",
+    "/dashboard/report-issue": "report"
   } as const;
   const helpMode = studioHelp[pathname as keyof typeof studioHelp];
   if (helpMode) return <RequireAuth><StudioHelpPage mode={helpMode} /></RequireAuth>;
 
   switch (pathname) {
-    case "/app/library":
-    case "/app/library/favorites":
+    case "/dashboard/library":
+    case "/dashboard/library/favorites":
       return (
         <RequireAuth>
-          <ClipLibraryPage mode={pathname === "/app/library" ? "all" : "favorites"} />
+          <ClipLibraryPage mode={pathname === "/dashboard/library" ? "all" : "favorites"} />
         </RequireAuth>
       );
     case "/":
@@ -126,21 +129,21 @@ function RouterView() {
       return <FaqPage />;
     case "/privacy":
       return <PrivacyPage />;
-    case "/app/calendar":
+    case "/dashboard/calendar":
       return <RequireAuth><PublishingCalendarPage /></RequireAuth>;
-    case "/app/board":
+    case "/dashboard/board":
       return (
         <RequireAuth>
           <ApprovalBoardPage />
         </RequireAuth>
       );
-    case "/app/workspaces":
+    case "/dashboard/workspaces":
       return (
         <RequireAuth>
           <WorkspacesPage />
         </RequireAuth>
       );
-    case "/app/billing":
+    case "/dashboard/billing":
       return (
         <RequireAuth>
           <BillingPage />

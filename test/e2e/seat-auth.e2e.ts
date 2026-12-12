@@ -32,16 +32,16 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       .getByRole("navigation", { name: "Workspace navigation" })
       .getByRole("link", { name: "Billing" })
       .click();
-    await ownerPage.waitForURL("**/app/billing");
+    await ownerPage.waitForURL("**/dashboard/billing");
     await ownerPage.getByTestId("checkout-agency-btn").click();
     await ownerPage.waitForFunction(() => {
       const el = document.querySelector('[data-testid="billing-current-plan-badge"]');
       return el?.textContent?.includes("Agency") ?? false;
     });
 
-    // 2. Owner goes to /app/workspaces, invites teammate, tests resend & neutral 409 error
+    // 2. Owner goes to /dashboard/workspaces, invites teammate, tests resend & neutral 409 error
     await ownerPage.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await ownerPage.waitForURL("**/app/workspaces");
+    await ownerPage.waitForURL("**/dashboard/workspaces");
 
     // Inviting owner's own email yields neutral conflict error
     await ownerPage.getByLabel("Member email", { exact: true }).fill(ownerEmail);
@@ -131,7 +131,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     assert.equal(await memberPage.getByLabel("Invited email").inputValue(), memberEmail);
     await memberPage.getByLabel("Create password").fill("member-password-123");
     await memberPage.getByTestId("accept-invite-submit").click();
-    await memberPage.waitForURL((url) => url.pathname === "/app");
+    await memberPage.waitForURL((url) => url.pathname === "/dashboard");
 
     const memberActorBadge =
       (await memberPage.getByTestId("actor-badge").textContent()) ?? "";
@@ -155,7 +155,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await memberPage.getByTestId("app-mobile-menu-btn").click();
     const memberDrawer = memberPage.getByTestId("app-mobile-drawer");
     await memberDrawer.waitFor({ state: "visible" });
-    assert.equal(await memberDrawer.locator('a[href="/app/billing"]').count(), 0);
+    assert.equal(await memberDrawer.locator('a[href="/dashboard/billing"]').count(), 0);
     await memberPage.getByTestId("app-mobile-menu-btn").click();
     await memberPage.setViewportSize({ width: 1280, height: 720 });
 
@@ -164,7 +164,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     const activeMemberHeader = memberPage.locator("header");
     assert.equal(
       await activeMemberHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-      "/app"
+      "/dashboard"
     );
     assert.equal(await activeMemberHeader.getByRole("link", { name: "Sign in" }).count(), 0);
     assert.equal(await activeMemberHeader.getByRole("link", { name: /Generate video/i }).count(), 0);
@@ -174,15 +174,15 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await activeMemberMenu.locator(`[title="${memberEmail}"]`).waitFor({ state: "visible" });
     assert.equal(
       await activeMemberMenu.getByRole("menuitem", { name: "Dashboard" }).getAttribute("href"),
-      "/app"
+      "/dashboard"
     );
     assert.equal(
       await activeMemberMenu.getByRole("menuitem", { name: "Workspaces" }).getAttribute("href"),
-      "/app/workspaces"
+      "/dashboard/workspaces"
     );
     assert.equal(
       await activeMemberMenu.getByRole("menuitem", { name: "Approval Board" }).getAttribute("href"),
-      "/app/board"
+      "/dashboard/board"
     );
     assert.equal(await activeMemberMenu.getByRole("menuitem", { name: "Billing" }).count(), 0);
     await activeMemberMenu.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
@@ -195,7 +195,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await pricingMemberMenu.waitFor({ state: "visible" });
     assert.equal(await pricingMemberMenu.getByRole("menuitem", { name: "Billing" }).count(), 0);
     await pricingMemberMenu.getByRole("menuitem", { name: "Dashboard" }).click();
-    await memberPage.waitForURL((url) => url.pathname === "/app");
+    await memberPage.waitForURL((url) => url.pathname === "/dashboard");
 
     // Owner reloads Workspaces and sees Active status badge for teammate
     await ownerPage.reload({ waitUntil: "networkidle" });
@@ -241,9 +241,9 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       "Member switching workspace must not mutate Owner's active workspace"
     );
 
-    // Member visits /app/workspaces: Owner-only controls & teammate roster hidden + clear note displayed
+    // Member visits /dashboard/workspaces: Owner-only controls & teammate roster hidden + clear note displayed
     await memberPage.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await memberPage.waitForURL("**/app/workspaces");
+    await memberPage.waitForURL("**/dashboard/workspaces");
     const memberSeatPanel =
       (await memberPage.getByTestId("workspaces-seat-panel").textContent()) ?? "";
     assert.match(
@@ -278,7 +278,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     );
     assert.ok(socialAlert, "Expected Owner to receive social_connection_alert email");
 
-    // Member is blocked from Owner-only APIs (403) and sees friendly guard on /app/billing
+    // Member is blocked from Owner-only APIs (403) and sees friendly guard on /dashboard/billing
     const memberHeaders = await getBearerHeaders(memberPage);
     const forbiddenDeleteRes = await memberPage.request.delete(
       `${server.baseUrl}/api/workspaces/${encodeURIComponent(betaWsId)}`,
@@ -292,7 +292,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     );
     assert.equal(forbiddenSeatRes.status(), 403);
 
-    await memberPage.goto(`${server.baseUrl}/app/billing`, { waitUntil: "networkidle" });
+    await memberPage.goto(`${server.baseUrl}/dashboard/billing`, { waitUntil: "networkidle" });
     await memberPage.getByTestId("billing-owner-only-guard").waitFor({ state: "visible" });
 
     // 5. Owner downgrades Agency -> Pro -> sees confirmation modal -> cancels, then confirms
@@ -300,7 +300,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       .getByRole("navigation", { name: "Workspace navigation" })
       .getByRole("link", { name: "Billing" })
       .click();
-    await ownerPage.waitForURL("**/app/billing");
+    await ownerPage.waitForURL("**/dashboard/billing");
 
     await ownerPage.getByTestId("checkout-pro-btn").click();
     const modal = ownerPage.getByTestId("downgrade-confirm-modal");
@@ -336,7 +336,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     const meErrBody = (await meAfterDowngrade.json()) as { error?: { code?: string } };
     assert.equal(meErrBody.error?.code, "SEAT_SUSPENDED");
 
-    await memberPage.goto(`${server.baseUrl}/app/workspaces`, { waitUntil: "networkidle" });
+    await memberPage.goto(`${server.baseUrl}/dashboard/workspaces`, { waitUntil: "networkidle" });
     const suspendedScreen = memberPage.getByTestId("seat-suspended-screen");
     await suspendedScreen.waitFor({ state: "visible" });
     await assertSkeuoAndMobileNoOverflow("seat-suspended-screen");
@@ -346,7 +346,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     const suspendedHeader = memberPage.locator("header");
     assert.equal(
       await suspendedHeader.getByRole("link", { name: /Go to app/i }).getAttribute("href"),
-      "/app"
+      "/dashboard"
     );
     assert.equal(await suspendedHeader.getByRole("link", { name: "Sign in" }).count(), 0);
     assert.equal(await suspendedHeader.getByRole("link", { name: /Generate video/i }).count(), 0);
@@ -372,7 +372,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     assert.ok((await suspendedMenu.textContent())?.includes(memberEmail));
     assert.equal(
       await suspendedMenu.getByRole("menuitem", { name: "View seat status" }).getAttribute("href"),
-      "/app"
+      "/dashboard"
     );
     assert.equal(await suspendedMenu.getByRole("separator").count(), 1);
     await suspendedMenu.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
@@ -383,7 +383,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
 
     // Clicking View seat status navigates to /app and shows suspended screen
     await suspendedMenu.getByRole("menuitem", { name: "View seat status" }).click();
-    await memberPage.waitForURL((url) => url.pathname === "/app");
+    await memberPage.waitForURL((url) => url.pathname === "/dashboard");
     await memberPage.getByTestId("seat-suspended-screen").waitFor({ state: "visible" });
 
     // Returning to / and clicking Sign out clears Supabase session, stays on /, and restores signed-out header
@@ -420,12 +420,12 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       return false;
     });
     assert.equal(hasAccessTokenAfterSignOut, false);
-    await memberPage.goto(`${server.baseUrl}/app/workspaces`, { waitUntil: "networkidle" });
+    await memberPage.goto(`${server.baseUrl}/dashboard/workspaces`, { waitUntil: "networkidle" });
     await memberPage.waitForURL((url) => url.pathname === "/login");
 
     // Owner sees Suspended seat on Workspaces
     await ownerPage.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await ownerPage.waitForURL("**/app/workspaces");
+    await ownerPage.waitForURL("**/dashboard/workspaces");
     const suspendedSeatPanel =
       (await ownerPage.getByTestId("workspaces-seat-panel").textContent()) ?? "";
     assert.match(suspendedSeatPanel, /Suspended/);
@@ -439,7 +439,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       .getByRole("navigation", { name: "Workspace navigation" })
       .getByRole("link", { name: "Billing" })
       .click();
-    await ownerPage.waitForURL("**/app/billing");
+    await ownerPage.waitForURL("**/dashboard/billing");
     await ownerPage.getByTestId("checkout-agency-btn").click();
     await ownerPage.waitForFunction(() => {
       const el = document.querySelector('[data-testid="billing-current-plan-badge"]');
@@ -447,7 +447,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     });
 
     await ownerPage.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await ownerPage.waitForURL("**/app/workspaces");
+    await ownerPage.waitForURL("**/dashboard/workspaces");
     const restoredSeatPanel =
       (await ownerPage.getByTestId("workspaces-seat-panel").textContent()) ?? "";
     assert.match(restoredSeatPanel, /Active/);
@@ -461,7 +461,8 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     await memberPage.getByLabel("Email").fill(memberEmail);
     await memberPage.getByLabel("Password").fill("member-password-123");
     await memberPage.getByRole("button", { name: "Sign in" }).click();
-    await memberPage.waitForURL((url) => url.pathname === "/app");
+    // Resume the workspace bookmark that led the signed-out member to sign in.
+    await memberPage.waitForURL((url) => url.pathname === "/dashboard/workspaces");
     assert.match(
       (await memberPage.getByTestId("actor-badge").textContent()) ?? "",
       /Member/

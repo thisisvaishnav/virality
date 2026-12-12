@@ -209,7 +209,7 @@ export function AccountSeatsCard({
                 {PLANS[seats.plan].name} includes 1 seat. Agency unlocks 3 included seats
                 + add-on seat support.
               </Typography>
-              <SkeuoButton to="/app/billing" variant="tab" size="sm">
+              <SkeuoButton to="/dashboard/billing" variant="tab" size="sm">
                 Billing
               </SkeuoButton>
             </div>

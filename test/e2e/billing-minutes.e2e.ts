@@ -28,7 +28,7 @@ async function signupAndVerify(
   }
 
   await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
+  await page.waitForURL((url) => url.pathname === "/dashboard");
 }
 
 export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
@@ -41,7 +41,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
 
     // 1. Out-of-minutes modal when 45-min video exceeds 10-min Free Trial balance
     await page.getByRole("link", { name: "Add video & configure" }).click();
-    await page.waitForURL("**/app/configure");
+    await page.waitForURL("**/dashboard/configure");
 
     await page
       .getByLabel("YouTube source URL")
@@ -73,7 +73,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
 
     // Return to Configure -> cached transcript reuse shows 10 min reused, 0 newly billed
     await page.getByRole("link", { name: "Adjust settings in Configure" }).click();
-    await page.waitForURL(`**/app/configure?projectId=${projectId}`);
+    await page.waitForURL(`**/dashboard/configure?projectId=${projectId}`);
 
     const cacheNote = page.getByTestId("cost-cache-reuse-note");
     await cacheNote.waitFor({ state: "visible" });
@@ -86,9 +86,9 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
       /0 processing min \(10 min cached\)/
     );
 
-    // 2. Visit /app/billing -> test 20%-off Annual toggle, Pro Annual, Agency, Extra Seats, Top-ups, and Ledger
+    // 2. Visit /dashboard/billing -> test 20%-off Annual toggle, Pro Annual, Agency, Extra Seats, Top-ups, and Ledger
     await page.getByRole("link", { name: "Billing" }).click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
 
     await page.getByTestId("billing-interval-annual").click();
     assert.equal(
@@ -186,7 +186,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     );
     assert.ok(
       billingSkeuoCheck.wellCount >= 5,
-      `Expected recessed .skeuo-well surfaces on /app/billing, got ${billingSkeuoCheck.wellCount}`
+      `Expected recessed .skeuo-well surfaces on /dashboard/billing, got ${billingSkeuoCheck.wellCount}`
     );
     assert.equal(
       billingSkeuoCheck.ledgerIsSkeuoTable,
@@ -200,7 +200,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     );
     assert.ok(
       billingSkeuoCheck.desktopScrollWidth <= billingSkeuoCheck.desktopInnerWidth,
-      `Desktop overflow on /app/billing: ${billingSkeuoCheck.desktopScrollWidth} > ${billingSkeuoCheck.desktopInnerWidth}`
+      `Desktop overflow on /dashboard/billing: ${billingSkeuoCheck.desktopScrollWidth} > ${billingSkeuoCheck.desktopInnerWidth}`
     );
 
     const addSeatsInput = page.getByLabel("Add seats");
@@ -240,11 +240,11 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     await page.setViewportSize(originalViewport);
     assert.ok(
       mobileOverflow.scrollWidth <= mobileOverflow.innerWidth,
-      `375px mobile overflow on /app/billing: ${JSON.stringify(mobileOverflow)}`
+      `375px mobile overflow on /dashboard/billing: ${JSON.stringify(mobileOverflow)}`
     );
 
     // 3. Expand timeframe on existing project to 0..900s (15 min) -> charges ONLY 5 newly uncovered minutes
-    await page.goto(`${server.baseUrl}/app/configure?projectId=${projectId}`, {
+    await page.goto(`${server.baseUrl}/dashboard/configure?projectId=${projectId}`, {
       waitUntil: "networkidle"
     });
     await page.getByLabel("End (sec)").fill("900");
@@ -254,10 +254,10 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     });
 
     await page.getByTestId("generate-clips-btn").click();
-    await openCompletedClips(page, `**/app/projects/${projectId}`);
+    await openCompletedClips(page, `**/dashboard/projects/${projectId}`);
 
     await page.getByRole("link", { name: "Billing" }).click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
     assert.match(
       (await page.getByTestId("billing-total-remaining").textContent()) ?? "",
       /3,055 min/
@@ -292,7 +292,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
       });
       await memberPage.getByLabel("Create password").fill("member-password-123");
       await memberPage.getByTestId("accept-invite-submit").click();
-      await memberPage.waitForURL((url) => url.pathname === "/app");
+      await memberPage.waitForURL((url) => url.pathname === "/dashboard");
 
       const memberHeaders = await getBearerHeaders(memberPage);
       const uploadRes = await memberPage.request.post(`${server.baseUrl}/api/sources/upload`, {
@@ -308,7 +308,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
       const uploadJson = (await uploadRes.json()) as { project: { id: string } };
 
       await memberPage.goto(
-        `${server.baseUrl}/app/configure?projectId=${uploadJson.project.id}`,
+        `${server.baseUrl}/dashboard/configure?projectId=${uploadJson.project.id}`,
         { waitUntil: "networkidle" }
       );
       await memberPage.getByTestId("generate-clips-btn").click();

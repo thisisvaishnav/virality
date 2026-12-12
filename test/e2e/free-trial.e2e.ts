@@ -60,8 +60,8 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     const minuteUsage = mobileDrawer.getByRole("link", { name: "Billing and Minute Usage", exact: true });
     await clipSettings.waitFor({ state: "visible" });
     await minuteUsage.waitFor({ state: "visible" });
-    assert.equal(await clipSettings.getAttribute("href"), "/app/configure");
-    assert.equal(await minuteUsage.getAttribute("href"), "/app/billing");
+    assert.equal(await clipSettings.getAttribute("href"), "/dashboard/configure");
+    assert.equal(await minuteUsage.getAttribute("href"), "/dashboard/billing");
     const mobileOverflowX = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
@@ -74,7 +74,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await page.setViewportSize({ width: 1280, height: 720 });
 
     await page.getByRole("link", { name: "Add video & configure" }).click();
-    await page.waitForURL("**/app/configure");
+    await page.waitForURL("**/dashboard/configure");
 
     // 1. 10-minute source cap on 45-min video -> trim to first 10:00 -> generate
     await page
@@ -92,7 +92,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await openCompletedClips(page);
 
     const projectUrl = page.url();
-    const projectId = projectUrl.split("/app/projects/")[1]!;
+    const projectId = projectUrl.split("/dashboard/projects/")[1]!;
 
     // 2. NO blocking upgrade modal immediately when initial results appear
     await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
@@ -171,7 +171,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
         res.status() === 201
     );
     await page.getByTestId("plan-banner-upgrade-btn").click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
     await trackPromise;
 
     // Verify analytics events recorded
@@ -192,7 +192,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
       /Free trial already used/i
     );
     await page.getByRole("link", { name: "Add video & configure" }).click();
-    await page.waitForURL("**/app/configure");
+    await page.waitForURL("**/dashboard/configure");
     await page
       .getByLabel("YouTube source URL")
       .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
@@ -214,11 +214,11 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await page.getByLabel("Email").fill(trialEmail);
     await page.getByLabel("Password").fill("super-secure-password");
     await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL((url) => url.pathname === "/app");
+    await page.waitForURL((url) => url.pathname === "/dashboard");
 
     clock.advanceHours(24);
 
-    await page.goto(`${server.baseUrl}/app`, { waitUntil: "networkidle" });
+    await page.goto(`${server.baseUrl}/dashboard`, { waitUntil: "networkidle" });
     await page
       .getByTestId(`project-expired-badge-${projectId}`)
       .waitFor({ state: "visible" });
@@ -237,7 +237,7 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await paywall.waitFor({ state: "hidden" });
 
     // Workspace creation remains available after 24h expiry
-    await page.goto(`${server.baseUrl}/app/workspaces`, { waitUntil: "networkidle" });
+    await page.goto(`${server.baseUrl}/dashboard/workspaces`, { waitUntil: "networkidle" });
     await page.getByLabel("Workspace name").fill("Prepared Client Channel");
     await page.getByLabel("Creator name").fill("Jordan");
     await page.getByTestId("create-workspace-btn").click();

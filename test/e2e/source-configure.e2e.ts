@@ -48,9 +48,9 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
 
     try {
       await signupAndVerify(page, server.baseUrl, "source.e2e@example.com");
-      await page.waitForURL((url) => url.pathname === "/app");
+      await page.waitForURL((url) => url.pathname === "/dashboard");
       await page.getByRole("link", { name: "Add video & configure" }).click();
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
       await page.waitForFunction(() => {
         const el = document.querySelector('[data-testid="cost-remaining-balance"]');
         return Boolean(el?.textContent && !el.textContent.includes("Loading"));
@@ -114,7 +114,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       assert.ok(configureHardware.wellCount >= 3, "Expected recessed .skeuo-well controls on Configure");
       assert.ok(
         configureHardware.overflowX <= 0,
-        `Expected no horizontal overflow on desktop /app/configure, got ${configureHardware.overflowX}`
+        `Expected no horizontal overflow on desktop /dashboard/configure, got ${configureHardware.overflowX}`
       );
 
       // Keyboard :focus-visible check on primary Generate CTA and Clip Type select
@@ -260,7 +260,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       );
       assert.ok(
         mobileOverflowX <= 0,
-        `Expected no horizontal overflow on 375px mobile /app/configure, got ${mobileOverflowX}`
+        `Expected no horizontal overflow on 375px mobile /dashboard/configure, got ${mobileOverflowX}`
       );
       await page.setViewportSize({ width: 1280, height: 720 });
     } finally {
@@ -283,7 +283,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
       );
 
-      await page.waitForURL("**/app/configure");
+      await page.waitForURL("**/dashboard/configure");
       await page.getByTestId("configure-pending-source").waitFor({ state: "visible" });
 
       // Non-mutating inspect displays video title and 8-minute cost immediately

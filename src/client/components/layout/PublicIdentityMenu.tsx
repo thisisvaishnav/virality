@@ -22,22 +22,22 @@ export interface PublicIdentityMenuProps {
 
 /**
  * Returns the authenticated Workspace destinations for the public header Identity menu.
- * Suspended Seats only link to `/app` status; Billing is gated to the Account Owner (`actor.isOwner`).
+ * Suspended Seats only link to `/dashboard` status; Billing is gated to the Account Owner (`actor.isOwner`).
  */
 export function getPublicIdentityDestinations(
   identity: PublicIdentityState
 ): readonly PublicIdentityMenuDestination[] {
   if (identity.kind === "suspended") {
-    return [{ label: "View seat status", to: "/app", icon: "warning" }];
+    return [{ label: "View seat status", to: "/dashboard", icon: "warning" }];
   }
   const { actor } = identity;
   const destinations: PublicIdentityMenuDestination[] = [
-    { label: "Dashboard", to: "/app", icon: "movie" },
-    { label: "Workspaces", to: "/app/workspaces", icon: "workspaces" },
-    { label: "Approval Board", to: "/app/board", icon: "check_circle" }
+    { label: "Dashboard", to: "/dashboard", icon: "movie" },
+    { label: "Workspaces", to: "/dashboard/workspaces", icon: "workspaces" },
+    { label: "Approval Board", to: "/dashboard/board", icon: "check_circle" }
   ];
   if (actor.isOwner) {
-    destinations.push({ label: "Billing", to: "/app/billing", icon: "credit_card" });
+    destinations.push({ label: "Billing", to: "/dashboard/billing", icon: "credit_card" });
   }
   return destinations;
 }

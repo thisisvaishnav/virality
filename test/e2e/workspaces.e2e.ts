@@ -28,7 +28,7 @@ async function signupAndVerify(
   }
 
   await page.goto(`${baseUrl}${email.verifyUrl}`, { waitUntil: "networkidle" });
-  await page.waitForURL((url) => url.pathname === "/app");
+  await page.waitForURL((url) => url.pathname === "/dashboard");
 }
 
 export async function runWorkspacesE2e(browser: Browser): Promise<void> {
@@ -41,16 +41,16 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
 
     // 1. Upgrade to Pro (max 3 workspaces)
     await page.getByRole("link", { name: "Billing" }).click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
     await page.getByTestId("checkout-pro-btn").click();
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="billing-current-plan-badge"]');
       return el?.textContent?.includes("Pro") ?? false;
     });
 
-    // 2. Navigate to /app/workspaces and verify 1/3 capacity + GLOSSARY-aligned eyebrow
+    // 2. Navigate to /dashboard/workspaces and verify 1/3 capacity + GLOSSARY-aligned eyebrow
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await page.waitForURL("**/app/workspaces");
+    await page.waitForURL("**/dashboard/workspaces");
     assert.equal(
       await page.getByText("Workspace Management", { exact: true }).count(),
       1
@@ -111,7 +111,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
 
     // 4. Verify Configure prefills from Client Alpha and named preset selector updates immediately
     await page.getByRole("link", { name: "Configure" }).click();
-    await page.waitForURL("**/app/configure");
+    await page.waitForURL("**/dashboard/configure");
 
     const switcherTextOnConfig =
       (await page.getByTestId("workspace-switcher").textContent()) ?? "";
@@ -140,9 +140,9 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     await page.getByRole("button", { name: "Load YouTube video" }).click();
     await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
 
-    // 5. Return to /app/workspaces and run credential-safe Duplicate on Client Alpha
+    // 5. Return to /dashboard/workspaces and run credential-safe Duplicate on Client Alpha
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await page.waitForURL("**/app/workspaces");
+    await page.waitForURL("**/dashboard/workspaces");
 
     await page.getByTestId(`duplicate-ws-${alphaId}`).click();
     await page.waitForFunction(() => {
@@ -194,7 +194,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
       .getByRole("navigation", { name: "Workspace navigation" })
       .getByRole("link", { name: "Billing" })
       .click();
-    await page.waitForURL("**/app/billing");
+    await page.waitForURL("**/dashboard/billing");
     await page.getByTestId("checkout-agency-btn").click();
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="billing-current-plan-badge"]');
@@ -202,7 +202,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     });
 
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
-    await page.waitForURL("**/app/workspaces");
+    await page.waitForURL("**/dashboard/workspaces");
     assert.equal(
       (await page.getByTestId("workspace-capacity-badge").textContent())?.trim(),
       "3/10 workspaces"
@@ -298,11 +298,11 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     );
     assert.ok(
       workspacesSkeuoCheck.wellCount >= 6,
-      `Expected recessed .skeuo-well surfaces on /app/workspaces, got ${workspacesSkeuoCheck.wellCount}`
+      `Expected recessed .skeuo-well surfaces on /dashboard/workspaces, got ${workspacesSkeuoCheck.wellCount}`
     );
     assert.ok(
       workspacesSkeuoCheck.ledCount >= 2,
-      `Expected status LED indicators (.skeuo-led) on /app/workspaces, got ${workspacesSkeuoCheck.ledCount}`
+      `Expected status LED indicators (.skeuo-led) on /dashboard/workspaces, got ${workspacesSkeuoCheck.ledCount}`
     );
     assert.deepEqual(
       workspacesSkeuoCheck.nonTabular,
@@ -311,7 +311,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     );
     assert.ok(
       workspacesSkeuoCheck.desktopScrollWidth <= workspacesSkeuoCheck.desktopInnerWidth,
-      `Desktop overflow on /app/workspaces: ${workspacesSkeuoCheck.desktopScrollWidth} > ${workspacesSkeuoCheck.desktopInnerWidth}`
+      `Desktop overflow on /dashboard/workspaces: ${workspacesSkeuoCheck.desktopScrollWidth} > ${workspacesSkeuoCheck.desktopInnerWidth}`
     );
 
     const seatEmailInput = page.getByLabel("Member email", { exact: true });
@@ -352,7 +352,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     await page.setViewportSize(originalViewport);
     assert.ok(
       mobileOverflow.scrollWidth <= mobileOverflow.innerWidth,
-      `375px mobile overflow on /app/workspaces: ${JSON.stringify(mobileOverflow)}`
+      `375px mobile overflow on /dashboard/workspaces: ${JSON.stringify(mobileOverflow)}`
     );
   } finally {
     await context.close();

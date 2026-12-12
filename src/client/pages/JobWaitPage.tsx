@@ -222,7 +222,7 @@ export function JobWaitPage({
               {error}
             </Banner>
             <div>
-              <SkeuoButton to="/app" variant="tab" size="sm">
+              <SkeuoButton to="/dashboard" variant="tab" size="sm">
                 Back to Dashboard
               </SkeuoButton>
             </div>
@@ -285,7 +285,7 @@ export function JobWaitPage({
                   : "Notify me when ready"}
             </SkeuoButton>
             <SkeuoButton
-              to="/app"
+              to="/dashboard"
               variant="tab"
               size="sm"
               data-testid="leave-wait-page-link"
@@ -320,7 +320,7 @@ export function JobWaitPage({
               </Typography>
             </div>
             <SkeuoButton
-              to={`/app/projects/${job.projectId}`}
+              to={`/dashboard/projects/${job.projectId}`}
               variant="lime"
               size="md"
               data-testid="view-clips-btn"
@@ -339,7 +339,7 @@ export function JobWaitPage({
             title="Processing failed"
             actions={
               <SkeuoButton
-                to={`/app/configure?projectId=${job.projectId}`}
+                to={`/dashboard/configure?projectId=${job.projectId}`}
                 variant="tab"
                 size="sm"
               >

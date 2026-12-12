@@ -86,59 +86,58 @@
   white-space: nowrap;
 }
 
-.sv-dashboard-intake .sv-pill-form {
+/* Input and Button are native controls styled with the dashboard palette. */
+.sv-dashboard-intake-form {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr);
   gap: 12px 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
+  align-items: center;
 }
 
-.sv-dashboard-intake .sv-pill-lime-rail {
-  display: none;
-}
-
-.sv-dashboard-intake .sv-pill-form > svg {
+.sv-dashboard-intake-form > svg {
   z-index: 1;
   justify-self: center;
   grid-area: 1 / 1;
   pointer-events: none;
 }
 
-.sv-dashboard-intake .sv-pill-input {
+.sv-dashboard-input {
   grid-area: 1 / 1 / 2 / -1;
+  min-width: 0;
   min-height: 52px;
   padding-inline: 42px 13px;
   border: 1px solid #3b3e43;
   border-radius: 10px;
   background: #131416;
+  color: var(--sv-dark-on-surface);
+  font: inherit;
   font-size: 16px;
 }
 
-.sv-dashboard-intake .sv-pill-input:focus-visible {
-  box-shadow: var(--sv-focus-ring);
-}
+.sv-dashboard-input::placeholder { color: var(--dashboard-muted); }
+.sv-dashboard-input[aria-invalid="true"] { border-color: #f65555; }
 
-.sv-dashboard-intake button[type="submit"] {
+.sv-dashboard-button {
   grid-column: 1 / -1;
   min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: var(--sv-acid-lime);
-  box-shadow: none;
+  color: var(--sv-dark-surface);
+  font: 650 14px var(--sv-font-body);
+  cursor: pointer;
 }
 
-.sv-dashboard-intake button[type="submit"]:hover {
-  background: var(--sv-lime-soft);
-  box-shadow: none;
-}
+.sv-dashboard-button:hover:not(:disabled) { background: var(--sv-lime-soft); }
+.sv-dashboard-button:disabled { opacity: .65; cursor: wait; }
 
-.sv-dashboard-intake .sv-pill-helper-row {
-  margin-block-start: 14px;
-  padding-inline-start: 0;
+.sv-dashboard-input:focus-visible, .sv-dashboard-button:focus-visible {
+  outline: none;
+  box-shadow: var(--sv-focus-ring);
 }
 
 .sv-dashboard-intake-options {
@@ -146,6 +145,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 18px;
+  margin-top: 14px;
 }
 
 .sv-dashboard-intake-options :is(a, button) {
@@ -176,7 +176,7 @@
   font-size: 13px;
 }
 
-.sv-dashboard-panel.skeuo-chassis {
+.sv-dashboard-panel[data-slot="card"] {
   border: 1px solid var(--dashboard-border);
   border-radius: 14px;
   background: var(--dashboard-panel);
