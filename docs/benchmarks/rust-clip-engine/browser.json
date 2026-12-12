@@ -1,0 +1,336 @@
+{
+  "node": [
+    {
+      "side": "node",
+      "durations": {
+        "upload_and_probe_ms": 212.44,
+        "enqueue_to_job_page_ms": 64.17,
+        "job_page_to_ready_ms": 3797.57,
+        "get_clips_to_moments_ms": 3925.4,
+        "first_render_to_ready_ms": 3357.08,
+        "first_download_ms": 109.72,
+        "get_clips_to_download_ms": 7395.99
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "node",
+      "durations": {
+        "upload_and_probe_ms": 202.5,
+        "enqueue_to_job_page_ms": 80.74,
+        "job_page_to_ready_ms": 3295.38,
+        "get_clips_to_moments_ms": 3443.18,
+        "first_render_to_ready_ms": 3361.22,
+        "first_download_ms": 99.67,
+        "get_clips_to_download_ms": 6909.03
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "node",
+      "durations": {
+        "upload_and_probe_ms": 211.56,
+        "enqueue_to_job_page_ms": 76.47,
+        "job_page_to_ready_ms": 3292.89,
+        "get_clips_to_moments_ms": 3435.88,
+        "first_render_to_ready_ms": 3367.17,
+        "first_download_ms": 105.94,
+        "get_clips_to_download_ms": 6913.08
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "node",
+      "durations": {
+        "upload_and_probe_ms": 211.89,
+        "enqueue_to_job_page_ms": 62.8,
+        "job_page_to_ready_ms": 3304.33,
+        "get_clips_to_moments_ms": 3441.8,
+        "first_render_to_ready_ms": 3368.47,
+        "first_download_ms": 100.52,
+        "get_clips_to_download_ms": 6914.76
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "node",
+      "durations": {
+        "upload_and_probe_ms": 213.01,
+        "enqueue_to_job_page_ms": 82.99,
+        "job_page_to_ready_ms": 3303.39,
+        "get_clips_to_moments_ms": 3437.4,
+        "first_render_to_ready_ms": 3361.54,
+        "first_download_ms": 96.35,
+        "get_clips_to_download_ms": 6899.06
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    }
+  ],
+  "rust": [
+    {
+      "side": "rust",
+      "durations": {
+        "upload_and_probe_ms": 208.14,
+        "enqueue_to_job_page_ms": 77.75,
+        "job_page_to_ready_ms": 3298.1,
+        "get_clips_to_moments_ms": 3436.73,
+        "first_render_to_ready_ms": 3867.41,
+        "first_download_ms": 108.3,
+        "get_clips_to_download_ms": 7416.56
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "rust",
+      "durations": {
+        "upload_and_probe_ms": 202.17,
+        "enqueue_to_job_page_ms": 64.91,
+        "job_page_to_ready_ms": 3293.45,
+        "get_clips_to_moments_ms": 3429.53,
+        "first_render_to_ready_ms": 3358.08,
+        "first_download_ms": 103.81,
+        "get_clips_to_download_ms": 6895.76
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "rust",
+      "durations": {
+        "upload_and_probe_ms": 198.85,
+        "enqueue_to_job_page_ms": 82.72,
+        "job_page_to_ready_ms": 3301.5,
+        "get_clips_to_moments_ms": 3434.33,
+        "first_render_to_ready_ms": 3374.18,
+        "first_download_ms": 96.81,
+        "get_clips_to_download_ms": 6909.75
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "rust",
+      "durations": {
+        "upload_and_probe_ms": 212.5,
+        "enqueue_to_job_page_ms": 165.01,
+        "job_page_to_ready_ms": 3301.55,
+        "get_clips_to_moments_ms": 3538.43,
+        "first_render_to_ready_ms": 3362.48,
+        "first_download_ms": 99.96,
+        "get_clips_to_download_ms": 7005.27
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    },
+    {
+      "side": "rust",
+      "durations": {
+        "upload_and_probe_ms": 204.51,
+        "enqueue_to_job_page_ms": 66.16,
+        "job_page_to_ready_ms": 3307.7,
+        "get_clips_to_moments_ms": 3440.54,
+        "first_render_to_ready_ms": 3873.49,
+        "first_download_ms": 122.61,
+        "get_clips_to_download_ms": 7441.61
+      },
+      "evidence": {
+        "sha256": "9ebbab96800da0d160a821829790d3d6691ce146d03d2c79e3d43f9db647434f",
+        "probe": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "width": 720,
+              "height": 1280
+            },
+            {
+              "codec_name": "aac"
+            }
+          ],
+          "format": {
+            "duration": "28.240000"
+          }
+        }
+      },
+      "vttSha256": "42bfcf1c14d7fd0e8b10e762a00ded2d7cbab30a334792ff50f4fca897e86598",
+      "originalStartSec": 27.48,
+      "originalEndSec": 55.72
+    }
+  ]
+}

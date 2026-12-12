@@ -1,0 +1,359 @@
+{
+  "nodeVersion": "v25.9.0",
+  "ffmpeg": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "hostCpu": "Apple M2",
+  "logicalCpus": 8,
+  "loadAverage": [
+    5.0390625,
+    5.16943359375,
+    4.88330078125
+  ],
+  "repetitions": 5,
+  "results": [
+    {
+      "fixture": "synthetic-6s-720p-watermark",
+      "requestedDurationSec": 6,
+      "actualDurationSec": 6,
+      "node": {
+        "n": 5,
+        "medianMs": 718.590459,
+        "minMs": 622.0165839999995,
+        "maxMs": 732.7461249999997
+      },
+      "rust": {
+        "n": 5,
+        "medianMs": 707.8372910000007,
+        "minMs": 694.5852919999998,
+        "maxMs": 758.8144589999993
+      },
+      "rustEncode": {
+        "n": 5,
+        "medianMs": 611.307417,
+        "minMs": 598.859625,
+        "maxMs": 658.325292
+      },
+      "rustProbe": {
+        "n": 5,
+        "medianMs": 94.819125,
+        "minMs": 93.926417,
+        "maxMs": 98.504042
+      },
+      "exactFiles": 5,
+      "decodedParity": 5,
+      "vttParity": 5,
+      "media": [
+        {
+          "codec_type": "video",
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_type": "audio",
+          "codec_name": "aac"
+        }
+      ],
+      "decodedHashes": [
+        "#format: stream checksums",
+        "#version: 2",
+        "#hash: SHA256",
+        "#software: Lavf63.16.100",
+        "#tb 0: 1/30",
+        "#media_type 0: video",
+        "#codec_id 0: rawvideo",
+        "#dimensions 0: 720x1280",
+        "#sar 0: 1/1",
+        "#tb 1: 1/48000",
+        "#media_type 1: audio",
+        "#codec_id 1: pcm_s16le",
+        "#sample_rate 1: 48000",
+        "#channel_layout_name 1: stereo",
+        "#stream#, size, hash",
+        "0,   247449600, fddc4f74d2122c29c4f18dc321d7085c66f3547f8fd60f09fc07b179a3a65414",
+        "1,     1152000, e508ed751f48a7c75e608950d614d011b223283e0379be3cc9a0782f8e6ae740"
+      ],
+      "runs": [
+        {
+          "side": "node",
+          "ms": 622.0165839999995
+        },
+        {
+          "side": "rust",
+          "ms": 694.5852919999998,
+          "encodeMs": 598.859625,
+          "probeMs": 93.926417
+        },
+        {
+          "side": "rust",
+          "ms": 701.9272919999994,
+          "encodeMs": 605.951667,
+          "probeMs": 94.037833
+        },
+        {
+          "side": "node",
+          "ms": 718.590459
+        },
+        {
+          "side": "node",
+          "ms": 732.7461249999997
+        },
+        {
+          "side": "rust",
+          "ms": 739.087708,
+          "encodeMs": 639.852917,
+          "probeMs": 97.42337500000001
+        },
+        {
+          "side": "rust",
+          "ms": 707.8372910000007,
+          "encodeMs": 611.307417,
+          "probeMs": 94.819125
+        },
+        {
+          "side": "node",
+          "ms": 714.6742089999989
+        },
+        {
+          "side": "node",
+          "ms": 723.6728329999987
+        },
+        {
+          "side": "rust",
+          "ms": 758.8144589999993,
+          "encodeMs": 658.325292,
+          "probeMs": 98.504042
+        }
+      ]
+    },
+    {
+      "fixture": "nasa-speech-28.24s-720p",
+      "requestedDurationSec": 28.24,
+      "actualDurationSec": 28.24,
+      "node": {
+        "n": 5,
+        "medianMs": 3869.937708000005,
+        "minMs": 3678.3124169999974,
+        "maxMs": 4047.6852500000023
+      },
+      "rust": {
+        "n": 5,
+        "medianMs": 3890.1335419999996,
+        "minMs": 3852.994375000002,
+        "maxMs": 4060.9068340000013
+      },
+      "rustEncode": {
+        "n": 5,
+        "medianMs": 3782.389709,
+        "minMs": 3743.387792,
+        "maxMs": 3946.433083
+      },
+      "rustProbe": {
+        "n": 5,
+        "medianMs": 110.752875,
+        "minMs": 104.76599999999999,
+        "maxMs": 112.747792
+      },
+      "exactFiles": 5,
+      "decodedParity": 5,
+      "vttParity": 5,
+      "media": [
+        {
+          "codec_type": "video",
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_type": "audio",
+          "codec_name": "aac"
+        }
+      ],
+      "decodedHashes": [
+        "#format: stream checksums",
+        "#version: 2",
+        "#hash: SHA256",
+        "#software: Lavf63.16.100",
+        "#tb 0: 1/30",
+        "#media_type 0: video",
+        "#codec_id 0: rawvideo",
+        "#dimensions 0: 720x1280",
+        "#sar 0: 1/1",
+        "#tb 1: 1/16000",
+        "#media_type 1: audio",
+        "#codec_id 1: pcm_s16le",
+        "#sample_rate 1: 16000",
+        "#channel_layout_name 1: stereo",
+        "#stream#, size, hash",
+        "0,  1170892800, 6c8225735bf60069984178b4d374c516d7bf15d4ebee9522a4a70d84627f39bd",
+        "1,     1807360, 9d4c148fe21e8639478c5465c6bfcea3ad607265b32a0b03327f8b90222465d9"
+      ],
+      "runs": [
+        {
+          "side": "node",
+          "ms": 3678.3124169999974
+        },
+        {
+          "side": "rust",
+          "ms": 3890.1335419999996,
+          "encodeMs": 3782.389709,
+          "probeMs": 104.76599999999999
+        },
+        {
+          "side": "rust",
+          "ms": 3852.994375000002,
+          "encodeMs": 3743.387792,
+          "probeMs": 106.17987500000001
+        },
+        {
+          "side": "node",
+          "ms": 3869.937708000005
+        },
+        {
+          "side": "node",
+          "ms": 3866.186458999997
+        },
+        {
+          "side": "rust",
+          "ms": 3865.178082999999,
+          "encodeMs": 3751.2679169999997,
+          "probeMs": 110.752875
+        },
+        {
+          "side": "rust",
+          "ms": 3955.373041000006,
+          "encodeMs": 3839.523917,
+          "probeMs": 112.747792
+        },
+        {
+          "side": "node",
+          "ms": 3946.116375000005
+        },
+        {
+          "side": "node",
+          "ms": 4047.6852500000023
+        },
+        {
+          "side": "rust",
+          "ms": 4060.9068340000013,
+          "encodeMs": 3946.433083,
+          "probeMs": 111.14133299999999
+        }
+      ]
+    },
+    {
+      "fixture": "nasa-speech-15s-1080p",
+      "requestedDurationSec": 15,
+      "actualDurationSec": 15,
+      "node": {
+        "n": 5,
+        "medianMs": 4420.149166999996,
+        "minMs": 4254.636459000001,
+        "maxMs": 4504.131625000009
+      },
+      "rust": {
+        "n": 5,
+        "medianMs": 4473.812124999997,
+        "minMs": 4329.783708000003,
+        "maxMs": 4882.536124999999
+      },
+      "rustEncode": {
+        "n": 5,
+        "medianMs": 4359.90325,
+        "minMs": 4215.541333,
+        "maxMs": 4761.086166
+      },
+      "rustProbe": {
+        "n": 5,
+        "medianMs": 110.518666,
+        "minMs": 109.822875,
+        "maxMs": 117.847167
+      },
+      "exactFiles": 5,
+      "decodedParity": 5,
+      "vttParity": 5,
+      "media": [
+        {
+          "codec_type": "video",
+          "codec_name": "h264",
+          "width": 1080,
+          "height": 1920
+        },
+        {
+          "codec_type": "audio",
+          "codec_name": "aac"
+        }
+      ],
+      "decodedHashes": [
+        "#format: stream checksums",
+        "#version: 2",
+        "#hash: SHA256",
+        "#software: Lavf63.16.100",
+        "#tb 0: 1/30",
+        "#media_type 0: video",
+        "#codec_id 0: rawvideo",
+        "#dimensions 0: 1080x1920",
+        "#sar 0: 1/1",
+        "#tb 1: 1/16000",
+        "#media_type 1: audio",
+        "#codec_id 1: pcm_s16le",
+        "#sample_rate 1: 16000",
+        "#channel_layout_name 1: stereo",
+        "#stream#, size, hash",
+        "0,  1399680000, 3a579864bd0f5807af546f3f4f4b08218a56875fab1deb504412838ff49c0579",
+        "1,      960000, cfa6a280bc087b039b1201fd1e5628ea769e86cf517e634a8dc5ca8f3ad27349"
+      ],
+      "runs": [
+        {
+          "side": "node",
+          "ms": 4254.636459000001
+        },
+        {
+          "side": "rust",
+          "ms": 4882.536124999999,
+          "encodeMs": 4761.086166,
+          "probeMs": 117.847167
+        },
+        {
+          "side": "rust",
+          "ms": 4533.804583000005,
+          "encodeMs": 4418.832291000001,
+          "probeMs": 110.807083
+        },
+        {
+          "side": "node",
+          "ms": 4504.131625000009
+        },
+        {
+          "side": "node",
+          "ms": 4420.149166999996
+        },
+        {
+          "side": "rust",
+          "ms": 4473.812124999997,
+          "encodeMs": 4359.90325,
+          "probeMs": 110.518666
+        },
+        {
+          "side": "rust",
+          "ms": 4355.906499999997,
+          "encodeMs": 4242.586791,
+          "probeMs": 109.822875
+        },
+        {
+          "side": "node",
+          "ms": 4344.137707999995
+        },
+        {
+          "side": "node",
+          "ms": 4424.158707999988
+        },
+        {
+          "side": "rust",
+          "ms": 4329.783708000003,
+          "encodeMs": 4215.541333,
+          "probeMs": 110.453291
+        }
+      ]
+    }
+  ]
+}

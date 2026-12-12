@@ -1,0 +1,142 @@
+[
+  {
+    "durations": {
+      "upload_and_probe_ms": 216.36,
+      "enqueue_to_job_page_ms": 73.64,
+      "job_page_to_ready_ms": 3793.64,
+      "get_clips_to_moments_ms": 3937.81,
+      "first_render_to_ready_ms": 3865.53,
+      "first_download_ms": 142.38,
+      "get_clips_to_download_ms": 7949.55
+    },
+    "durationEvidence": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "format": {
+        "duration": "28.240000"
+      }
+    },
+    "originalStartSec": 27.48,
+    "originalEndSec": 55.72
+  },
+  {
+    "durations": {
+      "upload_and_probe_ms": 211.44,
+      "enqueue_to_job_page_ms": 76.46,
+      "job_page_to_ready_ms": 3293.27,
+      "get_clips_to_moments_ms": 3441.01,
+      "first_render_to_ready_ms": 3378.49,
+      "first_download_ms": 106,
+      "get_clips_to_download_ms": 6929.56
+    },
+    "durationEvidence": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "format": {
+        "duration": "28.240000"
+      }
+    },
+    "originalStartSec": 27.48,
+    "originalEndSec": 55.72
+  },
+  {
+    "durations": {
+      "upload_and_probe_ms": 206.2,
+      "enqueue_to_job_page_ms": 63.92,
+      "job_page_to_ready_ms": 3294.27,
+      "get_clips_to_moments_ms": 3421.24,
+      "first_render_to_ready_ms": 3365.09,
+      "first_download_ms": 103.77,
+      "get_clips_to_download_ms": 6897.03
+    },
+    "durationEvidence": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "format": {
+        "duration": "28.240000"
+      }
+    },
+    "originalStartSec": 27.48,
+    "originalEndSec": 55.72
+  },
+  {
+    "durations": {
+      "upload_and_probe_ms": 212.29,
+      "enqueue_to_job_page_ms": 86.4,
+      "job_page_to_ready_ms": 3295.12,
+      "get_clips_to_moments_ms": 3462.61,
+      "first_render_to_ready_ms": 3867.54,
+      "first_download_ms": 104.76,
+      "get_clips_to_download_ms": 7439.35
+    },
+    "durationEvidence": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "format": {
+        "duration": "28.240000"
+      }
+    },
+    "originalStartSec": 27.48,
+    "originalEndSec": 55.72
+  },
+  {
+    "durations": {
+      "upload_and_probe_ms": 317.79,
+      "enqueue_to_job_page_ms": 108,
+      "job_page_to_ready_ms": 3303.17,
+      "get_clips_to_moments_ms": 3486.12,
+      "first_render_to_ready_ms": 3866.82,
+      "first_download_ms": 116.7,
+      "get_clips_to_download_ms": 7474.98
+    },
+    "durationEvidence": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "format": {
+        "duration": "28.240000"
+      }
+    },
+    "originalStartSec": 27.48,
+    "originalEndSec": 55.72
+  }
+]
