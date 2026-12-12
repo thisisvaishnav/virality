@@ -1,0 +1,11 @@
+import { readFileSync } from "node:fs";
+import { selectSentenceCandidates } from "../../src/server/adapters/sentence-candidates.js";
+const input = JSON.parse(readFileSync(0, "utf8"));
+const samples = Number(process.argv[2] ?? 100);
+if (!Number.isInteger(samples) || samples < 1) throw new Error("Expected positive batch size");
+for (let i = 0; i < 30; i++) selectSentenceCandidates(input);
+let count = 0;
+const start = process.hrtime.bigint();
+for (let i = 0; i < samples; i++) count += selectSentenceCandidates(input).length;
+const ms = Number(process.hrtime.bigint() - start) / 1e6 / samples;
+console.log(ms, count);

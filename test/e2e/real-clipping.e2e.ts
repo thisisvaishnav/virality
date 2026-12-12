@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { makeRustBenchPorts } from "./rust-bench-ports.js";
 import { execFile } from "node:child_process";
 import { openAsBlob } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -310,6 +312,10 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
 }
 
 export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
+  const starts = new Map<string, number>();
+  const durations: Record<string, number> = {};
+  const mark = (phase: string) => starts.set(phase, performance.now());
+  const end = (phase: string) => { durations[phase] = Number((performance.now() - starts.get(phase)!).toFixed(2)); };
   const sample = process.env.VIRALITY_STT_SAMPLE;
   if (!sample) throw new Error("Set VIRALITY_STT_SAMPLE to a local MP4.");
   const root = await mkdtemp(join(tmpdir(), "virality-real-speech-e2e-"));
@@ -324,9 +330,13 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
     const statuses: string[] = [];
     const speechToText = await createLocalSpeechToText(process.env, (status) => statuses.push(status));
     assert.deepEqual(statuses, ["Local speech-to-text enabled."]);
-    const server = await startE2eServer({}, (pg) => makeNodeMediaAdapters(pg, {
-      rootDir: join(root, "private-media"), speechToText
-    }).overrides);
+    const rustBinary = process.env.VIRALITY_BENCH_RUST_BINARY;
+    const server = await startE2eServer({}, (pg) => {
+      const { overrides, storage } = makeNodeMediaAdapters(pg, {
+        rootDir: join(root, "private-media"), speechToText
+      });
+      return rustBinary ? { ...overrides, ...makeRustBenchPorts(pg, storage, speechToText, rustBinary) } : overrides;
+    });
 
     try {
       const context = await browser.newContext({ acceptDownloads: true });
@@ -337,24 +347,47 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
         await signupAndVerifyOwner(page, server.baseUrl, "real.speech@example.com");
         await page.getByRole("link", { name: "Add video & configure" }).click();
         await page.waitForURL("**/app/configure");
+        mark("upload_and_probe_ms");
         await page.getByLabel("Upload video file").setInputFiles(upload);
         await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
+        end("upload_and_probe_ms");
         await page.getByLabel("Clip duration").selectOption("custom");
         await page.getByLabel("Min clip duration (sec)").fill("15");
         await page.getByLabel("Max clip duration (sec)").fill("60");
         await page.getByLabel("Quality control").selectOption("more_volume");
+        mark("get_clips_to_download_ms");
+        mark("enqueue_to_job_page_ms");
+        mark("get_clips_to_moments_ms");
         await page.getByTestId("generate-clips-btn").click();
         await page.waitForURL("**/app/jobs/**");
+        end("enqueue_to_job_page_ms");
+        mark("job_page_to_ready_ms");
         const viewClips = page.getByTestId("view-clips-btn");
         await viewClips.waitFor({ state: "visible", timeout: 90_000 });
+        end("job_page_to_ready_ms");
         await viewClips.click();
         await page.waitForURL("**/app/projects/**", { timeout: 90_000 });
         await page.getByTestId("moment-card-1").waitFor({ state: "visible" });
+        end("get_clips_to_moments_ms");
         await page.getByLabel("Top N:").fill("1");
+        mark("first_render_to_ready_ms");
         await page.getByTestId("generate-top-n-btn").click();
         const ready = page.locator('[data-testid^="clip-card-"][data-clip-status="ready"]');
         await ready.waitFor({ state: "visible", timeout: 60_000 });
+        end("first_render_to_ready_ms");
         const link = ready.getByRole("link", { name: "Download clip" });
+        const bench = process.env.VIRALITY_BENCH_BROWSER === "1";
+        let evidence: { sha256: string; probe: unknown } | undefined;
+        if (bench) {
+          mark("first_download_ms");
+          const [firstDownload] = await Promise.all([page.waitForEvent("download"), link.click()]);
+          const firstMp4 = join(root, "first-render.mp4");
+          await firstDownload.saveAs(firstMp4);
+          end("first_download_ms");
+          end("get_clips_to_download_ms");
+          const firstProbe = await exec("ffprobe", ["-v","error","-show_entries","format=duration:stream=codec_name,width,height","-of","json",firstMp4], processLimits);
+          evidence = { sha256: createHash("sha256").update(await readFile(firstMp4)).digest("hex"), probe: JSON.parse(firstProbe.stdout) };
+        }
         const path = await link.getAttribute("href");
         assert.ok(path);
         const capPath = server.baseUrl + path.replace(/\/download$/, "/captions.vtt");
@@ -398,6 +431,10 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
         const { stdout } = await exec("ffprobe", [
           "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4
         ], processLimits);
+        if (evidence) console.log("VIRALITY_BENCH " + JSON.stringify({
+          side: rustBinary ? "rust" : "node", durations, evidence,
+          vttSha256: createHash("sha256").update(initial).digest("hex"), originalStartSec: oldStart, originalEndSec: oldEnd
+        }));
         assert.ok(Math.abs(Number(stdout) - (newEnd - newStart)) < 0.25);
       } finally {
         await context.close();

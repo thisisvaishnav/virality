@@ -24,6 +24,7 @@ export interface SpeechToTextPort {
 interface NodeMediaAnalysisOptions {
   resolveSource(input: SourceLookup): Promise<ResolvedSource>;
   speechToText?: SpeechToTextPort;
+  selectCandidates?: (selection: Parameters<typeof selectSentenceCandidates>[0]) => ScoredCandidate[] | Promise<ScoredCandidate[]>;
 }
 type Window = { startSec: number; endSec: number };
 const exec = promisify(execFile);
@@ -162,7 +163,7 @@ export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
     }
 
     if (localUpload) {
-      return { cues, candidates: selectSentenceCandidates({
+      return { cues, candidates: await (this.options.selectCandidates ?? selectSentenceCandidates)({
         cues: rawCues, timeframeStartSec: start, timeframeEndSec: end,
         durationMinSec: min, durationMaxSec: max, firstCueMayStartSentence
       }) };
