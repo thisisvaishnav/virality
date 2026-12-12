@@ -3,14 +3,6 @@
 }
 
 @media (max-width: 639px) {
-  .sv-homepage > .sv-atmospheric:first-child {
-    background: radial-gradient(ellipse 85% 38% at 100% 10%, #202814 0%, transparent 76%), #090a08;
-  }
-
-  .sv-homepage #hero-pixel-gradient {
-    display: none;
-  }
-
   .sv-homepage .sv-header-inner {
     padding-block: 12px;
   }

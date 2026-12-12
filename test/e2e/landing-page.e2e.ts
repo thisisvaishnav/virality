@@ -560,6 +560,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const heroInput = page
         .getByTestId("hero-section")
         .getByPlaceholder("Paste a YouTube link...");
+      await page.locator("#hero-pixel-gradient").waitFor({ state: "visible" });
       const mobileHero = page.getByTestId("hero-section");
       const mobileSubmit = mobileHero.getByRole("button", { name: "Create my clips" });
       const inputBox = await heroInput.boundingBox();
