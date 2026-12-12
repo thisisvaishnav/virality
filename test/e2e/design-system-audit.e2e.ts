@@ -162,7 +162,7 @@ async function auditRouteAtViewport(
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
   const isStudioSettings = route === "/app/workspaces" || route === "/app/billing";
-  const usesStudioSidebar = route === "/app" || route === "/app/configure" || isStudioSettings;
+  const usesStudioSidebar = route === "/app" || route === "/app/configure" || route.startsWith("/app/jobs/") || isStudioSettings;
   if (isStudioSettings) {
     const desktop = viewport.width >= 1024;
     if (!desktop) await page.getByRole("button", { name: "Open workspace menu" }).click();
