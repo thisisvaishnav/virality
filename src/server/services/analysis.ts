@@ -542,14 +542,15 @@ export class AnalysisService {
 
   async consumeTrialAttemptForContext(
     context: PreparedAnalysisContext,
-    fingerprint?: RequestFingerprint
+    fingerprint?: RequestFingerprint,
+    tx?: PgQueryable
   ): Promise<void> {
     await this.trial.consumeTrialAttempt({
       userId: context.project.userId,
       projectId: context.project.id,
       sourceId: context.source.id,
       fingerprint
-    });
+    }, tx);
   }
 
   async filterAndRankCandidates(

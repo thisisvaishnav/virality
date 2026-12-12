@@ -115,7 +115,7 @@ function unwrapJson(raw: unknown): unknown {
   return raw;
 }
 
-function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
+export function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   const row = sourceRowSchema.parse(raw);
   const retentionExpiresAt = row.retention_expires_at ?? null;
   const metrics = computeRetentionMetrics(
@@ -146,7 +146,7 @@ function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   };
 }
 
-function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
+export function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
   const row = projectRowSchema.parse(raw);
   const sourceRetentionExpiresAt =
     row.source_retention_expires_at ?? row.expires_at ?? null;
@@ -647,6 +647,12 @@ export class SourceService {
     return rows.map((row) => toProjectDto(row, nowMs));
   }
 
+  async getProjectAndSource(projectId: string, userId: string): Promise<{ project: ProjectDto; source: SourceDto }> {
+    const project = await this.getProjectRow(projectId, userId);
+    const source = await this.getSourceForProjectRow(project.sourceId, userId);
+    return { project, source };
+  }
+
   async getProjectDetails(
     projectId: string,
     userId: string
@@ -657,8 +663,7 @@ export class SourceService {
     costPreview: ConfigureContextDto["costPreview"];
     balance: ConfigureContextDto["balance"];
   }> {
-    const project = await this.getProjectRow(projectId, userId);
-    const source = await this.getSourceForProjectRow(project.sourceId, userId);
+    const { project, source } = await this.getProjectAndSource(projectId, userId);
     const workspace = await this.resolveWorkspace(userId, project.workspaceId);
     const sql = requirePg(this.pg);
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   MutableClock,
@@ -60,6 +61,108 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
   afterEach(async () => {
     harness.instance.close();
     await harness.ctx.cleanup();
+  });
+
+  it("returns the committed job ID while another account's queue row is locked", async () => {
+    const first = await createOwnerWithPlan(harness, "earlier.queue@example.com", "pro");
+    const next = await createOwnerWithPlan(harness, "next.queue@example.com", "pro");
+    const earlier = await ingestVideo(harness, first.headers, "https://youtu.be/earlier0001");
+    const current = await ingestVideo(harness, next.headers, "https://youtu.be/current0001");
+    const enqueue = (projectId: string, owner: BootstrappedOwner) =>
+      harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ async: true })
+      });
+
+    const initial = await enqueue(earlier.projectId, first);
+    expect(initial.status).toBe(202);
+    const { job: { id } } = (await initial.json()) as { job: { id: string } };
+    await harness.instance.waitForBackgroundTasks();
+
+    let lockReady!: () => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<void>((resolve) => { lockReady = resolve; });
+    const released = new Promise<void>((resolve) => { releaseLock = resolve; });
+    const transaction = harness.ctx.sql.begin(async (tx) => {
+      await tx`SELECT id FROM analysis_jobs WHERE id = ${id} FOR UPDATE`;
+      lockReady();
+      await released;
+    });
+    await locked;
+    const request = enqueue(current.projectId, next);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const accepted = await Promise.race([
+        request,
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 1500); })
+      ]);
+      expect(accepted?.status, "the new job should not wait on another account's job").toBe(202);
+      const { job } = (await accepted!.json()) as { job: { id: string; projectId: string } };
+      expect(job.projectId).toBe(current.projectId);
+      expect(job.id).not.toBe(id);
+      const rows = await harness.ctx.sql`SELECT status FROM analysis_jobs WHERE id = ${job.id}`;
+      expect(rows[0]?.status).toBe("queued");
+    } finally {
+      clearTimeout(timer);
+      releaseLock();
+      await transaction;
+      await request;
+      await harness.instance.waitForBackgroundTasks();
+    }
+  });
+
+  it("reports failure and refunds the reservation when the source disappears before analysis", async () => {
+    const owner = await createOwnerWithPlan(harness, "expired.queue@example.com", "pro");
+    const source = await ingestVideo(harness, owner.headers, "https://youtu.be/expired0001");
+    const accepted = await harness.instance.app.request(`/api/projects/${source.projectId}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ async: true })
+    });
+    expect(accepted.status).toBe(202);
+    const { job } = (await accepted.json()) as { job: { id: string; billedMinutes: number } };
+    expect(job.billedMinutes).toBeGreaterThan(0);
+    await harness.instance.waitForBackgroundTasks();
+    await harness.ctx.sql`UPDATE sources SET status = 'expired' WHERE id = ${source.sourceId}`;
+    await expect(harness.instance.services.queue.runJobById(job.id)).resolves.toBeUndefined();
+    const response = await harness.instance.app.request(`/api/jobs/${job.id}`, { headers: owner.headers });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as { job: { status: string } };
+    expect(result.job.status).toBe("failed");
+    const rows = await harness.ctx.sql`
+      SELECT status, settled_minutes FROM analysis_jobs WHERE id = ${job.id}
+    `;
+    expect(rows[0]).toMatchObject({ status: "failed", settled_minutes: 0 });
+    const refunds = await harness.ctx.sql`
+      SELECT minutes_delta FROM minute_ledger
+      WHERE account_id = ${owner.userId} AND entry_type = 'refund'
+    `;
+    expect(refunds.map((row) => row.minutes_delta)).toEqual([job.billedMinutes]);
+    expect(await harness.instance.services.queue.stepNextJob()).toBeNull();
+  });
+
+  it("replays a retried launch without reserving minutes twice", async () => {
+    const owner = await createOwnerWithPlan(harness, "retry.queue@example.com");
+    const source = await ingestVideo(harness, owner.headers, "https://youtu.be/tryclip0001");
+    const requestId = randomUUID();
+    const enqueue = () => harness.instance.app.request(`/api/projects/${source.projectId}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ async: true, requestId })
+    });
+    const responses = await Promise.all([enqueue(), enqueue()]);
+    responses.push(await enqueue());
+    for (const response of responses) {
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ job: { id: requestId, projectId: source.projectId } });
+    }
+    const reservations = await harness.ctx.sql`
+      SELECT minutes_delta FROM minute_ledger
+      WHERE account_id = ${owner.userId} AND entry_type = 'reserve'
+    `;
+    expect(reservations).toHaveLength(1);
+    await harness.instance.waitForBackgroundTasks();
   });
 
   it("orders Agency > Pro > Free under congestion while keeping normal-load speed equal across Pro and Agency", async () => {
@@ -188,6 +291,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       };
     };
 
+    await harness.instance.waitForBackgroundTasks();
     const sAgency = await getJob(jAgency.id, agencyUser.headers);
     const sPro = await getJob(jPro.id, proUser.headers);
     const sFree = await getJob(jFree.id, freeUser.headers);
