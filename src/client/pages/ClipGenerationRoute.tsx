@@ -1,6 +1,7 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { JobStatusResponseDto } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
+import type { ProcessingSourcePreview } from "../components/ProcessingSourceArtwork.js";
 import { LoadingChassis } from "../components/ui/index.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
@@ -8,7 +9,7 @@ import { Link, navigate } from "../lib/router.js";
 import { loadWaitingGame, preloadWaitingGame } from "../lib/waiting-game-loader.js";
 import { DashboardPage } from "./DashboardPage.js";
 import { ConfigurePage } from "./ConfigurePage.js";
-import { JobWaitPage } from "./JobWaitPage.js";
+import { JobWaitPage, StartingClipPreview } from "./JobWaitPage.js";
 import "./job-studio.css";
 
 const LazyWaitingGame = lazy(loadWaitingGame);
@@ -27,7 +28,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   const { session, refreshSession } = useAuth();
   const canShowGame = session?.user.hideWaitingGame === false;
   const workspaceId = session?.activeWorkspace.id;
-  const [launch, setLaunch] = useState<{ path: string; workspaceId?: string; jobId: string | null } | null>(null);
+  const [launch, setLaunch] = useState<{ path: string; workspaceId?: string; jobId: string | null; preview: ProcessingSourcePreview } | null>(null);
   const [status, setStatus] = useState<{
     id: string;
     data: JobStatusResponseDto | null;
@@ -92,11 +93,11 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   };
 
   const launchHandlers = {
-    onStartAnalysis: () => setLaunch({ path: launchPath, workspaceId, jobId: null }),
+    onStartAnalysis: (preview: ProcessingSourcePreview) => setLaunch({ path: launchPath, workspaceId, jobId: null, preview }),
     onAnalysisNotStarted: () => setLaunch((current) => current?.path === launchPath && current.jobId === null ? null : current),
     onAnalysisQueued: (id: string) => {
       if (window.location.pathname !== launchPath) return;
-      setLaunch({ path: launchPath, workspaceId, jobId: id });
+      setLaunch((current) => current?.path === launchPath ? { ...current, jobId: id } : current);
       navigate(`/app/jobs/${id}`);
     }
   };
@@ -112,12 +113,17 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
               <span aria-current="page">Processing</span>
             </nav>
           ) : null}
+          {jobId || starting ? (
+            <h1 className="sv-job-title sv-wrap-anywhere" id="job-project-title">
+              {jobStatus?.data?.project.title ?? (starting || completesLaunch ? launch?.preview.title : null) ?? "Processing clips"}
+            </h1>
+          ) : null}
           <div className={jobId || starting ? "sv-job-columns" : undefined}>
           {jobId ? (
-            <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} />
+            <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} launchPreview={completesLaunch ? launch?.preview : undefined} />
           ) : starting ? (
             <div ref={startingStatus} tabIndex={-1} role="status" data-testid="clip-analysis-starting">
-              <LoadingChassis label="Starting clip analysis..." />
+              <StartingClipPreview preview={launch.preview} />
             </div>
           ) : null}
           {showGame ? (

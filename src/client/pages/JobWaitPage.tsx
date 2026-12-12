@@ -1,3 +1,5 @@
+import { ProcessingSourceArtwork, type ProcessingSourcePreview } from "../components/ProcessingSourceArtwork.js";
+import { getSourceThumbnail } from "../lib/source-thumbnail.js";
 import { useEffect, useRef, useState } from "react";
 import type { JobStatusResponseDto, QueueTier } from "../../shared/types.js";
 import {
@@ -61,12 +63,37 @@ function formatTierLabel(tier: QueueTier): string {
   return "Free Queue";
 }
 
+export function StartingClipPreview({ preview, awaitingStatus = false }: {
+  preview: ProcessingSourcePreview;
+  awaitingStatus?: boolean;
+}) {
+  return (
+    <section className="sv-job-source" aria-labelledby="job-project-title" data-testid="processing-launch-preview">
+      <ProcessingSourceArtwork {...preview} />
+      <div className="sv-job-source-body sv-stack-md">
+        <div className="sv-job-stage-intro">
+          <StatusLed size={8} tone="lime" pulse />
+          <strong>{awaitingStatus ? "Checking processing status…" : "Starting clip analysis…"}</strong>
+        </div>
+        <p className="sv-job-next-copy">{awaitingStatus
+          ? "Your request was accepted. Waiting for the first progress update."
+          : "Sending your video and clip settings. Progress will appear once the job starts."}</p>
+        <ol className="sv-job-planned-stages" aria-label="Upcoming processing stages">
+          {PIPELINE_STEPS.map(({key, label}) => <li key={key}>{label}</li>)}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
 export function JobWaitPage({
   jobId,
-  reportStatus
+  reportStatus,
+  launchPreview
 }: {
   jobId: string;
   reportStatus: (jobId: string, data: JobStatusResponseDto | null) => void;
+  launchPreview?: ProcessingSourcePreview;
 }) {
   const [data, setData] = useState<JobStatusResponseDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -174,6 +201,8 @@ export function JobWaitPage({
     setNotifyPermission(perm);
   };
 
+  if (loading && !data && launchPreview) return <StartingClipPreview preview={launchPreview} awaitingStatus />;
+
   if (loading && !data) {
     return (
       <>
@@ -227,11 +256,7 @@ export function JobWaitPage({
           </Banner>
         ) : null}
         <section className="sv-job-source" aria-labelledby="job-project-title">
-          <div className="sv-job-source-media">
-            {source.thumbnailUrl ? <img key={source.thumbnailUrl} src={source.thumbnailUrl}
-              alt="" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
-            <span className="sv-job-source-tag">{source.kind === "youtube" ? "YouTube source" : "Uploaded source"}</span>
-          </div>
+          <ProcessingSourceArtwork kind={source.kind} title={project.title} thumbnail={getSourceThumbnail(source)} />
           <div className="sv-job-source-body sv-row-between sv-row-wrap sv-gap-lg">
           <div className="sv-stack-xs sv-min-0">
             <div className="sv-cluster sv-gap-sm">
@@ -243,9 +268,6 @@ export function JobWaitPage({
                 {source.kind === "youtube" ? "YouTube" : "Uploaded file"}
               </SkeuoBadge>
             </div>
-            <h1 id="job-project-title" className="sv-type-headline-md sv-tone-default sv-wrap-anywhere">
-              {project.title}
-            </h1>
           </div>
 
           <div className="sv-cluster sv-gap-sm">

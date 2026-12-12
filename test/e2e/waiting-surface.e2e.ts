@@ -290,8 +290,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       assert.equal(gameHardware.canvasHeight, 640);
       assert.deepEqual(
         gameHardware.bgPixelRgb,
-        [7, 7, 7],
-        `Expected skeuo canvas background #070707 (7,7,7), got ${JSON.stringify(gameHardware.bgPixelRgb)}`
+        [16, 24, 47],
+        `Expected the night-sky game canvas to paint before the first flap, got ${JSON.stringify(gameHardware.bgPixelRgb)}`
       );
 
       const checkPortraitGame = async () => {
@@ -593,7 +593,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
           await route.continue();
         });
         await home.getByRole("textbox", { name: "Paste a YouTube link to analyze" }).fill(
-          "https://www.youtube.com/watch?v=long_vid_quick"
+          "https://www.youtube.com/watch?v=long_vid001"
         );
         await home.getByRole("button", { name: "Continue" }).tap();
         await page.waitForURL("**/app/configure");
@@ -607,6 +607,18 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         assert.equal(imported.config.aspectRatio, "9:16");
         assert.equal(imported.config.timeframeEndSec, imported.source.durationSec);
         await page.getByTestId("clip-analysis-starting").waitFor({ state: "visible" });
+        const launchThumbnail = page.getByTestId("processing-launch-preview").getByTestId("processing-source-thumbnail");
+        assert.equal(await launchThumbnail.getAttribute("src"), "https://i.ytimg.com/vi/long_vid001/hqdefault.jpg");
+        await page.getByRole("list", { name: "Upcoming processing stages" }).waitFor({ state: "visible" });
+        assert.equal(await page.getByTestId("job-progress-bar").count(), 0, "No progress is fabricated before acceptance");
+        const left = await page.getByTestId("processing-launch-preview").boundingBox();
+        const mobileGame = await page.getByTestId("waiting-game-card").boundingBox();
+        assert.ok(left && mobileGame && mobileGame.y > left.y, "On mobile the preview is above the game");
+        await page.setViewportSize({ width: 1440, height: 960 });
+        const desktopPreview = await page.getByTestId("processing-launch-preview").boundingBox();
+        const desktopGame = await page.getByTestId("waiting-game-card").boundingBox();
+        assert.ok(desktopPreview && desktopGame && desktopGame.x > desktopPreview.x && Math.abs(desktopGame.y - desktopPreview.y) < 5,
+          "The game is beside the thumbnail on desktop");
         await page.getByTestId("waiting-game-start").tap();
         assert.equal(new URL(page.url()).pathname, "/app/configure");
         await page.getByTestId("waiting-game-canvas").evaluate((canvas) => { canvas.dataset.quickRound = "original"; });
@@ -614,6 +626,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await page.waitForURL("**/app/jobs/**");
         assert.equal(await page.getByTestId("waiting-game-canvas").getAttribute("data-quick-round"), "original");
         await gate.waitForTranscribe();
+        await page.getByTestId("job-wait-page").waitFor({ state: "visible" });
+        assert.equal(await page.getByTestId("processing-source-thumbnail").getAttribute("src"), "https://i.ytimg.com/vi/long_vid001/hqdefault.jpg");
         gate.releaseTranscribe();
         await server.instance.services.queue.waitForIdle();
         await page.getByTestId("waiting-game-view-clips-btn").waitFor({ state: "visible" });
