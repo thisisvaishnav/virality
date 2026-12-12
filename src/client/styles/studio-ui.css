@@ -1,0 +1,199 @@
+/* Authenticated studio only. Home defines the visual baseline, not the public site. */
+.sv-dashboard-shell {
+  --studio-canvas: #101112;
+  --studio-panel: #191a1c;
+  --studio-inset: #131416;
+  --studio-border: #303236;
+  --studio-text-muted: #b1b4b8;
+  --studio-accent: #b3c8a6;
+  --studio-selection: #232b21;
+  --studio-selection-line: #465741;
+  --studio-panel-radius: 14px;
+  --studio-control-radius: 10px;
+  background: var(--studio-canvas);
+}
+
+.sv-dashboard-shell .sv-app-main > .sv-container {
+  width: min(100%, 1180px);
+  padding-inline: clamp(16px, 3vw, 32px);
+}
+
+.sv-dashboard-shell .sv-app-main :is(.sv-configure-studio, .sv-clip-library, .sv-studio-support) {
+  max-width: none;
+  width: 100%;
+  padding-block-start: 0;
+}
+
+/* One heading rhythm across the operational pages. Home keeps its intake layout. */
+.sv-dashboard-shell .sv-app-main :is(.sv-page-header, .sv-clip-library-header, .sv-studio-support-heading) {
+  margin-block: 0;
+}
+.sv-dashboard-shell .sv-app-main :is(.sv-page-header, .sv-clip-library-header, .sv-studio-support-heading) h1 {
+  margin: 0;
+  font-family: var(--sv-font-display);
+  font-size: clamp(28px, 4vw, 38px);
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.sv-dashboard-shell .sv-app-main :is(.sv-page-header, .sv-clip-library-header, .sv-studio-support-heading) p {
+  color: var(--studio-text-muted);
+  line-height: 1.5;
+}
+.sv-dashboard-shell .sv-app-main :is(.sv-page-eyebrow, .sv-clip-library-header .sv-clip-library-kicker) {
+  color: var(--studio-accent);
+  font: 650 12px var(--sv-font-body);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* Keep effects inside media previews; surfaces and controls should stay quiet. */
+.sv-dashboard-shell .sv-app-main :is(.skeuo-chassis, .sv-studio-support-panel) {
+  min-width: 0;
+  background: var(--studio-panel);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-panel-radius);
+  box-shadow: none;
+}
+.sv-dashboard-shell .sv-app-main .skeuo-well {
+  min-width: 0;
+  background: var(--studio-inset);
+  border-color: var(--studio-border);
+  box-shadow: none;
+}
+.sv-dashboard-shell .sv-app-main .skeuo-screw {
+  display: none;
+}
+.sv-dashboard-shell .sv-app-main .sv-card-pad {
+  padding: clamp(16px, 2.5vw, 24px);
+}
+.sv-dashboard-shell :is(.sv-app-main, .sv-plan-banner) .skeuo-btn-lime {
+  border-color: transparent;
+  border-radius: var(--studio-control-radius);
+  background: var(--sv-acid-lime);
+  box-shadow: none;
+}
+.sv-dashboard-shell :is(.sv-app-main, .sv-plan-banner) .skeuo-btn-lime:not(:disabled):hover {
+  background: var(--sv-lime-soft);
+  box-shadow: none;
+}
+.sv-dashboard-shell :is(.sv-app-main, .sv-app-controls) .skeuo-pill-tab {
+  border-radius: var(--studio-control-radius);
+  box-shadow: none;
+}
+.sv-dashboard-shell .sv-clip-library {
+  --library-muted: var(--studio-text-muted);
+  --library-border: var(--studio-border);
+  --library-panel: var(--studio-panel);
+}
+.sv-dashboard-shell .sv-clip-library-tabs [aria-current="page"],
+.sv-dashboard-shell .sv-mobile-nav-link[aria-current="page"] {
+  border-color: var(--studio-selection-line);
+  background: var(--studio-selection);
+  color: #e0f3d8;
+  box-shadow: none;
+}
+.sv-dashboard-shell .sv-configure-studio {
+  --studio-ink: var(--studio-inset);
+  --studio-line: var(--studio-border);
+}
+.sv-dashboard-shell .sv-studio-destinations {
+  margin: 6px 2px 0;
+  color: var(--studio-text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.sv-dashboard-shell .sv-mobile-drawer-wrap {
+  max-height: 58svh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sv-dashboard-shell .sv-app-controls {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.sv-dashboard-shell [data-testid="actor-badge"] {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .sv-dashboard-shell .sv-app-main :is(.sv-page-header, .sv-clip-library-header, .sv-studio-support-heading) h1 {
+    font-size: clamp(26px, 7.15vw, 32px);
+  }
+  .sv-dashboard-shell .sv-app-main :is(.skeuo-btn-lime, .skeuo-pill-tab, .sv-clip-library-tabs a) {
+    min-height: 44px;
+  }
+}
+
+
+.sv-dashboard-shell :is(a, button):focus-visible {
+  outline: 2px solid var(--sv-acid-lime);
+  outline-offset: 2px;
+}
+
+.sv-dashboard-shell .sv-app-main :is(.skeuo-pill-tab, .skeuo-pill-tab-active):not(.sv-badge) {
+  min-height: 36px;
+  border-radius: var(--studio-control-radius);
+}
+.sv-dashboard-shell .sv-app-main :is(.skeuo-pill-tab, .skeuo-pill-tab-active):not(.sv-badge, :focus-visible) {
+  box-shadow: none;
+}
+.sv-dashboard-shell .sv-app-main .skeuo-pill-tab-active:not(.sv-badge) {
+  border-color: var(--studio-selection-line);
+  background: var(--studio-selection);
+  color: #e0f3d8;
+}
+.sv-dashboard-shell :is(.sv-app-main, .sv-app-controls) .sv-badge-lime {
+  border-color: var(--studio-selection-line);
+  background: var(--studio-selection);
+  color: #e0f3d8;
+  box-shadow: none;
+}
+.sv-dashboard-shell .sv-clip-library-icon {
+  color: var(--studio-accent);
+  background: var(--studio-selection);
+}
+.sv-dashboard-shell .sv-clip-library-card-footer a {
+  color: var(--studio-accent);
+}
+@media (max-width: 767px) {
+  .sv-dashboard-shell .sv-plan-banner > .sv-container {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+  .sv-dashboard-shell .sv-plan-banner > .sv-container > .sv-cluster {
+    display: contents;
+  }
+  .sv-dashboard-shell .sv-plan-banner .sv-cluster > .sv-badge {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+  .sv-dashboard-shell .sv-plan-banner .sv-cluster > .sv-wrap-anywhere {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .sv-dashboard-shell .sv-plan-banner > .sv-container > :last-child {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .sv-dashboard-shell .sv-app-main .skeuo-pill-tab:not(.sv-badge),
+  .sv-dashboard-shell .sv-app-main .skeuo-pill-tab-active:not(.sv-badge) {
+    min-height: 44px;
+  }
+}
+
+.sv-dashboard-shell :is(.sv-app-main, .sv-plan-banner) .skeuo-btn-lime:focus-visible {
+  box-shadow: 0 0 0 2px var(--sv-lime-soft);
+}
+.sv-dashboard-shell .sv-app-main :is(a, button, input, select, textarea, summary):focus-visible {
+  box-shadow: var(--sv-focus-ring);
+}
+
+.sv-dashboard-shell .sv-app-main :is(.skeuo-pill-tab, .skeuo-pill-tab-active):focus-visible {
+  box-shadow: var(--sv-focus-ring);
+}

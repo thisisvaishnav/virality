@@ -74,7 +74,7 @@ export function StudioHelpPage({ mode }: { mode: StudioHelpMode }) {
   const { title, description } = PAGE_COPY[mode];
 
   return (
-    <AppShell dashboard>
+    <AppShell>
       <section className="sv-studio-support" aria-labelledby="studio-support-title">
         <div className="sv-studio-support-heading">
           <h1 id="studio-support-title" className="sv-type-headline-lg">{title}</h1>

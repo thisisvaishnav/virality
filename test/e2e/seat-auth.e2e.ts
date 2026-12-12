@@ -204,7 +204,9 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     assert.match(updatedSeatPanel, /Active/);
 
     // 4. Owner creates Client Beta workspace; Member switches workspace independently
-    const ownerDefaultWsId = await ownerPage.getByLabel("Active workspace").inputValue();
+    const ownerSwitcher = ownerPage.getByTestId("workspace-switcher");
+    const ownerDefaultWsId = await ownerSwitcher.getAttribute("data-workspace-id");
+    assert.ok(ownerDefaultWsId);
     await ownerPage.getByTestId("new-workspace-btn").click();
     await ownerPage.getByLabel("Workspace name").fill("Client Beta");
     await ownerPage.getByLabel("Creator name").fill("Beta Creator");
@@ -213,15 +215,16 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
       const el = document.querySelector('[data-testid="workspace-capacity-badge"]');
       return el?.textContent?.includes("2/10 workspaces") ?? false;
     });
-    const betaWsId = await ownerPage.getByLabel("Active workspace").inputValue();
+    const betaWsId = await ownerSwitcher.getAttribute("data-workspace-id");
+    assert.ok(betaWsId);
     assert.notEqual(betaWsId, ownerDefaultWsId);
 
     // Owner switches back to default workspace
-    await ownerPage.getByLabel("Active workspace").selectOption(ownerDefaultWsId);
-    await ownerPage.waitForFunction((expectedId: string) => {
-      const select = document.querySelector("#active-workspace-select") as HTMLSelectElement | null;
-      return select?.value === expectedId;
-    }, ownerDefaultWsId);
+    await ownerSwitcher.getByRole("button", { name: /^Change workspace\. Current:/ }).click();
+    await ownerPage.getByRole("group", { name: "Choose a workspace" })
+      .locator(`button[data-workspace-id="${ownerDefaultWsId}"]`).click();
+    await ownerSwitcher.locator('button[aria-label="Change workspace. Current: Default Workspace"]')
+      .waitFor({ state: "visible" });
 
     // Member switches to Client Beta independently without changing Owner's active workspace
     await memberPage.reload({ waitUntil: "networkidle" });
@@ -233,7 +236,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
 
     await ownerPage.reload({ waitUntil: "networkidle" });
     assert.equal(
-      await ownerPage.getByLabel("Active workspace").inputValue(),
+      await ownerSwitcher.getAttribute("data-workspace-id"),
       ownerDefaultWsId,
       "Member switching workspace must not mutate Owner's active workspace"
     );

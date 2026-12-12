@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { CLIP_TYPE_LABELS } from "../../shared/types.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link } from "../lib/router.js";
 import { Icon } from "./ui/index.js";
@@ -39,7 +40,10 @@ export function DashboardWorkspaceMenu() {
   }, [position]);
 
   if (!session) return null;
-  const { activeWorkspace, workspaces } = session;
+  const { activeWorkspace, workspaces, activeWorkspaceConnections = [] } = session;
+  const destinations = activeWorkspaceConnections.map((connection) =>
+    `${connection.platform === "youtube" ? "YT" : "IG"}: ${connection.handle}`
+  ).join(" · ");
 
   const select = async (workspaceId: string) => {
     if (working) return;
@@ -62,7 +66,7 @@ export function DashboardWorkspaceMenu() {
   };
 
   return (
-    <div data-testid="workspace-switcher" className="sv-dashboard-workspace-picker">
+    <div data-testid="workspace-switcher" className="sv-dashboard-workspace-picker" data-workspace-id={activeWorkspace.id}>
       <button
         ref={triggerRef}
         type="button"
@@ -87,17 +91,22 @@ export function DashboardWorkspaceMenu() {
         <span className="sv-dashboard-workspace-icon"><Icon name="workspaces" size={19} /></span>
         <span className="sv-dashboard-workspace-text">
           <strong>{activeWorkspace.name}</strong>
-          <small>Change workspace</small>
+          <small>{activeWorkspace.creatorName || "Change workspace"}</small>
         </span>
         <Icon name="expand_more" size={17} className="sv-dashboard-workspace-chevron" />
       </button>
+      <p className="sv-studio-destinations" data-testid="workspace-switcher-destinations"
+        title={destinations || undefined}>
+        {destinations || "Destinations disconnected"}
+      </p>
       {position ? createPortal(
         <div id={menuId} ref={panelRef} className="sv-dashboard-workspace-popup"
           role="group" aria-label="Choose a workspace" style={position}>
-          <p>Your workspaces</p>
+          <p>Your workspaces · {CLIP_TYPE_LABELS[activeWorkspace.defaultClipType]}</p>
           <div className="sv-dashboard-workspace-list">
             {workspaces.map((workspace) => (
               <button key={workspace.id} type="button" disabled={Boolean(working)}
+                data-workspace-id={workspace.id}
                 aria-current={workspace.id === activeWorkspace.id}
                 onClick={() => void select(workspace.id)}>
                 <span>{workspace.name}</span>

@@ -1,14 +1,11 @@
-/* Keep the calmer dashboard treatment scoped to Home. */
-.sv-dashboard-shell {
-  min-height: 100svh;
-  background: #101112;
-}
+/* Home intake and the shared studio navigation. */
+.sv-dashboard-shell { min-height: 100svh; }
 
 .sv-dashboard-home {
-  --dashboard-border: #303236;
-  --dashboard-panel: #191a1c;
-  --dashboard-muted: #acafb3;
-  --dashboard-accent: #b3c8a6;
+  --dashboard-border: var(--studio-border);
+  --dashboard-panel: var(--studio-panel);
+  --dashboard-muted: var(--studio-text-muted);
+  --dashboard-accent: var(--studio-accent);
   width: min(100%, 1180px);
   margin-inline: auto;
   gap: clamp(28px, 4vw, 52px);

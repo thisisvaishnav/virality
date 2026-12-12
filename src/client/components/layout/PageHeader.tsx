@@ -20,7 +20,7 @@ export function PageHeader({
     <div className={["sv-page-header", className ?? ""].filter(Boolean).join(" ")}>
       <div className="sv-stack-xs sv-min-0">
         {eyebrow ? (
-          <Typography variant="label-md" tone="lime">
+          <Typography variant="label-md" tone="lime" className="sv-page-eyebrow">
             {eyebrow}
           </Typography>
         ) : null}

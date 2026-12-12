@@ -181,7 +181,7 @@ export function ClipLibraryPage({ mode }: { mode: LibraryMode }) {
   // Members sharing an account should not inherit the owner's or another seat's favorites.
   const scopeKey = `virality.clipFavorites.v1:${session.user.id}:${actor}:${workspaceId}`;
   return (
-    <AppShell dashboard>
+    <AppShell>
       <ClipLibraryContent key={scopeKey} mode={mode} workspaceId={workspaceId} scopeKey={scopeKey} />
     </AppShell>
   );

@@ -32,7 +32,15 @@ const WORKSPACE_ROUTES = [
   "/app/configure",
   "/app/workspaces",
   "/app/billing",
-  "/app/board"
+  "/app/board",
+  "/app/board?view=schedule",
+  "/app/workspaces?view=templates",
+  "/app/library",
+  "/app/library/favorites",
+  "/app/settings",
+  "/app/shortcuts",
+  "/app/help",
+  "/app/report-issue"
 ] as const;
 
 function createGatedScoringPort(): {
@@ -161,7 +169,7 @@ async function auditRouteAtViewport(
     "rgb(7, 7, 7)",
     `[${viewport.label} ${route}] expected dark skeuomorphic body background rgb(7, 7, 7), got ${metrics.bodyBg}`
   );
-  const usesStudioSidebar = route === "/app" || route === "/app/configure";
+  const usesStudioSidebar = route === "/app" || route.startsWith("/app/");
   const expectedRootBg = usesStudioSidebar ? "rgb(16, 17, 18)" : "rgb(7, 7, 7)";
   assert.equal(
     metrics.rootBg,
@@ -327,6 +335,23 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
         });
       }
     }
+
+    // The same navigation survives route changes and keeps its collapse preference.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Minimize sidebar" }).click();
+    const rail = page.getByRole("navigation", { name: "Workspace navigation", exact: true });
+    await rail.getByRole("link", { name: "Billing and Minute Usage" }).click();
+    await page.waitForURL("**/app/billing");
+    await page.getByRole("button", { name: "Expand sidebar" }).waitFor({ state: "visible" });
+    assert.equal(await rail.locator('[aria-current="page"]').count(), 1);
+    assert.equal(await rail.locator('[aria-current="page"]').getAttribute("href"), "/app/billing");
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Open workspace menu" }).click();
+    const drawer = page.getByRole("navigation", { name: "Mobile workspace navigation" });
+    await drawer.getByRole("link", { name: "All Clips", exact: true }).click();
+    await page.waitForURL("**/app/library");
+    assert.equal(await drawer.count(), 0, "Mobile navigation closes after route changes");
 
     // Create a real Configure -> Job (/app/jobs/:id) -> Project (/app/projects/:id) flow
     await page.setViewportSize({ width: 1280, height: 800 });

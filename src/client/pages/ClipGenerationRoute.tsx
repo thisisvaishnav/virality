@@ -101,7 +101,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   };
 
   return (
-    <AppShell dashboard={!jobId}>
+    <AppShell>
       {(remainingMinutes) => (
         <>
           {starting || showGame ? (
