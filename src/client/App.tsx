@@ -4,6 +4,7 @@ import { LoadingChassis } from "./components/ui/index.js";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { navigate, useLocation } from "./lib/router.js";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
+import { PublishingCalendarPage } from "./pages/PublishingCalendarPage.js";
 import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
@@ -125,6 +126,8 @@ function RouterView() {
       return <FaqPage />;
     case "/privacy":
       return <PrivacyPage />;
+    case "/app/calendar":
+      return <RequireAuth><PublishingCalendarPage /></RequireAuth>;
     case "/app/board":
       return (
         <RequireAuth>
