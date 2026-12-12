@@ -237,6 +237,7 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
       };
     };
 
+    await harness.instance.waitForBackgroundTasks();
     const sAgency = await getJob(jAgency.id, agencyUser.headers);
     const sPro = await getJob(jPro.id, proUser.headers);
     const sFree = await getJob(jFree.id, freeUser.headers);

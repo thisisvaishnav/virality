@@ -115,7 +115,7 @@ function unwrapJson(raw: unknown): unknown {
   return raw;
 }
 
-function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
+export function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   const row = sourceRowSchema.parse(raw);
   const retentionExpiresAt = row.retention_expires_at ?? null;
   const metrics = computeRetentionMetrics(
@@ -146,7 +146,7 @@ function toSourceDto(raw: unknown, nowMs = Date.now()): SourceDto {
   };
 }
 
-function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
+export function toProjectDto(raw: unknown, nowMs = Date.now()): ProjectDto {
   const row = projectRowSchema.parse(raw);
   const sourceRetentionExpiresAt =
     row.source_retention_expires_at ?? row.expires_at ?? null;

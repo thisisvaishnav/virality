@@ -21,7 +21,7 @@ import {
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta } from "./ledger.js";
-import type { SourceService } from "./source.js";
+import { toProjectDto, toSourceDto, type SourceService } from "./source.js";
 import type { RequestFingerprint } from "./trial.js";
 
 export interface QueueOptions {
@@ -133,6 +133,7 @@ export class QueueService {
   private closed = false;
   private processing = false;
   private currentLoopPromise: Promise<void> | null = null;
+  private readonly postEnqueueTasks = new Set<Promise<void>>();
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTimerResolve: (() => void) | null = null;
   private onAnalysisCompleted?: (input: {
@@ -261,7 +262,7 @@ export class QueueService {
           SET queue_position = 0,
               eta_seconds = ${remaining},
               is_congested = ${isCongested}
-          WHERE id = ${job.id}
+          WHERE id = ${job.id} AND status = ${job.status}
         `;
       }
 
@@ -277,7 +278,7 @@ export class QueueService {
           SET queue_position = ${index + 1},
               eta_seconds = ${eta},
               is_congested = ${isCongested}
-          WHERE id = ${job.id}
+          WHERE id = ${job.id} AND status = ${job.status}
         `;
         aheadSec += baseSec;
       }
@@ -308,7 +309,7 @@ export class QueueService {
     );
     const sql = requirePg(this.pg);
 
-    await runPgTransaction(sql, async (tx) => {
+    const accepted = await runPgTransaction(sql, async (tx) => {
       const billingMeta = await this.analysisService.reserveMinutesForJob(
         input.userId,
         jobId,
@@ -316,7 +317,7 @@ export class QueueService {
         tx
       );
 
-      await tx`
+      const [jobRow] = await tx`
         INSERT INTO analysis_jobs (
           id, project_id, workspace_id, account_id, config,
           timeframe_start_sec, timeframe_end_sec, reused_minutes, billed_minutes,
@@ -348,18 +349,33 @@ export class QueueService {
           NULL,
           NULL,
           ${nowIso}
-        )
+        ) RETURNING *
       `;
 
-      await tx`
+      await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint, tx);
+      const [projectRow] = await tx`
         UPDATE projects
         SET status = 'queued'
         WHERE id = ${project.id} AND account_id = ${input.userId}
+        RETURNING *
       `;
+      const [sourceRow] = await tx`
+        SELECT * FROM sources WHERE id = ${context.source.id} AND account_id = ${input.userId}
+      `;
+      const now = this.clock.now().getTime();
+      const job = toAnalysisJobDto(jobRow);
+      return {
+        job,
+        project: toProjectDto(projectRow, now),
+        source: toSourceDto(sourceRow, now),
+        congestionNotice: buildCongestionNotice(job)
+      };
     });
 
-    await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint);
-    await this.analytics.track({
+    if (this.autoStart) {
+      this.startBackgroundProcessing();
+    }
+    this.trackPostEnqueue("analytics", () => this.analytics.track({
       userId: input.userId,
       workspaceId: project.workspaceId,
       projectId: project.id,
@@ -371,22 +387,17 @@ export class QueueService {
         reusedMinutes: costPreview.reusedMinutes,
         async: true
       }
-    });
+    }));
+    this.trackPostEnqueue("metrics", () => this.recalculateQueueMetrics());
 
-    await this.recalculateQueueMetrics();
+    return accepted;
+  }
 
-    const status = await this.getJobStatus(jobId, input.userId);
-
-    if (this.autoStart) {
-      this.startBackgroundProcessing();
-    }
-
-    return {
-      job: status.job,
-      project: status.project,
-      source: status.source,
-      congestionNotice: status.congestionNotice
-    };
+  private trackPostEnqueue(name: string, work: () => Promise<unknown>): void {
+    const task = work().then(() => undefined, (error: unknown) => {
+      console.warn("Queue post-enqueue task failed", { task: name, errorType: error instanceof Error ? error.name : "unknown" });
+    }).finally(() => this.postEnqueueTasks.delete(task));
+    this.postEnqueueTasks.add(task);
   }
 
   async getJobStatus(
@@ -790,8 +801,6 @@ export class QueueService {
   }
 
   async waitForIdle(): Promise<void> {
-    if (this.currentLoopPromise) {
-      await this.currentLoopPromise;
-    }
+    await Promise.all([this.currentLoopPromise, ...this.postEnqueueTasks]);
   }
 }
