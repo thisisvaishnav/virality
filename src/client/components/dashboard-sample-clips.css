@@ -76,7 +76,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 50%;
+  object-position: center 43%;
 }
 
 .sv-home-sample-thumbnail::after {
@@ -150,11 +150,15 @@
   background: #0b0e14;
 }
 
-.sv-home-sample-detail p {
+.sv-home-sample-detail p,
+.sv-home-sample-credit {
   margin: 0;
   color: var(--dashboard-muted, #a5a9a8);
   font-size: 13px;
+  text-align: center;
 }
+
+.sv-home-sample-credit { font-size: 11px; }
 
 @media (max-width: 600px) {
   .sv-home-sample-grid { grid-template-columns: minmax(0, 1fr); }

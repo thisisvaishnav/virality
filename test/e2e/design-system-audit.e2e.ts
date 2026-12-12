@@ -96,7 +96,14 @@ async function auditRouteAtViewport(
   if (options.readyTestId) {
     await page.getByTestId(options.readyTestId).waitFor({ state: "visible" });
   }
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => {
+    // Some quiet screens don't use monospace. Verify registered faces can load
+    // without requiring every page to render unnecessary monospace text.
+    await Promise.all(["Geist", "Space Grotesk", "Space Mono"].map((family) =>
+      document.fonts.load(`16px "${family}"`)
+    ));
+    await document.fonts.ready;
+  });
 
   const metrics = await page.evaluate((expectPrimaryNav) => {
     const svRoot = document.querySelector(".sv-root");

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CAPTION_STYLES,
   hasFixedCaptionPalette,
@@ -31,8 +31,12 @@ type LookSettings = {
   splitRatio: string;
 };
 
+type PreviewSource =
+  | { kind: "upload"; file: File }
+  | { kind: "still"; url: string };
+
 export type LookPreviewProps = LookSettings & (
-  | { variant: "video" }
+  | { variant: "video"; source?: PreviewSource; toolbar?: ReactNode }
   | { variant?: "mock"; workspaceName: string; sourceTitle: string | null }
 );
 
@@ -52,14 +56,39 @@ export function LookPreview(props: LookPreviewProps) {
   } = props;
   const useFootage = props.variant === "video";
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
+  const [playingMedia, setPlayingMedia] = useState<string | null>(null);
+  const [showSourceStill, setShowSourceStill] = useState(false);
+  const [sampleInsteadOf, setSampleInsteadOf] = useState<File | null>(null);
+  const [unavailableSource, setUnavailableSource] = useState<string | null>(null);
+  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  const source = useFootage ? props.source : undefined;
+  const selectedFile = source?.kind === "upload" ? source.file : null;
+  const stillUrl = source?.kind === "still" ? source.url : null;
 
   useEffect(() => {
-    if (!useFootage || !videoRef.current) return;
+    if (!selectedFile) {
+      setLocalUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(selectedFile);
+    setLocalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
+
+  const canPreviewUpload = Boolean(selectedFile && localUrl && unavailableSource !== localUrl);
+  const activeUpload = canPreviewUpload && sampleInsteadOf !== selectedFile ? localUrl : null;
+  const activeStill = stillUrl && showSourceStill && unavailableSource !== stillUrl ? stillUrl : null;
+  const mediaUrl = activeUpload || footage;
+  const playing = playingMedia === mediaUrl;
+  const playbackName = activeUpload ? "uploaded video" : "sample video";
+  const previewLabel = activeUpload ? "Your upload" : activeStill ? "YouTube thumbnail" : "Sample footage";
+
+  useEffect(() => {
+    if (!useFootage || activeStill || !videoRef.current) return;
     const video = videoRef.current;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const syncMotion = () => {
-      if (reducedMotion.matches) video.pause();
+      if (reducedMotion.matches || activeUpload) video.pause();
       else void video.play().catch(() => {});
     };
     syncMotion();
@@ -68,7 +97,7 @@ export function LookPreview(props: LookPreviewProps) {
       reducedMotion.removeEventListener("change", syncMotion);
       video.pause();
     };
-  }, [useFootage]);
+  }, [useFootage, activeStill, activeUpload, mediaUrl]);
 
   const togglePlayback = () => {
     const video = videoRef.current;
@@ -102,19 +131,33 @@ export function LookPreview(props: LookPreviewProps) {
         <div className="sv-cluster sv-gap-sm">
           <StatusLed size={8} tone="lime" />
           <Typography variant="label-md" tone="muted">
-            Live Visual Preview ({aspectRatio})
+            {useFootage ? `${previewLabel} · ${aspectRatio}` : `Live Visual Preview (${aspectRatio})`}
           </Typography>
         </div>
         <div className="sv-cluster sv-gap-xs">
-          <SkeuoBadge variant="neutral" size="sm">{captionLabel}</SkeuoBadge>
-          {useFootage ? (
+          {!useFootage || !props.toolbar ? <SkeuoBadge variant="neutral" size="sm">{captionLabel}</SkeuoBadge> : null}
+          {canPreviewUpload ? (
+            <SkeuoButton type="button" variant="tab" size="sm"
+              onClick={() => setSampleInsteadOf(activeUpload ? selectedFile : null)}>
+              {activeUpload ? "Show sample video" : "Show my upload"}
+            </SkeuoButton>
+          ) : null}
+          {stillUrl && unavailableSource !== stillUrl ? (
+            <SkeuoButton type="button" variant="tab" size="sm" aria-pressed={Boolean(activeStill)}
+              onClick={() => setShowSourceStill(!showSourceStill)}>
+              {activeStill ? "Show sample video" : "Preview my thumbnail"}
+            </SkeuoButton>
+          ) : null}
+          {useFootage && !activeStill ? (
             <SkeuoButton type="button" variant="tab" size="sm" onClick={togglePlayback}
-              aria-label={playing ? "Pause sample video" : "Play sample video"}>
+              aria-label={`${playing ? "Pause" : "Play"} ${playbackName}`}>
               {playing ? "Pause" : "Play"}
             </SkeuoButton>
           ) : null}
         </div>
       </div>
+
+      {useFootage ? props.toolbar : null}
 
       <RecessedWell className="sv-look-stage">
         <div
@@ -131,20 +174,25 @@ export function LookPreview(props: LookPreviewProps) {
               flexBasis: splitScreenEnabled ? `${primaryPct}%` : "100%"
             }}
           >
-            {props.variant === "video" ? (
+            {props.variant === "video" ? activeStill ? (
+              <img src={activeStill} alt="YouTube source thumbnail" className="sv-look-footage"
+                onError={() => setUnavailableSource(activeStill)} />
+            ) : (
               <video
+                key={mediaUrl}
                 ref={videoRef}
                 className="sv-look-footage"
                 data-testid="look-preview-footage"
-                src={footage}
-                poster={footagePoster}
+                src={mediaUrl}
+                poster={activeUpload ? undefined : footagePoster}
                 muted
                 playsInline
                 loop
                 preload="metadata"
                 aria-hidden="true"
-                onPlay={() => setPlaying(true)}
-                onPause={() => setPlaying(false)}
+                onError={() => { if (activeUpload) setUnavailableSource(activeUpload); }}
+                onPlay={() => setPlayingMedia(mediaUrl)}
+                onPause={() => setPlayingMedia((current) => current === mediaUrl ? null : current)}
               />
             ) : (
               <>
@@ -201,6 +249,14 @@ export function LookPreview(props: LookPreviewProps) {
         </div>
       </RecessedWell>
 
+      {useFootage ? (
+        <p className="sv-look-preview-note">
+          {unavailableSource && (unavailableSource === localUrl || unavailableSource === stillUrl)
+            ? "Couldn’t preview that source here. Showing sample footage instead. "
+            : ""}
+          Example caption · This does not start analysis.
+        </p>
+      ) : null}
       <div className="sv-look-preview-summary">
         <SkeuoBadge variant="well" size="sm">
           Auto Hook: {autoHook ? "On" : "Off"}

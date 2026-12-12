@@ -263,3 +263,91 @@
 .sv-studio-caption-tile[data-style="bold_lime"] .sv-studio-caption-sample {
   text-transform: uppercase;
 }
+/* The video is the workspace, not a thumbnail tucked inside settings. */
+.sv-studio-visual {
+  min-width: 0;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-preview-panel {
+  padding: clamp(14px, 2vw, 22px);
+  gap: 12px;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-stage {
+  min-height: 0;
+  padding: clamp(10px, 2.4vw, 24px);
+  background: #111213;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-frame {
+  height: auto;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-frame-vertical {
+  width: min(100%, clamp(172px, 31vw, 308px));
+  aspect-ratio: 9 / 16;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-frame-square {
+  width: min(100%, 370px);
+  aspect-ratio: 1;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-frame-landscape {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.sv-configure-studio .sv-studio-visual .sv-look-video-pane .sv-look-caption {
+  font-size: clamp(14px, 2vw, 19px);
+}
+.sv-look-preview-note {
+  margin: 0;
+  color: var(--studio-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.sv-configure-studio .sv-studio-advanced > summary {
+  min-height: 36px;
+  display: list-item;
+  align-content: center;
+  padding-inline: 4px;
+}
+.sv-configure-studio .sv-studio-caption-tile[aria-pressed="true"] {
+  border-color: var(--studio-selection-line);
+  background: var(--studio-selection);
+}
+.sv-studio-settings .sv-studio-source .sv-configure-url-form > button {
+  width: auto;
+}
+@media (min-width: 980px) {
+  .sv-configure-studio .sv-studio-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .sv-configure-studio .sv-studio-visual {
+    position: sticky;
+    top: 18px;
+    align-self: start;
+  }
+}
+@media (max-width: 979px) {
+  .sv-configure-studio .sv-studio-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+.sv-studio-preview-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 14px;
+}
+.sv-studio-add-source {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  font-size: 13px;
+  color: var(--studio-accent);
+  text-underline-offset: 3px;
+}
+@media (max-width: 767px) {
+  .sv-configure-studio .sv-studio-visual .sv-look-frame-vertical {
+    width: min(100%, 204px);
+  }
+}

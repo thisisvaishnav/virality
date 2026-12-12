@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
@@ -160,7 +161,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.getByLabel("Upload video file").setInputFiles({
         name: "client-interview.mp4",
         mimeType: "video/mp4",
-        buffer: Buffer.from("STUB_MP4_HEADER_BYTES")
+        buffer: await readFile("src/client/assets/look-preview/podcast-studio.mp4")
       });
 
       const loadedCard = page.getByTestId("loaded-source-card");
@@ -169,6 +170,17 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       assert.match(loadedText, /Uploaded file/);
       assert.match(loadedText, /client-interview/);
       assert.match(loadedText, /7:00/);
+
+      const uploadPreview = page.getByTestId("configure-look-preview");
+      await uploadPreview.getByText(/Your upload/).waitFor({ state: "visible" });
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>('[data-testid="look-preview-footage"]');
+        return Boolean(video?.currentSrc.startsWith("blob:") && video.videoWidth > 0);
+      });
+      await uploadPreview.getByRole("button", { name: "Play uploaded video" }).click();
+      await uploadPreview.getByRole("button", { name: "Pause uploaded video" }).waitFor();
+      await uploadPreview.getByRole("button", { name: "Show sample video", exact: true }).click();
+      await uploadPreview.getByText(/Sample footage/).waitFor({ state: "visible" });
 
       // Default timeframe (0..420s) costs 7 processing minutes
       assert.match(
@@ -186,6 +198,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         return el?.textContent?.includes("3 processing min") ?? false;
       });
 
+      await page.getByText("Advanced enhancements", { exact: true }).click();
       await page.getByLabel(/AI Music/).check();
       let startsFromCaptionPreview = 0;
       page.on("request", (request) => {

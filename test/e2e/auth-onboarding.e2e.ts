@@ -72,6 +72,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
         await page.getByLabel("2. Aspect ratio").inputValue(),
         "9:16"
       );
+      await page.getByText("Advanced enhancements", { exact: true }).click();
       assert.equal(
         await page.getByLabel(/Auto Hook/).isChecked(),
         true

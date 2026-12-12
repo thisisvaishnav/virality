@@ -251,7 +251,7 @@ export function AppShell({ children }: {
         ) : null}
       </header>
 
-      <PlanBanner compact />
+      <PlanBanner compact remainingMinutes={remainingMinutes} />
 
       <main className="sv-app-main">
         <div className="sv-container">{typeof children === "function" ? children(remainingMinutes) : children}</div>
