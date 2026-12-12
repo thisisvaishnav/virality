@@ -213,80 +213,58 @@ export class QueueService {
     }
   }
 
-  /**
-   * Recomputes congestion state, priority queue positions (`agency > pro > free`),
-   * and honest ETA estimates across all queued and active jobs.
-   */
+  private async getQueueEstimates(sql: PgSql) {
+    const rows = await sql<Array<{
+      id: string;
+      status: string;
+      queue_tier: QueueTier;
+      timeframe_start_sec: number;
+      timeframe_end_sec: number;
+    }>>`
+      SELECT id, status, queue_tier, timeframe_start_sec, timeframe_end_sec
+      FROM analysis_jobs
+      WHERE status = 'queued' OR status = ANY(${ACTIVE_STATUSES}::text[])
+      ORDER BY (status = 'queued'), CASE queue_tier WHEN 'agency' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END DESC,
+        created_at ASC, seq ASC
+    `;
+    const isCongested = this.forceCongested || rows.length >= this.congestionThreshold;
+    let aheadSec = 0;
+    let position = 0;
+    return rows.map((row) => {
+      const baseSec = computeBaseEtaSeconds(row.timeframe_start_sec, row.timeframe_end_sec);
+      const queued = row.status === "queued";
+      const remaining = queued ? baseSec : Math.max(1, Math.round(baseSec * (REMAINING_FACTOR_BY_STATUS[row.status] ?? 0.5)));
+      const queuePosition = queued ? ++position : 0;
+      const etaSeconds = queued
+        ? aheadSec + remaining + (isCongested && row.queue_tier === "free" ? 15 : 0)
+        : remaining;
+      aheadSec += remaining;
+      return { id: row.id, status: row.status, queuePosition, etaSeconds, isCongested };
+    });
+  }
+
   async recalculateQueueMetrics(): Promise<void> {
-    if (this.closed || !this.pg) {
-      return;
-    }
+    if (this.closed || !this.pg) return;
     const sql = this.pg;
-
     try {
-      const activeRows = await sql`
-        SELECT * FROM analysis_jobs
-        WHERE status = ANY(${ACTIVE_STATUSES}::text[])
-        ORDER BY started_at ASC NULLS LAST, seq ASC
+      const estimates = await this.getQueueEstimates(sql);
+      if (this.closed || estimates.length === 0) return;
+      await sql`
+        WITH estimates AS (
+          SELECT * FROM jsonb_to_recordset(${sql.json(toPgJsonValue(estimates))}::jsonb)
+          AS e(id uuid, status text, "queuePosition" int, "etaSeconds" int, "isCongested" boolean)
+        ),
+        unlocked AS (
+          SELECT j.id, e.status, e."queuePosition", e."etaSeconds", e."isCongested"
+          FROM analysis_jobs j JOIN estimates e ON j.id = e.id AND j.status = e.status
+          FOR UPDATE OF j SKIP LOCKED
+        )
+        UPDATE analysis_jobs j SET queue_position = u."queuePosition",
+          eta_seconds = u."etaSeconds", is_congested = u."isCongested"
+        FROM unlocked u WHERE j.id = u.id AND j.status = u.status
       `;
-
-      const queuedRows = await sql`
-        SELECT * FROM analysis_jobs
-        WHERE status = 'queued'
-        ORDER BY
-          CASE queue_tier WHEN 'agency' THEN 3 WHEN 'pro' THEN 2 ELSE 1 END DESC,
-          created_at ASC,
-          seq ASC
-      `;
-
-      if (this.closed) {
-        return;
-      }
-
-      const activeJobs = activeRows.map(toAnalysisJobDto);
-      const queuedJobs = queuedRows.map(toAnalysisJobDto);
-      const totalPending = activeJobs.length + queuedJobs.length;
-      const isCongested =
-        this.forceCongested || totalPending >= this.congestionThreshold;
-
-      let activeRemainingSec = 0;
-
-      for (const job of activeJobs) {
-        if (this.closed) return;
-        const baseSec = computeBaseEtaSeconds(job.timeframeStartSec, job.timeframeEndSec);
-        const factor = REMAINING_FACTOR_BY_STATUS[job.status] ?? 0.5;
-        const remaining = Math.max(1, Math.round(baseSec * factor));
-        activeRemainingSec += remaining;
-        await sql`
-          UPDATE analysis_jobs
-          SET queue_position = 0,
-              eta_seconds = ${remaining},
-              is_congested = ${isCongested}
-          WHERE id = ${job.id} AND status = ${job.status}
-        `;
-      }
-
-      let aheadSec = activeRemainingSec;
-      for (let index = 0; index < queuedJobs.length; index++) {
-        if (this.closed) return;
-        const job = queuedJobs[index]!;
-        const baseSec = computeBaseEtaSeconds(job.timeframeStartSec, job.timeframeEndSec);
-        const congestionPenalty = isCongested && job.queueTier === "free" ? 15 : 0;
-        const eta = aheadSec + baseSec + congestionPenalty;
-        await sql`
-          UPDATE analysis_jobs
-          SET queue_position = ${index + 1},
-              eta_seconds = ${eta},
-              is_congested = ${isCongested}
-          WHERE id = ${job.id} AND status = ${job.status}
-        `;
-        aheadSec += baseSec;
-      }
-    } catch (err) {
-      if (this.closed) {
-        return;
-      }
-      throw err;
+    } catch (error) {
+      if (!this.closed) throw error;
     }
   }
 
@@ -455,7 +433,14 @@ export class QueueService {
       throw new AppError(404, "JOB_NOT_FOUND", "Processing job not found.");
     }
 
-    const job = toAnalysisJobDto(rawJob);
+    let job = toAnalysisJobDto(rawJob);
+    if (job.status === "queued" || ACTIVE_STATUSES.includes(job.status)) {
+      const estimate = (await this.getQueueEstimates(sql)).find((entry) => entry.id === job.id && entry.status === job.status);
+      if (estimate) {
+        const { queuePosition, etaSeconds, isCongested } = estimate;
+        job = { ...job, queuePosition, etaSeconds, isCongested };
+      }
+    }
     const details = await this.sourceService.getProjectAndSource(job.projectId, userId);
 
     let hideWaitingGame = false;
