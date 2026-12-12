@@ -1,10 +1,10 @@
 # Virality Rust clipping benchmark
 
-**Recommendation: keep the current Node orchestration for now.** The Rust port sped up transcript ranking by **27.1%**, but saved only **2.44 ms** on that stage. The browser median was **6.913 s with Node vs. 7.005 s with the Rust stages**. The Rust median was 0.092 s slower (1.33%), inside the observed run-to-run spread. This was not a measurable end-to-end improvement or an accuracy improvement.
+**Recommendation: keep the current Node orchestration for now.** The Rust port cut transcript ranking time by **27.1%**, but saved only **2.44 ms** on that stage. The browser median was **6.913 s with Node vs. 7.005 s with the Rust stages**. The Rust median was 0.092 s slower (1.33%), inside the observed run-to-run spread. This was not a measurable end-to-end improvement or an accuracy improvement.
 
 ## What Virality takes today
 
-Current code: native-media draft at commit \`fccc70b\`. Five separate local Chromium runs before the Rust comparison. The first 90 seconds of an existing NASA Earth Observations speech sample were transcoded to 640×360, uploaded, analyzed with local English base Whisper, and used to export one 28.24-second vertical clip at 720×1280.
+Current code: native-media draft at commit `fccc70b`. Five separate local Chromium runs before the Rust comparison. The first 90 seconds of an existing NASA Earth Observations speech sample were transcoded to 640×360, uploaded, analyzed with local English base Whisper, and used to export one 28.24-second vertical clip at 720×1280.
 
 | Phase | Current median [min–max], seconds |
 |---|---:|
@@ -18,7 +18,7 @@ The last row excludes the earlier upload, human decision time, and later verific
 
 ## Paired comparison
 
-Both sides used the same uploaded file, fresh local schemas, Chromium, Whisper model, caption and crop settings, H.264 via [FFmpeg libx264](https://ffmpeg.org/ffmpeg-codecs.html#libx264_002c-libx264rgb) at \`veryfast\`/CRF 22, AAC, and FFmpeg/FFprobe. Five trials per side, alternating the order across pairs. Rust replaced **local-upload moment ranking** and **captioned MP4/VTT export** in benchmark-only ports. The application, job ledger, speech model, and native codec did not change. The Rust browser path includes the cost of starting its subprocesses and returning their files to Node. No external provider calls or concurrent timed variants.
+Both sides used the same uploaded file, fresh local schemas, Chromium, Whisper model, caption and crop settings, H.264 via [FFmpeg libx264](https://ffmpeg.org/ffmpeg-codecs.html#libx264_002c-libx264rgb) at `veryfast`/CRF 22, AAC, and FFmpeg/FFprobe. Five trials per side, alternating the order across pairs. Rust replaced **local-upload moment ranking** and **captioned MP4/VTT export** in benchmark-only ports. The application, job ledger, speech model, and native codec did not change. The Rust browser path includes the cost of starting its subprocesses and returning their files to Node. No external provider calls or concurrent timed variants.
 
 | Browser phase | Node median [min–max], seconds | Rust stages median [min–max], seconds |
 |---|---:|---:|
@@ -46,7 +46,7 @@ Mac hardware: Apple M2, 8 logical cores, 16 GiB; Node v25.9.0, Rust 1.100.1 rele
 
 - **Ranking.** All 10 transcript cases matched field for field, including clip boundaries, order, overall score, and the five subscores. The 152-cue input produced 16 candidates on both sides. On the older editorial reference for the zero-gravity workout, both engines ranked 238.68–256.52 seconds second. It covered 11.00 of 15.20 reference seconds (72.37% coverage, 49.91% interval IoU). The cycling highlight matched the previous chosen interval exactly on both, but that reference was not an independent annotation. This is parity evidence, not a blind accuracy study. Unicode boundary behavior is not exhaustive: a JavaScript UTF-16 truncation can split a supplementary character, while this Rust port retains whole characters.
 - **Rendering.** All 15 timed export pairs matched on decoded video/audio and had identical VTT. 15/15 pairs were also byte-identical MP4 files. The harness decoded warm-up outputs and any outputs that did not match the reference file hash. Probes checked H.264/AAC, dimensions, and duration.
-- **Browser.** 10/10 A/B runs succeeded. Across the 10 first downloads there were 1 distinct MP4 hashes, 1 distinct VTT hashes, and 1 distinct selected intervals. Every run checked the caption change after a 125 ms trim and fully decoded the edited MP4.
+- **Browser.** 10/10 A/B runs succeeded. All 10 first downloads had the same MP4 hash, VTT hash, and selected interval. Every run checked the caption change after a 125 ms trim and fully decoded the edited MP4.
 - **Speech recognition.** Both ran the same Whisper model. This study did not measure word-error rate against an independently transcribed corpus. No recognition improvement is shown.
 
 ## What to do next
@@ -57,9 +57,9 @@ Mac hardware: Apple M2, 8 logical cores, 16 GiB; Node v25.9.0, Rust 1.100.1 rele
 
 ## Reproduce
 
-From the benchmark branch root, use a disposable local Postgres and the same FFmpeg build, Chromium, private test sample, model, and cue files. Set \`PATH\` so a libass-enabled FFmpeg resolves first. Production credentials, media, model weights, and transcripts are not committed.
+From the benchmark branch root, use a disposable local Postgres and the same FFmpeg build, Chromium, private test sample, model, and cue files. Set `PATH` so a libass-enabled FFmpeg resolves first. Production credentials, media, model weights, and transcripts are not committed.
 
-\`\`\`sh
+```sh
 cargo build --manifest-path engine/rust-clip/Cargo.toml --release --locked
 cargo test --manifest-path engine/rust-clip/Cargo.toml --locked
 cargo clippy --manifest-path engine/rust-clip/Cargo.toml --all-targets -- -D warnings
@@ -69,7 +69,7 @@ VIRALITY_BENCH_SPEECH=/path/to/earth-90.mp4 VIRALITY_BENCH_CUES=/path/to/whisper
 pnpm vite build
 # Set TEST_DATABASE_URL, CHROME_PATH, WHISPER_BIN, WHISPER_MODEL_PATH, and VIRALITY_STT_SAMPLE.
 python3 engine/test/rust-browser-bench.py --pairs 5 --output /tmp/virality-browser.json
-\`\`\`
+```
 
 [Raw browser trials](rust-clip-engine/browser.json) · [Baseline](rust-clip-engine/baseline.json) · [Export trials](rust-clip-engine/render.json) · [Rank timings](rust-clip-engine/rank.json) · [Parity outputs](rust-clip-engine/momentParity.json)
 
