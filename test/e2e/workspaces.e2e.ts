@@ -114,13 +114,13 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
 
     const switcherTextOnConfig =
       (await page.getByTestId("workspace-switcher").textContent()) ?? "";
-    assert.match(switcherTextOnConfig, /Alex Rivera/);
-    assert.match(switcherTextOnConfig, /YT: @alex_rivera_shorts/);
+    assert.match(switcherTextOnConfig, /Client Alpha/);
 
     assert.equal(await page.getByLabel("1. Clip type").inputValue(), "topic_clips");
     assert.equal(await page.getByLabel("2. Aspect ratio").inputValue(), "1:1");
 
     // Select "Funny 9:16" preset -> prefills Configure immediately
+    await page.getByText("Presets and save settings", { exact: true }).click();
     const funnyOption = await page
       .locator('#configure-preset-select option', { hasText: "Funny 9:16" })
       .getAttribute("value");

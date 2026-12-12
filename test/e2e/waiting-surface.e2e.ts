@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright-core";
+import type { SourceIngestResultDto } from "../../src/shared/types.js";
 import type { SentEmail, TranscriptionScoringPort } from "../../src/server/adapters/ports.js";
 import { StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
 import {
@@ -493,6 +494,101 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       }
     }
 
+    // Home inspects a YouTube link without starting analysis. Get Clips on
+    // Configure starts the game, and the same round survives the queue handoff.
+    {
+      const gate = createGatedScoringPort();
+      const server = await startE2eServer({
+        transcriptionScoring: gate.port,
+        queueOptions: { stageDelayMs: 30 }
+      });
+      const context = await browser.newContext({ viewport: { width: 390, height: 700 }, hasTouch: true });
+      const page = await context.newPage();
+      let releaseEnqueue!: () => void;
+      const holdEnqueue = new Promise<void>((resolve) => { releaseEnqueue = resolve; });
+      let enqueueCount = 0;
+
+      try {
+        await signupAndVerifyOwner(page, server.baseUrl, "wait.quick-start@example.com");
+        await upgradeToProViaApi(page, server.baseUrl);
+        const home = page.getByTestId("dashboard-intake-panel");
+        await home.waitFor({ state: "visible" });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        const rail = page.getByTestId("app-header");
+        const expandedRail = await rail.boundingBox();
+        await page.getByRole("button", { name: "Minimize sidebar" }).click();
+        const compactRail = await rail.boundingBox();
+        assert.ok(expandedRail && compactRail && compactRail.width < expandedRail.width / 2);
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByRole("button", { name: "Expand sidebar" }).click();
+        const restoredRail = await rail.boundingBox();
+        assert.ok(restoredRail && restoredRail.width === expandedRail.width);
+        const workspaceResponse = await page.request.post(`${server.baseUrl}/api/workspaces`, {
+          headers: await getBearerHeaders(page), data: { name: "Second Studio", activate: false }
+        });
+        assert.ok(workspaceResponse.ok());
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByRole("button", { name: /Change workspace/ }).click();
+        const picker = page.getByRole("group", { name: "Choose a workspace" });
+        await picker.getByRole("button", { name: "Second Studio" }).click();
+        await page.getByRole("button", { name: /Current: Second Studio/ }).waitFor({ state: "visible" });
+        await page.setViewportSize({ width: 390, height: 700 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+        const example = page.locator("#dashboard-samples summary").first();
+        await example.click();
+        assert.equal(await example.locator("..").getAttribute("open"), "");
+        const poster = example.locator("img");
+        await poster.scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>("#dashboard-samples img");
+          return Boolean(img?.complete && img.naturalWidth > 0);
+        });
+        const sampleVideo = example.locator("..").locator("video");
+        await sampleVideo.waitFor({ state: "visible" });
+        assert.equal(await sampleVideo.evaluate((video) => video instanceof HTMLVideoElement && video.paused && !video.autoplay), true);
+        await page.route("**/api/projects/*/analyze", async (route) => {
+          enqueueCount += 1;
+          assert.equal(route.request().postDataJSON().async, true);
+          await holdEnqueue;
+          await route.continue();
+        });
+        await home.getByRole("textbox", { name: "Paste a YouTube link to analyze" }).fill(
+          "https://www.youtube.com/watch?v=long_vid_quick"
+        );
+        await home.getByRole("button", { name: "Continue" }).tap();
+        await page.waitForURL("**/app/configure");
+        await page.getByTestId("configure-pending-source").waitFor({ state: "visible" });
+        assert.equal(enqueueCount, 0);
+        assert.equal(await page.getByRole("button", { name: /find (clips|moments)/i }).count(), 0);
+        const importResponse = page.waitForResponse((res) =>
+          res.url().endsWith("/api/sources/youtube") && res.request().method() === "POST");
+        await page.getByRole("button", { name: "Get Clips", exact: true }).tap();
+        const imported = await (await importResponse).json() as SourceIngestResultDto;
+        assert.equal(imported.config.aspectRatio, "9:16");
+        assert.equal(imported.config.timeframeEndSec, imported.source.durationSec);
+        await page.getByTestId("clip-analysis-starting").waitFor({ state: "visible" });
+        await page.getByTestId("waiting-game-start").tap();
+        assert.equal(new URL(page.url()).pathname, "/app/configure");
+        await page.getByTestId("waiting-game-canvas").evaluate((canvas) => { canvas.dataset.quickRound = "original"; });
+        releaseEnqueue();
+        await page.waitForURL("**/app/jobs/**");
+        assert.equal(await page.getByTestId("waiting-game-canvas").getAttribute("data-quick-round"), "original");
+        await gate.waitForTranscribe();
+        gate.releaseTranscribe();
+        await server.instance.services.queue.waitForIdle();
+        await page.getByTestId("waiting-game-view-clips-btn").waitFor({ state: "visible" });
+        assert.equal(enqueueCount, 1);
+        assert.match(page.url(), /\/app\/jobs\//);
+        await page.getByTestId("waiting-game-view-clips-btn").click();
+        await page.waitForURL("**/app/projects/**");
+      } finally {
+        releaseEnqueue();
+        gate.releaseTranscribe();
+        await context.close();
+        await server.close();
+      }
+    }
+
     // 3b: Permanently hidden Actor skips preloading WaitingGame chunk on Configure
     {
       const gate = createGatedScoringPort();
@@ -866,7 +962,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       // Run 4b: Teardown on navigation unmount (leave wait page safely)
       await server.instance.services.queue.waitForIdle();
       gate.resetGate();
-      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: /Configure/ }).click();
       await page.waitForURL("**/app/configure");
       await page
         .getByLabel("YouTube source URL")
@@ -888,7 +984,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
       // Run 4c: Teardown on permanent hide click
       gate.resetGate();
-      await page.getByRole("link", { name: "Configure", exact: true }).click();
+      await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: /Configure/ }).click();
       await page.waitForURL("**/app/configure");
       await page
         .getByLabel("YouTube source URL")

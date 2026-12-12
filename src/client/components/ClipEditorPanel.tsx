@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   CAPTION_STYLES,
+  hasFixedCaptionPalette,
   EDITOR_FONT_FAMILIES,
   type AspectRatio,
   type ClipDto,
@@ -154,6 +155,7 @@ export function ClipEditorPanel({
 
   const maxDuration = Math.max(sourceDurationSec || 1, endSec, 1);
   const previewCaptionText = cues[0]?.text ?? clip.title;
+  const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
   const captionBg =
     captionStyle === "boxed_word" || captionStyle === "high_contrast"
       ? "rgba(7, 7, 7, 0.9)"
@@ -241,15 +243,16 @@ export function ClipEditorPanel({
             </div>
 
             <p
-              className="sv-editor-caption-overlay"
+              className="sv-editor-caption-overlay sv-caption-preset"
               data-testid="clip-editor-caption-preview"
-              style={{
+              data-caption-preset={captionStyle}
+              style={usesFixedPalette ? undefined : {
                 color: primaryColor,
                 backgroundColor: captionBg,
                 borderColor: accentColor
               }}
             >
-              <span className="sv-weight-bold" style={{ color: accentColor }}>● </span>
+              {!usesFixedPalette ? <span className="sv-weight-bold" style={{ color: accentColor }}>● </span> : null}
               {previewCaptionText}
             </p>
           </RecessedWell>

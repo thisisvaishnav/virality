@@ -33,16 +33,17 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     const desktopShellCheck = await page.evaluate(() => {
       const root = document.querySelector(".sv-root");
       const font = root ? getComputedStyle(root).fontFamily : "";
-      const queue = document.querySelector('[data-testid="dashboard-processing-queue"]');
+      const intake = document.querySelector('[data-testid="dashboard-intake-panel"]');
       return {
         hasSvRoot: Boolean(root),
         font,
-        queueIsChassis: Boolean(queue?.classList.contains("skeuo-chassis")),
+        intakeWidth: intake?.getBoundingClientRect().width ?? 0,
         overflowX: document.documentElement.scrollWidth - window.innerWidth
       };
     });
     assert.equal(desktopShellCheck.hasSvRoot, true);
-    assert.equal(desktopShellCheck.queueIsChassis, true);
+    assert.ok(desktopShellCheck.intakeWidth > 0);
+    assert.equal(await page.getByTestId("dashboard-processing-queue").count(), 0);
     assert.match(desktopShellCheck.font, /Geist|Space Grotesk/i);
     assert.ok(
       desktopShellCheck.overflowX <= 0,
@@ -55,8 +56,12 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await mobileMenuBtn.click();
     const mobileDrawer = page.getByTestId("app-mobile-drawer");
     await mobileDrawer.waitFor({ state: "visible" });
-    assert.match((await mobileDrawer.textContent()) ?? "", /Configure/);
-    assert.match((await mobileDrawer.textContent()) ?? "", /Billing/);
+    const clipSettings = mobileDrawer.getByRole("link", { name: "Clip Settings · Configure", exact: true });
+    const minuteUsage = mobileDrawer.getByRole("link", { name: "Billing and Minute Usage", exact: true });
+    await clipSettings.waitFor({ state: "visible" });
+    await minuteUsage.waitFor({ state: "visible" });
+    assert.equal(await clipSettings.getAttribute("href"), "/app/configure");
+    assert.equal(await minuteUsage.getAttribute("href"), "/app/billing");
     const mobileOverflowX = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );

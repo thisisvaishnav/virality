@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { PLANS } from "../../shared/plans.js";
 import { formatRetentionRemaining } from "../../shared/retention.js";
 import {
   CLIP_TYPE_LABELS,
@@ -6,16 +7,15 @@ import {
   type BoardResponseDto,
   type ProjectDto
 } from "../../shared/types.js";
-import { AppShell } from "../components/AppShell.js";
+import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { DashboardSampleClips } from "../components/DashboardSampleClips.js";
 import { AutoGenerateProposalBanner } from "../components/AutoGenerateProposalBanner.js";
 import {
   DeleteConfirmationModal,
   type DeleteTarget
 } from "../components/DeleteConfirmationModal.js";
-import { PageHeader } from "../components/layout/index.js";
 import {
   Banner,
-  EmptyState,
   HardwareChassis,
   Icon,
   ProgressBar,
@@ -31,7 +31,7 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
-import { preloadWaitingGame } from "../lib/waiting-game-loader.js";
+import "./dashboard-home.css";
 
 function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
   if (project.isTrial) {
@@ -94,7 +94,7 @@ function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
   );
 }
 
-export function DashboardPage() {
+export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }) {
   const { session, refreshSession } = useAuth();
   const [board, setBoard] = useState<BoardResponseDto | null>(null);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
@@ -106,11 +106,11 @@ export function DashboardPage() {
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeUploadFallback, setIntakeUploadFallback] = useState(false);
+  const intakeInFlight = useRef(false);
 
-  const canPreloadGame = session?.user.hideWaitingGame === false;
-  useEffect(() => {
-    if (canPreloadGame) void preloadWaitingGame({ hideWaitingGame: false });
-  }, [canPreloadGame]);
+  useEffect(() => () => {
+    intakeInFlight.current = false;
+  }, []);
 
   const ws = session?.activeWorkspace;
 
@@ -146,137 +146,114 @@ export function DashboardPage() {
 
   const handleIntakeSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (intakeInFlight.current) return;
     const trimmed = intakeUrl.trim();
-    if (!trimmed) {
-      navigate("/app/configure");
+    if (!extractYouTubeVideoId(trimmed)) {
+      setIntakeError("Paste a valid YouTube video link to continue.");
       return;
     }
+
+    intakeInFlight.current = true;
     setIntakeLoading(true);
     setIntakeError(null);
     setIntakeUploadFallback(false);
     try {
-      const resolved = await api.inspectYoutubeMetadata(trimmed);
-      savePendingSource(toPendingSourceFromPreview(resolved));
+      // Only inspect metadata at Home. Configure owns the single analysis action.
+      const preview = await api.inspectYoutubeMetadata(trimmed);
+      if (!intakeInFlight.current) return;
+      savePendingSource(toPendingSourceFromPreview(preview));
       await refreshSession();
-      navigate("/app/configure");
+      if (intakeInFlight.current) navigate("/app/configure");
     } catch (err: unknown) {
+      if (!intakeInFlight.current) return;
       if (err instanceof ApiClientError) {
         setIntakeError(err.message);
-        const details = err.details as { manualUploadFallback?: boolean } | undefined;
-        setIntakeUploadFallback(Boolean(details?.manualUploadFallback));
+        const details = err.details as { manualUploadFallback?: boolean; fallbackAction?: string } | undefined;
+        setIntakeUploadFallback(Boolean(details?.manualUploadFallback || details?.fallbackAction === "manual_upload"));
       } else {
-        setIntakeError("Could not inspect YouTube link. Please try again.");
+        setIntakeError("Couldn’t load this video. Please try again.");
       }
     } finally {
-      setIntakeLoading(false);
+      if (intakeInFlight.current) {
+        intakeInFlight.current = false;
+        setIntakeLoading(false);
+      }
     }
   };
 
-  const activeQueueJobs = jobs.filter(
-    (j) => j.status !== "completed" && j.status !== "failed"
-  );
-  const prioritizedJobs = activeQueueJobs.length > 0 ? activeQueueJobs : jobs.slice(0, 5);
-  const needingApprovalProjects =
-    board?.projectsNeedingApproval ??
+  const activeQueueJobs = jobs.filter((j) => j.status !== "completed" && j.status !== "failed");
+  const needingApprovalProjects = board?.projectsNeedingApproval ??
     projects.filter((p) => !p.isExpired && p.status === "needs_review");
   const pendingApprovalClipCount =
     (board?.counts.ready ?? 0) + (board?.counts.needsReview ?? 0);
 
+  const name = session.actor.name?.trim();
+  const firstName = name && name !== "Account Owner" ? name.split(/\s+/)[0] : undefined;
+
   return (
-    <AppShell>
-      <div className="sv-stack-lg">
-        <PageHeader
-          eyebrow="Studio Control Surface"
-          title="Operations Dashboard"
-          description={
-            <>
-              Active workspace: <strong>{ws.name}</strong>
-              {ws.creatorName ? ` (${ws.creatorName})` : ""}
-            </>
-          }
-          actions={
-            <>
-              <SkeuoButton
-                to="/app/board"
-                variant="tab"
-                size="md"
-                data-testid="dashboard-board-link"
-              >
-                Approval Board
-                {pendingApprovalClipCount > 0 ? ` (${pendingApprovalClipCount})` : ""}
-              </SkeuoButton>
-              <SkeuoButton to="/app/configure" variant="lime" size="md">
-                Add video &amp; configure
-              </SkeuoButton>
-            </>
-          }
-        />
-
-        {/* Studio Intake Bar */}
-        <HardwareChassis
-          as="section"
-          showScrews
-          screwSize="sm"
-          className="sv-card-pad sv-stack-sm"
-          data-testid="dashboard-intake-panel"
-        >
-          <div className="sv-row-between-wrap">
-            <div className="sv-cluster sv-gap-sm">
-              <StatusLed size={8} tone="lime" />
-              <Typography variant="label-md" tone="lime">
-                NEW VIDEO INTAKE
-              </Typography>
+    <>
+      <div className="sv-stack-lg sv-dashboard-home">
+        <div className="sv-dashboard-entry">
+          <header className="sv-dashboard-greeting">
+            <div>
+              <p className="sv-dashboard-kicker">CLIP STUDIO</p>
+              <h1>{firstName ? `Hey, ${firstName}` : "Your dashboard"}</h1>
             </div>
-            <SkeuoBadge variant="well" size="sm">
-              {CLIP_TYPE_LABELS[ws.defaultClipType]} · {ws.aspectRatio}
-            </SkeuoBadge>
-          </div>
+            <span className="sv-dashboard-minutes" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
+              <span className="sv-dashboard-plan-label">{PLANS[session.user.plan].name}</span>
+              <Icon name="schedule" size={15} />
+              <span className="sv-tabular" data-testid="header-minutes-badge">{remainingMinutes.toLocaleString()} min</span>
+            </span>
+          </header>
 
-          <RecessedInputBar
-            leadingIcon={<YouTubeBadgeIcon width={26} height={18} />}
-            inputProps={{
-              id: "dashboard-youtube-url",
-              type: "url",
-              "aria-label": "Paste a YouTube link to analyze",
-              placeholder: "Paste a YouTube link...",
-              value: intakeUrl,
-              onChange: (event) => {
-                setIntakeUrl(event.target.value);
-                if (intakeError) {
+          <section className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
+            <div className="sv-dashboard-intake-copy">
+              <h2 id="dashboard-intake-title">Start with YouTube</h2>
+              <p>Paste a video link to preview it and choose your clip settings.</p>
+            </div>
+
+            <RecessedInputBar
+              leadingIcon={<YouTubeBadgeIcon width={24} height={17} />}
+              inputProps={{
+                id: "dashboard-youtube-url",
+                type: "url",
+                "aria-label": "Paste a YouTube link to analyze",
+                placeholder: "Paste a YouTube link...",
+                value: intakeUrl,
+                onChange: (event) => {
+                  setIntakeUrl(event.target.value);
                   setIntakeError(null);
+                  setIntakeUploadFallback(false);
                 }
-              }
-            }}
-            submitLabel="Configure clips"
-            submitLoadingLabel="Inspecting..."
-            loading={intakeLoading}
-            onSubmit={(event) => void handleIntakeSubmit(event)}
-            belowHint={
-              <Link to="/app/configure" className="sv-upload-fallback-link">
-                Or upload a video file manually in Configure
-              </Link>
-            }
-            feedback={
-              intakeError ? (
-                <div className="sv-mt-sm">
-                  <Banner
-                    tone="danger"
-                    role="alert"
-                    actions={
-                      intakeUploadFallback ? (
-                        <SkeuoButton to="/app/configure" variant="tab" size="sm">
-                          Upload file instead
-                        </SkeuoButton>
-                      ) : undefined
-                    }
-                  >
-                    {intakeError}
-                  </Banner>
+              }}
+              submitLabel="Continue"
+              submitLoadingLabel="Checking link…"
+              loading={intakeLoading}
+              onSubmit={(event) => void handleIntakeSubmit(event)}
+              belowHint={
+                <div className="sv-dashboard-intake-options">
+                  <Link to="/app/configure">Upload a file</Link>
+                  <Link to="/app/configure" aria-label="Add video & configure">Open Configure</Link>
+                  <a href="#dashboard-samples">See an example</a>
                 </div>
-              ) : null
-            }
-          />
-        </HardwareChassis>
+              }
+              feedback={intakeError ? (
+                <Banner
+                  tone="danger"
+                  role="alert"
+                  actions={intakeUploadFallback ? (
+                    <SkeuoButton to="/app/configure" variant="tab" size="sm">Upload file instead</SkeuoButton>
+                  ) : undefined}
+                >
+                  {intakeError}
+                </Banner>
+              ) : null}
+            />
+            <p className="sv-dashboard-defaults-note">
+              {CLIP_TYPE_LABELS[ws.defaultClipType]} · {ws.aspectRatio} defaults · No minutes used until Get Clips.
+            </p>
+          </section>
+        </div>
 
         {session.pendingSource ? (
           <Banner
@@ -311,57 +288,37 @@ export function DashboardPage() {
         ) : null}
 
         {/* Primary Operational Work: Processing Queue + Projects/Clips Needing Approval */}
-        <div className="sv-grid-2">
-          <HardwareChassis
+        {activeQueueJobs.length || needingApprovalProjects.length ? (
+        <div className="sv-dashboard-activity">
+          {activeQueueJobs.length ? <HardwareChassis
             as="section"
-            showScrews
-            screwSize="sm"
-            className="sv-card-pad sv-stack-md"
+            className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-processing-queue"
           >
             <div className="sv-row-between-wrap">
               <Typography as="h2" variant="title-lg" tone="default">
                 Processing Queue
               </Typography>
-              <SkeuoButton
-                to="/app/workspaces"
-                variant="tab"
-                size="sm"
-                data-testid="dashboard-workspaces-link"
-              >
-                Prepare workspaces
-              </SkeuoButton>
+              <SkeuoBadge variant="well" size="sm">{activeQueueJobs.length} active</SkeuoBadge>
             </div>
-            {prioritizedJobs.length > 0 ? (
               <div className="sv-stack-sm">
-                {prioritizedJobs.slice(0, 5).map((job) => {
-                  const isActive =
-                    job.status !== "completed" && job.status !== "failed";
-                  const ledTone =
-                    job.status === "failed"
-                      ? "danger"
-                      : job.status === "completed"
-                        ? "success"
-                        : "lime";
+                {activeQueueJobs.slice(0, 5).map((job) => {
+                  const ledTone = "lime";
                   return (
                     <RecessedWell key={job.id} className="sv-well-pad sv-stack-sm">
                       <div className="sv-row-between-wrap">
                         <div className="sv-cluster sv-gap-sm sv-min-0">
-                          <StatusLed size={8} tone={ledTone} pulse={isActive} />
+                          <StatusLed size={8} tone={ledTone} pulse />
                           <Typography variant="title-md" tone="default">
                             {job.friendlyStage}
                           </Typography>
                         </div>
                         <SkeuoButton
-                          to={
-                            job.status === "completed"
-                              ? `/app/projects/${job.projectId}`
-                              : `/app/jobs/${job.id}`
-                          }
+                          to={`/app/jobs/${job.id}`}
                           variant="lime"
                           size="sm"
                         >
-                          {job.status === "completed" ? "View clips" : "View progress"}
+                          View progress
                         </SkeuoButton>
                       </div>
                       <ProgressBar
@@ -380,29 +337,11 @@ export function DashboardPage() {
                   );
                 })}
               </div>
-            ) : (
-              <EmptyState
-                compact
-                icon="movie"
-                title={
-                  session.trial.isExpired
-                    ? "24-hour free trial expired"
-                    : `No active jobs in ${ws.name}`
-                }
-                description={
-                  session.trial.isExpired
-                    ? "Your 24-hour free trial has expired. You can still inspect past projects and create client workspaces before upgrading."
-                    : `No active jobs in ${ws.name}. Add a YouTube link or upload a source video to start discovering strong moments.`
-                }
-              />
-            )}
-          </HardwareChassis>
+          </HardwareChassis> : null}
 
-          <HardwareChassis
+          {needingApprovalProjects.length ? <HardwareChassis
             as="section"
-            showScrews
-            screwSize="sm"
-            className="sv-card-pad sv-stack-md"
+            className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-projects-section"
           >
             <div className="sv-row-between-wrap">
@@ -410,10 +349,9 @@ export function DashboardPage() {
                 Needs Approval
               </Typography>
               <SkeuoButton to="/app/board" variant="tab" size="sm">
-                Open board
+                Open board{pendingApprovalClipCount > 0 ? ` (${pendingApprovalClipCount})` : ""}
               </SkeuoButton>
             </div>
-            {needingApprovalProjects.length > 0 ? (
               <div className="sv-stack-sm">
                 {needingApprovalProjects.map((proj) => {
                   const expired = proj.isExpired || proj.status === "expired";
@@ -466,29 +404,20 @@ export function DashboardPage() {
                   );
                 })}
               </div>
-            ) : (
-              <EmptyState
-                compact
-                icon="check_circle"
-                title="All caught up"
-                description="Rendered clips awaiting approval will appear here and on the Approval Board."
-              />
-            )}
-          </HardwareChassis>
+          </HardwareChassis> : null}
         </div>
+        ) : null}
 
         {/* Secondary Section: Recent History, Board Summary & Workspace Defaults */}
         <div className="sv-stack-lg" data-testid="dashboard-secondary-section">
-          <HardwareChassis
+          {projects.length ? <HardwareChassis
             as="section"
-            showScrews
-            screwSize="sm"
-            className="sv-card-pad sv-stack-md"
+            className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="dashboard-recent-history"
           >
             <div className="sv-row-between sv-row-wrap sv-gap-md">
               <Typography as="h2" variant="title-lg" tone="default">
-                Recent Projects &amp; Publishing Summary
+                Recent projects
               </Typography>
               {board ? (
                 <div className="sv-cluster sv-gap-xs">
@@ -508,7 +437,6 @@ export function DashboardPage() {
               ) : null}
             </div>
 
-            {projects.length > 0 ? (
               <div className="sv-stack-sm">
                 {projects.slice(0, 5).map((proj) => {
                   const expired = proj.isExpired || proj.status === "expired";
@@ -582,19 +510,13 @@ export function DashboardPage() {
                   );
                 })}
               </div>
-            ) : (
-              <EmptyState
-                compact
-                icon="movie"
-                title="No projects yet"
-                description={`Recent projects and publishing activity for ${ws.name} will appear here.`}
-              />
-            )}
-          </HardwareChassis>
+          </HardwareChassis> : null}
+
+          <DashboardSampleClips />
 
           <HardwareChassis
             as="section"
-            className="sv-card-pad sv-stack-md"
+            className="sv-card-pad sv-stack-md sv-dashboard-panel"
             data-testid="default-workspace-summary"
           >
             <div className="sv-row-between-wrap">
@@ -681,6 +603,6 @@ export function DashboardPage() {
           void loadDashboard();
         }}
       />
-    </AppShell>
+    </>
   );
 }

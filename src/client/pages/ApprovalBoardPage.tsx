@@ -31,6 +31,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useLocation } from "../lib/router.js";
 import "./review-board.css";
 
 const STATUS_LABELS: Record<ApprovalStatus, string> = {
@@ -75,7 +76,13 @@ export function ApprovalBoardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<ApprovalStatus | "all">("all");
+  const { search } = useLocation();
+  const scheduleOnly = new URLSearchParams(search).get("view") === "schedule";
+  const [statusFilter, setStatusFilter] = useState<ApprovalStatus | "all">(scheduleOnly ? "scheduled" : "all");
+
+  useEffect(() => {
+    setStatusFilter(scheduleOnly ? "scheduled" : "all");
+  }, [scheduleOnly]);
 
   const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -272,6 +279,7 @@ export function ApprovalBoardPage() {
                 variant={statusFilter === "all" ? "tab-active" : "tab"}
                 size="sm"
                 data-testid="board-filter-all"
+                aria-pressed={statusFilter === "all"}
                 onClick={() => setStatusFilter("all")}
               >
                 All ({board.counts.totalClips})
@@ -282,6 +290,7 @@ export function ApprovalBoardPage() {
                   variant={statusFilter === status ? "tab-active" : "tab"}
                   size="sm"
                   data-testid={`board-filter-${status}`}
+                  aria-pressed={statusFilter === status}
                   onClick={() => setStatusFilter(status)}
                 >
                   {STATUS_LABELS[status]} ({countForStatus(board, status)})

@@ -9,7 +9,7 @@ import { SkeuoBadge, SkeuoButton, StatusLed, Typography } from "./ui/index.js";
  * Slim persistent plan and 24-hour trial expiry status bar rendered across authenticated views.
  * Never blocks initial results; provides transparent expiry framing and upgrade CTA.
  */
-export function PlanBanner() {
+export function PlanBanner({ compact = false }: { compact?: boolean } = {}) {
   const { session } = useAuth();
   if (!session) {
     return null;
@@ -74,7 +74,7 @@ export function PlanBanner() {
               tabularNums
               className="sv-text-sm sv-wrap-anywhere"
             >
-              {actorLabel} · {summaryText}
+              {compact ? "" : `${actorLabel} · `}{summaryText}
             </Typography>
           </div>
           {isOwner ? (
@@ -97,7 +97,7 @@ export function PlanBanner() {
   }
 
   return (
-    <div className="sv-plan-banner" data-testid="plan-banner">
+    <div className={compact ? "sv-plan-banner sv-dashboard-paid-plan" : "sv-plan-banner"} data-testid="plan-banner">
       <div className="sv-container sv-row-between-wrap">
         <div className="sv-cluster sv-gap-10 sv-min-0">
           <SkeuoBadge variant="lime" size="sm">
@@ -113,7 +113,7 @@ export function PlanBanner() {
             tabularNums
             className="sv-text-sm sv-wrap-anywhere"
           >
-            {actorLabel} · {plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
+            {compact ? "" : `${actorLabel} · `}{plan.monthlyMinutes.toLocaleString()} processing min/mo ·{" "}
             {plan.maxWorkspaces} workspaces
             {session.user.plan === "agency"
               ? ` · ${plan.includedSeats + session.user.extraSeats} seats`

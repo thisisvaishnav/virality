@@ -3579,3 +3579,66 @@ button:disabled {
   opacity: 0.72;
 }
 
+
+/* Fixed-palette caption presets, shared by the style tiles and clip previews. */
+.sv-root .sv-caption-preset[data-caption-preset="editorial_serif"] {
+  background: #302225;
+  color: #fff1df;
+  border: 1px solid #70545a;
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.sv-root .sv-caption-preset[data-caption-preset="editorial_serif"] strong {
+  color: #ffd09a;
+  font-style: italic;
+}
+
+.sv-root .sv-caption-preset[data-caption-preset="cyan_outline"] {
+  background: #0d2331;
+  color: #c2f9ff;
+  border: 1px solid #426978;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  text-shadow: -1px 0 #051018, 1px 0 #051018, 0 -1px #051018, 0 1px #051018;
+}
+
+.sv-root .sv-caption-preset[data-caption-preset="cyan_outline"] strong {
+  color: #7cdeff;
+}
+
+/* Real sample footage behind captions in Configure, not in the workspace mock. */
+.sv-root .sv-look-video-pane {
+  isolation: isolate;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.sv-root .sv-look-footage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.sv-root .sv-look-video-pane::after {
+  content: "";
+  position: absolute;
+  inset: 45% 0 0;
+  background: linear-gradient(transparent, rgba(7, 9, 15, 0.52));
+  pointer-events: none;
+}
+
+.sv-root .sv-look-video-pane .sv-look-caption {
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px #0a0c12, 0 2px 5px #0a0c12;
+}

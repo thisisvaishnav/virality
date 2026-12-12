@@ -1,0 +1,188 @@
+import { useEffect, useState } from "react";
+import type { ApprovalStatus, BoardClipDto } from "../../shared/types.js";
+import { AppShell } from "../components/AppShell.js";
+import { Icon } from "../components/ui/index.js";
+import { api, ApiClientError } from "../lib/api.js";
+import { useAuth } from "../lib/auth-context.js";
+import { formatDuration } from "../lib/format.js";
+import { Link } from "../lib/router.js";
+import "./clip-library.css";
+
+type LibraryMode = "all" | "favorites";
+type LibraryData =
+  | { state: "loading" }
+  | { state: "error"; message: string }
+  | { state: "ready"; clips: BoardClipDto[] };
+
+const STATUS_LABELS: Record<ApprovalStatus, string> = {
+  ready: "Ready",
+  needs_review: "Needs review",
+  approved: "Approved",
+  scheduled: "Scheduled",
+  published: "Published"
+};
+
+function favoritesFromStorage(key: string): { clips: Set<string>; works: boolean } {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    return {
+      clips: new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []),
+      works: true
+    };
+  } catch {
+    return { clips: new Set(), works: false };
+  }
+}
+
+function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
+  mode: LibraryMode;
+  workspaceId: string;
+  scopeKey: string;
+}) {
+  const [data, setData] = useState<LibraryData>({ state: "loading" });
+  const [favorites, setFavorites] = useState(() => favoritesFromStorage(scopeKey));
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void api.getBoard({ workspaceId }).then(
+      ({ clips }) => {
+        if (active) setData({ state: "ready", clips: clips.filter((clip) => clip.renderStatus === "ready") });
+      },
+      (error: unknown) => {
+        if (active) setData({
+          state: "error",
+          message: error instanceof ApiClientError ? error.message : "Your clips couldn’t be loaded. Try again."
+        });
+      }
+    );
+    return () => { active = false; };
+  }, [workspaceId, refresh]);
+
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === scopeKey || event.key === null) setFavorites(favoritesFromStorage(scopeKey));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [scopeKey]);
+
+  function toggleFavorite(id: string) {
+    const clips = new Set(favorites.clips);
+    if (clips.has(id)) clips.delete(id);
+    else clips.add(id);
+    try {
+      window.localStorage.setItem(scopeKey, JSON.stringify([...clips]));
+      setFavorites({ clips, works: true });
+    } catch {
+      setFavorites({ clips, works: false });
+    }
+  }
+
+  const visibleClips = data.state === "ready"
+    ? data.clips.filter((clip) => mode === "all" || favorites.clips.has(clip.id))
+    : [];
+  const title = mode === "favorites" ? "Favorites" : "All Clips";
+
+  return (
+    <section className="sv-clip-library" aria-labelledby="clip-library-title" data-testid="clip-library">
+      <header className="sv-clip-library-header">
+        <p className="sv-clip-library-kicker">Library</p>
+        <h1 id="clip-library-title">{title}</h1>
+        <p>
+          {mode === "favorites"
+            ? "Starred clips in the current workspace."
+            : "Rendered clips in the current workspace."}
+        </p>
+      </header>
+      <nav className="sv-clip-library-tabs" aria-label="Clip library">
+        <Link to="/app/library" aria-current={mode === "all" ? "page" : undefined}>All Clips</Link>
+        <Link to="/app/library/favorites" aria-current={mode === "favorites" ? "page" : undefined}>Favorites</Link>
+      </nav>
+      <p className="sv-clip-library-storage" role="status">
+        {favorites.works
+          ? "Favorites are saved in this browser only."
+          : "Browser storage is unavailable. Favorites are temporary."}
+      </p>
+      {data.state === "loading" ? (
+        <p className="sv-clip-library-notice" role="status">Loading clips…</p>
+      ) : data.state === "error" ? (
+        <div className="sv-clip-library-empty">
+          <p role="alert">{data.message}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setData({ state: "loading" });
+              setRefresh((current) => current + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      ) : visibleClips.length ? (
+        <ul className="sv-clip-library-grid" aria-label={title}>
+          {visibleClips.map((clip) => {
+            const starred = favorites.clips.has(clip.id);
+            return (
+              <li key={clip.id} className="sv-clip-library-card" data-testid={`library-clip-${clip.id}`}>
+                <div className="sv-clip-library-card-header">
+                  <span className="sv-clip-library-icon" aria-hidden="true"><Icon name="movie" size={21} /></span>
+                  <button
+                    type="button"
+                    className="sv-clip-library-star"
+                    aria-label={`Favorite ${clip.title}`}
+                    aria-pressed={starred}
+                    title={starred ? "Remove from favorites" : "Add to favorites"}
+                    onClick={() => toggleFavorite(clip.id)}
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.3-5.6-3-5.6 3 1-6.3-4.5-4.4 6.3-.9L12 2.8Z"
+                        fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+                <h2>{clip.title}</h2>
+                <p className="sv-clip-library-project">{clip.projectTitle}</p>
+                <div className="sv-clip-library-card-footer">
+                  <p>
+                    {formatDuration(clip.durationSec)} · {clip.resolution}
+                    {" · "}{clip.isExpired ? "Expired" : STATUS_LABELS[clip.approvalStatus]}
+                  </p>
+                  <Link to={`/app/projects/${encodeURIComponent(clip.projectId)}`}
+                    aria-label={`Review project for ${clip.title}`}>Review project</Link>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="sv-clip-library-empty">
+          <h2>{mode === "favorites" ? "No favorites yet" : "No clips yet"}</h2>
+          <p>
+            {mode === "favorites"
+              ? "Star a clip in All Clips to find it here."
+              : "Clips appear here after they finish rendering."}
+          </p>
+          <Link to={mode === "favorites" ? "/app/library" : "/app"}>
+            {mode === "favorites" ? "Browse all clips" : "Go to dashboard"}
+          </Link>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ClipLibraryPage({ mode }: { mode: LibraryMode }) {
+  const { session } = useAuth();
+  if (!session) return null;
+  const workspaceId = session.activeWorkspace.id;
+  const actor = session.actor.seatId ?? "owner";
+  // Members sharing an account should not inherit the owner's or another seat's favorites.
+  const scopeKey = `virality.clipFavorites.v1:${session.user.id}:${actor}:${workspaceId}`;
+  return (
+    <AppShell dashboard>
+      <ClipLibraryContent key={scopeKey} mode={mode} workspaceId={workspaceId} scopeKey={scopeKey} />
+    </AppShell>
+  );
+}

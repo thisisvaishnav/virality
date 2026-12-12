@@ -3,6 +3,8 @@ import type { SVGProps } from "react";
 export type MaterialIconName =
   | "arrow_forward"
   | "movie"
+  | "star"
+  | "bolt"
   | "chevron_right"
   | "play_arrow"
   | "link"
@@ -39,6 +41,8 @@ export type MaterialIconName =
   | "person";
 
 const ICON_PATHS: Record<MaterialIconName, string> = {
+  star: "m480-205 143 86-38-163 126-109-166-14-65-153-65 153-166 14 126 109-38 163 143-86Zm0 93L218 46l69-298L56-452l305-26 119-282 119 282 305 26-231 200 69 298-262-158Z",
+  bolt: "m384-104 41-288H256l320-464-41 288h169L384-104Z",
   arrow_forward: "M647-440H160v-80h487L423-744l57-56 320 320-320 320-57-56 224-224Z",
   movie:
     "m160-800 80 160h120l-80-160h80l80 160h120l-80-160h80l80 160h120l-80-160h120q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800Zm0 240v320h640v-320H160Zm0 0v320-320Z",

@@ -22,6 +22,7 @@ import {
   type SourceIngestResultDto,
   type WorkspacePresetDto
 } from "../../shared/types.js";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
@@ -49,6 +50,7 @@ import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js"
 import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
 import { useLocation } from "../lib/router.js";
 import "./configure-wait.css";
+import "./configure-studio.css";
 
 const CLIP_TYPE_DESCRIPTIONS: Record<ClipType, string> = {
   viral_clips: "Broadly strong short-form moments prioritized across hook, retention, and clarity.",
@@ -135,7 +137,9 @@ export function ConfigurePage({
   );
   const [aiMusic, setAiMusic] = useState<boolean>(ws?.aiMusic ?? false);
 
-  const [captionStyle, setCaptionStyle] = useState<string>(ws?.captionStyle ?? "bold_lime");
+  const [captionStyle, setCaptionStyle] = useState<string>(
+    ws?.captionStyle ?? DEFAULT_WORKSPACE_CONFIG.captionStyle
+  );
   const [splitScreenEnabled, setSplitScreenEnabled] = useState<boolean>(
     ws?.splitScreenEnabled ?? false
   );
@@ -446,8 +450,7 @@ export function ConfigurePage({
     return updated;
   };
 
-  const handleSaveConfig = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSaveConfig = async () => {
     setSaveError(null);
     setSavedNotice(null);
     setSavingConfig(true);
@@ -456,7 +459,7 @@ export function ConfigurePage({
       const updated = await saveCurrentConfig();
       if (updated) {
         setSavedNotice(
-          `Configuration saved for "${updated.project.title}" — ready to generate clips.`
+          `Configuration saved for "${updated.project.title}" — ready for clip analysis.`
         );
       }
     } catch (err: unknown) {
@@ -637,758 +640,793 @@ export function ConfigurePage({
 
   return (
     <>
-      <div className="sv-stack-lg sv-configure-layout">
+      <div className="sv-stack-lg sv-configure-layout sv-configure-studio">
         <PageHeader
-          eyebrow="PRE-RENDER STUDIO"
-          title="Configure Clip Run"
+          eyebrow="CLIP STUDIO"
+          title="Set up your clips"
           description={
             <>
-              Prefilled from <strong>{ws.name}</strong>. Override only what differs for this
-              video.
+              Add a video and choose how you want your clips to look.
             </>
           }
         />
 
-        {session.pendingSource ? (
-          <PendingSourceSummary
-            pendingSource={{
-              url: session.pendingSource.url,
-              meta:
-                session.pendingSource.meta ||
-                pendingInspectionTitle ||
-                pendingInspectionDurationSec !== null
-                  ? {
-                      ...session.pendingSource.meta,
-                      ...(pendingInspectionTitle && !session.pendingSource.meta?.title
-                        ? { title: pendingInspectionTitle }
-                        : {}),
-                      ...(pendingInspectionDurationSec !== null &&
-                      session.pendingSource.meta?.durationSec === undefined
-                        ? {
-                            durationSec: pendingInspectionDurationSec,
-                            requiredMinutes: Math.max(
-                              1,
-                              Math.ceil(pendingInspectionDurationSec / 60)
-                            )
-                          }
-                        : {})
-                    }
-                  : null
+        <div className="sv-studio-columns">
+          <div
+            className="sv-studio-source"
+            onErrorCapture={(event) => {
+              if (event.target instanceof HTMLImageElement) event.target.hidden = true;
             }}
-            heading="Pending video preserved from signup"
-            testId="configure-pending-source"
-            onClear={() => void handleDismissPending()}
-          />
-        ) : null}
-
-        {/* Source Ingestion Panel: YouTube Link + Manual Upload Fallback */}
-        <HardwareChassis
-          as="section"
-          className="sv-card-pad sv-stack-md"
-          data-testid="source-ingestion-panel"
-        >
-          <div className="sv-row-between-wrap">
-            <div className="sv-cluster sv-gap-sm">
-              <Icon name="movie" size={18} className="sv-tone-lime" />
-              <Typography as="h2" variant="title-lg" tone="default">
-                Add source video
-              </Typography>
-            </div>
-            <SkeuoBadge variant="neutral" size="sm">
-              YouTube link or direct upload
-            </SkeuoBadge>
-          </div>
-
-          <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
-            <Field
-              htmlFor="configure-source-url"
-              label="YouTube source URL"
-              className="sv-configure-url-field"
-            >
-              <Input
-                id="configure-source-url"
-                type="url"
-                leadingIcon={<Icon name="link" size={16} />}
-                placeholder="Paste a YouTube link"
-                value={sourceUrl}
-                onChange={(event) => setSourceUrl(event.target.value)}
-              />
-            </Field>
-            <SkeuoButton type="submit" variant="lime" size="md" disabled={loadingSource}>
-              {loadingSource ? "Inspecting..." : "Load YouTube video"}
-            </SkeuoButton>
-          </form>
-
-          {youtubeFailure ? (
-            <Banner
-              tone="danger"
-              role="alert"
-              testId="youtube-error-banner"
-              title={`YouTube video unavailable (${youtubeFailure.code})`}
-              actions={
-                <SkeuoButton
-                  type="button"
-                  variant="lime"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  Upload video file instead
-                </SkeuoButton>
-              }
-            >
-              {youtubeFailure.message}
-            </Banner>
-          ) : null}
-
-          <RecessedWell
-            className="sv-well-pad sv-stack-sm"
-            data-testid="manual-upload-panel"
+            onLoadCapture={(event) => {
+              if (event.target instanceof HTMLImageElement) event.target.hidden = false;
+            }}
           >
-            <div className="sv-configure-upload-row">
-              <div className="sv-stack-xs sv-min-0">
-                <label
-                  htmlFor="configure-manual-upload"
-                  className="sv-field-label"
-                >
-                  Upload video file
-                </label>
-                <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                  MP4, MOV, or WebM for client footage or restricted YouTube videos.
-                </Typography>
-              </div>
-              <input
-                ref={fileInputRef}
-                id="configure-manual-upload"
-                type="file"
-                className="sv-file-input"
-                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
-                onChange={(event) => void handleFileChange(event)}
-                disabled={uploadingFile}
-              />
-            </div>
-            {uploadingFile ? (
-              <Typography variant="label-sm" tone="lime">
-                Probing video metadata...
-              </Typography>
-            ) : null}
-            {uploadError ? (
-              <Banner tone="danger" role="alert">
-                {uploadError}
-              </Banner>
-            ) : null}
-          </RecessedWell>
-
-          {loadedSource && loadedProject ? (
-            <RecessedWell
-              className="sv-well-pad sv-configure-loaded-card"
-              data-testid="loaded-source-card"
+            {/* Source Ingestion Panel: YouTube Link + Manual Upload Fallback */}
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-md"
+              data-testid="source-ingestion-panel"
             >
-              <div className="sv-configure-loaded-inner">
-                <div className="sv-stack-xs sv-flex-1">
-                  <div>
-                    <SkeuoBadge variant="lime" size="sm">
-                      <StatusLed size={7} tone="lime" />
-                      <span>
-                        {loadedSource.kind === "youtube" ? "YouTube source" : "Uploaded file"} ·{" "}
-                        {loadedProject.status}
-                      </span>
-                    </SkeuoBadge>
-                  </div>
-                  <Typography as="strong" variant="title-md" tone="default" className="sv-wrap-anywhere">
-                    {loadedSource.title}
-                  </Typography>
-                  <Typography variant="body-md" tone="muted" tabularNums className="sv-text-sm">
-                    Duration: {formatDuration(loadedSource.durationSec)} ({loadedSource.durationSec}s)
+              <div className="sv-row-between-wrap">
+                <div className="sv-cluster sv-gap-sm">
+                  <Icon name="movie" size={18} className="sv-tone-lime" />
+                  <Typography as="h2" variant="title-lg" tone="default">
+                    Source video
                   </Typography>
                 </div>
-                {loadedSource.thumbnailUrl ? (
-                  <img
-                    src={loadedSource.thumbnailUrl}
-                    alt={loadedSource.title}
-                    className="sv-configure-thumb"
-                  />
-                ) : null}
+                <SkeuoBadge variant="neutral" size="sm">
+                  YouTube link or direct upload
+                </SkeuoBadge>
               </div>
-            </RecessedWell>
-          ) : null}
-        </HardwareChassis>
 
-        {/* Cost, Balance, & Reset Date Summary */}
-        <HardwareChassis
-          as="section"
-          className="sv-card-pad sv-stack-md"
-          data-testid="configure-cost-summary"
-        >
-          <div className="sv-row-between-wrap">
-            <Typography as="h2" variant="title-md" tone="default">
-              Processing minute estimate &amp; balance
-            </Typography>
-            {balance ? (
-              <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
-                {formatPlanName(balance.plan)} · {balance.monthlyLimitMinutes} min/mo
-              </SkeuoBadge>
-            ) : null}
-          </div>
+              <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
+                <Field
+                  htmlFor="configure-source-url"
+                  label="YouTube source URL"
+                  className="sv-configure-url-field"
+                >
+                  <Input
+                    id="configure-source-url"
+                    type="url"
+                    leadingIcon={<Icon name="link" size={16} />}
+                    placeholder="Paste a YouTube link"
+                    value={sourceUrl}
+                    onChange={(event) => setSourceUrl(event.target.value)}
+                  />
+                </Field>
+                <SkeuoButton type="submit" variant="tab" size="md" disabled={loadingSource}>
+                  {loadingSource ? "Inspecting..." : "Load YouTube video"}
+                </SkeuoButton>
+              </form>
 
-          <div className="sv-configure-kv-grid">
-            <RecessedWell className="sv-well-pad sv-stack-xs">
-              <Typography variant="label-sm" tone="muted">
-                Estimated cost (selected timeframe)
-              </Typography>
-              <Typography variant="title-md" tone="lime" tabularNums>
-                <span data-testid="cost-estimated-minutes">
-                  {costPreview?.billedMinutes ?? 0} processing min
-                  {costPreview && costPreview.reusedMinutes > 0
-                    ? ` (${costPreview.reusedMinutes} min cached)`
-                    : ""}
-                </span>
-              </Typography>
-            </RecessedWell>
-
-            <RecessedWell className="sv-well-pad sv-stack-xs">
-              <Typography variant="label-sm" tone="muted">
-                Remaining balance
-              </Typography>
-              <Typography variant="title-md" tone="default" tabularNums>
-                <span data-testid="cost-remaining-balance">
-                  {balance
-                    ? balance.topupRemainingMinutes > 0
-                      ? `${balance.remainingMinutes} min remaining (${balance.monthlyRemainingMinutes} monthly + ${balance.topupRemainingMinutes} top-up)`
-                      : `${balance.remainingMinutes} min remaining`
-                    : "Loading..."}
-                </span>
-              </Typography>
-            </RecessedWell>
-
-            <RecessedWell className="sv-well-pad sv-stack-xs">
-              <Typography variant="label-sm" tone="muted">
-                Monthly reset date
-              </Typography>
-              <Typography variant="title-md" tone="default" tabularNums>
-                <span data-testid="cost-reset-date">
-                  {balance ? formatUtcDate(balance.resetDate) : "Loading..."}
-                </span>
-              </Typography>
-            </RecessedWell>
-          </div>
-
-          {costPreview && costPreview.reusedMinutes > 0 ? (
-            <Banner
-              tone="lime"
-              testId="cost-cache-reuse-note"
-              title={`Cached transcript reuse: ${costPreview.reusedMinutes} min reused · ${costPreview.billedMinutes} newly billed min`}
-            >
-              {costPreview.billedMinutes === 0
-                ? "Rerunning with updated clip type or quality settings reuses your cached transcript at 0 minute cost."
-                : `Expanding beyond the cached timeframe charges only the ${costPreview.billedMinutes} newly uncovered source minutes.`}
-            </Banner>
-          ) : null}
-
-          {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
-            <Banner
-              tone="warning"
-              role="status"
-              testId={costPreview.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
-              actions={
-                <>
-                  {costPreview.exceedsTrialCap ? (
-                    <>
-                      <SkeuoButton
-                        type="button"
-                        variant="tab"
-                        size="sm"
-                        data-testid="trim-to-10m-btn"
-                        onClick={() => {
-                          setTimeframeStartSec(0);
-                          setTimeframeEndSec(
-                            maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
-                          );
-                        }}
-                      >
-                        Trim to first 10:00
-                      </SkeuoButton>
-                      <SkeuoButton
-                        type="button"
-                        variant="lime"
-                        size="sm"
-                        data-testid="trial-cap-upgrade-btn"
-                        onClick={() => setPaywallFeature("source_cap")}
-                      >
-                        Upgrade for longer videos
-                      </SkeuoButton>
-                    </>
-                  ) : null}
-                  {costPreview.outOfMinutes ? (
+              {youtubeFailure ? (
+                <Banner
+                  tone="danger"
+                  role="alert"
+                  testId="youtube-error-banner"
+                  title={`YouTube video unavailable (${youtubeFailure.code})`}
+                  actions={
                     <SkeuoButton
                       type="button"
-                      variant="tab"
+                      variant="lime"
                       size="sm"
-                      data-testid="open-oom-modal-btn"
-                      onClick={() => setOomOptions(costPreview.outOfMinutes)}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      Review trim, top-up &amp; upgrade options
+                      Upload video file instead
                     </SkeuoButton>
-                  ) : null}
-                </>
-              }
-            >
-              {costPreview.exceedsTrialCap
-                ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
-                : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
-            </Banner>
-          ) : null}
-        </HardwareChassis>
-
-        {/* 4-Section Configure Form */}
-        <form className="sv-stack-lg" onSubmit={handleSaveConfig}>
-          {/* Named Workspace Preset Selector */}
-          <HardwareChassis
-            as="section"
-            className="sv-card-pad sv-stack-sm"
-            data-testid="configure-preset-bar"
-          >
-            <div className="sv-row-between-wrap">
-              <div className="sv-stack-xs sv-min-0">
-                <label htmlFor="configure-preset-select" className="sv-field-label">
-                  Named Configure preset ({ws.name})
-                </label>
-                <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                  Switch between saved client setups or save these overrides as a reusable preset.
-                </Typography>
-              </div>
-              <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
-                Manage workspaces &amp; presets
-              </SkeuoButton>
-            </div>
-            <div className="sv-configure-preset-row">
-              <div className="sv-configure-preset-select-col">
-                <Select
-                  id="configure-preset-select"
-                  data-testid="configure-preset-select"
-                  value={selectedPresetId}
-                  onChange={(event) => handleSelectPreset(event.target.value)}
+                  }
                 >
-                  <option value="">Workspace defaults ({ws.name})</option>
-                  {presets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div className="sv-configure-preset-input-col">
-                <Input
-                  type="text"
-                  aria-label="New preset name"
-                  placeholder="Save current as preset..."
-                  value={newPresetName}
-                  onChange={(event) => setNewPresetName(event.target.value)}
+                  {youtubeFailure.message}
+                </Banner>
+              ) : null}
+
+              {session.pendingSource && !loadedSource ? (
+                <PendingSourceSummary
+                  pendingSource={{
+                    url: session.pendingSource.url,
+                    meta:
+                      session.pendingSource.meta ||
+                      pendingInspectionTitle ||
+                      pendingInspectionDurationSec !== null
+                        ? {
+                            ...session.pendingSource.meta,
+                            ...(pendingInspectionTitle && !session.pendingSource.meta?.title
+                              ? { title: pendingInspectionTitle }
+                              : {}),
+                            ...(pendingInspectionDurationSec !== null &&
+                            session.pendingSource.meta?.durationSec === undefined
+                              ? {
+                                  durationSec: pendingInspectionDurationSec,
+                                  requiredMinutes: Math.max(
+                                    1,
+                                    Math.ceil(pendingInspectionDurationSec / 60)
+                                  )
+                                }
+                              : {})
+                          }
+                        : null
+                  }}
+                  heading="Video preview"
+                  testId="configure-pending-source"
+                  onClear={() => void handleDismissPending()}
                 />
-              </div>
-              <SkeuoButton
-                type="button"
-                variant="tab"
-                size="sm"
-                data-testid="configure-save-preset-btn"
-                disabled={savingPreset || !newPresetName.trim()}
-                onClick={() => void handleSaveAsPreset()}
-              >
-                {savingPreset ? "Saving..." : "Save preset"}
-              </SkeuoButton>
-            </div>
-          </HardwareChassis>
+              ) : null}
 
-          {/* 1. Clip Type (prominently first) */}
-          <HardwareChassis
-            as="section"
-            showScrews
-            screwSize="sm"
-            className="sv-card-pad sv-stack-md sv-configure-prominent"
-            data-testid="configure-section-clip-type"
-          >
-            <div className="sv-row-between-wrap">
-              <Typography as="h2" variant="title-lg" tone="default">
-                1. Clip Type
-              </Typography>
-              <SkeuoBadge variant="lime" size="sm">
-                <StatusLed size={7} tone="lime" />
-                <span>Primary scoring target</span>
-              </SkeuoBadge>
-            </div>
-
-            <div className="sv-grid-2">
-              <Field
-                htmlFor="configure-clip-type"
-                label="1. Clip type"
-                hint={CLIP_TYPE_DESCRIPTIONS[clipType]}
-              >
-                <Select
-                  id="configure-clip-type"
-                  value={clipType}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    if (isClipType(next)) {
-                      setClipType(next);
-                    }
-                  }}
+              {loadedSource && loadedProject ? (
+                <RecessedWell
+                  className="sv-well-pad sv-configure-loaded-card"
+                  data-testid="loaded-source-card"
                 >
-                  {CLIP_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {CLIP_TYPE_LABELS[type]}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+                  <div className="sv-configure-loaded-inner">
+                    {loadedSource.thumbnailUrl ? (
+                      <img
+                        src={loadedSource.thumbnailUrl}
+                        alt={loadedSource.title}
+                        className="sv-configure-thumb"
+                      />
+                    ) : null}
+                    <div className="sv-stack-xs sv-flex-1">
+                      <div>
+                        <SkeuoBadge variant="lime" size="sm">
+                          <StatusLed size={7} tone="lime" />
+                          <span>
+                            {loadedSource.kind === "youtube" ? "YouTube source" : "Uploaded file"} ·{" "}
+                            {loadedProject.status}
+                          </span>
+                        </SkeuoBadge>
+                      </div>
+                      <Typography as="strong" variant="title-md" tone="default" className="sv-wrap-anywhere">
+                        {loadedSource.title}
+                      </Typography>
+                      <Typography variant="body-md" tone="muted" tabularNums className="sv-text-sm">
+                        Duration: {formatDuration(loadedSource.durationSec)} ({loadedSource.durationSec}s)
+                      </Typography>
+                    </div>
+                  </div>
+                </RecessedWell>
+              ) : null}
+              <p className="sv-studio-thumb-fallback" role="status">Thumbnail unavailable</p>
 
-              <Field
-                htmlFor="configure-quality-mode"
-                label="Quality control"
-                hint="Returns up to 20 quality clips without padding weak segments."
+              <RecessedWell
+                className="sv-well-pad sv-stack-sm"
+                data-testid="manual-upload-panel"
               >
-                <Select
-                  id="configure-quality-mode"
-                  value={qualityMode}
-                  onChange={(event) => {
-                    const val = event.target.value;
-                    if ((QUALITY_MODES as readonly string[]).includes(val)) {
-                      setQualityMode(val as QualityMode);
-                    }
-                  }}
-                >
-                  {QUALITY_MODES.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {QUALITY_MODE_LABELS[mode]}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          </HardwareChassis>
-
-          {/* 2. Core Settings */}
-          <HardwareChassis
-            as="section"
-            className="sv-card-pad sv-stack-md"
-            data-testid="configure-section-core"
-          >
-            <Typography as="h2" variant="title-md" tone="default">
-              2. Core settings
-            </Typography>
-
-            <div className="sv-grid-2">
-              <Field
-                htmlFor="configure-duration-mode"
-                label="Clip duration"
-                hint={
-                  <span className="sv-tabular" data-testid="resolved-duration-readout">
-                    Target length: {resolvedMinSec}s–{resolvedMaxSec}s
-                    {durationMode === "auto" ? ` (Auto from ${ws.name})` : ""}
-                  </span>
-                }
-              >
-                <Select
-                  id="configure-duration-mode"
-                  value={durationMode}
-                  onChange={(event) => {
-                    const next = event.target.value === "custom" ? "custom" : "auto";
-                    setDurationMode(next);
-                    if (next === "auto") {
-                      setDurationMinSec(ws.durationMinSec);
-                      setDurationMaxSec(ws.durationMaxSec);
-                    }
-                  }}
-                >
-                  <option value="auto">
-                    Auto ({ws.durationMinSec}s–{ws.durationMaxSec}s workspace range)
-                  </option>
-                  <option value="custom">Custom duration range</option>
-                </Select>
-              </Field>
-
-              <Field htmlFor="configure-aspect-ratio" label="Aspect ratio">
-                <Select
-                  id="configure-aspect-ratio"
-                  aria-label="2. Aspect ratio"
-                  value={aspectRatio}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    if (isAspectRatio(next)) {
-                      setAspectRatio(next);
-                    }
-                  }}
-                >
-                  {ASPECT_RATIOS.map((ratio) => (
-                    <option key={ratio} value={ratio}>
-                      {ratio}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-
-            {durationMode === "custom" ? (
-              <div className="sv-grid-2">
-                <Field htmlFor="configure-duration-min" label="Min clip duration (sec)">
-                  <Input
-                    id="configure-duration-min"
-                    type="number"
-                    min={5}
-                    max={180}
-                    value={durationMinSec}
-                    onChange={(event) => setDurationMinSec(Number(event.target.value) || 5)}
+                <div className="sv-configure-upload-row">
+                  <div className="sv-stack-xs sv-min-0">
+                    <label
+                      htmlFor="configure-manual-upload"
+                      className="sv-field-label"
+                    >
+                      Upload video file
+                    </label>
+                    <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                      MP4, MOV, or WebM for client footage or restricted YouTube videos.
+                    </Typography>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    id="configure-manual-upload"
+                    type="file"
+                    className="sv-file-input"
+                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                    onChange={(event) => void handleFileChange(event)}
+                    disabled={uploadingFile}
                   />
-                </Field>
-                <Field htmlFor="configure-duration-max" label="Max clip duration (sec)">
-                  <Input
-                    id="configure-duration-max"
-                    type="number"
-                    min={5}
-                    max={180}
-                    value={durationMaxSec}
-                    onChange={(event) => setDurationMaxSec(Number(event.target.value) || 60)}
-                  />
-                </Field>
-              </div>
-            ) : null}
-
-            <div className="sv-grid-2">
-              <Field htmlFor="configure-language" label="Language">
-                <Select
-                  id="configure-language"
-                  value={language}
-                  onChange={(event) => setLanguage(event.target.value)}
-                >
-                  {SUPPORTED_LANGUAGES.map((lang) => (
-                    <option key={lang.code} value={lang.code}>
-                      {lang.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-
-              <div className="sv-stack-sm">
-                <Typography variant="label-lg" tone="default" tabularNums>
-                  Processing timeframe ({formatDuration(timeframeStartSec)} –{" "}
-                  {formatDuration(timeframeEndSec)})
-                </Typography>
-                <div className="sv-configure-timeframe-row">
-                  <Field htmlFor="configure-timeframe-start" label="Start (sec)">
-                    <Input
-                      id="configure-timeframe-start"
-                      type="number"
-                      min={0}
-                      max={Math.max(0, timeframeEndSec - 1)}
-                      value={timeframeStartSec}
-                      onChange={(event) =>
-                        setTimeframeStartSec(Math.max(0, Number(event.target.value) || 0))
-                      }
-                    />
-                  </Field>
-                  <Field htmlFor="configure-timeframe-end" label="End (sec)">
-                    <Input
-                      id="configure-timeframe-end"
-                      type="number"
-                      min={1}
-                      max={maxSourceDuration > 0 ? maxSourceDuration : undefined}
-                      value={timeframeEndSec}
-                      onChange={(event) => {
-                        const val = Math.max(0, Number(event.target.value) || 0);
-                        setTimeframeEndSec(
-                          maxSourceDuration > 0 ? Math.min(maxSourceDuration, val) : val
-                        );
-                      }}
-                    />
-                  </Field>
                 </div>
-                {maxSourceDuration > 1 ? (
-                  <RangeSlider
-                    id="configure-timeframe-slider"
-                    label="Timeframe end window"
-                    min={Math.min(maxSourceDuration, timeframeStartSec + 1)}
-                    max={maxSourceDuration}
-                    value={Math.min(maxSourceDuration, Math.max(timeframeStartSec + 1, timeframeEndSec))}
-                    valueLabel={`${formatDuration(timeframeStartSec)} – ${formatDuration(timeframeEndSec)}`}
-                    onChange={(event) =>
-                      setTimeframeEndSec(Number(event.target.value) || maxSourceDuration)
-                    }
-                  />
+                {uploadingFile ? (
+                  <Typography variant="label-sm" tone="lime">
+                    Probing video metadata...
+                  </Typography>
+                ) : null}
+                {uploadError ? (
+                  <Banner tone="danger" role="alert">
+                    {uploadError}
+                  </Banner>
+                ) : null}
+              </RecessedWell>
+
+            </HardwareChassis>
+
+            {/* Cost, Balance, & Reset Date Summary */}
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-md"
+              data-testid="configure-cost-summary"
+            >
+              <div className="sv-row-between-wrap">
+                <Typography as="h2" variant="title-md" tone="default">
+                  Processing estimate
+                </Typography>
+                {balance ? (
+                  <SkeuoBadge variant="neutral" size="sm" className="sv-tabular">
+                    {formatPlanName(balance.plan)} · {balance.monthlyLimitMinutes} min/mo
+                  </SkeuoBadge>
                 ) : null}
               </div>
-            </div>
-          </HardwareChassis>
 
-          {/* 3. Enhancements */}
-          <HardwareChassis
-            as="section"
-            className="sv-card-pad sv-stack-md"
-            data-testid="configure-section-enhancements"
-          >
-            <Typography as="h2" variant="title-md" tone="default">
-              3. Enhancements
-            </Typography>
-            <div className="sv-configure-toggles">
-              <Switch
-                label={`Auto Hook (${autoHook ? "On" : "Off"})`}
-                checked={autoHook}
-                onChange={(event) => setAutoHook(event.target.checked)}
-              />
+              <div className="sv-configure-kv-grid">
+                <RecessedWell className="sv-well-pad sv-stack-xs">
+                  <Typography variant="label-sm" tone="muted">
+                    Estimated cost (selected timeframe)
+                  </Typography>
+                  <Typography variant="title-md" tone="lime" tabularNums>
+                    <span data-testid="cost-estimated-minutes">
+                      {costPreview?.billedMinutes ?? 0} processing min
+                      {costPreview && costPreview.reusedMinutes > 0
+                        ? ` (${costPreview.reusedMinutes} min cached)`
+                        : ""}
+                    </span>
+                  </Typography>
+                </RecessedWell>
 
-              <Switch
-                label={`Smart Reframing (${smartReframing ? "On" : "Off"})`}
-                checked={smartReframing}
-                onChange={(event) => setSmartReframing(event.target.checked)}
-              />
+                <RecessedWell className="sv-well-pad sv-stack-xs">
+                  <Typography variant="label-sm" tone="muted">
+                    Remaining balance
+                  </Typography>
+                  <Typography variant="title-md" tone="default" tabularNums>
+                    <span data-testid="cost-remaining-balance">
+                      {balance
+                        ? balance.topupRemainingMinutes > 0
+                          ? `${balance.remainingMinutes} min remaining (${balance.monthlyRemainingMinutes} monthly + ${balance.topupRemainingMinutes} top-up)`
+                          : `${balance.remainingMinutes} min remaining`
+                        : "Loading..."}
+                    </span>
+                  </Typography>
+                </RecessedWell>
 
-              <Switch
-                label={
-                  <>
-                    AI Music ({aiMusic ? "On" : "Off"})
-                    {session.trial.isTrialUser && !session.trial.capabilities.canUseAiMusic
-                      ? " · Pro / Agency"
-                      : ""}
-                  </>
-                }
-                checked={aiMusic}
-                data-testid="configure-ai-music-toggle"
-                onChange={(event) => setAiMusic(event.target.checked)}
-              />
-            </div>
-          </HardwareChassis>
+                <RecessedWell className="sv-well-pad sv-stack-xs">
+                  <Typography variant="label-sm" tone="muted">
+                    Monthly reset date
+                  </Typography>
+                  <Typography variant="title-md" tone="default" tabularNums>
+                    <span data-testid="cost-reset-date">
+                      {balance ? formatUtcDate(balance.resetDate) : "Loading..."}
+                    </span>
+                  </Typography>
+                </RecessedWell>
+              </div>
 
-          {/* 4. Look + Live Visual Preview */}
-          <HardwareChassis
-            as="section"
-            className="sv-card-pad sv-stack-md"
-            data-testid="configure-section-look"
-          >
-            <Typography as="h2" variant="title-md" tone="default">
-              4. Look
-            </Typography>
+              {costPreview && costPreview.reusedMinutes > 0 ? (
+                <Banner
+                  tone="lime"
+                  testId="cost-cache-reuse-note"
+                  title={`Cached transcript reuse: ${costPreview.reusedMinutes} min reused · ${costPreview.billedMinutes} newly billed min`}
+                >
+                  {costPreview.billedMinutes === 0
+                    ? "Rerunning with updated clip type or quality settings reuses your cached transcript at 0 minute cost."
+                    : `Expanding beyond the cached timeframe charges only the ${costPreview.billedMinutes} newly uncovered source minutes.`}
+                </Banner>
+              ) : null}
 
-            <div className="sv-configure-look-layout">
-              <div className="sv-stack-md sv-min-0">
-                <Field htmlFor="configure-caption-style" label="Caption style">
+              {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
+                <Banner
+                  tone="warning"
+                  role="status"
+                  testId={costPreview.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
+                  actions={
+                    <>
+                      {costPreview.exceedsTrialCap ? (
+                        <>
+                          <SkeuoButton
+                            type="button"
+                            variant="tab"
+                            size="sm"
+                            data-testid="trim-to-10m-btn"
+                            onClick={() => {
+                              setTimeframeStartSec(0);
+                              setTimeframeEndSec(
+                                maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
+                              );
+                            }}
+                          >
+                            Trim to first 10:00
+                          </SkeuoButton>
+                          <SkeuoButton
+                            type="button"
+                            variant="lime"
+                            size="sm"
+                            data-testid="trial-cap-upgrade-btn"
+                            onClick={() => setPaywallFeature("source_cap")}
+                          >
+                            Upgrade for longer videos
+                          </SkeuoButton>
+                        </>
+                      ) : null}
+                      {costPreview.outOfMinutes ? (
+                        <SkeuoButton
+                          type="button"
+                          variant="tab"
+                          size="sm"
+                          data-testid="open-oom-modal-btn"
+                          onClick={() => setOomOptions(costPreview.outOfMinutes)}
+                        >
+                          Review trim, top-up &amp; upgrade options
+                        </SkeuoButton>
+                      ) : null}
+                    </>
+                  }
+                >
+                  {costPreview.exceedsTrialCap
+                    ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
+                    : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
+                </Banner>
+              ) : null}
+            </HardwareChassis>
+
+            {/* 4-Section Configure Form */}
+          </div>
+
+          <form className="sv-studio-settings" onSubmit={(event) => event.preventDefault()}>
+            {/* Named Workspace Preset Selector */}
+            {/* 1. Clip Type (prominently first) */}
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-md"
+              data-testid="configure-section-clip-type"
+            >
+              <div className="sv-row-between-wrap">
+                <Typography as="h2" variant="title-lg" tone="default">
+                  Clip type
+                </Typography>
+              </div>
+
+              <div className="sv-grid-2">
+                <Field
+                  htmlFor="configure-clip-type"
+                  label="1. Clip type"
+                  hint={CLIP_TYPE_DESCRIPTIONS[clipType]}
+                >
                   <Select
-                    id="configure-caption-style"
-                    value={captionStyle}
-                    onChange={(event) => setCaptionStyle(event.target.value)}
+                    id="configure-clip-type"
+                    value={clipType}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (isClipType(next)) {
+                        setClipType(next);
+                      }
+                    }}
                   >
-                    {CAPTION_STYLES.map((style) => (
-                      <option key={style.id} value={style.id}>
-                        {style.label}
+                    {CLIP_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {CLIP_TYPE_LABELS[type]}
                       </option>
                     ))}
                   </Select>
                 </Field>
 
+                <Field
+                  htmlFor="configure-quality-mode"
+                  label="Quality control"
+                  hint="Returns up to 20 quality clips without padding weak segments."
+                >
+                  <Select
+                    id="configure-quality-mode"
+                    value={qualityMode}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if ((QUALITY_MODES as readonly string[]).includes(val)) {
+                        setQualityMode(val as QualityMode);
+                      }
+                    }}
+                  >
+                    {QUALITY_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {QUALITY_MODE_LABELS[mode]}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            </HardwareChassis>
+
+            {/* Captions and layout + Live Visual Preview */}
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-md"
+              data-testid="configure-section-look"
+            >
+              <Typography as="h2" variant="title-md" tone="default">
+                Captions and layout
+              </Typography>
+
+              <div className="sv-configure-look-layout">
+                <div className="sv-stack-md sv-min-0">
+                  <Field htmlFor="configure-caption-style" label="Caption style">
+                    <Select
+                      id="configure-caption-style"
+                      value={captionStyle}
+                      onChange={(event) => setCaptionStyle(event.target.value)}
+                    >
+                      {CAPTION_STYLES.map((style) => (
+                        <option key={style.id} value={style.id}>
+                          {style.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <p className="sv-studio-caption-help">
+                    Choose a style to see it in the preview. Nothing starts until you click Get Clips.
+                  </p>
+                  <div className="sv-studio-caption-tiles" role="group" aria-label="Visual caption previews">
+                    {CAPTION_STYLES.map((style) => (
+                      <button
+                        key={style.id}
+                        type="button"
+                        className="sv-studio-caption-tile"
+                        data-style={style.id}
+                        aria-pressed={captionStyle === style.id}
+                        onClick={() => setCaptionStyle(style.id)}
+                      >
+                        <span aria-hidden="true" className="sv-studio-caption-sample sv-caption-preset" data-caption-preset={style.id}>
+                          <span>Make it <strong>worth watching</strong></span>
+                        </span>
+                        <span className="sv-studio-caption-title">
+                          <span>{style.label}</span>
+                          {captionStyle === style.id ? <Icon name="check" size={14} aria-hidden="true" /> : null}
+                        </span>
+                        <span className="sv-studio-caption-description">{style.description}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <Switch
+                    label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
+                    checked={splitScreenEnabled}
+                    onChange={(event) => setSplitScreenEnabled(event.target.checked)}
+                  />
+
+                  {splitScreenEnabled ? (
+                    <RecessedWell
+                      className="sv-well-pad sv-stack-md"
+                      data-testid="split-screen-preset-controls"
+                    >
+                      <Field htmlFor="configure-split-preset" label="Split-screen preset">
+                        <Select
+                          id="configure-split-preset"
+                          value={splitScreenPreset}
+                          onChange={(event) => setSplitScreenPreset(event.target.value)}
+                        >
+                          {SPLIT_SCREEN_PRESETS.map((preset) => (
+                            <option key={preset.id} value={preset.id}>
+                              {preset.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+
+                      <Field htmlFor="configure-split-ratio" label="Split ratio">
+                        <Select
+                          id="configure-split-ratio"
+                          value={splitRatio}
+                          onChange={(event) => setSplitRatio(event.target.value)}
+                        >
+                          {SPLIT_RATIOS.map((ratio) => (
+                            <option key={ratio} value={ratio}>
+                              {ratio}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    </RecessedWell>
+                  ) : (
+                    <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                      Background / split-screen presets are opt-in to keep client footage original.
+                    </Typography>
+                  )}
+                </div>
+
+                <LookPreview
+                  aspectRatio={aspectRatio}
+                  captionStyle={captionStyle}
+                  fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
+                  primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
+                  accentColor={activePreset?.config.accentColor ?? ws.accentColor}
+                  autoHook={autoHook}
+                  smartReframing={smartReframing}
+                  aiMusic={aiMusic}
+                  splitScreenEnabled={splitScreenEnabled}
+                  splitScreenPreset={splitScreenEnabled ? splitScreenPreset : null}
+                  splitRatio={splitRatio}
+                  variant="video"
+                />
+              </div>
+            </HardwareChassis>
+
+            {/* 3. Enhancements */}
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-md"
+              data-testid="configure-section-enhancements"
+            >
+              <Typography as="h2" variant="title-md" tone="default">
+                Enhancements
+              </Typography>
+              <div className="sv-configure-toggles">
                 <Switch
-                  label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
-                  checked={splitScreenEnabled}
-                  onChange={(event) => setSplitScreenEnabled(event.target.checked)}
+                  label={`Auto Hook (${autoHook ? "On" : "Off"})`}
+                  checked={autoHook}
+                  onChange={(event) => setAutoHook(event.target.checked)}
                 />
 
-                {splitScreenEnabled ? (
-                  <RecessedWell
-                    className="sv-well-pad sv-stack-md"
-                    data-testid="split-screen-preset-controls"
-                  >
-                    <Field htmlFor="configure-split-preset" label="Split-screen preset">
-                      <Select
-                        id="configure-split-preset"
-                        value={splitScreenPreset}
-                        onChange={(event) => setSplitScreenPreset(event.target.value)}
-                      >
-                        {SPLIT_SCREEN_PRESETS.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
+                <Switch
+                  label={`Smart Reframing (${smartReframing ? "On" : "Off"})`}
+                  checked={smartReframing}
+                  onChange={(event) => setSmartReframing(event.target.checked)}
+                />
 
-                    <Field htmlFor="configure-split-ratio" label="Split ratio">
-                      <Select
-                        id="configure-split-ratio"
-                        value={splitRatio}
-                        onChange={(event) => setSplitRatio(event.target.value)}
-                      >
-                        {SPLIT_RATIOS.map((ratio) => (
-                          <option key={ratio} value={ratio}>
-                            {ratio}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                  </RecessedWell>
-                ) : (
-                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                    Background / split-screen presets are opt-in to keep client footage original.
-                  </Typography>
-                )}
+                <Switch
+                  label={
+                    <>
+                      AI Music ({aiMusic ? "On" : "Off"})
+                      {session.trial.isTrialUser && !session.trial.capabilities.canUseAiMusic
+                        ? " · Pro / Agency"
+                        : ""}
+                    </>
+                  }
+                  checked={aiMusic}
+                  data-testid="configure-ai-music-toggle"
+                  onChange={(event) => setAiMusic(event.target.checked)}
+                />
+              </div>
+            </HardwareChassis>
+
+            {/* 2. Core Settings */}
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-md"
+              data-testid="configure-section-core"
+            >
+              <Typography as="h2" variant="title-md" tone="default">
+                Clip settings
+              </Typography>
+
+              <div className="sv-grid-2">
+                <Field
+                  htmlFor="configure-duration-mode"
+                  label="Clip duration"
+                  hint={
+                    <span className="sv-tabular" data-testid="resolved-duration-readout">
+                      Target length: {resolvedMinSec}s–{resolvedMaxSec}s
+                      {durationMode === "auto" ? ` (Auto from ${ws.name})` : ""}
+                    </span>
+                  }
+                >
+                  <Select
+                    id="configure-duration-mode"
+                    value={durationMode}
+                    onChange={(event) => {
+                      const next = event.target.value === "custom" ? "custom" : "auto";
+                      setDurationMode(next);
+                      if (next === "auto") {
+                        setDurationMinSec(ws.durationMinSec);
+                        setDurationMaxSec(ws.durationMaxSec);
+                      }
+                    }}
+                  >
+                    <option value="auto">
+                      Auto ({ws.durationMinSec}s–{ws.durationMaxSec}s workspace range)
+                    </option>
+                    <option value="custom">Custom duration range</option>
+                  </Select>
+                </Field>
+
+                <Field htmlFor="configure-aspect-ratio" label="Aspect ratio">
+                  <Select
+                    id="configure-aspect-ratio"
+                    aria-label="2. Aspect ratio"
+                    value={aspectRatio}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (isAspectRatio(next)) {
+                        setAspectRatio(next);
+                      }
+                    }}
+                  >
+                    {ASPECT_RATIOS.map((ratio) => (
+                      <option key={ratio} value={ratio}>
+                        {ratio}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
               </div>
 
-              <LookPreview
-                aspectRatio={aspectRatio}
-                captionStyle={captionStyle}
-                fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
-                primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
-                accentColor={activePreset?.config.accentColor ?? ws.accentColor}
-                autoHook={autoHook}
-                smartReframing={smartReframing}
-                aiMusic={aiMusic}
-                splitScreenEnabled={splitScreenEnabled}
-                splitScreenPreset={splitScreenEnabled ? splitScreenPreset : null}
-                splitRatio={splitRatio}
-                workspaceName={ws.name}
-                sourceTitle={loadedSource?.title ?? pendingInspectionTitle}
-              />
-            </div>
-          </HardwareChassis>
+              {durationMode === "custom" ? (
+                <div className="sv-grid-2">
+                  <Field htmlFor="configure-duration-min" label="Min clip duration (sec)">
+                    <Input
+                      id="configure-duration-min"
+                      type="number"
+                      min={5}
+                      max={180}
+                      value={durationMinSec}
+                      onChange={(event) => setDurationMinSec(Number(event.target.value) || 5)}
+                    />
+                  </Field>
+                  <Field htmlFor="configure-duration-max" label="Max clip duration (sec)">
+                    <Input
+                      id="configure-duration-max"
+                      type="number"
+                      min={5}
+                      max={180}
+                      value={durationMaxSec}
+                      onChange={(event) => setDurationMaxSec(Number(event.target.value) || 60)}
+                    />
+                  </Field>
+                </div>
+              ) : null}
 
-          {saveError ? (
-            <Banner tone="danger" role="alert">
-              {saveError}
-            </Banner>
-          ) : null}
+              <div className="sv-grid-2">
+                <Field htmlFor="configure-language" label="Language">
+                  <Select
+                    id="configure-language"
+                    value={language}
+                    onChange={(event) => setLanguage(event.target.value)}
+                  >
+                    {SUPPORTED_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
 
-          {savedNotice ? (
-            <Banner tone="lime" testId="configure-saved-banner" title={savedNotice}>
-              <span className="sv-tabular">
-                Clip Type: {CLIP_TYPE_LABELS[clipType]} · Duration: {resolvedMinSec}s–
-                {resolvedMaxSec}s · Aspect Ratio: {aspectRatio} · Timeframe:{" "}
-                {formatDuration(timeframeStartSec)}–{formatDuration(timeframeEndSec)} (
-                {costPreview?.billedMinutes ?? 0} min)
-              </span>
-            </Banner>
-          ) : null}
+                <div className="sv-stack-sm">
+                  <Typography variant="label-lg" tone="default" tabularNums>
+                    Processing timeframe ({formatDuration(timeframeStartSec)} –{" "}
+                    {formatDuration(timeframeEndSec)})
+                  </Typography>
+                  <div className="sv-configure-timeframe-row">
+                    <Field htmlFor="configure-timeframe-start" label="Start (sec)">
+                      <Input
+                        id="configure-timeframe-start"
+                        type="number"
+                        min={0}
+                        max={Math.max(0, timeframeEndSec - 1)}
+                        value={timeframeStartSec}
+                        onChange={(event) =>
+                          setTimeframeStartSec(Math.max(0, Number(event.target.value) || 0))
+                        }
+                      />
+                    </Field>
+                    <Field htmlFor="configure-timeframe-end" label="End (sec)">
+                      <Input
+                        id="configure-timeframe-end"
+                        type="number"
+                        min={1}
+                        max={maxSourceDuration > 0 ? maxSourceDuration : undefined}
+                        value={timeframeEndSec}
+                        onChange={(event) => {
+                          const val = Math.max(0, Number(event.target.value) || 0);
+                          setTimeframeEndSec(
+                            maxSourceDuration > 0 ? Math.min(maxSourceDuration, val) : val
+                          );
+                        }}
+                      />
+                    </Field>
+                  </div>
+                  {maxSourceDuration > 1 ? (
+                    <RangeSlider
+                      id="configure-timeframe-slider"
+                      label="Timeframe end window"
+                      min={Math.min(maxSourceDuration, timeframeStartSec + 1)}
+                      max={maxSourceDuration}
+                      value={Math.min(maxSourceDuration, Math.max(timeframeStartSec + 1, timeframeEndSec))}
+                      valueLabel={`${formatDuration(timeframeStartSec)} – ${formatDuration(timeframeEndSec)}`}
+                      onChange={(event) =>
+                        setTimeframeEndSec(Number(event.target.value) || maxSourceDuration)
+                      }
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </HardwareChassis>
 
-          <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
-            <Typography variant="body-md" tone="muted" className="sv-text-md">
-              Cost is confirmed before clip analysis runs.
-            </Typography>
-            <div className="sv-cluster sv-gap-10">
+            <details className="sv-studio-advanced">
+              <summary>Presets and save settings</summary>
+              <HardwareChassis
+                as="section"
+                className="sv-card-pad sv-stack-sm"
+                data-testid="configure-preset-bar"
+              >
+                <div className="sv-row-between-wrap">
+                  <div className="sv-stack-xs sv-min-0">
+                    <label htmlFor="configure-preset-select" className="sv-field-label">
+                      Named Configure preset ({ws.name})
+                    </label>
+                    <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                      Switch between saved client setups or save these overrides as a reusable preset.
+                    </Typography>
+                  </div>
+                  <SkeuoButton to="/app/workspaces" variant="tab" size="sm">
+                    Manage workspaces &amp; presets
+                  </SkeuoButton>
+                </div>
+                <div className="sv-configure-preset-row">
+                  <div className="sv-configure-preset-select-col">
+                    <Select
+                      id="configure-preset-select"
+                      data-testid="configure-preset-select"
+                      value={selectedPresetId}
+                      onChange={(event) => handleSelectPreset(event.target.value)}
+                    >
+                      <option value="">Workspace defaults ({ws.name})</option>
+                      {presets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="sv-configure-preset-input-col">
+                    <Input
+                      type="text"
+                      aria-label="New preset name"
+                      placeholder="Save current as preset..."
+                      value={newPresetName}
+                      onChange={(event) => setNewPresetName(event.target.value)}
+                    />
+                  </div>
+                  <SkeuoButton
+                    type="button"
+                    variant="tab"
+                    size="sm"
+                    data-testid="configure-save-preset-btn"
+                    disabled={savingPreset || !newPresetName.trim()}
+                    onClick={() => void handleSaveAsPreset()}
+                  >
+                    {savingPreset ? "Saving..." : "Save preset"}
+                  </SkeuoButton>
+                </div>
+              </HardwareChassis>
+
               <SkeuoButton
-                type="submit"
+                type="button"
                 variant="tab"
-                size="md"
+                size="sm"
                 disabled={savingConfig || generatingClips}
+                onClick={() => void handleSaveConfig()}
               >
                 {savingConfig ? "Saving..." : "Save configuration & continue"}
               </SkeuoButton>
+            </details>
+
+            {saveError ? (
+              <Banner tone="danger" role="alert">
+                {saveError}
+              </Banner>
+            ) : null}
+
+            {savedNotice ? (
+              <Banner tone="lime" testId="configure-saved-banner" title={savedNotice}>
+                <span className="sv-tabular">
+                  Clip Type: {CLIP_TYPE_LABELS[clipType]} · Duration: {resolvedMinSec}s–
+                  {resolvedMaxSec}s · Aspect Ratio: {aspectRatio} · Timeframe:{" "}
+                  {formatDuration(timeframeStartSec)}–{formatDuration(timeframeEndSec)} (
+                  {costPreview?.billedMinutes ?? 0} min)
+                </span>
+              </Banner>
+            ) : null}
+
+            <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
+              <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                Minutes are confirmed before analysis.
+              </Typography>
               <SkeuoButton
                 type="button"
                 variant="lime"
                 size="md"
+                className="sv-studio-get-clips"
                 data-testid="generate-clips-btn"
                 disabled={savingConfig || generatingClips}
                 onClick={() => void handleGenerateClips()}
               >
-                <span>{generatingClips ? "Finding moments..." : "Generate clips"}</span>
+                <span>{generatingClips ? "Getting clips…" : "Get Clips"}</span>
                 <Icon name="auto_awesome" size={16} />
               </SkeuoButton>
-            </div>
-          </HardwareChassis>
-        </form>
+            </HardwareChassis>
+          </form>
+        </div>
 
         {oomOptions ? (
           <OutOfMinutesModal
@@ -1400,7 +1438,7 @@ export function ConfigurePage({
               setSavedNotice(
                 `Trimmed processing timeframe to ${formatDuration(startSec)}–${formatDuration(
                   endSec
-                )}. Click "Generate clips" to run within your balance.`
+                )}. Click "Get Clips" to run within your balance.`
               );
             }}
             onBalanceUpdated={async (notice) => {

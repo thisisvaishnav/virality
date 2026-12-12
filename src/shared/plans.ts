@@ -123,7 +123,7 @@ export function getTopupPackByCode(code: string): TopupPackDefinition | null {
 export const DEFAULT_WORKSPACE_CONFIG = {
   name: "Default Workspace",
   creatorName: "",
-  captionStyle: "bold_lime",
+  captionStyle: "clean_minimal",
   fontFamily: "Geist",
   primaryColor: "#f8f8f0",
   accentColor: "#c5fa52",

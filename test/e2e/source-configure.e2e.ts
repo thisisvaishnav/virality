@@ -187,7 +187,43 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       });
 
       await page.getByLabel(/AI Music/).check();
-      await page.getByLabel("Caption style").selectOption("boxed_word");
+      let startsFromCaptionPreview = 0;
+      page.on("request", (request) => {
+        if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/analyze")) {
+          startsFromCaptionPreview += 1;
+        }
+      });
+      const tiles = page.getByRole("group", { name: "Visual caption previews" });
+      assert.equal(await tiles.getByRole("button").count(), 6);
+      const previewFrame = page.getByTestId("configure-look-preview").locator("[data-caption-style]");
+      assert.equal(await tiles.locator('[data-style="clean_minimal"]').getAttribute("aria-pressed"), "true");
+      assert.equal(await previewFrame.getAttribute("data-caption-style"), "clean_minimal");
+      const footage = previewFrame.getByTestId("look-preview-footage");
+      await footage.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>('[data-testid="look-preview-footage"]');
+        return Boolean(video && video.videoWidth > 0 && !video.paused && video.currentTime > 0);
+      });
+      assert.doesNotMatch((await previewFrame.textContent()) ?? "", /Default Workspace|Subject tracked|HOOK:|Speaker frame/i);
+      assert.match((await previewFrame.locator(".sv-look-caption").textContent()) ?? "", /30s moment/);
+      const play = page.getByRole("button", { name: "Play sample video" });
+      const pause = page.getByRole("button", { name: "Pause sample video" });
+      await pause.click();
+      await play.waitFor({ state: "visible" });
+      await play.click();
+      await pause.waitFor({ state: "visible" });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await play.waitFor({ state: "visible" });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      for (const style of ["bold_lime", "clean_minimal", "high_contrast", "boxed_word", "editorial_serif", "cyan_outline"]) {
+        const tile = tiles.locator(`[data-style="${style}"]`);
+        await tile.click();
+        assert.equal(await tile.getAttribute("aria-pressed"), "true");
+        assert.equal(await page.getByTestId("configure-look-preview")
+          .locator("[data-caption-style]").getAttribute("data-caption-style"), style);
+      }
+      assert.equal(startsFromCaptionPreview, 0, "Previewing captions must not start clip analysis");
+      assert.equal(await page.getByLabel("Caption style", { exact: true }).inputValue(), "cyan_outline");
       await page.getByLabel(/Background \/ Split-screen video/).check();
       await page.getByTestId("split-screen-preset-controls").waitFor({ state: "visible" });
       await page.getByLabel("Split-screen preset").selectOption("kinetic_abstract");
@@ -200,11 +236,16 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       assert.match(previewText, /Split \(60:40\) · Kinetic Abstract Loop/);
       await page.getByTestId("look-split-pane").waitFor({ state: "visible" });
 
-      // Save configuration
+      // Save configuration without starting analysis. The selected preset stays on the project.
+      const configurationSaved = page.waitForResponse((response) =>
+        response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith("/config"));
+      await page.getByText("Presets and save settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();
 
+      const savedConfig = await (await configurationSaved).json() as { config: { captionStyle: string } };
+      assert.equal(savedConfig.config.captionStyle, "cyan_outline");
       const savedBanner = page.getByTestId("configure-saved-banner");
       await savedBanner.waitFor({ state: "visible" });
       const savedText = (await savedBanner.textContent()) ?? "";
@@ -251,6 +292,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         return el?.textContent?.includes("8 processing min") ?? false;
       });
 
+      await page.getByText("Presets and save settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();
