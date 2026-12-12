@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { PodcastCovers } from "../components/PodcastCovers.js";
 import { ClipDeliverablesSection } from "../components/landing/ClipDeliverablesSection.js";
 import { CtaSection } from "../components/landing/CtaSection.js";
 import { DistributionSection } from "../components/landing/DistributionSection.js";
@@ -59,6 +60,7 @@ export function LandingPage() {
       <main className="sv-main">
         <FeaturesSection />
         <ClipDeliverablesSection />
+        <PodcastCovers />
         <DistributionSection />
         <HowItWorksSection />
         <FaqSection />

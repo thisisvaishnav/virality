@@ -124,6 +124,30 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         return { left, right, viewport: window.innerWidth };
       });
       assert.ok(outputLayout.left >= 0 && outputLayout.right <= outputLayout.viewport);
+
+      const gallery = page.getByRole("region", { name: "Podcast covers" });
+      await gallery.scrollIntoViewIfNeeded();
+      const covers = gallery.getByRole("link", { name: /Watch the original on YouTube/ });
+      assert.equal(await covers.count(), 6);
+      const verifyCovers = () => covers.evaluateAll(async (links) => Promise.all(links.map(async (link) => {
+        const img = link.querySelector("img");
+        await img?.decode();
+        const { left, right } = link.getBoundingClientRect();
+        return {
+          href: link.getAttribute("href"),
+          target: link.getAttribute("target"),
+          portrait: img?.naturalWidth === 360 && img.naturalHeight === 640,
+          fits: left >= 0 && right <= window.innerWidth
+        };
+      })));
+      for (const cover of await verifyCovers()) {
+        assert.match(cover.href ?? "", /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+        assert.equal(cover.target, "_blank");
+        assert.ok(cover.portrait && cover.fits);
+      }
+      assert.equal(await gallery.locator("iframe, video").count(), 0);
+      assert.match(await gallery.innerText(), /Not endorsements or Virality exports/);
+
       await page.setViewportSize({ width: 1280, height: 900 });
 
       assert.match(rootText, /One long video\. Four ready-to-post clips\./);
