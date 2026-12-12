@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, useEffect, type ReactNode } from "react";
+import { browserRouteId, browserRouteTitle } from "../shared/browser-routes.js";
 import { SuspendedSeatScreen } from "./components/SuspendedSeatScreen.js";
 import "./studio-route-loading.css";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
@@ -95,10 +96,9 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function RouterView() {
   const { pathname } = useLocation();
 
-  const jobMatch = pathname.match(/^\/dashboard\/jobs\/([^/]+)$/);
+  const jobId = browserRouteId(pathname, "jobs");
   if (pathname === "/dashboard") return <RequireAuth><DashboardRoute /></RequireAuth>;
-  if (jobMatch || pathname === "/dashboard/configure") {
-    const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
+  if (jobId || pathname === "/dashboard/configure") {
     return (
       <RequireAuth>
         <ClipGenerationRoute jobId={jobId} />
@@ -106,9 +106,8 @@ function RouterView() {
     );
   }
 
-  const projectMatch = pathname.match(/^\/dashboard\/projects\/([^/]+)$/);
-  if (projectMatch) {
-    const projectId = decodeURIComponent(projectMatch[1]!);
+  const projectId = browserRouteId(pathname, "projects");
+  if (projectId) {
     return (
       <RequireAuth>
         <ProjectReviewPage projectId={projectId} />
@@ -186,6 +185,9 @@ function RouterView() {
 function RouterOutlet() {
   const { pathname } = useLocation();
   const studio = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
+  useEffect(() => {
+    document.title = browserRouteTitle(pathname) ?? "Page not found | Virality";
+  }, [pathname]);
   return (
     <RouteLoadBoundary>
       <Suspense fallback={<RouteLoading studio={studio} />}>

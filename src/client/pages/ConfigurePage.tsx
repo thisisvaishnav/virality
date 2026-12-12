@@ -24,6 +24,7 @@ import {
   type SourceIngestResultDto,
   type WorkspacePresetDto
 } from "../../shared/types.js";
+import { MEDIA_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
@@ -50,6 +51,7 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
 import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
+import { useMediaUnavailable } from "../lib/media-availability.js";
 import { useLocation } from "../lib/router.js";
 import "./configure-wait.css";
 import "./configure-studio.css";
@@ -78,6 +80,7 @@ export function ConfigurePage({
   onAnalysisNotStarted: () => void;
   onAnalysisQueued: (jobId: string) => void;
 }) {
+  const mediaUnavailable = useMediaUnavailable();
   const analysisInFlight = useRef(false);
   const pendingAnalysis = useRef<{ projectId: string; requestId: string } | null>(null);
   useEffect(() => () => {
@@ -281,7 +284,7 @@ export function ConfigurePage({
   // Non-mutating metadata preview when arriving with a pending source from signup/verify
   useEffect(() => {
     const pendingUrl = session?.pendingSource?.url;
-    if (!pendingUrl || loadedSource || lastPendingInspectedRef.current === pendingUrl) {
+    if (mediaUnavailable || !pendingUrl || loadedSource || lastPendingInspectedRef.current === pendingUrl) {
       return;
     }
     lastPendingInspectedRef.current = pendingUrl;
@@ -299,7 +302,7 @@ export function ConfigurePage({
           setYoutubeFailure({ code: err.code, message: err.message });
         }
       });
-  }, [session?.pendingSource?.url, loadedSource]);
+  }, [session?.pendingSource?.url, loadedSource, mediaUnavailable]);
 
   if (!session || !ws) {
     return null;
@@ -325,6 +328,7 @@ export function ConfigurePage({
 
   const handleLoadYouTube = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (mediaUnavailable) return;
     const trimmed = sourceUrl.trim();
     if (!trimmed) {
       setYoutubeFailure({
@@ -366,6 +370,7 @@ export function ConfigurePage({
   };
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    if (mediaUnavailable) return;
     const file = event.target.files?.[0];
     if (!file) {
       return;
@@ -490,7 +495,7 @@ export function ConfigurePage({
   };
 
   const handleGenerateClips = async () => {
-    if (analysisInFlight.current) return;
+    if (mediaUnavailable || analysisInFlight.current) return;
     setSaveError(null);
     setSavedNotice(null);
     if (!loadedProject && !sourceUrl.trim()) {
@@ -708,6 +713,12 @@ export function ConfigurePage({
                 </SkeuoBadge>
               </div>
 
+              {mediaUnavailable ? (
+                <Banner tone="warning" role="status" title="Clip generation unavailable">
+                  {MEDIA_UNAVAILABLE_MESSAGE}
+                </Banner>
+              ) : null}
+
               <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
                 <Field
                   htmlFor="configure-source-url"
@@ -720,15 +731,16 @@ export function ConfigurePage({
                     leadingIcon={<Icon name="link" size={16} />}
                     placeholder="Paste a YouTube link"
                     value={sourceUrl}
+                    disabled={mediaUnavailable}
                     onChange={(event) => setSourceUrl(event.target.value)}
                   />
                 </Field>
-                <SkeuoButton type="submit" variant="tab" size="md" disabled={loadingSource}>
+                <SkeuoButton type="submit" variant="tab" size="md" disabled={loadingSource || mediaUnavailable}>
                   {loadingSource ? "Inspecting..." : "Load YouTube video"}
                 </SkeuoButton>
               </form>
 
-              {youtubeFailure ? (
+              {youtubeFailure && !mediaUnavailable ? (
                 <Banner
                   tone="danger"
                   role="alert"
@@ -749,7 +761,7 @@ export function ConfigurePage({
                 </Banner>
               ) : null}
 
-              {session.pendingSource && !loadedSource ? (
+              {session.pendingSource && !loadedSource && !mediaUnavailable ? (
                 <PendingSourceSummary
                   pendingSource={{
                     url: session.pendingSource.url,
@@ -839,7 +851,7 @@ export function ConfigurePage({
                     className="sv-file-input"
                     accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
                     onChange={(event) => void handleFileChange(event)}
-                    disabled={uploadingFile}
+                    disabled={uploadingFile || mediaUnavailable}
                   />
                 </div>
                 {uploadingFile ? (
@@ -1447,7 +1459,7 @@ export function ConfigurePage({
                 size="md"
                 className="sv-studio-get-clips"
                 data-testid="generate-clips-btn"
-                disabled={savingConfig || generatingClips}
+                disabled={savingConfig || generatingClips || mediaUnavailable}
                 onClick={() => void handleGenerateClips()}
               >
                 <span>{generatingClips ? "Getting clips…" : "Get Clips"}</span>

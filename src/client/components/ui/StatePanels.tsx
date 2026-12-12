@@ -8,6 +8,7 @@ import { Typography } from "./Typography.js";
 export interface EmptyStateProps {
   icon?: MaterialIconName;
   title: ReactNode;
+  headingLevel?: "h2" | "h3";
   description?: ReactNode;
   action?: ReactNode;
   compact?: boolean;
@@ -18,6 +19,7 @@ export interface EmptyStateProps {
 export function EmptyState({
   icon = "movie",
   title,
+  headingLevel = "h3",
   description,
   action,
   compact = false,
@@ -39,7 +41,7 @@ export function EmptyState({
         <Icon name={icon} size={22} className="sv-tone-lime" />
       </RecessedWell>
       <div className="sv-state-copy">
-        <Typography as="h3" variant="title-md" tone="default">
+        <Typography as={headingLevel} variant="title-md" tone="default">
           {title}
         </Typography>
         {description ? (

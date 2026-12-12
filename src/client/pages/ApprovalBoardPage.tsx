@@ -31,6 +31,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useProviderAvailability } from "../lib/provider-availability.js";
 import { useLocation } from "../lib/router.js";
 import "./review-board.css";
 
@@ -71,6 +72,8 @@ function countForStatus(board: BoardResponseDto, status: ApprovalStatus): number
 export function ApprovalBoardPage() {
   const { session } = useAuth();
   const ws = session?.activeWorkspace;
+  const providers = useProviderAvailability();
+  const canPublish = providers?.socialPublishing === true;
 
   const [board, setBoard] = useState<BoardResponseDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -221,33 +224,37 @@ export function ApprovalBoardPage() {
 
           <div className="sv-cluster sv-gap-10">
             <SkeuoBadge
-              variant={ytConn ? "lime" : "neutral"}
+              variant={canPublish && ytConn ? "lime" : "neutral"}
               size="sm"
               data-testid="board-dest-youtube"
             >
-              <StatusLed size={7} tone={ytConn ? "lime" : "muted"} />
+              <StatusLed size={7} tone={canPublish && ytConn ? "lime" : "muted"} />
               <span>
                 YouTube Shorts:{" "}
-                {ytConn
+                {providers && !canPublish ? "Unavailable" : ytConn
                   ? `${ytConn.accountLabel} (${ytConn.handle})`
                   : "Not connected (connects on Publish)"}
               </span>
             </SkeuoBadge>
             <SkeuoBadge
-              variant={igConn ? "lime" : "neutral"}
+              variant={canPublish && igConn ? "lime" : "neutral"}
               size="sm"
               data-testid="board-dest-instagram"
             >
-              <StatusLed size={7} tone={igConn ? "lime" : "muted"} />
+              <StatusLed size={7} tone={canPublish && igConn ? "lime" : "muted"} />
               <span>
                 Instagram Reels:{" "}
-                {igConn
+                {providers && !canPublish ? "Unavailable" : igConn
                   ? `${igConn.accountLabel} (${igConn.handle})`
                   : "Not connected (connects on Publish)"}
               </span>
             </SkeuoBadge>
           </div>
         </HardwareChassis>
+
+        {providers && !canPublish ? (
+          <Banner tone="warning">Social publishing is unavailable. You can still review and approve clips.</Banner>
+        ) : null}
 
         {board ? (
           <AutoGenerateProposalBanner
@@ -302,6 +309,7 @@ export function ApprovalBoardPage() {
               <EmptyState
                 icon="movie"
                 testId="board-empty-state"
+                headingLevel="h2"
                 title={`No clips in ${ws.name} yet`}
                 description="Add a video, run moment discovery, and render clips to track approvals and publish to YouTube Shorts & Instagram Reels."
                 action={
@@ -439,7 +447,8 @@ export function ApprovalBoardPage() {
                                     }
                                     options={APPROVAL_STATUSES.map((opt) => ({
                                       value: opt,
-                                      label: STATUS_LABELS[opt]
+                                      label: STATUS_LABELS[opt],
+                                      disabled: !canPublish && (opt === "scheduled" || opt === "published")
                                     }))}
                                   />
                                 </label>
@@ -456,7 +465,7 @@ export function ApprovalBoardPage() {
                                     variant="lime"
                                     size="sm"
                                     data-testid={`board-publish-btn-${clip.id}`}
-                                    disabled={clip.renderStatus !== "ready" || (clip.isExpired && !isFreeTrialPlan)}
+                                    disabled={!canPublish || clip.renderStatus !== "ready" || (clip.isExpired && !isFreeTrialPlan)}
                                     onClick={() => handleOpenPublish(clip)}
                                   >
                                     {clip.isExpired && !isFreeTrialPlan ? "Expired" : "Publish"}

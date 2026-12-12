@@ -103,6 +103,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const instance = createApp({
         pg,
         env: stringEnv,
+        mediaGenerationAvailable: false,
         assetsFetcher: env.ASSETS ?? null
       });
 

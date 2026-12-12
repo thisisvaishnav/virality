@@ -3,6 +3,7 @@ import { formatPriceFromCents } from "../../shared/marketing.js";
 import type { BillingInterval, OutOfMinutesOptionsDto } from "../../shared/types.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useProviderAvailability } from "../lib/provider-availability.js";
 import {
   Banner,
   Modal,
@@ -29,12 +30,14 @@ export function OutOfMinutesModal({
 }: OutOfMinutesModalProps) {
   const { session } = useAuth();
   const isOwner = session?.actor.isOwner ?? false;
+  const providers = useProviderAvailability();
+  const canPurchase = providers?.billing === true;
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [busyAction, setBusyAction] = useState<"topup" | "upgrade" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleBuyTopup = async () => {
-    if (!isOwner || !options.topUp.available) return;
+    if (!isOwner || !canPurchase || !options.topUp.available) return;
     setError(null);
     setBusyAction("topup");
     try {
@@ -53,7 +56,7 @@ export function OutOfMinutesModal({
   };
 
   const handleUpgrade = async () => {
-    if (!isOwner || !options.upgrade.available) return;
+    if (!isOwner || !canPurchase || !options.upgrade.available) return;
     setError(null);
     setBusyAction("upgrade");
     try {
@@ -102,12 +105,17 @@ export function OutOfMinutesModal({
           This selection needs{" "}
           <strong>{options.requiredMinutes} processing minutes</strong>, and you have{" "}
           <strong>{options.remainingMinutes} minutes remaining</strong> (shortfall:{" "}
-          {options.shortfallMinutes} min). Choose one of the three paths below—Virality never
-          triggers surprise overage charges.
+          {options.shortfallMinutes} min). {canPurchase
+            ? "Choose one of the paths below. Virality never triggers surprise overage charges."
+            : "Trim the timeframe if you have minutes left."}
         </span>
       }
     >
-      {!isOwner ? (
+      {providers && !canPurchase ? (
+        <Banner tone="warning">Billing purchases are unavailable on this deployment.</Banner>
+      ) : null}
+
+      {!isOwner && canPurchase ? (
         <Banner tone="info" testId="oom-member-notice">
           Billing is managed by your Account Owner. You can trim the timeframe below ($0) or
           ask your Account Owner to purchase a top-up pack or upgrade the Plan.
@@ -170,6 +178,7 @@ export function OutOfMinutesModal({
           </SkeuoButton>
         </RecessedWell>
 
+        {canPurchase ? <>
         {/* Option 2: Buy top-up pack */}
         <RecessedWell
           className={[
@@ -282,6 +291,7 @@ export function OutOfMinutesModal({
                   : "Already on Agency"}
           </SkeuoButton>
         </RecessedWell>
+        </> : null}
       </div>
     </Modal>
   );

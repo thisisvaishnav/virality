@@ -30,6 +30,7 @@ export interface AccountSeatsCardProps {
   onAddSeat: (email: string, name?: string) => Promise<boolean>;
   onRemoveSeat: (seatId: string) => void;
   onResendInvite: (seatId: string) => void;
+  canBuyExtraSeat: boolean;
   onBuyExtraSeat: () => void;
 }
 
@@ -44,6 +45,7 @@ export function AccountSeatsCard({
   onAddSeat,
   onRemoveSeat,
   onResendInvite,
+  canBuyExtraSeat,
   onBuyExtraSeat
 }: AccountSeatsCardProps) {
   const [seatEmail, setSeatEmail] = useState("");
@@ -197,10 +199,10 @@ export function AccountSeatsCard({
                 variant="tab"
                 size="sm"
                 data-testid="buy-extra-seat-btn"
-                disabled={busyKey === "buy_extra_seat"}
+                disabled={!canBuyExtraSeat || busyKey === "buy_extra_seat"}
                 onClick={onBuyExtraSeat}
               >
-                +1 extra seat ($29/mo)
+                {canBuyExtraSeat ? "+1 extra seat ($29/mo)" : "Seat purchases unavailable"}
               </SkeuoButton>
             </div>
           ) : (

@@ -591,10 +591,17 @@ export interface TrustClaimsDto {
   noCardRequired: boolean;
 }
 
+export interface ProviderAvailabilityDto {
+  billing: boolean;
+  socialPublishing: boolean;
+}
+
 export interface PublicConfigDto {
   supabaseUrl: string;
   supabasePublishableKey: string;
   trustClaims: TrustClaimsDto;
+  providerAvailability: ProviderAvailabilityDto;
+  mediaGenerationAvailable: boolean;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;

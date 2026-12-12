@@ -19,13 +19,14 @@ const TIMELINE_FRAMES_AFTER = [0.4, 0.4] as const;
 
 export function HeroSection() {
   return (
-    <section className="sv-hero" data-testid="hero-section">
+    <section className="sv-hero" data-testid="hero-section" aria-labelledby="landing-hero-heading">
       <div className="sv-container sv-hero-inner">
         <div className="sv-hero-grid">
           {/* Hero Copy Column */}
           <div className="sv-hero-copy">
             <Typography
               as="h1"
+              id="landing-hero-heading"
               variant="display-lg"
               tone="default"
               data-component-id="typography-display"

@@ -8,6 +8,7 @@ import { PageHeader } from "../components/layout/index.js";
 import { Icon, Modal, SkeuoButton } from "../components/ui/index.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useProviderAvailability } from "../lib/provider-availability.js";
 import { calendarDay, calendarGrid, calendarMonth, calendarPosts, calendarTimezone, dayFormatter, stepMonth, type CalendarPost } from "../lib/publishing-calendar.js";
 import { Link } from "../lib/router.js";
 import "./publishing-calendar.css";
@@ -39,6 +40,8 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [clipId, setClipId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const providers = useProviderAvailability();
+  const canPublish = providers?.socialPublishing === true;
 
   useEffect(() => {
     let current = true;
@@ -77,10 +80,11 @@ function CalendarWorkspace({ workspaceId, workspaceName, timezone, canPost }: {
         <PageHeader eyebrow="Publishing" title="Calendar" description="See what’s scheduled and what’s already live."
           actions={<>
             <SkeuoButton variant="tab" to="/dashboard/configure?source=upload"><Icon name="upload" size={16} /> Upload local video</SkeuoButton>
-            <SkeuoButton variant="lime" onClick={() => canPost ? setPickerOpen(true) : setPaywallOpen(true)}>
+            <SkeuoButton variant="lime" disabled={!canPublish} onClick={() => canPost ? setPickerOpen(true) : setPaywallOpen(true)}>
               <Icon name="add" size={17} /> Schedule post
             </SkeuoButton>
           </>} />
+        {providers && !canPublish ? <p role="status" className="sv-calendar-note">Social scheduling is unavailable. You can still view calendar history.</p> : null}
         {notice ? <p role="status" className="sv-calendar-note">{notice}</p> : null}
         <Card as="section" className="sv-calendar-panel" aria-label={`Publishing calendar for ${workspaceName}`}>
           <header className="sv-calendar-toolbar">

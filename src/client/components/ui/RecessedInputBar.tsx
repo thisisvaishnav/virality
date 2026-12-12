@@ -13,6 +13,7 @@ export interface RecessedInputBarProps {
   submitLabel: string;
   submitLoadingLabel?: string;
   loading?: boolean;
+  disabled?: boolean;
   onSubmit: FormEventHandler<HTMLFormElement>;
   belowHint?: ReactNode;
   feedback?: ReactNode;
@@ -25,6 +26,7 @@ export function RecessedInputBar({
   submitLabel,
   submitLoadingLabel,
   loading = false,
+  disabled = false,
   onSubmit,
   belowHint,
   feedback
@@ -58,11 +60,12 @@ export function RecessedInputBar({
           aria-label={ariaLabel}
           className="sv-pill-input"
           {...restInputProps}
+          disabled={disabled || restInputProps.disabled}
         />
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || disabled}
           data-component-id="button-primary"
           data-component-type="button"
           data-component-variant="primary"

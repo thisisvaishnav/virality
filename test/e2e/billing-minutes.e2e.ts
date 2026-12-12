@@ -31,7 +31,37 @@ async function signupAndVerify(
   await page.waitForURL((url) => url.pathname === "/dashboard");
 }
 
+async function checkUnavailableProviders(browser: Browser): Promise<void> {
+  const server = await startE2eServer({ env: { NODE_ENV: "production" } });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  try {
+    await signupAndVerify(page, server.baseUrl, "billing-disabled.e2e@example.com");
+
+    await page.goto(`${server.baseUrl}/dashboard/billing`);
+    await page.getByText("Billing purchases are unavailable.", { exact: false }).waitFor();
+    assert.ok(await page.getByTestId("checkout-pro-btn").isDisabled());
+    assert.ok(await page.getByTestId("checkout-agency-btn").isDisabled());
+
+    await page.goto(`${server.baseUrl}/dashboard/calendar`);
+    await page.getByText("Social scheduling is unavailable.", { exact: false }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Schedule post" }).isDisabled());
+
+    await page.goto(`${server.baseUrl}/dashboard/board`);
+    await page.getByText("Social publishing is unavailable.", { exact: false }).waitFor();
+
+    await page.goto(`${server.baseUrl}/dashboard/workspaces`);
+    const destination = page.locator('[data-testid^="connect-yt-"]').first();
+    await destination.waitFor();
+    assert.ok(await destination.isDisabled());
+  } finally {
+    await context.close();
+    await server.close();
+  }
+}
+
 export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
+  await checkUnavailableProviders(browser);
   const server = await startE2eServer();
   const context = await browser.newContext();
   const page = await context.newPage();

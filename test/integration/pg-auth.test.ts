@@ -51,6 +51,8 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
     expect(body).toEqual({
       supabaseUrl: "https://example.supabase.co",
       supabasePublishableKey: "sb_publishable_test_key",
+      providerAvailability: { billing: true, socialPublishing: true },
+      mediaGenerationAvailable: true,
       trustClaims: {
         noModelTraining: true,
         deleteAnytime: true,
@@ -75,6 +77,8 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
       expect(JSON.parse(envText)).toEqual({
         supabaseUrl: "https://env-project.supabase.co",
         supabasePublishableKey: "sb_publishable_from_env",
+        providerAvailability: { billing: true, socialPublishing: true },
+        mediaGenerationAvailable: true,
         trustClaims: {
           noModelTraining: true,
           deleteAnytime: true,
@@ -287,17 +291,7 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
         }
       }
     };
-    const [res1, res2] = await Promise.all([
-      instance.app.request("/api/auth/bootstrap", {
-        method: "POST",
-        headers: {
-          authorization: "Bearer tok-new-owner",
-          "content-type": "application/json",
-          "x-device-id": "device-alpha",
-          "x-forwarded-for": "203.0.113.10"
-        },
-        body: JSON.stringify(payload)
-      }),
+    const responses = await Promise.all(Array.from({ length: 8 }, () =>
       instance.app.request("/api/auth/bootstrap", {
         method: "POST",
         headers: {
@@ -308,10 +302,11 @@ describe("Postgres Auth, JWKS Middleware, Public Config, and Account Bootstrap",
         },
         body: JSON.stringify(payload)
       })
-    ]);
-
-    expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
+    ));
+    for (const response of responses) {
+      expect(response.status, await response.clone().text()).toBe(200);
+    }
+    const [res1, res2] = responses as [Response, Response, ...Response[]];
 
     const body1 = (await res1.json()) as {
       user: { id: string; email: string; trialIneligible?: boolean };

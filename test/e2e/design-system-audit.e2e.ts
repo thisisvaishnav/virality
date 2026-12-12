@@ -10,6 +10,8 @@ const VIEWPORTS = [
   { label: "mobile", width: 375, height: 812 }
 ] as const;
 
+const NARROW_AUTH_VIEWPORT = { label: "narrow-auth", width: 320, height: 640 } as const;
+
 const PUBLIC_ROUTES = [
   "/",
   "/pricing",
@@ -78,7 +80,7 @@ async function auditRouteAtViewport(
   page: Page,
   baseUrl: string,
   route: string,
-  viewport: (typeof VIEWPORTS)[number],
+  viewport: (typeof VIEWPORTS)[number] | typeof NARROW_AUTH_VIEWPORT,
   options: {
     expectPrimaryNav: boolean;
     readyTestId?: string;
@@ -348,12 +350,28 @@ export async function runDesignSystemAuditE2e(browser: Browser): Promise<void> {
     }
 
     for (const route of AUTH_ROUTES) {
-      for (const viewport of VIEWPORTS) {
+      for (const viewport of [...VIEWPORTS, NARROW_AUTH_VIEWPORT]) {
         await auditRouteAtViewport(page, server.baseUrl, route, viewport, {
           expectPrimaryNav: false
         });
+        if (route === "/auth/callback" || route === "/verify-email") {
+          assert.equal(await page.getByRole("heading", { level: 1, name: "Verification error" }).count(), 1);
+        }
       }
     }
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(`${server.baseUrl}/pricing`);
+    const comparison = page.getByRole("region", { name: "Full plan capability comparison" });
+    await comparison.press("ArrowRight");
+    await page.waitForFunction(() => {
+      const region = document.activeElement;
+      return region?.getAttribute("aria-label") === "Full plan capability comparison" &&
+        region.scrollLeft > 0;
+    });
+    assert.equal(await comparison.evaluate((element) => element.matches(":focus-visible")), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await comparison.evaluate((element) => document.activeElement === element), false);
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await signupAndVerifyOwner(page, server.baseUrl, "audit.owner@example.com");

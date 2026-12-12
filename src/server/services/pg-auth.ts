@@ -552,17 +552,6 @@ export class PgAuthService {
         );
       }
 
-      const accountByEmail = await tx<Array<{ id: string }>>`
-        SELECT id FROM accounts WHERE LOWER(owner_email) = ${resolvedEmail} LIMIT 1
-      `;
-      if (accountByEmail[0]) {
-        throw new AppError(
-          409,
-          "EMAIL_EXISTS",
-          "An account with this email already exists."
-        );
-      }
-
       const guardConflict = await tx<Array<{ id: string }>>`
         SELECT id FROM trial_guards
         WHERE attempt_used_at IS NOT NULL
@@ -581,14 +570,18 @@ export class PgAuthService {
         ) VALUES (
           ${claims.authUserId}, ${resolvedEmail}, 'free_trial', ${trialIneligible}, ${nowIso}
         )
-        ON CONFLICT (owner_auth_user_id) DO NOTHING
+        ON CONFLICT DO NOTHING
         RETURNING id
       `;
 
       const createdAccountId = insertedAccounts[0]?.id;
       if (!createdAccountId) {
-        // Concurrent bootstrap request already provisioned this Account.
-        return;
+        // A racing request can conflict on either unique identity or email.
+        const provisioned = await tx<Array<{ id: string }>>`
+          SELECT id FROM accounts WHERE owner_auth_user_id = ${claims.authUserId} LIMIT 1
+        `;
+        if (provisioned[0]) return;
+        throw new AppError(409, "EMAIL_EXISTS", "An account with this email already exists.");
       }
 
       const defaultWs = await this.ensureDefaultWorkspace(tx, createdAccountId);

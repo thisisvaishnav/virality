@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
+import { MEDIA_UNAVAILABLE_MESSAGE } from "../../src/shared/media-availability.js";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
-import { startE2eServer } from "./harness.js";
+import { getBearerHeaders, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -333,6 +334,51 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.getByTestId("oom-trim-btn").click();
       await oomModal.waitFor({ state: "hidden" });
+    } finally {
+      await context.close();
+      await server.close();
+    }
+  }
+
+  // Production-like unavailability must be visible without starting a demo job.
+  {
+    const server = await startE2eServer({ mediaGenerationAvailable: false });
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 }
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(server.baseUrl);
+      const heroForm = page.locator("form").filter({
+        has: page.getByRole("textbox", { name: "Paste a YouTube link" })
+      }).first();
+      await page.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).first().waitFor();
+      assert.equal(await heroForm.getByRole("button", { name: "Create my clips" }).isEnabled(), false);
+
+      await signupAndVerify(page, server.baseUrl, "no-media.e2e@example.com");
+      await page.waitForURL("**/dashboard");
+      const [initial] = await server.pgCtx.sql`SELECT count(*)::int AS ledger FROM minute_ledger`;
+      assert.ok(initial, "Expected a processing-minute baseline");
+      const intake = page.getByTestId("dashboard-intake-panel");
+      await intake.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
+      assert.equal(await intake.getByRole("button", { name: "Continue", exact: true }).isEnabled(), false);
+
+      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Load YouTube video" }).isEnabled(), false);
+      assert.equal(await page.getByLabel("Upload video file").isEnabled(), false);
+      assert.equal(await page.getByTestId("generate-clips-btn").isEnabled(), false);
+      const response = await page.request.post(`${server.baseUrl}/api/sources/youtube`, {
+        headers: await getBearerHeaders(page),
+        data: { url: "https://www.youtube.com/watch?v=good_vid_003" }
+      });
+      assert.equal(response.status(), 503);
+      const [state] = await server.pgCtx.sql`
+        SELECT (SELECT count(*)::int FROM projects) AS projects,
+               (SELECT count(*)::int FROM analysis_jobs) AS jobs,
+               (SELECT count(*)::int FROM minute_ledger) AS ledger
+      `;
+      assert.deepEqual({ ...state }, { projects: 0, jobs: 0, ledger: initial.ledger });
     } finally {
       await context.close();
       await server.close();

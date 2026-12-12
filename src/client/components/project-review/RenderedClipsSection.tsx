@@ -1,3 +1,4 @@
+import { useProviderAvailability } from "../../lib/provider-availability.js";
 import { formatRetentionRemaining } from "../../../shared/retention.js";
 import type {
   AspectRatio,
@@ -65,6 +66,7 @@ export const RENDER_STATUS_META: Record<
 
 interface RenderedClipCardProps {
   clip: ClipDto;
+  canPublish: boolean;
   isFreeTrialPlan: boolean;
   isExpired: boolean;
   onEditClip: (clipId: string) => void;
@@ -76,6 +78,7 @@ interface RenderedClipCardProps {
 
 function RenderedClipCard({
   clip,
+  canPublish,
   isFreeTrialPlan,
   isExpired,
   onEditClip,
@@ -201,6 +204,7 @@ function RenderedClipCard({
                 variant="tab"
                 size="sm"
                 data-testid={`post-clip-btn-${clip.id}`}
+                disabled={!canPublish}
                 onClick={() =>
                   isExpired
                     ? onRequestPaywall("expired")
@@ -210,7 +214,7 @@ function RenderedClipCard({
                 }
               >
                 <Icon name="send" size={14} />
-                <span>Publish</span>
+                <span>{canPublish ? "Publish" : "Publishing unavailable"}</span>
               </SkeuoButton>
               {isFreeTrialPlan ? (
                 <>
@@ -311,6 +315,7 @@ export function RenderedClipsSection({
   onDeleteClip,
   onRequestPaywall
 }: RenderedClipsSectionProps) {
+  const canPublish = useProviderAvailability()?.socialPublishing === true;
   const activeClip = editingClipId
     ? clipsData.clips.find((c) => c.id === editingClipId)
     : undefined;
@@ -369,6 +374,7 @@ export function RenderedClipsSection({
           <RenderedClipCard
             key={clip.id}
             clip={clip}
+            canPublish={canPublish}
             isFreeTrialPlan={isFreeTrialPlan}
             isExpired={isExpired}
             onEditClip={onEditClip}

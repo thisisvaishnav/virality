@@ -5,7 +5,7 @@ let configPromise: Promise<PublicConfigDto> | null = null;
 let clientPromise: Promise<SupabaseClient> | null = null;
 const inFlightCodeExchanges = new Map<string, Promise<Session | null>>();
 
-async function fetchPublicConfig(): Promise<PublicConfigDto> {
+export async function fetchPublicConfig(): Promise<PublicConfigDto> {
   if (!configPromise) {
     configPromise = fetch("/api/public/config", {
       credentials: "same-origin"

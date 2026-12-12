@@ -106,7 +106,7 @@ function toPublishJobDto(raw: unknown): PublishJobDto {
 export class PublishingService {
   private readonly pg: PgSql | null;
   private readonly clock: Clock;
-  private readonly socialPublish: SocialPublishPort;
+  private readonly socialPublish: SocialPublishPort | null;
   private readonly workspaces: WorkspaceService;
   private readonly sourceService: SourceService;
   private readonly queueService: QueueService;
@@ -116,7 +116,7 @@ export class PublishingService {
   constructor(input: {
     pg: PgSql | null;
     clock: Clock;
-    socialPublish: SocialPublishPort;
+    socialPublish: SocialPublishPort | null;
     workspaces: WorkspaceService;
     sourceService: SourceService;
     queueService: QueueService;
@@ -131,6 +131,13 @@ export class PublishingService {
     this.queueService = input.queueService;
     this.trial = input.trial;
     this.analytics = input.analytics;
+  }
+
+  private requireSocialPublish(): SocialPublishPort {
+    if (!this.socialPublish) {
+      throw new AppError(503, "SOCIAL_PUBLISHING_UNAVAILABLE", "Social publishing is not available on this deployment.");
+    }
+    return this.socialPublish;
   }
 
   private async getPublishJobsByClipForWorkspace(
@@ -324,6 +331,9 @@ export class PublishingService {
     }
 
     const current = await this.getOwnedBoardClip(input.clipId, input.userId);
+    if (input.approvalStatus === "published" || input.approvalStatus === "scheduled") {
+      this.requireSocialPublish();
+    }
     await this.trial.assertClipNotExpired(current.id, current.projectId, input.userId);
 
     if (
@@ -382,6 +392,7 @@ export class PublishingService {
     clipId: string;
     userId: string;
   }): Promise<PublishPrepareResponseDto> {
+    const socialPublish = this.requireSocialPublish();
     const clip = await this.getOwnedBoardClip(input.clipId, input.userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     await this.trial.assertPublishAllowed(input.userId);
@@ -406,21 +417,21 @@ export class PublishingService {
     const excerpt = clip.transcriptExcerpt || clip.title;
 
     const [ytCopy, igCopy, ytTimes, igTimes] = await Promise.all([
-      this.socialPublish.suggestCopy({
+      socialPublish.suggestCopy({
         clipTitle: clip.title,
         transcriptExcerpt: excerpt,
         platform: "youtube"
       }),
-      this.socialPublish.suggestCopy({
+      socialPublish.suggestCopy({
         clipTitle: clip.title,
         transcriptExcerpt: excerpt,
         platform: "instagram"
       }),
-      this.socialPublish.getOptimalPostingTimes({
+      socialPublish.getOptimalPostingTimes({
         workspaceId: clip.workspaceId,
         platform: "youtube"
       }),
-      this.socialPublish.getOptimalPostingTimes({
+      socialPublish.getOptimalPostingTimes({
         workspaceId: clip.workspaceId,
         platform: "instagram"
       })
@@ -458,6 +469,7 @@ export class PublishingService {
     scheduledFor?: string | null;
     recommendedTime?: string | null;
   }): Promise<PublishClipResponseDto> {
+    const socialPublish = this.requireSocialPublish();
     const clip = await this.getOwnedBoardClip(input.clipId, input.userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
     await this.trial.assertPublishAllowed(input.userId);
@@ -560,7 +572,7 @@ export class PublishingService {
       const destinationLabel = `${conn.accountLabel} (${conn.handle})`;
       const cleanHashtags = target.hashtags.map((tag) => tag.trim()).filter(Boolean);
 
-      const adapterResult = await this.socialPublish.publishPost({
+      const adapterResult = await socialPublish.publishPost({
         workspaceId: clip.workspaceId,
         clipId: clip.id,
         platform: target.platform,

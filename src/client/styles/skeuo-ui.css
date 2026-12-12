@@ -652,6 +652,12 @@ button:disabled {
   }
 }
 
+@media (max-width: 359px) {
+  .sv-header-actions [data-component-id="button-secondary"] > svg {
+    display: none;
+  }
+}
+
 .sv-header-signin {
   display: none;
 }
@@ -2541,6 +2547,11 @@ button:disabled {
 }
 
 /* Data Table */
+.sv-table-wrap:focus-visible {
+  outline: 2px solid var(--sv-acid-lime);
+  outline-offset: 2px;
+}
+
 .sv-table-wrap {
   width: 100%;
   overflow-x: auto;

@@ -80,6 +80,16 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
     try {
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
 
+      assert.match(await page.title(), /^Virality/);
+      const missing = await page.goto(server.baseUrl + "/no-such-page", { waitUntil: "domcontentloaded" });
+      assert.equal(missing?.status(), 404);
+      await page.getByRole("heading", { name: "Page not found" }).waitFor();
+      await page.waitForFunction(() => document.title === "Page not found | Virality");
+      assert.equal((await page.request.get(server.baseUrl + "/assets/no-such-file.js")).status(), 404);
+
+      await page.goto(server.baseUrl + "/pricing", { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => document.title === "Pricing | Virality");
+      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       const rootText = (await page.locator(".sv-root").textContent()) ?? "";
       assert.match(rootText, /One long video\. Endless short-form content\./);
       assert.match(

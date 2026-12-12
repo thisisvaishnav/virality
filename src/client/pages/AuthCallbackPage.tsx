@@ -198,7 +198,10 @@ export function AuthCallbackPage() {
             screwSize="md"
             className="sv-auth-card sv-stack-md sv-auth-layer"
           >
-            <Banner tone="danger" role="alert" title="Verification error">
+            <Typography as="h1" variant="headline-md" tone="default">
+              Verification error
+            </Typography>
+            <Banner tone="danger" role="alert">
               {errorMessage ?? "Authentication link is invalid or expired."}
             </Banner>
             <div className="sv-cluster">

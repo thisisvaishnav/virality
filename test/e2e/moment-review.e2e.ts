@@ -81,6 +81,18 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       );
       await page.setViewportSize({ width: 1280, height: 800 });
 
+      const transcript = page.getByRole("region", { name: "Transcript around moment" });
+      await page.getByRole("button", { name: "Preview moment" }).press("Tab");
+      assert.equal(
+        await transcript.evaluate((element) => document.activeElement === element &&
+          element.matches(":focus-visible") &&
+          getComputedStyle(element).outlineStyle !== "none"),
+        true,
+        "Moment transcript is reachable by keyboard with a visible focus ring"
+      );
+      await page.keyboard.press("Tab");
+      assert.equal(await transcript.evaluate((element) => document.activeElement === element), false);
+
       const inBoundaryInput = page.getByLabel("In boundary (sec)");
       await inBoundaryInput.focus();
       const inputFocus = await inBoundaryInput.evaluate((el) => ({

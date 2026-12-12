@@ -27,6 +27,7 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
+import { useProviderAvailability } from "../lib/provider-availability.js";
 import { formatPlanName, formatPriceFromCents, formatUtcDate } from "../lib/format.js";
 import "./workspaces-billing.css";
 
@@ -102,6 +103,8 @@ const LEDGER_COLUMNS: readonly DataTableColumn<MinuteLedgerEntryDto>[] = [
 export function BillingPage() {
   const { session, refreshSession } = useAuth();
   const isOwner = session?.actor.isOwner ?? false;
+  const providers = useProviderAvailability();
+  const canPurchase = providers?.billing === true;
   const [summary, setSummary] = useState<BillingSummaryDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -334,6 +337,10 @@ export function BillingPage() {
           </Banner>
         ) : null}
 
+        {providers && !canPurchase ? (
+          <Banner tone="warning">Billing purchases are unavailable. You can still view your plan and minute balance.</Banner>
+        ) : null}
+
         {/* Balance & Reset Overview */}
         <HardwareChassis
           as="section"
@@ -513,7 +520,7 @@ export function BillingPage() {
                 size="md"
                 fullWidth
                 data-testid="checkout-pro-btn"
-                disabled={busyKey !== null || isCurrentPro}
+                disabled={!canPurchase || busyKey !== null || isCurrentPro}
                 onClick={() => void handleCheckout("pro")}
               >
                 {busyKey === "plan_pro"
@@ -589,7 +596,7 @@ export function BillingPage() {
                 size="md"
                 fullWidth
                 data-testid="checkout-agency-btn"
-                disabled={busyKey !== null || isCurrentAgency}
+                disabled={!canPurchase || busyKey !== null || isCurrentAgency}
                 onClick={() => void handleCheckout("agency")}
               >
                 {busyKey === "plan_agency"
@@ -639,7 +646,7 @@ export function BillingPage() {
                       variant="tab"
                       size="sm"
                       data-testid={`buy-topup-${pack.code}`}
-                      disabled={summary.user.plan === "free_trial" || busyKey !== null}
+                      disabled={!canPurchase || summary.user.plan === "free_trial" || busyKey !== null}
                       onClick={() => void handleBuyTopup(pack.code)}
                     >
                       {busyKey === `topup_${pack.code}`
@@ -722,7 +729,7 @@ export function BillingPage() {
                 variant="lime"
                 size="md"
                 data-testid="add-extra-seats-btn"
-                disabled={summary.user.plan !== "agency" || busyKey !== null}
+                disabled={!canPurchase || summary.user.plan !== "agency" || busyKey !== null}
                 onClick={() => void handleAddSeats()}
               >
                 {busyKey === "seats"
