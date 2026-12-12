@@ -11,7 +11,10 @@ import type { TranscriptCue } from "./ports.js";
 const exec = promisify(execFile);
 const maxJsonBytes = 1024 * 1024;
 const sampleBytesPerSecond = 32_000;
-const maxWindowSec = 30 * 60;
+const maxWindowSec = 4 * 60 * 60;
+const chunkSec = 60;
+const haloSec = 3;
+const maxCues = 20_000;
 const whisperJson = z.object({
   transcription: z.array(z.object({
     offsets: z.object({ from: z.number().int(), to: z.number().int() }),
@@ -78,6 +81,8 @@ export function parseWhisperCues(json: string, start: number, end: number): Tran
 }
 
 export class LocalWhisperAdapter implements SpeechToTextPort {
+  private active = 0;
+
   constructor(private readonly options: Options) {}
 
   async transcribe(input: Request): Promise<TranscriptCue[]> {
@@ -88,12 +93,46 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end || end - start > maxWindowSec) {
       throw new Error("The speech-to-text window is outside the supported range.");
     }
+    if (this.active >= 2) throw new Error("Local speech-to-text is busy.");
+    this.active += 1;
+    const deadline = AbortSignal.timeout(30 * 60_000);
+    const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+    try {
+      const cues: TranscriptCue[] = [];
+      for (let cursor = start; cursor < end; cursor += chunkSec) {
+        signal.throwIfAborted();
+        const next = Math.min(end, cursor + chunkSec);
+        const batch = await this.transcribeChunk(
+          input, Math.max(start, cursor - haloSec), Math.min(end, next + haloSec), signal
+        );
+        for (const cue of batch) {
+          const center = (cue.startSec + cue.endSec) / 2;
+          if (center < cursor || center >= next) continue;
+          if (cue.startSec < (cues.at(-1)?.endSec ?? 0)) continue;
+          cues.push(cue);
+          if (cues.length > maxCues) throw new Error("Transcript exceeded the local cue limit.");
+        }
+        await input.onProgress?.((next - start) / (end - start));
+      }
+      return cues;
+    } catch {
+      if (input.signal?.aborted) throw new Error("Local speech-to-text was cancelled.");
+      if (deadline.aborted) throw new Error("Local speech-to-text exceeded the job time limit.");
+      throw new Error("Local speech-to-text could not process this source.");
+    } finally {
+      this.active -= 1;
+    }
+  }
+
+  private async transcribeChunk(input: Request, start: number, end: number, signal: AbortSignal): Promise<TranscriptCue[]> {
+    const { path, inputFormat } = input;
+    if (!inputFormat) throw new Error("Source input format is missing.");
     const directory = await mkdtemp(join(this.options.tempRoot ?? tmpdir(), "virality-whisper-"));
     try {
       const wav = join(directory, "input.wav");
       const output = join(directory, "segments");
       const byteLimit = Math.ceil((end - start) * sampleBytesPerSecond) + 4096;
-      const opts = { timeout: this.options.timeoutMs ?? 120_000, maxBuffer: maxJsonBytes, killSignal: "SIGKILL" } as const;
+      const opts = { timeout: this.options.timeoutMs ?? 120_000, maxBuffer: maxJsonBytes, killSignal: "SIGKILL", signal } as const;
       await exec("ffmpeg", [
         "-nostdin", "-v", "error", "-n", "-threads", "2",
         "-protocol_whitelist", "file", "-f", inputFormat,
@@ -115,9 +154,6 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
       const jsonPath = output + ".json";
       if ((await stat(jsonPath)).size > maxJsonBytes) throw new Error("Transcript exceeded the local processing limit.");
       return parseWhisperCues(await readFile(jsonPath, "utf8"), start, end);
-    } catch {
-      // Native diagnostics can contain private paths and transcript fragments.
-      throw new Error("Local speech-to-text could not process this source.");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

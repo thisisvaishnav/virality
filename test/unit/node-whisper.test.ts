@@ -57,6 +57,49 @@ describe("local Whisper", () => {
     }
   });
 
+  it.runIf(media)("streams a long fixture in bounded chunks, cleans up, and aborts native work", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-long-whisper-"));
+    try {
+      const path = join(dir, "long.mp4");
+      const binary = join(dir, "fake-whisper");
+      const tempRoot = join(dir, "scratch");
+      await mkdir(tempRoot);
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=1:d=125",
+        "-f", "lavfi", "-i", "sine=sample_rate=16000:d=125", "-c:v", "libx264", "-c:a", "aac", path]);
+      await writeFile(binary, [
+        "#!/bin/sh", "set -eu",
+        'while [ "$#" -gt 0 ]; do case "$1" in -f) wav="$2"; shift;; --output-file) output="$2"; shift;; esac; shift; done',
+        'test "$(wc -c < "$wav")" -lt 2200000',
+        'echo \'{"transcription":[{"offsets":{"from":4500,"to":5500},"text":"Test speech."}]}\' > "$output.json"'
+      ].join("\n"), { mode: 0o700 });
+      const adapter = new LocalWhisperAdapter({ binary, model: join(dir, "no-model"), tempRoot });
+      const onProgress = vi.fn(async (_fraction: number) => {});
+      const request = { ...params, path, timeframeStartSec: 0, timeframeEndSec: 125, onProgress };
+      const result = await adapter.transcribe(request);
+      expect(result.map((cue) => cue.startSec)).toEqual([4.5, 61.5, 121.5]);
+      expect(onProgress.mock.calls.map(([value]) => value)).toEqual([60 / 125, 120 / 125, 1]);
+      expect(await readdir(tempRoot)).toEqual([]);
+
+      await writeFile(binary, "#!/bin/sh\nexit 41\n");
+      await expect(adapter.transcribe(request)).rejects.toThrow("could not process");
+      expect(await readdir(tempRoot)).toEqual([]);
+
+      await writeFile(binary, "#!/bin/sh\nexec /bin/sleep 20\n");
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), 400);
+      try {
+        await expect(adapter.transcribe({ ...request, signal: abort.signal })).rejects.toThrow("cancelled");
+      } finally {
+        clearTimeout(timer);
+      }
+      const bounded = new LocalWhisperAdapter({ binary, model: join(dir, "no-model"), tempRoot, timeoutMs: 700 });
+      await expect(bounded.transcribe(request)).rejects.toThrow("could not process");
+      expect(await readdir(tempRoot)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   it.runIf(real)("recognizes actual timed speech offline on a supplied local video", async () => {
     const path = process.env.VIRALITY_STT_SAMPLE;
     if (!path) throw new Error("Set VIRALITY_STT_SAMPLE to a local MP4.");

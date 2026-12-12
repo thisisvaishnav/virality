@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createSyntheticMediaFixture } from "../../engine/test/media-fixture.js";
 import { FileSourceMediaStorage, NodeMediaUploadAdapter } from "../../src/server/adapters/node-source-media.js";
+import { LocalWhisperAdapter } from "../../src/server/adapters/node-whisper.js";
+import { NodeMediaAnalysisAdapter } from "../../src/server/adapters/node-media-analysis.js";
 import { reconcileNodeSourceStorage } from "../../src/server/adapters/node-real-media.js";
 import { bootstrapPgOwner, createPgAppHarness } from "../helpers/pg-app.js";
 
@@ -11,15 +13,21 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifec
   it("refunds a failed analysis and purges expired media without reviving it on upgrade", async () => {
     const dir = await mkdtemp(join(tmpdir(), "virality-media-lifecycle-"));
     const storage = new FileSourceMediaStorage(join(dir, "media"));
+    const path = await createSyntheticMediaFixture(dir);
+    const tempRoot = join(dir, "scratch");
+    await mkdir(tempRoot);
     const h = await createPgAppHarness({
       mediaUpload: new NodeMediaUploadAdapter(storage),
-      transcriptionScoring: { analyze: async () => { throw new Error("Synthetic analysis failure"); } }
+      transcriptionScoring: new NodeMediaAnalysisAdapter({
+        resolveSource: async () => ({ path, durationSec: 10, inputFormat: "mov" }),
+        speechToText: new LocalWhisperAdapter({ binary: "/usr/bin/false", model: join(dir, "unused-model"), tempRoot })
+      })
     });
 
     try {
       const owner = await bootstrapPgOwner(h, "media-lifecycle@example.com");
       const headers = { ...owner.headers, "content-type": "application/json" };
-      const sourceFile = await readFile(await createSyntheticMediaFixture(dir));
+      const sourceFile = await readFile(path);
       const form = new FormData();
       form.append("file", new Blob([new Uint8Array(sourceFile)], { type: "video/mp4" }), "actual.mp4");
       const upload = await h.instance.app.request("/api/sources/upload", {
@@ -31,10 +39,17 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifec
         SELECT file_path FROM sources WHERE id = ${source.id}
       `;
       expect(await storage.exists(before!.file_path)).toBe(true);
+      const details = await h.instance.services.source.getProjectDetails(project.id, owner.userId);
+      const configured = await h.instance.app.request('/api/projects/' + project.id + '/config', {
+        method: "PUT", headers,
+        body: JSON.stringify({ ...details.config, durationMode: "custom", durationMinSec: 5, durationMaxSec: 8 })
+      });
+      expect(configured.ok).toBe(true);
       const analysis = await h.instance.app.request(`/api/projects/${project.id}/analyze`, {
         method: "POST", headers, body: JSON.stringify({ clipType: "viral_clips", qualityMode: "balanced" })
       });
       expect(analysis.status).toBe(500);
+      expect(await readdir(tempRoot)).toEqual([]);
       const ledger = await h.ctx.sql<Array<{ entry_type: string; minutes_delta: number }>>`
         SELECT entry_type, minutes_delta FROM minute_ledger
         WHERE account_id = ${owner.userId} ORDER BY seq

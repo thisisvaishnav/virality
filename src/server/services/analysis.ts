@@ -524,7 +524,9 @@ export class AnalysisService {
   }
 
   async executeTranscriptionScoring(
-    context: PreparedAnalysisContext
+    context: PreparedAnalysisContext,
+    signal?: AbortSignal,
+    onProgress?: (fraction: number) => Promise<void>
   ): Promise<TranscriptionScoringResult> {
     return this.transcriptionScoring.analyze({
       sourceId: context.source.id,
@@ -540,6 +542,8 @@ export class AnalysisService {
       durationMode: context.config.durationMode,
       durationMinSec: context.config.resolvedDurationMinSec,
       durationMaxSec: context.config.resolvedDurationMaxSec,
+      signal,
+      onProgress,
       cachedCues: context.cachedCues.length > 0 ? context.cachedCues : undefined
     });
   }

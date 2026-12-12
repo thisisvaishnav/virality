@@ -131,6 +131,7 @@ export class QueueService {
   private forceCongested: boolean;
 
   private closed = false;
+  private readonly processingAbort = new AbortController();
   private processing = false;
   private currentLoopPromise: Promise<void> | null = null;
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -202,6 +203,7 @@ export class QueueService {
 
   stop(): void {
     this.closed = true;
+    this.processingAbort.abort();
     if (this.pendingTimer) {
       clearTimeout(this.pendingTimer);
       this.pendingTimer = null;
@@ -612,7 +614,18 @@ export class QueueService {
 
         if (stage.status === "transcribing") {
           analysisOutput =
-            await this.analysisService.executeTranscriptionScoring(context);
+            await this.analysisService.executeTranscriptionScoring(
+              context, this.processingAbort.signal, async (fraction) => {
+                this.processingAbort.signal.throwIfAborted();
+                if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
+                const nextProgress = stage.progressPct + Math.floor(fraction * 21);
+                await sql`
+                  UPDATE analysis_jobs
+                  SET progress_pct = GREATEST(progress_pct, ${nextProgress})
+                  WHERE id = ${job.id} AND status = 'transcribing'
+                `;
+              }
+            );
         } else if (stage.status === "scoring" && analysisOutput) {
           const filtered = await this.analysisService.filterAndRankCandidates(
             analysisOutput,
@@ -688,9 +701,6 @@ export class QueueService {
         qualifyingCount: qualifying.length
       });
     } catch (err: unknown) {
-      if (this.closed) {
-        return;
-      }
       const reason =
         err instanceof Error ? err.message : "Unexpected processing failure.";
       const failedAt = this.clock.now().toISOString();

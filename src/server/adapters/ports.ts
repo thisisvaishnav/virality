@@ -110,6 +110,8 @@ export interface TranscriptionScoringInput {
   durationMinSec: number;
   durationMaxSec: number;
   cachedCues?: TranscriptCue[];
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => Promise<void>;
 }
 
 export interface TranscriptionScoringResult {
