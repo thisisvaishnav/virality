@@ -63,6 +63,55 @@ describe("Cloudflare Worker fetch entry", () => {
     await Promise.all(pending);
   });
 
+  it("serves verified YouTube metadata, not demo titles or durations, in production", async () => {
+    const { ctx, pending } = createTestCtx();
+    const videoId = "arj7oStGLkU";
+    const request = () => new Request("https://virality.example/api/public/youtube-metadata", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://youtu.be/" + videoId })
+    });
+    const unavailable = await worker.fetch(request(), { NODE_ENV: "production" }, ctx);
+    expect(unavailable.status).toBe(422);
+    const handler = createWorkerHandler({
+      metadataFetch: async (input) => {
+        const url = new URL(String(input));
+        expect(url.hostname).toBe("youtube.googleapis.com");
+        expect(url.searchParams.get("id")).toBe(videoId);
+        return Response.json({ items: [
+          { id: videoId, snippet: { title: "Inside the mind of a master procrastinator" }, contentDetails: { duration: "PT14M4S" } }
+        ] });
+      }
+    });
+    const actual = await handler.fetch(request(), {
+      NODE_ENV: "production", YOUTUBE_METADATA_API_KEY: "synthetic-test-key"
+    }, ctx);
+    await Promise.all(pending);
+    expect(actual.status).toBe(200);
+    expect(await actual.json()).toMatchObject({
+      title: "Inside the mind of a master procrastinator",
+      thumbnailUrl: "https://i.ytimg.com/vi/arj7oStGLkU/hqdefault.jpg",
+      durationSec: 844
+    });
+  });
+
+  it("fails closed before touching production data when the Worker cannot process media", async () => {
+    const { ctx } = createTestCtx();
+    const handler = createWorkerHandler({ createPg: () => { throw new Error("Unexpected database query"); } });
+    const paths = [
+      ["/api/sources/upload", "POST"], ["/api/projects/id/analyze", "POST"],
+      ["/api/projects/id/render", "POST"], ["/api/clips/id/retry", "POST"],
+      ["/api/clips/id", "PATCH"]
+    ];
+    for (const [path, method] of paths) {
+      const result = await handler.fetch(new Request("https://virality.example" + path, { method }), {
+        NODE_ENV: "production", HYPERDRIVE: { connectionString: "postgresql://fake:fake@fake.example/db" }
+      }, ctx);
+      expect(result.status).toBe(503);
+      expect(await result.json()).toMatchObject({ error: { code: "MEDIA_RUNTIME_UNAVAILABLE" } });
+    }
+  });
+
   it("delegates non-API requests to env.ASSETS when bound", async () => {
     const { ctx, pending } = createTestCtx();
     const assetRequests: string[] = [];

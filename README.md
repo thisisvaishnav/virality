@@ -55,6 +55,22 @@ authorization, sets both `ENABLE_YTDLP=true` and
 `YOUTUBE_APPROVED_VIDEO_IDS` (comma-separated). Unsupported or unavailable
 videos fall back to manual upload. Optional caption lookup for the same approved IDs requires `YOUTUBE_ALLOW_CAPTION_LOOKUP=true`. A blocked or unavailable caption feed does not bypass access restrictions: available authorized media can use local speech-to-text or weaker audio-only suggestions. The release suite never contacts YouTube.
 
+## Production release gate
+
+The Cloudflare-only build serves the site but cannot execute Whisper and
+FFmpeg. Its production media mutations return an explicit unavailable error
+before reserving minutes. It never uses the demo YouTube metadata; official
+metadata requires the server-only `YOUTUBE_METADATA_API_KEY` binding.
+
+Do not release this branch as a Cloudflare-only upgrade for active clipping
+users. First run the Node app behind the site's same-origin reverse proxy with
+a staging database, persistent private media storage, and the configured
+Whisper model and FFmpeg. From a test account, verify one authorized source
+through Get Clips, View clips, playback and export, then verify a failed job
+refunds its reservation. Keep direct YouTube acquisition off unless the
+source is explicitly authorized and the configured provider works. Neither
+the local upload test nor the approved fixture validates live YouTube access.
+
 ## Verify with no external provider calls
 
 Set `TEST_DATABASE_URL` to a disposable local Postgres database. Install a

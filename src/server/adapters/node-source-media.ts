@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { YouTubeDataMetadataAdapter } from "./youtube-data-metadata.js";
 import { fetchYouTubeVideoInfo } from "../../../engine/src/youtube.js";
 import type {
   MediaUploadInput,
@@ -19,7 +19,6 @@ import type {
 
 const MEDIA_KEY = /^media:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
-const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
 const DEFAULT_UPLOAD_BYTES = 50 * 1024 * 1024;
 const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
 const DEFAULT_METADATA_TIMEOUT_MS = 10_000;
@@ -30,7 +29,6 @@ const MAX_DURATION_SEC = 24 * 60 * 60;
 export type SourceContainer = "mov" | "matroska";
 
 const MANUAL_UPLOAD = "Upload a copy you are authorized to use instead.";
-const YOUTUBE_UNAVAILABLE = "YouTube metadata is unavailable. " + MANUAL_UPLOAD;
 
 export class FileSourceMediaStorage {
   private readonly root: string;
@@ -311,29 +309,6 @@ export class NodeMediaUploadAdapter implements MediaUploadPort {
   }
 }
 
-function parseYouTubeId(input: string): string | null {
-  const trimmed = input.trim();
-  if (VIDEO_ID.test(trimmed)) return trimmed;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "https:" || !YOUTUBE_HOSTS.has(url.hostname) ||
-        url.username || url.password || url.port) return null;
-    const id = extractYouTubeVideoId(trimmed);
-    return id && VIDEO_ID.test(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
-
-function durationFromIso(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const parts = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(value);
-  if (!parts) return null;
-  const elapsed = Number(parts[1] ?? 0) * 86_400 + Number(parts[2] ?? 0) * 3600 +
-    Number(parts[3] ?? 0) * 60 + Number(parts[4] ?? 0);
-  return Number.isFinite(elapsed) && elapsed > 0 && elapsed <= MAX_DURATION_SEC ? Math.ceil(elapsed) : null;
-}
-
 interface DownloadedVideo {
   blob: Blob;
   dispose?(): Promise<void>;
@@ -409,40 +384,17 @@ async function downloadWithYtDlp(
 
 export class NodeYouTubeMetadataAdapter implements YouTubeMetadataPort {
   private readonly timeoutMs: number;
+  private readonly metadata: YouTubeDataMetadataAdapter;
   private readonly downloadTimeoutMs: number;
 
   constructor(private readonly options: NodeYouTubeMetadataOptions = {}) {
     this.timeoutMs = positiveLimit(options.timeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS, "metadata timeout");
+    this.metadata = new YouTubeDataMetadataAdapter({ ...options, timeoutMs: this.timeoutMs });
     this.downloadTimeoutMs = positiveLimit(options.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS, "download timeout");
   }
 
-  async inspectUrl(input: string): Promise<YouTubeMetadataResult> {
-    const videoId = parseYouTubeId(input);
-    if (!videoId) return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube URL." };
-    const apiKey = this.options.apiKey?.trim();
-    const unavailable = { ok: false, code: "metadata_unavailable", reason: YOUTUBE_UNAVAILABLE } as const;
-    if (!apiKey) return unavailable;
-    try {
-      const url = new URL("https://youtube.googleapis.com/youtube/v3/videos");
-      url.searchParams.set("part", "snippet,contentDetails");
-      url.searchParams.set("id", videoId);
-      url.searchParams.set("key", apiKey);
-      const response = await (this.options.fetcher ?? fetch)(url, {
-        redirect: "error",
-        signal: AbortSignal.timeout(this.timeoutMs)
-      });
-      if (!response.ok) return unavailable;
-      const data = await response.json() as {
-        items?: Array<{ id?: string; snippet?: { title?: string }; contentDetails?: { duration?: string } }>;
-      };
-      const video = data.items?.find((candidate) => candidate.id === videoId);
-      const title = typeof video?.snippet?.title === "string" ? video.snippet.title.trim().slice(0, 512) : "";
-      const durationSec = durationFromIso(video?.contentDetails?.duration);
-      if (!title || durationSec === null) return unavailable;
-      return { ok: true, videoId, title, durationSec, thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` };
-    } catch {
-      return unavailable;
-    }
+  inspectUrl(input: string): Promise<YouTubeMetadataResult> {
+    return this.metadata.inspectUrl(input);
   }
 
   async captions(videoId: string, language: string): Promise<TranscriptCue[]> {

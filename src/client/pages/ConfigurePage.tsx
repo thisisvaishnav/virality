@@ -515,7 +515,7 @@ export function ConfigurePage({
         : crypto.randomUUID();
       pendingAnalysis.current = { projectId, requestId };
       const queued = await api.enqueueAnalysis(projectId, requestId).catch(async (error: unknown) => {
-        if (error instanceof ApiClientError && error.status < 500) {
+        if (error instanceof ApiClientError && (error.status < 500 || error.code === "MEDIA_RUNTIME_UNAVAILABLE")) {
           pendingAnalysis.current = null;
           throw error;
         }
