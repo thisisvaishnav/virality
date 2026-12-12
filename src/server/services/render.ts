@@ -273,23 +273,11 @@ export class RenderService {
     cachedCues: TranscriptCueDto[],
     moment: MomentCandidateRow
   ): TranscriptCueDto[] {
-    const overlapping = cachedCues.filter(
-      (cue) => cue.endSec >= moment.start_sec && cue.startSec <= moment.end_sec
+    // Keep the original source timing for later edits. The renderer alone shifts
+    // it into the final clip's clock; a boundary-touching cue has zero overlap.
+    return cachedCues.filter((cue) =>
+      cue.endSec > moment.start_sec && cue.startSec < moment.end_sec
     );
-    if (overlapping.length > 0) {
-      return overlapping.map((cue) => ({
-        startSec: Math.max(moment.start_sec, cue.startSec),
-        endSec: Math.min(moment.end_sec, Math.max(moment.start_sec + 1, cue.endSec)),
-        text: cue.text
-      }));
-    }
-    return [
-      {
-        startSec: moment.start_sec,
-        endSec: moment.end_sec,
-        text: moment.transcript_excerpt || moment.summary
-      }
-    ];
   }
 
   private async getOwnedClipContext(
@@ -799,7 +787,7 @@ export class RenderService {
     const nextStart = input.startSec ?? clip.startSec;
     const nextEnd = input.endSec ?? clip.endSec;
 
-    if (nextStart < 0 || nextEnd <= nextStart) {
+    if (!Number.isFinite(nextStart) || !Number.isFinite(nextEnd) || nextStart < 0 || nextEnd <= nextStart) {
       throw new AppError(
         400,
         "INVALID_BOUNDARIES",

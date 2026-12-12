@@ -52,14 +52,16 @@ function inspect(file: string) {
   };
 }
 
-function brightTopRight(file: string, width: number, height: number): number {
+function brightPixels(
+  file: string, width: number, height: number, at = 0.25, top = 0, bottom = 0.2, left = 0.55
+): number {
   const raw = execFileSync("ffmpeg", [
-    "-v", "error", "-ss", "0.25", "-i", file, "-frames:v", "1", "-an", "-c:v", "rawvideo",
+    "-v", "error", "-ss", String(at), "-i", file, "-frames:v", "1", "-an", "-c:v", "rawvideo",
     "-threads:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"
   ], { maxBuffer: 4 * 1024 * 1024 });
   let count = 0;
-  for (let y = 0; y < height * 0.2; y += 1) {
-    for (let x = Math.floor(width * 0.55); x < width; x += 1) {
+  for (let y = Math.floor(height * top); y < height * bottom; y += 1) {
+    for (let x = Math.floor(width * left); x < width; x += 1) {
       if ((raw[y * width + x] ?? 0) > 160) count += 1;
     }
   }
@@ -99,8 +101,17 @@ describe("Node clip rendering", () => {
         expect(probe.streams[1]?.codec_name).toBe("aac");
         expect(Number(probe.format.duration)).toBeCloseTo(2, 1);
       }
-      expect(brightTopRight(trialFile, 720, 1280)).toBeGreaterThan(80);
-      expect(brightTopRight(paidFile, 1920, 1080)).toBe(0);
+      expect(brightPixels(trialFile, 720, 1280)).toBeGreaterThan(80);
+      expect(brightPixels(paidFile, 1920, 1080)).toBe(0);
+      // The VTT has a real 0.75–1.50s gap; the burned image must have it too.
+      expect(brightPixels(paidFile, 1920, 1080, 0.25, 0.72, 1, 0)).toBeGreaterThan(80);
+      expect(brightPixels(paidFile, 1920, 1080, 1, 0.72, 1, 0)).toBe(0);
+      expect(brightPixels(paidFile, 1920, 1080, 1.75, 0.72, 1, 0)).toBeGreaterThan(80);
+
+      const edited = await adapter.renderClip({ ...renderInput, startSec: 1.25, endSec: 2.75 });
+      if (!edited.ok) throw new Error(edited.reason);
+      expect(edited.vttContent).toContain("00:00:00.000 --> 00:00:00.500\\nfirst cue".replace("\\n", "\n"));
+      expect(edited.vttContent).toContain("00:00:01.250 --> 00:00:01.500");
       const tiny = await new NodeClipRenderAdapter({ resolveSource, maxOutputBytes: 256 }).renderClip(renderInput);
       expect(tiny.ok).toBe(false);
     } finally {
