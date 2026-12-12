@@ -1,3 +1,5 @@
+import type { ProcessingSourcePreview } from "../components/ProcessingSourceArtwork.js";
+import { getSourceThumbnail, getSubmittedYouTubeThumbnail } from "../lib/source-thumbnail.js";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   ASPECT_RATIOS,
@@ -72,7 +74,7 @@ export function ConfigurePage({
   onAnalysisNotStarted,
   onAnalysisQueued
 }: {
-  onStartAnalysis: () => void;
+  onStartAnalysis: (preview: ProcessingSourcePreview) => void;
   onAnalysisNotStarted: () => void;
   onAnalysisQueued: (jobId: string) => void;
 }) {
@@ -492,7 +494,17 @@ export function ConfigurePage({
     }
     analysisInFlight.current = true;
     setGeneratingClips(true);
-    onStartAnalysis();
+    const submittedUrl = sourceUrl.trim();
+    const pendingTitle = submittedUrl === session?.pendingSource?.url ? pendingInspectionTitle : null;
+    onStartAnalysis(loadedSource ? {
+      title: loadedSource.title,
+      kind: loadedSource.kind,
+      thumbnail: getSourceThumbnail(loadedSource)
+    } : {
+      title: pendingTitle ?? "YouTube video",
+      kind: "youtube",
+      thumbnail: getSubmittedYouTubeThumbnail(submittedUrl)
+    });
     let enqueued = false;
 
     try {

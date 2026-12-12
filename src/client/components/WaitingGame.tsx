@@ -328,10 +328,10 @@ export function WaitingGame({
         <div className="sv-stack-xs sv-min-0">
           <div className="sv-cluster sv-gap-sm">
             <Typography as="h2" variant="title-md" tone="default">
-              Flappy Virality
+              Play while you wait
             </Typography>
             <SkeuoBadge variant="neutral" size="sm">
-              Original · Client-only
+              Flappy Virality
             </SkeuoBadge>
           </div>
           <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
