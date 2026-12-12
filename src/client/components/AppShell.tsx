@@ -17,6 +17,7 @@ import {
 import { StudioPrimitives } from "./shadcn/primitives.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 import { DashboardWorkspaceMenu } from "./DashboardWorkspaceMenu.js";
+import "../styles/dashboard-studio.css";
 
 const DASHBOARD_RAIL_KEY = "virality.dashboardRailCollapsed";
 

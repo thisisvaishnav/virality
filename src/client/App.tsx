@@ -1,30 +1,64 @@
-import { useEffect, type ReactNode } from "react";
+import { Component, Suspense, lazy, useEffect, type ReactNode } from "react";
 import { SuspendedSeatScreen } from "./components/SuspendedSeatScreen.js";
-import { LoadingChassis } from "./components/ui/index.js";
+import "./studio-route-loading.css";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { rememberDashboardReturn } from "./lib/auth-helpers.js";
 import { navigate, useLocation } from "./lib/router.js";
-import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
-import { PublishingCalendarPage } from "./pages/PublishingCalendarPage.js";
-import { ApprovalBoardPage } from "./pages/ApprovalBoardPage.js";
-import { AuthCallbackPage } from "./pages/AuthCallbackPage.js";
-import { BillingPage } from "./pages/BillingPage.js";
-import { ClipLibraryPage } from "./pages/ClipLibraryPage.js";
-import { StudioHelpPage } from "./pages/StudioHelpPage.js";
-import { ClipGenerationRoute } from "./pages/ClipGenerationRoute.js";
-import { FaqPage } from "./pages/FaqPage.js";
-import { LandingPage } from "./pages/LandingPage.js";
-import { LoginPage } from "./pages/LoginPage.js";
-import { PublicStubPage } from "./pages/PlaceholderPages.js";
-import { PricingPage } from "./pages/PricingPage.js";
-import { PrivacyPage } from "./pages/PrivacyPage.js";
-import { ProjectReviewPage } from "./pages/ProjectReviewPage.js";
-import { ResetPasswordPage } from "./pages/ResetPasswordPage.js";
-import { SignupPage } from "./pages/SignupPage.js";
-import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
-import { WorkspacesPage } from "./pages/WorkspacesPage.js";
 
-function RequireAuth({ children }: { children: ReactNode }) {
+const loadDashboard = () => import("./pages/DashboardRoute.js").then(({ DashboardRoute }) => ({ default: DashboardRoute }));
+const DashboardRoute = lazy(loadDashboard);
+const AcceptInvitePage = lazy(() => import("./pages/AcceptInvitePage.js").then(({ AcceptInvitePage }) => ({ default: AcceptInvitePage })));
+const PublishingCalendarPage = lazy(() => import("./pages/PublishingCalendarPage.js").then(({ PublishingCalendarPage }) => ({ default: PublishingCalendarPage })));
+const ApprovalBoardPage = lazy(() => import("./pages/ApprovalBoardPage.js").then(({ ApprovalBoardPage }) => ({ default: ApprovalBoardPage })));
+const AuthCallbackPage = lazy(() => import("./pages/AuthCallbackPage.js").then(({ AuthCallbackPage }) => ({ default: AuthCallbackPage })));
+const BillingPage = lazy(() => import("./pages/BillingPage.js").then(({ BillingPage }) => ({ default: BillingPage })));
+const ClipLibraryPage = lazy(() => import("./pages/ClipLibraryPage.js").then(({ ClipLibraryPage }) => ({ default: ClipLibraryPage })));
+const StudioHelpPage = lazy(() => import("./pages/StudioHelpPage.js").then(({ StudioHelpPage }) => ({ default: StudioHelpPage })));
+const ClipGenerationRoute = lazy(() => import("./pages/ClipGenerationRoute.js").then(({ ClipGenerationRoute }) => ({ default: ClipGenerationRoute })));
+const FaqPage = lazy(() => import("./pages/FaqPage.js").then(({ FaqPage }) => ({ default: FaqPage })));
+const LandingPage = lazy(() => import("./pages/LandingPage.js").then(({ LandingPage }) => ({ default: LandingPage })));
+const LoginPage = lazy(() => import("./pages/LoginPage.js").then(({ LoginPage }) => ({ default: LoginPage })));
+const PublicStubPage = lazy(() => import("./pages/PlaceholderPages.js").then(({ PublicStubPage }) => ({ default: PublicStubPage })));
+const PricingPage = lazy(() => import("./pages/PricingPage.js").then(({ PricingPage }) => ({ default: PricingPage })));
+const PrivacyPage = lazy(() => import("./pages/PrivacyPage.js").then(({ PrivacyPage }) => ({ default: PrivacyPage })));
+const ProjectReviewPage = lazy(() => import("./pages/ProjectReviewPage.js").then(({ ProjectReviewPage }) => ({ default: ProjectReviewPage })));
+const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage.js").then(({ ResetPasswordPage }) => ({ default: ResetPasswordPage })));
+const SignupPage = lazy(() => import("./pages/SignupPage.js").then(({ SignupPage }) => ({ default: SignupPage })));
+const VerifyEmailPage = lazy(() => import("./pages/VerifyEmailPage.js").then(({ VerifyEmailPage }) => ({ default: VerifyEmailPage })));
+const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage.js").then(({ WorkspacesPage }) => ({ default: WorkspacesPage })));
+
+function RouteLoading({ studio = false }: { studio?: boolean }) {
+  return (
+    <main className="sv-route-loading" data-testid="route-loading" role="status" aria-live="polite">
+      <div className="sv-route-loading-inner">
+        <span>{studio ? "Loading Studio…" : "Loading Virality…"}</span>
+        {studio ? <div className="sv-route-loading-panel" aria-hidden="true" /> : null}
+      </div>
+    </main>
+  );
+}
+
+class RouteLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="sv-route-loading">
+        <div className="sv-route-loading-inner">
+          <p role="alert">Virality couldn’t open this page.</p>
+          <button type="button" onClick={() => window.location.reload()}>Reload page</button>
+        </div>
+      </main>
+    );
+  }
+}
+
+function RequireAuth({ children, warmDashboard = false }: { children: ReactNode; warmDashboard?: boolean }) {
   const { session, loading, suspendedError, logout } = useAuth();
   const { pathname, search, hash } = useLocation();
 
@@ -35,17 +69,13 @@ function RequireAuth({ children }: { children: ReactNode }) {
     }
   }, [hash, loading, pathname, search, session, suspendedError]);
 
-  if (loading) {
-    return (
-      <div className="sv-root">
-        <main className="sv-auth-wrap">
-          <div className="sv-auth-stage-sm">
-            <LoadingChassis label="Loading Workspace..." />
-          </div>
-        </main>
-      </div>
-    );
-  }
+  useEffect(() => {
+    // Code-only warm-up in parallel with session lookup. The component cannot
+    // mount or fetch Workspace data until RequireAuth has verified the session.
+    if (loading && warmDashboard) void loadDashboard().catch(() => {});
+  }, [loading, warmDashboard]);
+
+  if (loading) return <RouteLoading studio />;
 
   if (suspendedError) {
     return (
@@ -73,11 +103,12 @@ function RouterView() {
   const { pathname } = useLocation();
 
   const jobMatch = pathname.match(/^\/dashboard\/jobs\/([^/]+)$/);
-  if (jobMatch || pathname === "/dashboard/configure" || pathname === "/dashboard") {
+  if (pathname === "/dashboard") return <RequireAuth warmDashboard><DashboardRoute /></RequireAuth>;
+  if (jobMatch || pathname === "/dashboard/configure") {
     const jobId = jobMatch ? decodeURIComponent(jobMatch[1]!) : undefined;
     return (
       <RequireAuth>
-        <ClipGenerationRoute jobId={jobId} dashboard={pathname === "/dashboard"} />
+        <ClipGenerationRoute jobId={jobId} />
       </RequireAuth>
     );
   }
@@ -159,10 +190,18 @@ function RouterView() {
   }
 }
 
-export function App() {
+function RouterOutlet() {
+  const { pathname } = useLocation();
+  const studio = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   return (
-    <AuthProvider>
-      <RouterView />
-    </AuthProvider>
+    <RouteLoadBoundary>
+      <Suspense fallback={<RouteLoading studio={studio} />}>
+        <RouterView />
+      </Suspense>
+    </RouteLoadBoundary>
   );
+}
+
+export function App() {
+  return <AuthProvider><RouterOutlet /></AuthProvider>;
 }

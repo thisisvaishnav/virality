@@ -30,7 +30,6 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
-import "./dashboard-home.css";
 
 function ProjectRetentionBadges({ project }: { project: ProjectDto }) {
   if (project.isTrial) {
