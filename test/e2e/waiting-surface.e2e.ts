@@ -256,6 +256,20 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await gate.waitForTranscribe();
       await page.getByTestId("waiting-game-card").waitFor({ state: "visible" });
 
+      await page.getByRole("navigation", { name: "Breadcrumb" }).waitFor({ state: "visible" });
+      assert.equal(await page.getByTestId("app-header").getByRole("link", { name: "Home · Dashboard" }).isVisible(), true);
+      const stageCard = page.getByTestId("job-stage-card");
+      const gameCard = page.getByTestId("waiting-game-card");
+      let [stageBounds, gameBounds] = await Promise.all([stageCard.boundingBox(), gameCard.boundingBox()]);
+      assert.ok(stageBounds && gameBounds && stageBounds.x + stageBounds.width < gameBounds.x,
+        "Desktop processing card and game must sit side by side");
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 844 });
+      [stageBounds, gameBounds] = await Promise.all([stageCard.boundingBox(), gameCard.boundingBox()]);
+      assert.ok(stageBounds && gameBounds && stageBounds.y + stageBounds.height < gameBounds.y,
+        "Mobile must show processing progress before the game");
+      if (desktop) await page.setViewportSize(desktop);
+
       // Verify WaitingGame skeuomorphic chassis, palette, focus ring, and 375px mobile zero overflow
       const gameHardware = await page.evaluate(() => {
         const card = document.querySelector('[data-testid="waiting-game-card"]');

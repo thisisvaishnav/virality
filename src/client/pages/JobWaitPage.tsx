@@ -226,7 +226,13 @@ export function JobWaitPage({
             Reconnecting to processing status…
           </Banner>
         ) : null}
-        <div className="sv-row-between sv-row-wrap sv-gap-lg">
+        <section className="sv-job-source" aria-labelledby="job-project-title">
+          <div className="sv-job-source-media">
+            {source.thumbnailUrl ? <img key={source.thumbnailUrl} src={source.thumbnailUrl}
+              alt="" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+            <span className="sv-job-source-tag">{source.kind === "youtube" ? "YouTube source" : "Uploaded source"}</span>
+          </div>
+          <div className="sv-job-source-body sv-row-between sv-row-wrap sv-gap-lg">
           <div className="sv-stack-xs sv-min-0">
             <div className="sv-cluster sv-gap-sm">
               <SkeuoBadge variant="lime" size="sm" data-testid="job-tier-badge">
@@ -237,9 +243,9 @@ export function JobWaitPage({
                 {source.kind === "youtube" ? "YouTube" : "Uploaded file"}
               </SkeuoBadge>
             </div>
-            <Typography as="h1" variant="headline-md" tone="default" className="sv-wrap-anywhere">
+            <h1 id="job-project-title" className="sv-type-headline-md sv-tone-default sv-wrap-anywhere">
               {project.title}
-            </Typography>
+            </h1>
           </div>
 
           <div className="sv-cluster sv-gap-sm">
@@ -265,7 +271,8 @@ export function JobWaitPage({
               Back to Dashboard
             </SkeuoButton>
           </div>
-        </div>
+          </div>
+        </section>
 
         {isCompleted ? (
           <HardwareChassis

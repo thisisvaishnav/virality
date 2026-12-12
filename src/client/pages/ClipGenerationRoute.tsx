@@ -4,11 +4,12 @@ import { AppShell } from "../components/AppShell.js";
 import { LoadingChassis } from "../components/ui/index.js";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { navigate } from "../lib/router.js";
+import { Link, navigate } from "../lib/router.js";
 import { loadWaitingGame, preloadWaitingGame } from "../lib/waiting-game-loader.js";
 import { DashboardPage } from "./DashboardPage.js";
 import { ConfigurePage } from "./ConfigurePage.js";
 import { JobWaitPage } from "./JobWaitPage.js";
+import "./job-studio.css";
 
 const LazyWaitingGame = lazy(loadWaitingGame);
 
@@ -101,17 +102,26 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   };
 
   return (
-    <AppShell dashboard={!jobId}>
+    <AppShell dashboard>
       {(remainingMinutes) => (
-        <>
-          {starting || showGame ? (
-            <div className="sv-stack-lg sv-wait-layout">
-              {starting ? (
-                <div ref={startingStatus} tabIndex={-1} role="status" data-testid="clip-analysis-starting">
-                  <LoadingChassis label="Starting clip analysis..." />
-                </div>
-              ) : null}
-              {showGame ? (
+        <div className={jobId || starting ? "sv-job-studio" : undefined}>
+          {jobId || starting ? (
+            <nav aria-label="Breadcrumb" className="sv-job-breadcrumb">
+              <Link to="/app">Dashboard</Link><span aria-hidden="true">/</span>
+              <Link to="/app/library">Clips</Link><span aria-hidden="true">/</span>
+              <span aria-current="page">Processing</span>
+            </nav>
+          ) : null}
+          <div className={jobId || starting ? "sv-job-columns" : undefined}>
+          {jobId ? (
+            <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} />
+          ) : starting ? (
+            <div ref={startingStatus} tabIndex={-1} role="status" data-testid="clip-analysis-starting">
+              <LoadingChassis label="Starting clip analysis..." />
+            </div>
+          ) : null}
+          {showGame ? (
+            <aside className="sv-job-game" aria-label="Waiting game">
                 <GameBoundary key={starting || completesLaunch ? "current-launch" : jobId}>
                   <Suspense fallback={<LoadingChassis label="Loading waiting mini-game..." />}>
                     <LazyWaitingGame
@@ -122,19 +132,17 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
                     />
                   </Suspense>
                 </GameBoundary>
-              ) : null}
-            </div>
+            </aside>
           ) : null}
-          {jobId ? (
-            <JobWaitPage key={jobId} jobId={jobId} reportStatus={reportStatus} />
-          ) : (
+          </div>
+          {!jobId ? (
             <div hidden={starting}>
               {dashboard ? <DashboardPage key={workspaceId} remainingMinutes={remainingMinutes} /> : (
                 <ConfigurePage key={workspaceId} {...launchHandlers} />
               )}
             </div>
-          )}
-        </>
+          ) : null}
+        </div>
       )}
     </AppShell>
   );
