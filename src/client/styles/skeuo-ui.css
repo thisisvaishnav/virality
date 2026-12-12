@@ -3418,6 +3418,11 @@ button:disabled {
   text-align: center;
 }
 
+.sv-waiting-game-overlay-completed {
+  background: rgba(7, 7, 7, 0.72);
+  backdrop-filter: none;
+}
+
 /* Out of Minutes Modal */
 
 .sv-oom-grid {
