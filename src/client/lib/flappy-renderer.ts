@@ -10,9 +10,9 @@ const PIPE_CAP_RADIUS = 5;
 const GROUND_STRIPE_SPACING = 24;
 
 const PALETTE = {
-  skyBackdrop: "#070707",
-  skyTint: "rgba(184, 248, 66, 0.03)",
-  gridStroke: "rgba(184, 248, 66, 0.05)",
+  skyBackdrop: "#10182f",
+  skyTint: "#1a2643",
+  gridStroke: "rgba(161, 180, 221, 0.09)",
   waveformFill: "rgba(184, 248, 66, 0.12)",
   pipeShaftFill: "#1f3208",
   pipeShaftHighlight: "rgba(184, 248, 66, 0.18)",
@@ -100,6 +100,28 @@ export function drawFlappyFrame(
   ctx.fillRect(0, 0, worldWidth, worldHeight);
   ctx.fillStyle = PALETTE.skyTint;
   ctx.fillRect(0, groundTopY * 0.5, worldWidth, groundTopY * 0.5);
+
+  ctx.fillStyle = "#f0eddb";
+  ctx.beginPath();
+  ctx.arc(worldWidth * .74, groundTopY * .24, worldWidth * .08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#7790ba";
+  for (let star = 0; star < 27; star += 1) {
+    const x = (star * 83 + 17) % worldWidth;
+    const y = (star * 53 + 12) % Math.floor(groundTopY * .68);
+    ctx.fillRect(x, y, star % 3 === 0 ? 2 : 1, 1);
+  }
+  for (const [depth, color] of [[.66, "#263454"], [.80, "#1e2c49"]] as const) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, groundTopY);
+    for (let x = 0; x <= worldWidth; x += worldWidth / 24) {
+      ctx.lineTo(x, groundTopY * depth + Math.sin(x / worldWidth * Math.PI * 3 + depth * 7) * groundTopY * .07);
+    }
+    ctx.lineTo(worldWidth, groundTopY);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Subtle scrolling grid
   ctx.strokeStyle = PALETTE.gridStroke;
