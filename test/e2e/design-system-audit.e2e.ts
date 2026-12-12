@@ -33,6 +33,7 @@ const WORKSPACE_ROUTES = [
   "/dashboard/workspaces",
   "/dashboard/billing",
   "/dashboard/board",
+  "/dashboard/calendar",
   "/dashboard/library",
   "/dashboard/library/favorites",
   "/dashboard/settings",
@@ -167,7 +168,7 @@ async function auditRouteAtViewport(
   );
   const isStudioSettings = route === "/dashboard/workspaces" || route === "/dashboard/billing";
   const usesStudioSidebar = route === "/dashboard" || route === "/dashboard/configure" || route.startsWith("/dashboard/jobs/") ||
-    route.startsWith("/dashboard/library") || route === "/dashboard/settings" || route === "/dashboard/report-issue" || isStudioSettings;
+    route.startsWith("/dashboard/library") || route === "/dashboard/settings" || route === "/dashboard/calendar" || route === "/dashboard/report-issue" || isStudioSettings;
   if (WORKSPACE_ROUTES.some((candidate) => candidate === route)) {
     assert.ok(await page.locator('main [data-slot="card"]').count(), "[" + viewport.label + " " + route + "] expected a shared studio Card");
     if (route === "/dashboard/configure") {
