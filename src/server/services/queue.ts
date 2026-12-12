@@ -400,6 +400,10 @@ export class QueueService {
     this.postEnqueueTasks.add(task);
   }
 
+  resumeQueuedWork(job: AnalysisJobDto): void {
+    if (this.autoStart && job.status === "queued") this.startBackgroundProcessing();
+  }
+
   async getJobStatus(
     jobId: string,
     userId: string,
@@ -421,7 +425,7 @@ export class QueueService {
     }
 
     const job = toAnalysisJobDto(rawJob);
-    const details = await this.sourceService.getProjectDetails(job.projectId, userId);
+    const details = await this.sourceService.getProjectAndSource(job.projectId, userId);
 
     let hideWaitingGame = false;
     if (seatId !== null && isUuid(seatId)) {
@@ -542,8 +546,13 @@ export class QueueService {
     }
     const sql = this.pg;
 
+    const startedAt = this.clock.now().toISOString();
     const rows = await sql`
-      SELECT * FROM analysis_jobs WHERE id = ${jobId} LIMIT 1
+      UPDATE analysis_jobs
+      SET status = 'fetching', friendly_stage = 'Fetching video',
+          started_at = COALESCE(started_at, ${startedAt})
+      WHERE id = ${jobId} AND status = 'queued'
+      RETURNING *
     `;
     const raw = rows[0] as
       | (Record<string, unknown> & {
@@ -562,27 +571,6 @@ export class QueueService {
       ? (unwrappedMeta as JobBillingMeta)
       : { monthlyReserved: reservedMinutes, topupAllocations: [], renderRefundedMinutes: 0 };
 
-    const context = await this.analysisService.prepareAnalysisContext({
-      projectId: job.projectId,
-      userId: job.userId,
-      validateTrial: false
-    });
-    if (this.closed) {
-      return;
-    }
-
-    const startedAt = this.clock.now().toISOString();
-    await sql`
-      UPDATE analysis_jobs
-      SET started_at = COALESCE(started_at, ${startedAt})
-      WHERE id = ${job.id}
-    `;
-    await sql`
-      UPDATE projects
-      SET status = 'processing'
-      WHERE id = ${job.projectId} AND account_id = ${job.userId}
-    `;
-
     const delayMs = this.getStageDelayMsForTier(job.queueTier, job.isCongested);
 
     let analysisOutput: TranscriptionScoringResult | null = null;
@@ -593,6 +581,17 @@ export class QueueService {
     let weaker: FilteredCandidates["weaker"] = [];
 
     try {
+      const context = await this.analysisService.prepareAnalysisContext({
+        projectId: job.projectId,
+        userId: job.userId,
+        validateTrial: false
+      });
+      if (this.closed) return;
+      await sql`
+        UPDATE projects SET status = 'processing'
+        WHERE id = ${job.projectId} AND account_id = ${job.userId}
+          AND status IN ('queued', 'processing')
+      `;
       for (const stage of PIPELINE_STAGES) {
         if (this.closed) {
           return;
@@ -729,11 +728,16 @@ export class QueueService {
           );
         });
 
-        await this.analysisService.restoreTrialAttemptOnFailure({
-          userId: job.userId,
-          projectId: job.projectId,
-          sourceId: context.source.id
-        });
+        const [project] = await sql<Array<{ source_id: string }>>`
+          SELECT source_id FROM projects WHERE id = ${job.projectId} AND account_id = ${job.userId}
+        `;
+        if (project) {
+          await this.analysisService.restoreTrialAttemptOnFailure({
+            userId: job.userId,
+            projectId: job.projectId,
+            sourceId: project.source_id
+          });
+        }
 
         await this.analytics.track({
           userId: job.userId,

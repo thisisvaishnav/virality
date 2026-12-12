@@ -111,6 +111,36 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
     }
   });
 
+  it("reports failure and refunds the reservation when the source disappears before analysis", async () => {
+    const owner = await createOwnerWithPlan(harness, "expired.queue@example.com", "pro");
+    const source = await ingestVideo(harness, owner.headers, "https://youtu.be/expired0001");
+    const accepted = await harness.instance.app.request(`/api/projects/${source.projectId}/analyze`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ async: true })
+    });
+    expect(accepted.status).toBe(202);
+    const { job } = (await accepted.json()) as { job: { id: string; billedMinutes: number } };
+    expect(job.billedMinutes).toBeGreaterThan(0);
+    await harness.instance.waitForBackgroundTasks();
+    await harness.ctx.sql`UPDATE sources SET status = 'expired' WHERE id = ${source.sourceId}`;
+    await expect(harness.instance.services.queue.runJobById(job.id)).resolves.toBeUndefined();
+    const response = await harness.instance.app.request(`/api/jobs/${job.id}`, { headers: owner.headers });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as { job: { status: string } };
+    expect(result.job.status).toBe("failed");
+    const rows = await harness.ctx.sql`
+      SELECT status, settled_minutes FROM analysis_jobs WHERE id = ${job.id}
+    `;
+    expect(rows[0]).toMatchObject({ status: "failed", settled_minutes: 0 });
+    const refunds = await harness.ctx.sql`
+      SELECT minutes_delta FROM minute_ledger
+      WHERE account_id = ${owner.userId} AND entry_type = 'refund'
+    `;
+    expect(refunds.map((row) => row.minutes_delta)).toEqual([job.billedMinutes]);
+    expect(await harness.instance.services.queue.stepNextJob()).toBeNull();
+  });
+
   it("orders Agency > Pro > Free under congestion while keeping normal-load speed equal across Pro and Agency", async () => {
     const freeUser = await createOwnerWithPlan(harness, "free.queue@example.com", "free_trial");
     const proUser = await createOwnerWithPlan(harness, "pro.queue@example.com", "pro");

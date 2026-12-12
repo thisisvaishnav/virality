@@ -647,6 +647,12 @@ export class SourceService {
     return rows.map((row) => toProjectDto(row, nowMs));
   }
 
+  async getProjectAndSource(projectId: string, userId: string): Promise<{ project: ProjectDto; source: SourceDto }> {
+    const project = await this.getProjectRow(projectId, userId);
+    const source = await this.getSourceForProjectRow(project.sourceId, userId);
+    return { project, source };
+  }
+
   async getProjectDetails(
     projectId: string,
     userId: string
@@ -657,8 +663,7 @@ export class SourceService {
     costPreview: ConfigureContextDto["costPreview"];
     balance: ConfigureContextDto["balance"];
   }> {
-    const project = await this.getProjectRow(projectId, userId);
-    const source = await this.getSourceForProjectRow(project.sourceId, userId);
+    const { project, source } = await this.getProjectAndSource(projectId, userId);
     const workspace = await this.resolveWorkspace(userId, project.workspaceId);
     const sql = requirePg(this.pg);
 
