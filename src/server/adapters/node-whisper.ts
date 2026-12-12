@@ -16,6 +16,7 @@ const chunkSec = 60;
 const haloSec = 3;
 const maxCues = 20_000;
 const whisperJson = z.object({
+  model: z.object({ multilingual: z.boolean() }).partial().optional(),
   transcription: z.array(z.object({
     offsets: z.object({ from: z.number().int(), to: z.number().int() }),
     text: z.string()
@@ -28,6 +29,7 @@ interface Options {
   model: string;
   tempRoot?: string;
   timeoutMs?: number;
+  shutdownSignal?: AbortSignal;
 }
 
 async function usableFile(path: string, mode: number): Promise<boolean> {
@@ -42,7 +44,8 @@ async function usableFile(path: string, mode: number): Promise<boolean> {
 
 export async function createLocalSpeechToText(
   env: NodeJS.ProcessEnv,
-  report: (message: string) => void = console.info
+  report: (message: string) => void = console.info,
+  shutdownSignal?: AbortSignal
 ): Promise<SpeechToTextPort> {
   const disabled = (reason: string) => {
     report(reason);
@@ -60,14 +63,15 @@ export async function createLocalSpeechToText(
   for (const binary of candidates) {
     if (await usableFile(binary, constants.X_OK)) {
       report("Local speech-to-text enabled.");
-      return new LocalWhisperAdapter({ binary, model });
+      return new LocalWhisperAdapter({ binary, model, shutdownSignal });
     }
   }
   return disabled("Local speech-to-text unavailable: executable WHISPER_BIN not found.");
 }
 
-export function parseWhisperCues(json: string, start: number, end: number): TranscriptCue[] {
-  const { transcription } = whisperJson.parse(JSON.parse(json));
+export function parseWhisperCues(json: string, start: number, end: number, language = "auto"): TranscriptCue[] {
+  const { transcription, model } = whisperJson.parse(JSON.parse(json));
+  if (model?.multilingual === false && language !== "en" && language !== "auto") return [];
   const cues: TranscriptCue[] = [];
   for (const { offsets, text: raw } of transcription) {
     const text = raw.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim();
@@ -78,6 +82,26 @@ export function parseWhisperCues(json: string, start: number, end: number): Tran
     cues.push({ startSec, endSec, text: text.slice(0, 1_000) });
   }
   return cues.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+}
+
+function hasAudiblePcm(wav: Buffer): boolean {
+  // This WAV is written by our own PCM FFmpeg command. Skip its optional metadata chunks.
+  if (wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") {
+    throw new Error("Invalid extracted WAV.");
+  }
+  for (let offset = 12; offset + 8 <= wav.length;) {
+    const size = wav.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (start + size > wav.length) throw new Error("Truncated extracted WAV.");
+    if (wav.toString("ascii", offset, offset + 4) === "data") {
+      for (let i = start; i + 1 < start + size; i += 2) {
+        if (Math.abs(wav.readInt16LE(i)) > 16) return true;
+      }
+      return false;
+    }
+    offset = start + size + (size % 2);
+  }
+  return false;
 }
 
 export class LocalWhisperAdapter implements SpeechToTextPort {
@@ -96,7 +120,8 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
     if (this.active >= 2) throw new Error("Local speech-to-text is busy.");
     this.active += 1;
     const deadline = AbortSignal.timeout(30 * 60_000);
-    const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+    const signal = AbortSignal.any([deadline, ...(input.signal ? [input.signal] : []),
+      ...(this.options.shutdownSignal ? [this.options.shutdownSignal] : [])]);
     try {
       const cues: TranscriptCue[] = [];
       for (let cursor = start; cursor < end; cursor += chunkSec) {
@@ -116,7 +141,7 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
       }
       return cues;
     } catch {
-      if (input.signal?.aborted) throw new Error("Local speech-to-text was cancelled.");
+      if (input.signal?.aborted || this.options.shutdownSignal?.aborted) throw new Error("Local speech-to-text was cancelled.");
       if (deadline.aborted) throw new Error("Local speech-to-text exceeded the job time limit.");
       throw new Error("Local speech-to-text could not process this source.");
     } finally {
@@ -145,6 +170,7 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
       const wavSize = (await stat(wav)).size;
       if (wavSize <= 100) return [];
       if (wavSize > byteLimit) throw new Error("Audio exceeded the local processing limit.");
+      if (!hasAudiblePcm(await readFile(wav))) return [];
       const requested = input.language.toLowerCase().split("-")[0] ?? "auto";
       const language = /^[a-z]{2,3}$/u.test(requested) && requested !== "all" ? requested : "auto";
       await exec(this.options.binary, [
@@ -153,7 +179,7 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
       ], opts);
       const jsonPath = output + ".json";
       if ((await stat(jsonPath)).size > maxJsonBytes) throw new Error("Transcript exceeded the local processing limit.");
-      return parseWhisperCues(await readFile(jsonPath, "utf8"), start, end);
+      return parseWhisperCues(await readFile(jsonPath, "utf8"), start, end, language);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

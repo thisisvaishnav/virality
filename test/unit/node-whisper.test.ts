@@ -25,6 +25,12 @@ describe("local Whisper", () => {
     expect(() => parseWhisperCues('{"transcription":[{"text":"bad"}]}', 0, 1)).toThrow();
   });
 
+  it("does not return English-only output for explicitly unsupported language", () => {
+    const englishOnly = JSON.stringify({ ...JSON.parse(json), model: { multilingual: false } });
+    expect(parseWhisperCues(englishOnly, 0, 3, "hi")).toEqual([]);
+    expect(parseWhisperCues(englishOnly, 0, 3, "en")).toHaveLength(2);
+  });
+
   it("reports disabled STT and returns no cues when configuration is missing", async () => {
     const report = vi.fn();
     const adapter = await createLocalSpeechToText({ WHISPER_MODEL_PATH: "/missing-model.ggml" }, report);
@@ -99,6 +105,25 @@ describe("local Whisper", () => {
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  it.runIf(media)("skips Whisper on silent audio and rejects corrupt source bytes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-silent-whisper-"));
+    try {
+      const silent = join(dir, "silence.mp4");
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=1:d=5",
+        "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=5", "-c:v", "libx264", "-c:a", "aac", silent]);
+      const tempRoot = join(dir, "scratch");
+      await mkdir(tempRoot);
+      const adapter = new LocalWhisperAdapter({ binary: "/usr/bin/false", model: join(dir, "unused"), tempRoot });
+      await expect(adapter.transcribe({ ...params, path: silent })).resolves.toEqual([]);
+      const corrupt = join(dir, "invalid.mp4");
+      await writeFile(corrupt, "not a video");
+      await expect(adapter.transcribe({ ...params, path: corrupt })).rejects.toThrow("could not process");
+      expect(await readdir(tempRoot)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it.runIf(real)("recognizes actual timed speech offline on a supplied local video", async () => {
     const path = process.env.VIRALITY_STT_SAMPLE;

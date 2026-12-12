@@ -14,8 +14,9 @@ const mode = process.env.VIRALITY_MEDIA_MODE ?? "stub";
 if (mode !== "stub" && mode !== "node") {
   throw new Error("VIRALITY_MEDIA_MODE must be stub or node in the Node app.");
 }
+const lifetime = new AbortController();
 const nodeMedia = mode === "node" ? makeNodeMediaAdapters(pg, {
-  speechToText: await createLocalSpeechToText(process.env),
+  speechToText: await createLocalSpeechToText(process.env, console.info, lifetime.signal),
   rootDir: resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media"),
   youtube: {
     apiKey: process.env.YOUTUBE_METADATA_API_KEY,
@@ -28,16 +29,39 @@ const nodeMedia = mode === "node" ? makeNodeMediaAdapters(pg, {
 
 const instance = createApp({ pg, ...nodeMedia?.overrides });
 
-serve({
+const httpServer = serve({
   fetch: instance.app.fetch,
   port,
   hostname: "127.0.0.1"
 });
 
+let shuttingDown = false;
+async function shutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const deadline = setTimeout(() => process.exit(1), 20_000);
+  deadline.unref();
+  lifetime.abort();
+  instance.close();
+  try {
+    await Promise.all([
+      new Promise<void>((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve())),
+      instance.waitForBackgroundTasks()
+    ]);
+    await pg.end({ timeout: 5 });
+    clearTimeout(deadline);
+  } catch {
+    console.warn("Local shutdown did not finish cleanly.");
+    process.exitCode = 1;
+  }
+}
+process.once("SIGINT", () => { void shutdown(); });
+process.once("SIGTERM", () => { void shutdown(); });
+
 if (nodeMedia) {
   let cleaning = false;
   const clean = async () => {
-    if (cleaning) return;
+    if (cleaning || shuttingDown) return;
     cleaning = true;
     try {
       await reconcileNodeSourceStorage(instance, pg, nodeMedia.storage, instance.services.clock.now());

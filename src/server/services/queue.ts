@@ -534,12 +534,15 @@ export class QueueService {
     const sql = this.pg;
 
     const rows = await sql`
-      SELECT * FROM analysis_jobs WHERE id = ${jobId} LIMIT 1
+      SELECT aj.*, p.source_id AS processing_source_id FROM analysis_jobs aj
+      JOIN projects p ON p.id = aj.project_id AND p.account_id = aj.account_id
+      WHERE aj.id = ${jobId} AND aj.status = 'queued' LIMIT 1
     `;
     const raw = rows[0] as
       | (Record<string, unknown> & {
           reserved_minutes?: number;
           billing_meta?: unknown;
+          processing_source_id: string;
         })
       | undefined;
     if (!raw || this.closed) {
@@ -553,27 +556,6 @@ export class QueueService {
       ? (unwrappedMeta as JobBillingMeta)
       : { monthlyReserved: reservedMinutes, topupAllocations: [], renderRefundedMinutes: 0 };
 
-    const context = await this.analysisService.prepareAnalysisContext({
-      projectId: job.projectId,
-      userId: job.userId,
-      validateTrial: false
-    });
-    if (this.closed) {
-      return;
-    }
-
-    const startedAt = this.clock.now().toISOString();
-    await sql`
-      UPDATE analysis_jobs
-      SET started_at = COALESCE(started_at, ${startedAt})
-      WHERE id = ${job.id}
-    `;
-    await sql`
-      UPDATE projects
-      SET status = 'processing'
-      WHERE id = ${job.projectId} AND account_id = ${job.userId}
-    `;
-
     const delayMs = this.getStageDelayMsForTier(job.queueTier, job.isCongested);
 
     let analysisOutput: TranscriptionScoringResult | null = null;
@@ -583,11 +565,27 @@ export class QueueService {
     let qualifying: FilteredCandidates["qualifying"] = [];
     let weaker: FilteredCandidates["weaker"] = [];
 
+    let settled = false;
     try {
+      const claimed = await sql`
+        UPDATE analysis_jobs
+        SET started_at = COALESCE(started_at, ${this.clock.now().toISOString()}),
+            status = 'fetching'
+        WHERE id = ${job.id} AND status = 'queued'
+        RETURNING id
+      `;
+      if (claimed.length === 0) return;
+      this.processingAbort.signal.throwIfAborted();
+      const context = await this.analysisService.prepareAnalysisContext({
+        projectId: job.projectId, userId: job.userId, validateTrial: false
+      });
+      this.processingAbort.signal.throwIfAborted();
+      await sql`
+        UPDATE projects SET status = 'processing'
+        WHERE id = ${job.projectId} AND account_id = ${job.userId}
+      `;
       for (const stage of PIPELINE_STAGES) {
-        if (this.closed) {
-          return;
-        }
+        this.processingAbort.signal.throwIfAborted();
 
         const detail = this.buildStageTechnicalDetail(
           stage.status,
@@ -654,9 +652,7 @@ export class QueueService {
         await this.waitDelay(delayMs);
       }
 
-      if (this.closed) {
-        return;
-      }
+      this.processingAbort.signal.throwIfAborted();
 
       const completedAt = this.clock.now().toISOString();
       await runPgTransaction(sql, async (tx) => {
@@ -683,6 +679,7 @@ export class QueueService {
         );
       });
 
+      settled = true;
       await this.recalculateQueueMetrics();
       if (this.closed) {
         return;
@@ -701,12 +698,16 @@ export class QueueService {
         qualifyingCount: qualifying.length
       });
     } catch (err: unknown) {
-      const reason =
-        err instanceof Error ? err.message : "Unexpected processing failure.";
+      if (settled) {
+        console.warn("Analysis completed, but a post-completion action failed.");
+        return;
+      }
+      const reason = this.processingAbort.signal.aborted ? "Analysis was cancelled during local shutdown."
+        : err instanceof Error ? err.message : "Unexpected processing failure.";
       const failedAt = this.clock.now().toISOString();
       try {
-        await runPgTransaction(sql, async (tx) => {
-          await tx`
+        const failed = await runPgTransaction(sql, async (tx) => {
+          const updated = await tx`
             UPDATE analysis_jobs
             SET status = 'failed',
                 friendly_stage = 'Processing failed',
@@ -715,8 +716,10 @@ export class QueueService {
                 eta_seconds = 0,
                 settled_minutes = 0,
                 completed_at = ${failedAt}
-            WHERE id = ${job.id}
+            WHERE id = ${job.id} AND status NOT IN ('completed', 'failed')
+            RETURNING id
           `;
+          if (updated.length === 0) return false;
 
           await this.analysisService.refundMinutesForJob(
             job.userId,
@@ -726,12 +729,14 @@ export class QueueService {
             "Automatic refund after Virality background processing failure",
             tx
           );
+          return true;
         });
+        if (!failed) return;
 
         await this.analysisService.restoreTrialAttemptOnFailure({
           userId: job.userId,
           projectId: job.projectId,
-          sourceId: context.source.id
+          sourceId: raw.processing_source_id
         });
 
         await this.analytics.track({
