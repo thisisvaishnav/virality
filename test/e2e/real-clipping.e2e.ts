@@ -22,11 +22,11 @@ const firstCue = "Why do most people never test their own clip workflow?";
 const secondCue = "Here are three simple steps to actually fix that without paying for another editing tool.";
 const processLimits = { timeout: 30_000, maxBuffer: 1024 * 1024 };
 
-async function makeFixture(path: string, color: "red" | "blue"): Promise<void> {
+async function makeFixture(path: string, color: "red" | "blue", seconds = sourceDurationSec): Promise<void> {
   await exec("ffmpeg", [
     "-v", "error", "-nostdin",
-    "-f", "lavfi", "-i", `color=c=${color}:s=320x180:r=24:d=${sourceDurationSec}`,
-    "-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${sourceDurationSec}`,
+    "-f", "lavfi", "-i", `color=c=${color}:s=320x180:r=24:d=${seconds}`,
+    "-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${seconds}`,
     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", path
   ], processLimits);
 }
@@ -34,7 +34,7 @@ async function makeFixture(path: string, color: "red" | "blue"): Promise<void> {
 async function validatePlayableMedia(
   page: Page,
   path: string,
-  flow: { height: number; color: "red" | "blue" }
+  flow: { height: number; color: "red" | "blue"; duration: number }
 ): Promise<void> {
   const { stdout } = await exec("ffprobe", [
     "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height",
@@ -49,7 +49,7 @@ async function validatePlayableMedia(
   assert.equal(videoStream.height, flow.height);
   assert.equal(videoStream.width, flow.height * 9 / 16);
   assert.equal(report.streams.find((stream) => stream.codec_type === "audio")?.codec_name, "aac");
-  assert.ok(Math.abs(Number(report.format.duration) - 7) <= 0.2, "Export should be the requested 1s–8s segment.");
+  assert.ok(Math.abs(Number(report.format.duration) - flow.duration) <= 0.2, "Export must match the requested segment.");
 
   // Decode both entire streams, not just the MP4 header.
   await exec("ffmpeg", [
@@ -109,7 +109,7 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
   try {
     const manual = join(tempDir, "manual-fixture.mp4");
     const approved = join(tempDir, "approved-fixture.mp4");
-    await makeFixture(manual, "red");
+    await makeFixture(manual, "red", 24);
     await makeFixture(approved, "blue");
 
     const metadataVideoIds: Array<string | null> = [];
@@ -168,12 +168,12 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
         },
         speechToText: {
           transcribe: async ({ path, timeframeStartSec, timeframeEndSec }) => {
-            assert.equal(timeframeStartSec, 1);
-            assert.equal(timeframeEndSec, 8);
+            assert.equal(timeframeStartSec, 0);
+            assert.equal(timeframeEndSec, 18);
             transcribedPaths.push(path);
             return [
               { startSec: 1, endSec: 4, text: firstCue },
-              { startSec: 4, endSec: 8, text: secondCue }
+              { startSec: 4, endSec: 18, text: secondCue }
             ];
           }
         }
@@ -197,8 +197,8 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
 
     try {
       const flows = [
-        { source: "upload", resolution: "720p", height: 1280, watermarked: true, color: "red" },
-        { source: "youtube", resolution: "1080p", height: 1920, watermarked: false, color: "blue" }
+        { source: "upload", resolution: "720p", height: 1280, duration: 17, watermarked: true, color: "red" },
+        { source: "youtube", resolution: "1080p", height: 1920, duration: 7, watermarked: false, color: "blue" }
       ] as const;
 
       for (const flow of flows) {
@@ -222,15 +222,15 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
           const source = page.getByTestId("loaded-source-card");
           await source.waitFor({ state: "visible" });
           assert.ok((await source.textContent())?.includes(flow.source === "upload" ? "manual-fixture" : fixtureTitle));
-          assert.match((await source.textContent()) ?? "", /0:10|10s/);
+          assert.match((await source.textContent()) ?? "", flow.source === "upload" ? /0:24|24s/ : /0:10|10s/);
 
           await page.getByLabel("Clip duration").selectOption("custom");
-          await page.getByLabel("Min clip duration (sec)").fill("5");
-          await page.getByLabel("Max clip duration (sec)").fill("8");
+          await page.getByLabel("Min clip duration (sec)").fill(flow.source === "upload" ? "15" : "5");
+          await page.getByLabel("Max clip duration (sec)").fill(flow.source === "upload" ? "18" : "8");
           await page.getByLabel(/Aspect ratio/).selectOption("9:16");
           await page.getByLabel("Quality control").selectOption("more_volume");
           await page.getByLabel("Start (sec)").fill("1");
-          await page.getByLabel("End (sec)").fill("8");
+          await page.getByLabel("End (sec)").fill(flow.source === "upload" ? "18" : "8");
           await page.getByTestId("generate-clips-btn").click();
           await page.waitForURL("**/app/jobs/**");
           await page.waitForURL("**/app/projects/**", { timeout: 30_000 });
@@ -276,7 +276,7 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
           const vtt = await captions.text();
           assert.match(vtt, /^WEBVTT\b/);
           assert.match(vtt, /00:00:00\.000 --> 00:00:03\.000/);
-          assert.match(vtt, /00:00:03\.000 --> 00:00:07\.000/);
+          assert.match(vtt, flow.source === "upload" ? /00:00:03\.000 --> 00:00:17\.000/ : /00:00:03\.000 --> 00:00:07\.000/);
           assert.ok(vtt.includes(firstCue) && vtt.includes(secondCue), "VTT should contain both fixture cues.");
         } finally {
           await context.close();

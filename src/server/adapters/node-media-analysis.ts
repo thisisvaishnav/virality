@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { generateYouTubeHooks } from "../../../engine/src/hook-generator.js";
+import { selectSentenceCandidates } from "./sentence-candidates.js";
 import type { ScoredCandidate, TranscriptCue, TranscriptionScoringInput, TranscriptionScoringPort, TranscriptionScoringResult } from "./ports.js";
 
 type SourceLookup = { sourceId: string; accountId?: string; workspaceId?: string };
@@ -139,14 +140,29 @@ export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
     const max = input.durationMaxSec;
     if (max < min || !durationFits(start, end, min, Infinity)) return empty();
 
-    let cues = clipCues([...(input.cachedCues ?? []), ...(source.cues ?? [])], start, end);
+    const localUpload = !input.youtubeVideoId && !source.cues?.length;
+    let rawCues = [...(input.cachedCues ?? []), ...(source.cues ?? [])];
+    let cues = clipCues(rawCues, start, end);
+    let firstCueMayStartSentence = start === 0;
     if (cues.length === 0 && media.hasAudio && this.options.speechToText) {
-      cues = clipCues(await this.options.speechToText.transcribe({
-        ...lookup, signal: input.signal, onProgress: input.onProgress, path: source.path, inputFormat: source.inputFormat, youtubeVideoId: input.youtubeVideoId, language: input.language, timeframeStartSec: start, timeframeEndSec: end
-      }), start, end);
+      const extractionStart = localUpload ? Math.max(0, start - 3) : start;
+      firstCueMayStartSentence = extractionStart === 0;
+      rawCues = await this.options.speechToText.transcribe({
+        ...lookup, signal: input.signal, onProgress: input.onProgress, path: source.path, inputFormat: source.inputFormat,
+        youtubeVideoId: input.youtubeVideoId, language: input.language,
+        timeframeStartSec: extractionStart, timeframeEndSec: end
+      });
+      cues = clipCues(rawCues, start, end);
     }
     if (cues.length === 0) {
       return { cues: [], candidates: media.hasAudio ? audioCandidates(await audioWindows(source.path, start, end, source.inputFormat), min, max) : [] };
+    }
+
+    if (localUpload) {
+      return { cues, candidates: selectSentenceCandidates({
+        cues: rawCues, timeframeStartSec: start, timeframeEndSec: end,
+        durationMinSec: min, durationMaxSec: max, firstCueMayStartSentence
+      }) };
     }
 
     const result = await generateYouTubeHooks({

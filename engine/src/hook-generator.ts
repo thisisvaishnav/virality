@@ -236,7 +236,7 @@ function buildCandidateWindows(
   return windows;
 }
 
-function scoreWindow(window: CandidateWindow): {
+export function scoreWindow(window: CandidateWindow): {
   subScores: HookSubScores;
   overall: number;
   bestStyle: HookStyle;
