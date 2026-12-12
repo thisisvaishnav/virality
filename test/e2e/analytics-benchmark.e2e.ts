@@ -9,7 +9,7 @@ import {
   ANALYTICS_EVENT_NAMES,
   type AnalyticsEventsResponseDto
 } from "../../src/shared/types.js";
-import { openCompletedClips, getBearerHeaders, startE2eServer } from "./harness.js";
+import { assertActiveCreatorWorkspace, openCompletedClips, getBearerHeaders, startE2eServer } from "./harness.js";
 
 export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> {
   const render = new StubRenderAdapter();
@@ -130,10 +130,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     await page.getByLabel("Workspace name").fill("Benchmark Client Studio");
     await page.getByLabel("Creator name").fill("Alex Benchmark");
     await page.getByTestId("create-workspace-btn").click();
-    await page.waitForFunction(() => {
-      const el = document.querySelector('[data-testid="workspace-switcher"]');
-      return el?.textContent?.includes("Alex Benchmark") ?? false;
-    });
+    await assertActiveCreatorWorkspace(page, "Benchmark Client Studio", "Alex Benchmark");
 
     // 10. Generate & render in new client workspace, publish -> publish_clicked & publish_completed
     await page.goto(`${server.baseUrl}/app/configure`, { waitUntil: "networkidle" });

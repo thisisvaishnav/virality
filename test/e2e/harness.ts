@@ -121,6 +121,27 @@ export async function openCompletedClips(
   await page.waitForURL(projectUrl);
 }
 
+// The studio picker exposes the current workspace name; the roster owns creator metadata.
+export async function assertActiveCreatorWorkspace(
+  page: Page,
+  workspaceName: string,
+  creatorName: string
+): Promise<void> {
+  const picker = page.getByTestId("workspace-switcher");
+  const trigger = picker.getByRole("button", {
+    name: `Change workspace. Current: ${workspaceName}`,
+    exact: true
+  });
+  await trigger.waitFor({ state: "visible" });
+  const workspaceId = await picker.getAttribute("data-workspace-id");
+  assert.ok(workspaceId, "Expected the picker to identify the active workspace.");
+
+  const rosterCard = page.getByTestId(`workspace-card-${workspaceId}`);
+  await rosterCard.getByText("Active", { exact: true }).waitFor({ state: "visible" });
+  assert.ok(await rosterCard.getByText(workspaceName, { exact: true }).isVisible());
+  assert.ok(await rosterCard.getByText(`Creator: ${creatorName} ·`, { exact: false }).isVisible());
+}
+
 export async function getPageAccessToken(page: Page): Promise<string> {
   const token = await page.evaluate(() => {
     for (let i = 0; i < window.localStorage.length; i += 1) {

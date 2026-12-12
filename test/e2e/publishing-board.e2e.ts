@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
 import { StubSocialPublishAdapter } from "../../src/server/adapters/stubs.js";
-import { openCompletedClips, startE2eServer } from "./harness.js";
+import { assertActiveCreatorWorkspace, openCompletedClips, startE2eServer } from "./harness.js";
 
 async function signupAndVerify(
   page: Page,
@@ -148,10 +148,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await page.getByLabel("Cadence note").fill("Mon & Thu mornings");
     await page.getByTestId("create-workspace-btn").click();
 
-    await page.waitForFunction(() => {
-      const el = document.querySelector('[data-testid="workspace-switcher"]');
-      return el?.textContent?.includes("Sam Creator") ?? false;
-    });
+    await assertActiveCreatorWorkspace(page, "Creator Studio", "Sam Creator");
 
     // 3. Run #1 (with default workspace settings): render 2 clips
     await ingestAnalyzeAndRenderTopN(page, 2);
