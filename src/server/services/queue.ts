@@ -290,18 +290,39 @@ export class QueueService {
     }
   }
 
+  private async getAcceptedJob(jobId: string, projectId: string, userId: string): Promise<EnqueueAnalysisResultDto | null> {
+    const sql = requirePg(this.pg);
+    const [row] = await sql`
+      SELECT * FROM analysis_jobs WHERE id = ${jobId} AND project_id = ${projectId} AND account_id = ${userId}
+    `;
+    if (!row) return null;
+    const job = toAnalysisJobDto(row);
+    const { project, source } = await this.sourceService.getProjectAndSource(projectId, userId);
+    this.resumeQueuedWork(job);
+    return { job, project, source, congestionNotice: buildCongestionNotice(job) };
+  }
+
   async enqueueJob(input: {
     projectId: string;
     userId: string;
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
+    requestId?: string;
   }): Promise<EnqueueAnalysisResultDto> {
-    const context = await this.analysisService.prepareAnalysisContext(input);
+    const replay = () => input.requestId ? this.getAcceptedJob(input.requestId, input.projectId, input.userId) : null;
+    const prior = await replay();
+    if (prior) return prior;
+    const context = await this.analysisService.prepareAnalysisContext(input).then((value) => {
+      this.analysisService.assertWithinBalance(value.costPreview);
+      return value;
+    }).catch(async (error: unknown) => {
+      const committed = await replay();
+      if (committed) return committed;
+      throw error;
+    });
+    if ("job" in context) return context;
     const { project, config, costPreview, queueTier } = context;
-
-    this.analysisService.assertWithinBalance(costPreview);
-
-    const jobId = randomUUID();
+    const jobId = input.requestId ?? randomUUID();
     const nowIso = this.clock.now().toISOString();
     const initialEta = computeBaseEtaSeconds(
       config.timeframeStartSec,
@@ -310,6 +331,11 @@ export class QueueService {
     const sql = requirePg(this.pg);
 
     const accepted = await runPgTransaction(sql, async (tx) => {
+      if (input.requestId) {
+        await tx`SELECT id FROM projects WHERE id = ${project.id} AND account_id = ${input.userId} FOR UPDATE`;
+        const [existing] = await tx`SELECT id FROM analysis_jobs WHERE id = ${jobId} AND project_id = ${project.id} AND account_id = ${input.userId}`;
+        if (existing) return null;
+      }
       const billingMeta = await this.analysisService.reserveMinutesForJob(
         input.userId,
         jobId,
@@ -372,6 +398,11 @@ export class QueueService {
       };
     });
 
+    if (!accepted) {
+      const committed = await replay();
+      if (committed) return committed;
+      throw new AppError(409, "JOB_NOT_FOUND", "The original job is no longer available.");
+    }
     if (this.autoStart) {
       this.startBackgroundProcessing();
     }

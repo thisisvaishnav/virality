@@ -77,6 +77,7 @@ export function ConfigurePage({
   onAnalysisQueued: (jobId: string) => void;
 }) {
   const analysisInFlight = useRef(false);
+  const pendingAnalysis = useRef<{ projectId: string; requestId: string } | null>(null);
   useEffect(() => () => {
     analysisInFlight.current = false;
   }, []);
@@ -506,12 +507,21 @@ export function ConfigurePage({
         setOomOptions(updated.costPreview.outOfMinutes);
         return;
       }
-      const queued = await api.enqueueAnalysis(updated.project.id, {
-        clipType,
-        qualityMode,
-        timeframeStartSec: updated.config.timeframeStartSec,
-        timeframeEndSec: updated.config.timeframeEndSec
+      const projectId = updated.project.id;
+      const requestId = pendingAnalysis.current?.projectId === projectId
+        ? pendingAnalysis.current.requestId
+        : crypto.randomUUID();
+      pendingAnalysis.current = { projectId, requestId };
+      const queued = await api.enqueueAnalysis(projectId, requestId).catch(async (error: unknown) => {
+        if (error instanceof ApiClientError && error.status < 500) {
+          pendingAnalysis.current = null;
+          throw error;
+        }
+        const recovered = await api.getJobStatus(requestId, AbortSignal.timeout(10_000)).catch(() => null);
+        if (recovered) return recovered;
+        throw new Error("Analysis could not be confirmed.");
       });
+      pendingAnalysis.current = null;
       if (analysisInFlight.current) onAnalysisQueued(queued.job.id);
       enqueued = true;
     } catch (err: unknown) {
@@ -533,7 +543,9 @@ export function ConfigurePage({
           }
         }
       } else {
-        setSaveError("Moment analysis failed. Please try again.");
+        setSaveError(pendingAnalysis.current
+          ? "Couldn’t confirm the analysis request. Try Get Clips again to resume it without reserving minutes twice."
+          : "Moment analysis failed. Please try again.");
       }
     } finally {
       if (analysisInFlight.current) {
