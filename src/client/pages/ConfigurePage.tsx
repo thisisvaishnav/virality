@@ -89,6 +89,11 @@ export function ConfigurePage({
   const queryProjectId = new URLSearchParams(search).get("projectId") || undefined;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(search).get("source") === "upload") {
+      fileInputRef.current?.focus();
+    }
+  }, [search]);
   const trackedInitialViewRef = useRef(false);
   const lastPendingInspectedRef = useRef<string | null>(null);
 

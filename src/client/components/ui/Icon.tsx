@@ -20,6 +20,7 @@ export type MaterialIconName =
   | "info"
   | "upload"
   | "auto_awesome"
+  | "calendar"
   | "schedule"
   | "delete"
   | "edit"
@@ -41,6 +42,7 @@ export type MaterialIconName =
   | "person";
 
 const ICON_PATHS: Record<MaterialIconName, string> = {
+  calendar: "M200-80q-33 0-56.5-23.5T120-160v-560q0-33 23.5-56.5T200-800h40v-80h80v80h320v-80h80v80h40q33 0 56.5 23.5T840-720v560q0 33-23.5 56.5T760-80H200Zm0-80h560v-400H200v400Zm0-480h560v-80H200v80Z",
   star: "m480-205 143 86-38-163 126-109-166-14-65-153-65 153-166 14 126 109-38 163 143-86Zm0 93L218 46l69-298L56-452l305-26 119-282 119 282 305 26-231 200 69 298-262-158Z",
   bolt: "m384-104 41-288H256l320-464-41 288h169L384-104Z",
   arrow_forward: "M647-440H160v-80h487L423-744l57-56 320 320-320 320-57-56 224-224Z",
