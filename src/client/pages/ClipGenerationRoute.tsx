@@ -7,7 +7,6 @@ import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { Link, navigate } from "../lib/router.js";
 import { loadWaitingGame, preloadWaitingGame } from "../lib/waiting-game-loader.js";
-import { DashboardPage } from "./DashboardPage.js";
 import { ConfigurePage } from "./ConfigurePage.js";
 import { JobWaitPage, StartingClipPreview } from "./JobWaitPage.js";
 import "./job-studio.css";
@@ -24,7 +23,7 @@ class GameBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
-export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: string; dashboard?: boolean }) {
+export function ClipGenerationRoute({ jobId }: { jobId?: string }) {
   const { session, refreshSession } = useAuth();
   const canShowGame = session?.user.hideWaitingGame === false;
   const workspaceId = session?.activeWorkspace.id;
@@ -36,7 +35,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
   } | null>(null);
   const [locallyHidden, setLocallyHidden] = useState(false);
   const [hiding, setHiding] = useState(false);
-  const launchPath = dashboard ? "/dashboard" : "/dashboard/configure";
+  const launchPath = "/dashboard/configure";
   const starting = !jobId && launch?.jobId === null && launch.path === launchPath && launch.workspaceId === workspaceId;
   const startingStatus = useRef<HTMLDivElement>(null);
 
@@ -53,7 +52,7 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
 
   useEffect(() => {
     if (!jobId) window.scrollTo({ top: 0, behavior: "instant" });
-  }, [dashboard, jobId]);
+  }, [jobId]);
 
   useEffect(() => {
     if (starting) {
@@ -104,7 +103,6 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
 
   return (
     <AppShell dashboard>
-      {(remainingMinutes) => (
         <div className={jobId || starting ? "sv-job-studio" : undefined}>
           {jobId || starting ? (
             <nav aria-label="Breadcrumb" className="sv-job-breadcrumb">
@@ -143,13 +141,10 @@ export function ClipGenerationRoute({ jobId, dashboard = false }: { jobId?: stri
           </div>
           {!jobId ? (
             <div hidden={starting}>
-              {dashboard ? <DashboardPage key={workspaceId} remainingMinutes={remainingMinutes} /> : (
-                <ConfigurePage key={workspaceId} {...launchHandlers} />
-              )}
+              <ConfigurePage key={workspaceId} {...launchHandlers} />
             </div>
           ) : null}
         </div>
-      )}
     </AppShell>
   );
 }

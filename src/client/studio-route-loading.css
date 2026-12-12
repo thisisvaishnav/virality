@@ -1,0 +1,22 @@
+/* Real loading state. No animation or simulated progress. */
+.sv-route-loading {
+  min-height: 100svh;
+  padding: clamp(1rem, 5vw, 4rem);
+  background: #101112;
+  color: var(--sv-dark-on-surface);
+}
+.sv-route-loading-inner {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  max-width: 760px;
+  margin: clamp(1rem, 8vh, 5rem) auto 0;
+  font: 500 15px var(--sv-font-body);
+}
+.sv-route-loading-panel {
+  width: 100%;
+  min-height: 136px;
+  border: 1px solid #303236;
+  border-radius: 14px;
+  background: #191a1c;
+}

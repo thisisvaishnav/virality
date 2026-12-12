@@ -51,6 +51,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     // 2. Navigate to /dashboard/workspaces and verify 1/3 capacity + GLOSSARY-aligned eyebrow
     await page.getByRole("link", { name: "Workspaces", exact: true }).click();
     await page.waitForURL("**/dashboard/workspaces");
+    await page.getByText("Workspace Management", { exact: true }).waitFor({ state: "visible" });
     assert.equal(
       await page.getByText("Workspace Management", { exact: true }).count(),
       1

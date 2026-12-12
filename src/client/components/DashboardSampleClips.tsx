@@ -1,3 +1,4 @@
+import { useState } from "react";
 import podcastVideo from "../assets/dashboard-samples/podcast.mp4";
 import podcastPoster from "../assets/dashboard-samples/podcast.webp";
 import interviewVideo from "../assets/dashboard-samples/interview.mp4";
@@ -26,6 +27,7 @@ const SAMPLES = [
 ] as const;
 
 export function DashboardSampleClips() {
+  const [loadedSamples, setLoadedSamples] = useState(() => new Set<string>());
   return (
     <section className="sv-home-samples" id="dashboard-samples" aria-labelledby="dashboard-samples-title">
       <div className="sv-home-sample-heading">
@@ -42,7 +44,11 @@ export function DashboardSampleClips() {
             key={sample.id}
             name="dashboard-sample-clips"
             onToggle={(event) => {
-              if (!event.currentTarget.open) event.currentTarget.querySelector("video")?.pause();
+              if (event.currentTarget.open) {
+                setLoadedSamples((current) => current.has(sample.id) ? current : new Set([...current, sample.id]));
+              } else {
+                event.currentTarget.querySelector("video")?.pause();
+              }
             }}
           >
             <summary aria-controls={`dashboard-sample-${sample.id}`}>
@@ -58,10 +64,10 @@ export function DashboardSampleClips() {
               </div>
             </summary>
             <div id={`dashboard-sample-${sample.id}`} className="sv-home-sample-detail">
-              <video controls playsInline preload="none" poster={sample.poster} width={360} height={640}
+              {loadedSamples.has(sample.id) ? <video controls playsInline preload="none" poster={sample.poster} width={360} height={640}
                 aria-label={`${sample.title}, silent sample clip`}>
                 <source src={sample.video} type="video/mp4" />
-              </video>
+              </video> : null}
               <p>{sample.description}</p>
             </div>
           </details>

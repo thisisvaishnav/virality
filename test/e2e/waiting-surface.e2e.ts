@@ -462,7 +462,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
   {
     const waitingGameChunk = resolveWaitingGameChunkFilename();
 
-    // 3a: Dashboard preload, optimistic game, and same round on job handoff
+    // 3a: Configure-only preload, optimistic game, and same round on job handoff
     {
       const gate = createGatedScoringPort();
       const server = await startE2eServer({
@@ -477,14 +477,15 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await signupAndVerifyOwner(page, server.baseUrl, "wait.preload.enabled@example.com");
         await page.waitForURL("**/dashboard");
         await page.waitForLoadState("networkidle");
-        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
-        jsRequests.length = 0;
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
         await upgradeToProViaApi(page, server.baseUrl);
         await page.waitForLoadState("networkidle");
-        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
+        assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 0);
 
+        const gameReady = page.waitForResponse((response) => response.url().endsWith(waitingGameChunk));
         await page.getByRole("link", { name: "Add video & configure" }).click();
         await page.waitForURL("**/dashboard/configure");
+        await gameReady;
         assert.equal(countChunkRequests(jsRequests, waitingGameChunk), 1);
 
         const source = page.getByLabel("YouTube source URL");
@@ -580,6 +581,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         await page.getByRole("button", { name: /Current: Second Studio/ }).waitFor({ state: "visible" });
         await page.setViewportSize({ width: 390, height: 700 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+        assert.equal(await page.locator("#dashboard-samples video").count(), 0, "closed sample clips should not mount player media");
         const example = page.locator("#dashboard-samples summary").first();
         await example.click();
         assert.equal(await example.locator("..").getAttribute("open"), "");
