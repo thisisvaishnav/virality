@@ -1,10 +1,7 @@
 import { createApp } from "./app.js";
+import { isKnownBrowserNavigation, serveBrowserAsset, type AssetsFetcher } from "./browser-assets.js";
 import { getDatabaseUrl } from "./db/env.js";
 import { createPgClient, type PgSql } from "./db/pg-client.js";
-
-export interface WorkerAssetsBinding {
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
-}
 
 export interface WorkerHyperdriveBinding {
   connectionString: string;
@@ -24,7 +21,7 @@ export interface WorkerEnv {
   APP_URL?: string;
   NODE_ENV?: string;
   VIRALITY_NO_TRAINING_VERIFIED?: string;
-  ASSETS?: WorkerAssetsBinding;
+  ASSETS?: AssetsFetcher;
 }
 
 export interface WorkerHandlerDeps {
@@ -97,6 +94,19 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
     ): Promise<Response> {
       const stringEnv = toStringEnv(env);
       const dbTarget = resolveWorkerDatabase(env, stringEnv);
+      if (env.ASSETS) {
+        const path = new URL(request.url).pathname;
+        if (isKnownBrowserNavigation(request, path)) {
+          try {
+            return await serveBrowserAsset(request, path, env.ASSETS);
+          } catch (error: unknown) {
+            return Response.json(
+              { error: { code: "INTERNAL_ERROR", message: error instanceof Error ? error.message : "Unexpected server error." } },
+              { status: 500 }
+            );
+          }
+        }
+      }
       const pg = dbTarget
         ? createPg(dbTarget.connectionString, { isHyperdrive: dbTarget.isHyperdrive })
         : null;
