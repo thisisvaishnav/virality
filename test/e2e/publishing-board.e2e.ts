@@ -169,9 +169,32 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
       "Needs Approval must appear above secondary recent history/analytics"
     );
 
-    // Quick link to Approval Board works
-    await page.getByTestId("dashboard-board-link").click();
+    // Review keeps the same dashboard navigation and selected workspace.
+    const reviewNav = page.getByRole("navigation", { name: "Workspace navigation", exact: true });
+    const reviewLink = reviewNav.getByRole("link", { name: "Review · Approval Board", exact: true });
+    await reviewLink.click();
     await page.waitForURL("**/dashboard/board");
+    await page.getByRole("heading", { name: "Operations Approval Board" }).waitFor();
+    assert.equal(await reviewLink.getAttribute("aria-current", { timeout: 5_000 }), "page");
+    assert.equal(await reviewNav.locator('[aria-current="page"]').count(), 1);
+    await reviewNav.getByRole("link", { name: "Home · Dashboard" }).waitFor();
+    await page.getByRole("button", { name: "Minimize sidebar" }).click();
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+
+    // The mobile drawer also stays part of Review, and closes on navigation.
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "Open workspace menu" }).click();
+    const mobileReviewNav = page.getByRole("navigation", { name: "Mobile workspace navigation", exact: true });
+    assert.equal(await mobileReviewNav.getByRole("link", { name: "Review · Approval Board", exact: true }).getAttribute("aria-current"), "page");
+    await mobileReviewNav.getByRole("link", { name: "Home · Dashboard" }).click();
+    await page.waitForURL("**/dashboard");
+    await page.getByRole("button", { name: "Open workspace menu" }).click();
+    await mobileReviewNav.getByRole("link", { name: "Review · Approval Board", exact: true }).click();
+    await page.waitForURL("**/dashboard/board");
+    await page.getByRole("heading", { name: "Operations Approval Board" }).waitFor();
+    await mobileReviewNav.waitFor({ state: "hidden" });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // 5. Approval Board displays destination labels, excludes TikTok, and allows status transitions
     const destBannerText =
@@ -338,7 +361,31 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     await page.goto(`${server.baseUrl}/app/calendar?view=month#calendar`, { waitUntil: "networkidle" });
     await page.waitForURL("**/dashboard/calendar?view=month#calendar");
     await page.getByRole("heading", { name: "Calendar", exact: true }).waitFor();
-    assert.equal(await page.getByRole("link", { name: "Calendar", exact: true }).getAttribute("aria-current"), "page");
+
+    // Open Social Scheduler from the sidebar shown on Brand Templates.
+    await page.getByRole("link", { name: "Brand Templates", exact: true }).click();
+    await page.waitForURL("**/dashboard/workspaces?view=templates");
+    const desktopNav = page.getByRole("navigation", { name: "Workspace navigation", exact: true });
+    const schedulerLink = desktopNav.getByRole("link", { name: "Social Scheduler", exact: true });
+    assert.equal(await schedulerLink.getAttribute("href"), "/dashboard/calendar");
+    await schedulerLink.click();
+    await page.waitForURL("**/dashboard/calendar");
+    await page.getByRole("heading", { name: "Calendar", exact: true }).waitFor();
+    assert.equal(await schedulerLink.getAttribute("aria-current"), "page");
+    assert.equal(await desktopNav.locator('[aria-current="page"]').count(), 1);
+
+    // Mobile uses the same destination and closes the drawer after navigation.
+    await page.setViewportSize({ width: 390, height: 950 });
+    await page.getByRole("button", { name: "Open workspace menu" }).click();
+    const mobileNav = page.getByRole("navigation", { name: "Mobile workspace navigation", exact: true });
+    await mobileNav.getByRole("link", { name: "Brand Templates", exact: true }).click();
+    await page.waitForURL("**/dashboard/workspaces?view=templates");
+    await page.getByRole("button", { name: "Open workspace menu" }).click();
+    await mobileNav.getByRole("link", { name: "Social Scheduler", exact: true }).click();
+    await page.waitForURL("**/dashboard/calendar");
+    await page.getByRole("heading", { name: "Calendar", exact: true }).waitFor();
+    await mobileNav.waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1440, height: 1100 });
     const month = page.locator(".sv-calendar-month h2");
     const initialMonth = await month.innerText();
     await page.getByRole("button", { name: "Next month" }).click();
