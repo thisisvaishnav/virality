@@ -296,6 +296,7 @@ describe("Free trial guardrails, 24-hour expiry, and locked capabilities", () =>
         };
       };
     };
+    expect(meJson.trial).toEqual(await trial.getTrialStatus(owner.userId));
     expect(meJson.trial.isTrialUser).toBe(true);
     expect(meJson.trial.isExpired).toBe(false);
     expect(meJson.trial.capabilities).toMatchObject({
@@ -364,7 +365,10 @@ describe("Free trial guardrails, 24-hour expiry, and locked capabilities", () =>
       projectId: ingested.project.id,
       sourceId: ingested.source.id
     });
-    expect((await trial.getTrialStatus(owner.userId)).hasUsedAttempt).toBe(true);
+    const usedStatus = await trial.getTrialStatus(owner.userId);
+    const usedSession = await harness.instance.app.request("/api/auth/me", { headers: owner.headers });
+    expect(await usedSession.json()).toMatchObject({ trial: usedStatus });
+    expect(usedStatus.hasUsedAttempt).toBe(true);
 
     await trial.restoreTrialAttemptOnFailure({
       userId: owner.userId,

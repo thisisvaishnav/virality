@@ -13,15 +13,13 @@ import {
   toPgJsonValue,
   type PgSql
 } from "../db/pg-client.js";
-import {
-  toAnalysisJobDto,
-  type AnalysisService,
-  type AnalyzeProjectOverrides
-} from "./analysis.js";
+import { toAnalysisJobDto } from "../db/analysis-job-dto.js";
+import { toProjectDto, toSourceDto } from "../db/project-dtos.js";
+import type { AnalysisService, AnalyzeProjectOverrides } from "./analysis.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta } from "./ledger.js";
-import { toProjectDto, toSourceDto, type SourceService } from "./source.js";
+import type { SourceService } from "./source.js";
 import type { RequestFingerprint } from "./trial.js";
 
 export interface QueueOptions {

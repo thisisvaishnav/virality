@@ -55,29 +55,25 @@ describe("docs navigation and judgement standards", () => {
     expect(checkDocLinks(REPO_ROOT, "CODING_STANDARDS.md", content)).toEqual([]);
   });
 
+  it("keeps all tracked Markdown links valid", () => {
+    const files = execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", "*.md"], {
+      cwd: REPO_ROOT,
+      encoding: "utf8"
+    }).split("\0").filter(Boolean);
+    expect(files).toContain("docs/business-rules.md");
+    expect(files.flatMap(file =>
+      checkDocLinks(REPO_ROOT, file, readFileSync(join(REPO_ROOT, file), "utf8"))
+    )).toEqual([]);
+  });
+
   it("fails with valid-doc-links when broken relative paths are injected into test copies", () => {
     const tempRoot = mkdtempSync(join(tmpdir(), "virality-doc-links-"));
     try {
-      mkdirSync(join(tempRoot, "src/server/db"), { recursive: true });
-      mkdirSync(join(tempRoot, "src/server/routes"), { recursive: true });
-      mkdirSync(join(tempRoot, "src/server/services"), { recursive: true });
-      mkdirSync(join(tempRoot, "src/shared"), { recursive: true });
-      mkdirSync(join(tempRoot, "docs/adr"), { recursive: true });
-      writeFileSync(join(tempRoot, "GLOSSARY.md"), "# Glossary\n", "utf8");
-      writeFileSync(
-        join(tempRoot, "docs/adr/0001-owner-anchored-seats.md"),
-        "# ADR\n",
-        "utf8"
-      );
-      writeFileSync(join(tempRoot, "src/server/app.ts"), "", "utf8");
-      writeFileSync(join(tempRoot, "src/server/db/pg-schema.ts"), "", "utf8");
-      writeFileSync(join(tempRoot, "src/server/db/pg-client.ts"), "", "utf8");
-      writeFileSync(join(tempRoot, "src/server/routes/middleware.ts"), "", "utf8");
-      writeFileSync(join(tempRoot, "src/server/services/analytics.ts"), "", "utf8");
-      writeFileSync(join(tempRoot, "src/shared/types.ts"), "", "utf8");
+      mkdirSync(join(tempRoot, "src"), { recursive: true });
+      writeFileSync(join(tempRoot, "src/existing.ts"), "", "utf8");
 
-      const agentsCopy = `${readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8")}\n- Broken: \`src/does-not-exist.ts\`\n`;
-      const standardsCopy = `${readFileSync(join(REPO_ROOT, "CODING_STANDARDS.md"), "utf8")}\n- Broken: [missing](src/does-not-exist.ts)\n`;
+      const agentsCopy = "- Present: `src/existing.ts`\n- Broken: `src/does-not-exist.ts`\n";
+      const standardsCopy = "- [Present](src/existing.ts)\n- [Broken](src/does-not-exist.ts)\n";
 
       writeFileSync(join(tempRoot, "AGENTS.md"), agentsCopy, "utf8");
       writeFileSync(join(tempRoot, "CODING_STANDARDS.md"), standardsCopy, "utf8");

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { PLANS } from "../../shared/plans.js";
-import { computeRetentionMetrics } from "../../shared/retention.js";
+import { FREE_TRIAL_LIMITS } from "../../shared/plans.js";
+import { MS_PER_HOUR, computeRetentionMetrics } from "../../shared/retention.js";
 import {
   PLAN_TIERS,
   type ClipAppearanceDto,
@@ -18,10 +18,9 @@ import {
   type PgSql
 } from "../db/pg-client.js";
 import { AppError } from "./errors.js";
+import { readTrialStatus } from "./trial-status.js";
 
-export const TRIAL_MAX_SOURCE_SECONDS = 600;
-export const TRIAL_MAX_CLIPS_PER_RUN = 3;
-export const TRIAL_RETENTION_HOURS = 24;
+const TRIAL_MAX_SOURCE_SECONDS = FREE_TRIAL_LIMITS.maxSourceMinutes * 60;
 
 export interface RequestFingerprint {
   deviceIdHash: string | null;
@@ -433,81 +432,12 @@ export class TrialService {
 
     await this.syncExpiry(userId);
 
-    if (account.plan !== "free_trial") {
-      const planDef = PLANS[account.plan];
-      return {
-        isTrialUser: false,
-        hasUsedAttempt: false,
-        attemptUsedAt: null,
-        trialExpiresAt: null,
-        isExpired: false,
-        trialIneligible: false,
-        remainingHours: null,
-        maxSourceMinutes: planDef.monthlyMinutes,
-        maxClipsPerRun: planDef.maxClipsPerRun,
-        retentionHours: (planDef.paidClipRetentionDays ?? 90) * 24,
-        capabilities: {
-          canAnalyze: true,
-          canRender: true,
-          canDownload: true,
-          canEditBasic: true,
-          canEditAdvanced: true,
-          canUseAiMusic: true,
-          canExport1080p: true,
-          canCleanExport: true,
-          canDirectPublish: true,
-          canCreateWorkspace: true
-        }
-      };
-    }
-
-    const sql = requirePg(this.pg);
-    const guardRows = await sql`
-      SELECT id, account_id, email_normalized, device_id_hash, ip_hash,
-             attempt_used_at, trial_expires_at, created_at
-      FROM trial_guards
-      WHERE account_id = ${userId}
-      LIMIT 1
-    `;
-    const guard = guardRows[0] ? trialGuardRowSchema.parse(guardRows[0]) : null;
-
-    const nowMs = this.clock.now().getTime();
-    const attemptUsedAt = guard?.attempt_used_at ?? null;
-    const trialExpiresAt = guard?.trial_expires_at ?? null;
-    const isExpired = Boolean(trialExpiresAt && Date.parse(trialExpiresAt) <= nowMs);
-    const remainingHours = trialExpiresAt
-      ? Math.max(0, Math.ceil((Date.parse(trialExpiresAt) - nowMs) / 3_600_000))
-      : null;
-
-    return {
-      isTrialUser: true,
-      hasUsedAttempt: attemptUsedAt !== null,
-      attemptUsedAt,
-      trialExpiresAt,
-      isExpired,
-      trialIneligible: account.trial_ineligible,
-      remainingHours,
-      maxSourceMinutes: PLANS.free_trial.trialMaxSourceMinutes ?? 10,
-      maxClipsPerRun: TRIAL_MAX_CLIPS_PER_RUN,
-      retentionHours: TRIAL_RETENTION_HOURS,
-      capabilities: {
-        canAnalyze: attemptUsedAt === null && !isExpired && !account.trial_ineligible,
-        canRender: !isExpired,
-        canDownload: !isExpired,
-        canEditBasic: !isExpired,
-        canEditAdvanced: false,
-        canUseAiMusic: false,
-        canExport1080p: false,
-        canCleanExport: false,
-        canDirectPublish: false,
-        canCreateWorkspace: true
-      }
-    };
+    return readTrialStatus(requirePg(this.pg), this.clock, account);
   }
 
   getTrialExpiryForNewSource(): string {
     return new Date(
-      this.clock.now().getTime() + TRIAL_RETENTION_HOURS * 3_600_000
+      this.clock.now().getTime() + FREE_TRIAL_LIMITS.retentionHours * MS_PER_HOUR
     ).toISOString();
   }
 
@@ -616,7 +546,7 @@ export class TrialService {
       const now = this.clock.now();
       const nowIso = now.toISOString();
       const expiresAt = new Date(
-        now.getTime() + TRIAL_RETENTION_HOURS * 3_600_000
+        now.getTime() + FREE_TRIAL_LIMITS.retentionHours * MS_PER_HOUR
       ).toISOString();
 
       await q`
@@ -884,12 +814,12 @@ export class TrialService {
   }
 
   async assertRenderCountAllowed(userId: string, clipCount: number): Promise<void> {
-    if ((await this.isTrialUser(userId)) && clipCount > TRIAL_MAX_CLIPS_PER_RUN) {
+    if ((await this.isTrialUser(userId)) && clipCount > FREE_TRIAL_LIMITS.maxClipsPerRun) {
       throw new AppError(
         403,
         "TRIAL_CLIP_LIMIT_EXCEEDED",
         "Free trial runs include up to 3 strong, diverse clips. Upgrade to Pro or Agency for up to 20 quality clips.",
-        { maxClips: TRIAL_MAX_CLIPS_PER_RUN }
+        { maxClips: FREE_TRIAL_LIMITS.maxClipsPerRun }
       );
     }
   }
@@ -977,7 +907,7 @@ export class TrialService {
   ): T[] {
     const selected: T[] = [];
     for (const candidate of sortedQualifying) {
-      if (selected.length >= TRIAL_MAX_CLIPS_PER_RUN) {
+      if (selected.length >= FREE_TRIAL_LIMITS.maxClipsPerRun) {
         break;
       }
       if (!selected.some((existing) => isNearDuplicateCandidate(existing, candidate))) {

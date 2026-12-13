@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { DEFAULT_WORKSPACE_CONFIG, PLANS } from "../../shared/plans.js";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
   ASPECT_RATIOS,
@@ -16,7 +16,6 @@ import {
   type PostingSchedulePreferencesDto,
   type SessionActorDto,
   type SocialConnectionDto,
-  type TrialStatusDto,
   type UserDto,
   type VerifyEmailResultDto,
   type WorkspaceDto
@@ -25,9 +24,7 @@ import type { AuthAdminPort, Clock, VerifiedJwtClaims } from "../adapters/ports.
 import { runPgTransaction, type PgQueryable, type PgSql } from "../db/pg-client.js";
 import { AppError } from "./errors.js";
 import type { RequestFingerprint } from "./trial.js";
-
-const TRIAL_MAX_CLIPS_PER_RUN = 3;
-const TRIAL_RETENTION_HOURS = 24;
+import { readTrialStatus } from "./trial-status.js";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const timestampSchema = z
@@ -108,11 +105,6 @@ const socialConnectionRowSchema = z.object({
   account_label: z.string(),
   handle: z.string(),
   connected_at: timestampSchema
-});
-
-const trialGuardRowSchema = z.object({
-  attempt_used_at: nullableTimestampSchema,
-  trial_expires_at: nullableTimestampSchema
 });
 
 function parsePostingSchedule(raw: unknown): PostingSchedulePreferencesDto | null {
@@ -253,78 +245,6 @@ export class PgAuthService {
     return workspace;
   }
 
-  private async computeTrialStatus(
-    account: z.infer<typeof accountRowSchema>
-  ): Promise<TrialStatusDto> {
-    if (account.plan !== "free_trial") {
-      const planDef = PLANS[account.plan];
-      return {
-        isTrialUser: false,
-        hasUsedAttempt: false,
-        attemptUsedAt: null,
-        trialExpiresAt: null,
-        isExpired: false,
-        trialIneligible: false,
-        remainingHours: null,
-        maxSourceMinutes: planDef.monthlyMinutes,
-        maxClipsPerRun: planDef.maxClipsPerRun,
-        retentionHours: (planDef.paidClipRetentionDays ?? 90) * 24,
-        capabilities: {
-          canAnalyze: true,
-          canRender: true,
-          canDownload: true,
-          canEditBasic: true,
-          canEditAdvanced: true,
-          canUseAiMusic: true,
-          canExport1080p: true,
-          canCleanExport: true,
-          canDirectPublish: true,
-          canCreateWorkspace: true
-        }
-      };
-    }
-
-    const guardRows = await this.sql`
-      SELECT attempt_used_at, trial_expires_at
-      FROM trial_guards
-      WHERE account_id = ${account.id}
-      LIMIT 1
-    `;
-    const guard = guardRows[0] ? trialGuardRowSchema.parse(guardRows[0]) : null;
-    const nowMs = this.clock.now().getTime();
-    const attemptUsedAt = guard?.attempt_used_at ?? null;
-    const trialExpiresAt = guard?.trial_expires_at ?? null;
-    const isExpired = Boolean(trialExpiresAt && Date.parse(trialExpiresAt) <= nowMs);
-    const remainingHours = trialExpiresAt
-      ? Math.max(0, Math.ceil((Date.parse(trialExpiresAt) - nowMs) / 3_600_000))
-      : null;
-
-    return {
-      isTrialUser: true,
-      hasUsedAttempt: attemptUsedAt !== null,
-      attemptUsedAt,
-      trialExpiresAt,
-      isExpired,
-      trialIneligible: account.trial_ineligible,
-      remainingHours,
-      maxSourceMinutes: PLANS.free_trial.trialMaxSourceMinutes ?? 10,
-      maxClipsPerRun: TRIAL_MAX_CLIPS_PER_RUN,
-      retentionHours: TRIAL_RETENTION_HOURS,
-      capabilities: {
-        canAnalyze: attemptUsedAt === null && !isExpired && !account.trial_ineligible,
-        canRender: !isExpired,
-        canDownload: !isExpired,
-        canEditBasic: !isExpired,
-        canEditAdvanced: false,
-        canUseAiMusic: false,
-        canExport1080p: false,
-        canCleanExport: false,
-        canDirectPublish: false,
-        canCreateWorkspace: true
-      }
-    };
-  }
-
   /**
    * Resolves the Account Owner or active Member Actor from Postgres on every request.
    * Throws `403 SEAT_SUSPENDED` immediately if the Identity belongs to a suspended Seat.
@@ -420,7 +340,7 @@ export class PgAuthService {
       ORDER BY connected_at ASC, seq ASC
     `;
 
-    const trial = await this.computeTrialStatus(account);
+    const trial = await readTrialStatus(this.sql, this.clock, account);
 
     return {
       user,

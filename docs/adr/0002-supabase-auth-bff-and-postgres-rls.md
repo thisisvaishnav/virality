@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — Supersedes [0001: Owner-Anchored Seats Instead of a Separate Account Table](0001-owner-anchored-seats.md).
+Accepted. Supersedes [0001: Owner-Anchored Seats Instead of a Separate Account Table](0001-owner-anchored-seats.md).
 
 ## Context
 
@@ -15,7 +15,7 @@ Adopt a greenfield Supabase Auth + Supabase Postgres architecture behind the Hon
 1. **Supabase Auth BFF & Stateless JWT Verification**:
    - Delegate all credential storage, email verification, Google OAuth, password recovery, and **Seat** invite emails to Supabase Auth (`auth.users`).
    - Browser clients authenticate through `@supabase/supabase-js` (configured from Hono's public config endpoint) and send `Authorization: Bearer <access_token>` to Hono.
-   - Hono verifies `ES256` JWTs locally against Supabase's JWKS endpoint and resolves the **Actor** (**Account Owner** or active **Member**) against Postgres on every request so **Seat** suspension, **Seat** removal, and **Account** deletion take effect immediately without waiting for JWT expiry.
+   - Hono verifies `ES256` JWTs locally against Supabase's JWKS endpoint and resolves the **Actor** (**Account Owner** or active **Member**) against Postgres on every protected request so **Seat** suspension, **Seat** removal, and **Account** deletion take effect immediately without waiting for JWT expiry.
 
 2. **`accounts` + `account_seats` Split (1-to-1 Identity-to-Account Invariant)**:
    - Separate the tenant **Account** (`accounts`) from the **Identity** (`auth.users`):
@@ -23,20 +23,21 @@ Adopt a greenfield Supabase Auth + Supabase Postgres architecture behind the Hon
      - `account_seats.auth_user_id` is `UUID UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE` (nullable while `status = 'invited'`, required when `status = 'active'`).
    - Rename tenant foreign keys across domain tables (`workspaces`, `sources`, `projects`, `analysis_jobs`, `minute_ledger`, `topup_packs`, `trial_guards`, `analytics_events`) to `account_id`.
    - Omit legacy `users`, `email_verifications`, `sessions`, `password_hash`, `invite_token_hash`, and `team_seats_json` columns.
-   - Enforce cross-table email uniqueness between `accounts.owner_email` and `account_seats.email` with a neutral `409` conflict error, keeping a single email login with no multi-account switcher.
+   - Enforce case-insensitive email uniqueness within each table with indexes. Account bootstrap and seat administration check for conflicts across tables. A conflict returns HTTP `409`. There is no multi-account switcher.
    - Use native Postgres types (`UUID`, `TIMESTAMPTZ`, `BOOLEAN`, `JSONB`, `BYTEA`) and `BIGINT GENERATED ALWAYS AS IDENTITY` `seq` columns wherever deterministic insertion order previously relied on SQLite `rowid`.
 
 3. **Hono-Layer Lazy Account Bootstrap (No `auth.users` Trigger)**:
    - Do not attach an `AFTER INSERT ON auth.users` database trigger, because both **Account Owners** and invited **Members** create `auth.users` rows.
-   - Instead, lazily and idempotently provision the **Account**, default **Workspace**, and `trial_guards` record in Hono on the **Account Owner**'s first authenticated API request after email verification or Google OAuth.
-   - If `trial_guards` matches an already-used device or IP hash, provision the **Account** with `trial_ineligible = true` so OAuth sign-in succeeds while free-trial consumption is blocked behind an upgrade prompt.
+   - Instead, lazily and idempotently provision the **Account**, default **Workspace**, and `trial_guards` record in Hono in [`POST /api/auth/bootstrap`](../../src/server/routes/auth.ts) after email verification or Google OAuth. Protected routes resolve an existing Actor and do not create an Account.
+   - If a consumed `trial_guards` row matches the normalized email, device hash, or IP hash, provision the **Account** with `trial_ineligible = true` so OAuth sign-in succeeds while free-trial consumption is blocked behind an upgrade prompt.
 
 4. **Default-Deny Row Level Security & Privilege Revocation**:
-   - Enable Row Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) on every table in `public` with zero permissive `anon` or `authenticated` policies.
+   - Enable Row Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) on each Virality application table with no permissive `anon` or `authenticated` policies.
    - Revoke all table privileges (`REVOKE ALL ON TABLE ... FROM PUBLIC, anon, authenticated`) so Supabase's PostgREST Data API cannot bypass Hono.
 
-5. **Direct `:5432` `DATABASE_URL` with `postgres.js`**:
-   - Use `postgres` (`postgres.js`) with interactive `sql.begin(...)` transactions and a single direct `:5432` `DATABASE_URL` for both clean-slate schema setup and runtime queries (no `MIGRATION_DATABASE_URL` or `:6543` transaction pooler).
+5. **Postgres connections**:
+   - Use `postgres.js` interactive transactions. [Node runtime](../../src/server/index.ts) and [schema setup](../../src/server/db/setup.ts) read `DATABASE_URL`. The validator rejects the `:6543` transaction pooler.
+   - The [production Cloudflare Worker](../../src/server/worker.ts) uses `HYPERDRIVE.connectionString` and does not fall back to `DATABASE_URL`. The direct-URL runtime decision predates the Worker deployment. See [Deployment](../deployment.md).
 
 ## Considered Options
 
