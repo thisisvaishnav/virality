@@ -230,52 +230,26 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await faqItems.count(), 3);
       assert.equal(await faqItems.nth(0).getAttribute("open"), "");
 
-      // Manual upload link in Hero
       const heroSection = page.getByTestId("hero-section");
-      const manualUploadLink = heroSection.getByRole("link", { name: /upload a video file manually/i });
-      await manualUploadLink.waitFor({ state: "visible" });
-      assert.equal(await manualUploadLink.getAttribute("href"), "/signup?mode=upload");
+      await heroSection.getByRole("button", { name: "Upload a video" }).waitFor();
+      const linkAction = await heroSection.getByRole("button", { name: "Continue", exact: true }).boundingBox();
+      const uploadAction = await heroSection.getByRole("button", { name: "Upload a video" }).boundingBox();
+      assert.ok(linkAction && uploadAction);
+      assert.ok(uploadAction.x > linkAction.x + linkAction.width, "Desktop upload belongs to the right of Continue");
+      assert.ok(Math.abs(uploadAction.y + uploadAction.height / 2 - linkAction.y - linkAction.height / 2) <= 2);
 
-      // Test unavailable YouTube video error + manual upload fallback in Hero
-      await heroSection.getByPlaceholder("Paste a YouTube link...").fill(
-        "https://www.youtube.com/watch?v=private_vid"
-      );
-      await heroSection.getByRole("button", { name: "Create my clips" }).click();
-      const heroError = heroSection.getByRole("alert");
-      await heroError.waitFor({ state: "visible" });
-      assert.match((await heroError.textContent()) ?? "", /private/i);
+      const input = heroSection.getByPlaceholder("Paste a YouTube link...");
+      await input.fill("https://example.com/video");
+      await heroSection.getByRole("button", { name: "Continue", exact: true }).click();
+      await heroSection.getByRole("alert").getByText("Paste a valid YouTube video link.").waitFor();
 
-      // Test valid YouTube link: metadata-only preview appears without triggering transcription/scoring
       const targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-      await heroSection.getByPlaceholder("Paste a YouTube link...").fill(targetUrl);
-
-      const previewCard = heroSection.getByTestId("metadata-preview-card");
-      await previewCard.waitFor({ state: "visible" });
-      const previewText = (await previewCard.textContent()) ?? "";
-      assert.match(
-        previewText,
-        /Creator Podcast Ep\. 42: Retention Hooks & Short-Form Storytelling/
-      );
-      assert.match(previewText, /8:00/);
-      assert.match(previewText, /8\s*processing\s*min/i);
-      assert.ok((await previewCard.locator("img").getAttribute("src"))?.includes("dQw4w9WgXcQ"));
-
-      assert.equal(analyzeCalls, 0, "Metadata preview must not trigger transcription/scoring");
-      assert.equal(renderCalls, 0, "Metadata preview must not trigger rendering");
-
-      // Submit from Hero -> /signup preserves full metadata through email verification -> /dashboard/configure
-      await heroSection.getByRole("button", { name: "Create my clips" }).click();
+      await input.fill(targetUrl);
+      await heroSection.getByRole("button", { name: "Continue", exact: true }).click();
       await page.waitForURL("**/signup**");
-
-      const signupPending = page.getByTestId("pending-source-card");
-      await signupPending.waitFor({ state: "visible" });
-      const signupPendingText = (await signupPending.textContent()) ?? "";
-      assert.match(
-        signupPendingText,
-        /Creator Podcast Ep\. 42: Retention Hooks & Short-Form Storytelling/
-      );
-      assert.match(signupPendingText, /8:00/);
-      assert.match(signupPendingText, /8\s*processing\s*min/i);
+      await page.getByTestId("pending-source-card").getByText(targetUrl, { exact: true }).waitFor();
+      assert.equal(analyzeCalls, 0, "Homepage handoff must not trigger transcription or scoring");
+      assert.equal(renderCalls, 0, "Homepage handoff must not trigger rendering");
 
       await page.getByLabel("Work email").fill("pro.clipper@example.com");
       await page.getByLabel("Password").fill("super-secure-password");
@@ -300,7 +274,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.waitForURL("**/dashboard/configure");
 
       const configurePending = page.getByTestId("configure-pending-source");
-      await configurePending.waitFor({ state: "visible" });
+      await configurePending.getByText(/Creator Podcast Ep\. 42/).waitFor();
       const configurePendingText = (await configurePending.textContent()) ?? "";
       assert.match(
         configurePendingText,
@@ -574,7 +548,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         .getByPlaceholder("Paste a YouTube link...");
       await page.locator("#hero-pixel-gradient").waitFor({ state: "visible" });
       const mobileHero = page.getByTestId("hero-section");
-      const mobileSubmit = mobileHero.getByRole("button", { name: "Create my clips" });
+      const mobileSubmit = mobileHero.getByRole("button", { name: "Continue", exact: true });
       const wall = mobileHero.getByTestId("mobile-cover-wall");
       const covers = wall.getByRole("link", { name: /watch the original on YouTube/i });
       assert.equal(await covers.count(), 3);
@@ -602,6 +576,10 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.ok(inputBox && submitBox);
       assert.ok(submitBox.y >= inputBox.y + inputBox.height, "Keep the entire YouTube field above its button on phones");
       assert.ok(inputBox.height >= 44 && submitBox.height >= 44);
+      const mobileUpload = await mobileHero.getByRole("button", { name: "Upload a video" }).boundingBox();
+      assert.ok(mobileUpload && mobileUpload.y >= submitBox.y + submitBox.height);
+      assert.ok(mobileUpload.height >= 44);
+
       const mobileSampleLink = mobileHero.getByRole("link", { name: "Explore sample clips" });
       assert.equal(await mobileSampleLink.getAttribute("href"), "#multiply-clips");
       await mobileSampleLink.waitFor({ state: "visible" });

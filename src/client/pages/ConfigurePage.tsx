@@ -50,7 +50,7 @@ import {
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
-import { clearPendingAuthIntent, clearStoredPendingSource } from "../lib/pending-source.js";
+import { clearPendingAuthIntent, clearStoredPendingSource, readPendingAuthIntent, takePendingUploadFile } from "../lib/pending-source.js";
 import { useMediaUnavailable } from "../lib/media-availability.js";
 import { useLocation } from "../lib/router.js";
 import "./configure-wait.css";
@@ -93,10 +93,17 @@ export function ConfigurePage({
   const queryProjectId = new URLSearchParams(search).get("projectId") || undefined;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedUpload, setSelectedUpload] = useState<File | null>(null);
+  const [uploadHandoff, setUploadHandoff] = useState(false);
   useEffect(() => {
-    if (new URLSearchParams(search).get("source") === "upload") {
-      fileInputRef.current?.focus();
+    if (new URLSearchParams(search).get("source") !== "upload" && readPendingAuthIntent() !== "upload") {
+      return;
     }
+    const file = takePendingUploadFile();
+    setUploadHandoff(true);
+    if (file) setSelectedUpload(file);
+    clearPendingAuthIntent();
+    fileInputRef.current?.focus();
   }, [search]);
   const trackedInitialViewRef = useRef(false);
   const lastPendingInspectedRef = useRef<string | null>(null);
@@ -369,12 +376,8 @@ export function ConfigurePage({
     }
   };
 
-  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    if (mediaUnavailable) return;
-    const file = event.target.files?.[0];
-    if (!file) {
-      return;
-    }
+  const uploadFile = async (file: File) => {
+    if (mediaUnavailable || uploadingFile) return;
     setUploadingFile(true);
     setUploadError(null);
     setSaveError(null);
@@ -387,6 +390,8 @@ export function ConfigurePage({
         resumePending: Boolean(session.pendingSource)
       });
       applyIngestResult(result);
+      setSelectedUpload(null);
+      setUploadHandoff(false);
       if (session.pendingSource) {
         clearStoredPendingSource();
         clearPendingAuthIntent();
@@ -400,6 +405,14 @@ export function ConfigurePage({
       }
     } finally {
       setUploadingFile(false);
+    }
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      setSelectedUpload(null);
+      void uploadFile(file);
     }
   };
 
@@ -854,6 +867,18 @@ export function ConfigurePage({
                     disabled={uploadingFile || mediaUnavailable}
                   />
                 </div>
+                {selectedUpload ? (
+                  <div className="sv-stack-xs" data-testid="homepage-file-handoff">
+                    <p className="sv-wrap-anywhere">Selected: {selectedUpload.name}</p>
+                    <SkeuoButton type="button" variant="tab" size="sm"
+                      disabled={uploadingFile || mediaUnavailable}
+                      onClick={() => void uploadFile(selectedUpload)}>
+                      Upload selected video
+                    </SkeuoButton>
+                  </div>
+                ) : uploadHandoff && !loadedSource && !mediaUnavailable ? (
+                  <p role="status">Choose your video file here to continue.</p>
+                ) : null}
                 {uploadingFile ? (
                   <Typography variant="label-sm" tone="lime">
                     Probing video metadata...

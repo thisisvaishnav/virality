@@ -13,7 +13,7 @@ async function signupAndVerify(
   if (pendingUrl) {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await page.getByPlaceholder("Paste a YouTube link").first().fill(pendingUrl);
-    await page.getByRole("button", { name: "Create my clips" }).first().click();
+    await page.getByRole("button", { name: "Continue", exact: true }).first().click();
     await page.waitForURL("**/signup**");
   } else {
     await page.goto(`${baseUrl}/signup`, { waitUntil: "networkidle" });
@@ -334,6 +334,24 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.getByTestId("oom-trim-btn").click();
       await oomModal.waitFor({ state: "hidden" });
+
+      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      const hero = page.getByTestId("hero-section");
+      const [picker] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        hero.getByRole("button", { name: "Upload a video" }).click()
+      ]);
+      await picker.setFiles({
+        name: "homepage-interview.mp4",
+        mimeType: "video/mp4",
+        buffer: Buffer.from("STUB_MP4_HEADER_BYTES")
+      });
+      await page.waitForURL("**/dashboard/configure?source=upload");
+      await page.getByTestId("homepage-file-handoff").getByText("Selected: homepage-interview.mp4").waitFor();
+      assert.equal(await page.getByTestId("loaded-source-card").count(), 0, "Choosing on Home does not upload before confirmation");
+      await page.getByRole("button", { name: "Upload selected video" }).click();
+      await page.getByTestId("loaded-source-card").getByText(/homepage-interview/).waitFor();
+
     } finally {
       await context.close();
       await server.close();
@@ -349,22 +367,49 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
     try {
       const page = await context.newPage();
       await page.goto(server.baseUrl);
-      const heroForm = page.locator("form").filter({
-        has: page.getByRole("textbox", { name: "Paste a YouTube link" })
-      }).first();
-      await page.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).first().waitFor();
-      assert.equal(await heroForm.getByRole("button", { name: "Create my clips" }).isEnabled(), false);
+      const hero = page.getByTestId("hero-section");
+      await hero.getByRole("button", { name: "Continue", exact: true }).waitFor();
+      assert.equal(await hero.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).count(), 0);
+      await hero.getByRole("link", { name: "Explore sample clips" }).click();
+      await page.waitForURL("**/#multiply-clips");
 
-      await signupAndVerify(page, server.baseUrl, "no-media.e2e@example.com");
-      await page.waitForURL("**/dashboard");
+      const file = { name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.from("local preview file") };
+      await hero.locator('input[type="file"]').setInputFiles(file);
+      await page.waitForURL("**/signup?mode=upload");
+      await page.getByTestId("manual-upload-intent").waitFor();
+
+      const link = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+      await signupAndVerify(page, server.baseUrl, "no-media.e2e@example.com", link);
+      await page.waitForURL("**/dashboard/configure");
+      await page.getByLabel("YouTube source URL").waitFor();
+      assert.equal(await page.getByLabel("YouTube source URL").inputValue(), link);
+      await page.goto(`${server.baseUrl}/dashboard`);
+
       const [initial] = await server.pgCtx.sql`SELECT count(*)::int AS ledger FROM minute_ledger`;
       assert.ok(initial, "Expected a processing-minute baseline");
       const intake = page.getByTestId("dashboard-intake-panel");
       await intake.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
       assert.equal(await intake.getByRole("button", { name: "Continue", exact: true }).isEnabled(), false);
 
-      await page.getByRole("link", { name: "Add video & configure" }).click();
+      await page.goto(server.baseUrl);
+      const newLink = "https://www.youtube.com/watch?v=good_vid_003";
+      const directEntry = page.getByTestId("hero-section");
+      await directEntry.getByLabel("Paste a YouTube link").fill(newLink);
+      await directEntry.getByRole("button", { name: "Continue", exact: true }).click();
+      await page.waitForURL("**/dashboard/configure");
+      assert.equal(await page.getByLabel("YouTube source URL").inputValue(), newLink);
+
+      await page.goto(server.baseUrl);
+      const signedInHero = page.getByTestId("hero-section");
+      await signedInHero.getByRole("button", { name: "Upload a video" }).waitFor({ state: "visible" });
+      await signedInHero.getByRole("button", { name: "Upload a video" }).focus();
+      await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>(".sv-hero-upload")?.disabled);
+      await signedInHero.locator('input[type="file"]').setInputFiles(file);
+      await page.waitForURL("**/dashboard/configure?source=upload");
+      const handoff = page.getByTestId("homepage-file-handoff");
+      await handoff.getByText("Selected: clip.mp4").waitFor();
       await page.getByText(MEDIA_UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
+      assert.equal(await handoff.getByRole("button", { name: "Upload selected video" }).isEnabled(), false);
       assert.equal(await page.getByRole("button", { name: "Load YouTube video" }).isEnabled(), false);
       assert.equal(await page.getByLabel("Upload video file").isEnabled(), false);
       assert.equal(await page.getByTestId("generate-clips-btn").isEnabled(), false);

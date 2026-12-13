@@ -13,6 +13,8 @@ import {
   studioAccentGradient
 } from "../ui/index.js";
 
+import "./home-video-intake.css";
+
 const TIMELINE_FRAMES_BEFORE = [0.4, 0.4, 0.45] as const;
 const TIMELINE_FRAMES_ACTIVE = [0, 1, 2] as const;
 const TIMELINE_FRAMES_AFTER = [0.4, 0.4] as const;
@@ -56,11 +58,6 @@ export function HeroSection() {
             <YouTubeLinkForm
               inputId="hero-youtube-url"
               placeholder="Paste a YouTube link..."
-              submitLabel="Create my clips"
-              folderTab={{
-                label: "Explore sample clips",
-                href: "#multiply-clips"
-              }}
             />
             <a href="#multiply-clips" className="sv-hero-mobile-samples">
               <Icon name="movie" size={16} />
