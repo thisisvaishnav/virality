@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, readFile } from "node:fs/promises";
+import { createServer as createHttpsServer } from "node:https";
 import { createServer, type AddressInfo } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { serve } from "@hono/node-server";
@@ -31,8 +33,18 @@ export async function startIsolatedNativeStaging(rootDir: string) {
   const parsed = new URL(databaseUrl);
   assert.ok(parsed.pathname.endsWith("_staging_test"), "Use a fresh *_staging_test database.");
   const port = await freePort();
-  const baseUrl = `http://${loopback}:${port}`;
-  assertLocalNodeMediaEnvironment(databaseUrl, baseUrl, baseUrl);
+  const tlsCert = process.env.VIRALITY_HOSTED_TEST_TLS_CERT;
+  const tlsKey = process.env.VIRALITY_HOSTED_TEST_TLS_KEY;
+  assert.equal(Boolean(tlsCert), Boolean(tlsKey), "Set both disposable TLS test files.");
+  const hosted = Boolean(tlsCert);
+  const baseUrl = `${hosted ? "https" : "http"}://${loopback}:${port}`;
+  if (hosted) {
+    assert.equal(parsed.hostname, loopback, "Hosting test must use a loopback database.");
+    assert.equal(parsed.searchParams.get("sslmode"), "verify-full");
+    await mkdir(rootDir, { mode: 0o700 });
+  } else {
+    assertLocalNodeMediaEnvironment(databaseUrl, baseUrl, baseUrl);
+  }
   const pgCtx = await createPgTestContext(databaseUrl);
   let proxy: ReturnType<typeof serve> | undefined;
   let child: ChildProcess | undefined;
@@ -88,29 +100,51 @@ export async function startIsolatedNativeStaging(rootDir: string) {
         ...(body ? { duplex: "half" } : {})
       });
     });
-    proxy = serve({ fetch: gateway.fetch, hostname: loopback, port });
+    proxy = tlsCert && tlsKey
+      ? serve({ fetch: gateway.fetch, hostname: loopback, port, createServer: createHttpsServer,
+          serverOptions: { cert: await readFile(tlsCert), key: await readFile(tlsKey) } })
+      : serve({ fetch: gateway.fetch, hostname: loopback, port });
     await once(proxy, "listening");
     const startChild = async () => {
       child = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"], {
-        env: { ...process.env, NODE_ENV: "development", APP_URL: baseUrl, PORT: String(internalPort),
+        env: { ...process.env, NODE_ENV: hosted ? "production" : "development", APP_URL: baseUrl, PORT: String(internalPort),
           DATABASE_URL: databaseUrl, SUPABASE_URL: baseUrl, SUPABASE_SECRET_KEY: devSecret,
-          SUPABASE_PUBLISHABLE_KEY: devPublic, VIRALITY_MEDIA_MODE: "node", VIRALITY_MEDIA_ROOT: rootDir },
+          SUPABASE_PUBLISHABLE_KEY: devPublic, VIRALITY_MEDIA_MODE: hosted ? "hosted" : "node", VIRALITY_MEDIA_ROOT: rootDir },
         stdio: ["ignore", "inherit", "inherit"]
       });
       for (let i = 0; i < 120; i++) {
         if (child.exitCode !== null || child.signalCode !== null) throw new Error("Staging process exited before readiness.");
         try {
           const response = await fetch(upstream + "/api/public/config", { signal: AbortSignal.timeout(1_000) });
-          if (response.ok && (await response.json()).mediaGenerationAvailable === true) return;
+          if (response.ok && (await response.json()).mediaGenerationAvailable === true) break;
         } catch { /* startup poll */ }
+        if (i === 119) throw new Error("Timed out waiting for the staging process.");
         await setTimeout(250);
       }
-      throw new Error("Timed out waiting for the staging process.");
+      if (hosted) {
+        const outbox = await fetch(upstream + "/api/dev/outbox", { signal: AbortSignal.timeout(2_000) });
+        assert.equal(outbox.status, 404, "The real production process must not expose the fixture outbox.");
+      }
     };
     await startChild();
     return {
       baseUrl,
-      async restart() { await stopChild(); await startChild(); },
+      async restart(interruptedClipId?: string) {
+        await stopChild();
+        if (interruptedClipId) {
+          const writable = createPgClient(databaseUrl);
+          try {
+            const rows = await writable`
+              UPDATE clips SET render_status = 'rendering', media_bytes = NULL, media_url = NULL, vtt_content = NULL
+              WHERE id = ${interruptedClipId} AND render_status = 'ready' RETURNING id
+            `;
+            assert.equal(rows.length, 1, "Interrupted render fixture must reference a ready clip.");
+          } finally {
+            await writable.end();
+          }
+        }
+        await startChild();
+      },
       async close() {
         try { await stopChild(); }
         finally {

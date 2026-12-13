@@ -233,6 +233,31 @@ export class RenderService {
     }
   }
 
+  /** Recover the previous worker's committed clip rows while holding the native lease. */
+  async recoverInterruptedRenders(verifyOwner: () => Promise<void>): Promise<void> {
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ clip_id: string; user_id: string }>>`
+      SELECT c.id AS clip_id, p.account_id AS user_id FROM clips c
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.deleted_at IS NULL AND p.deleted_at IS NULL
+        AND c.render_status IN ('queued', 'rendering')
+      ORDER BY c.created_at, c.seq
+    `;
+    for (const row of rows) {
+      if (this.isClosed) return;
+      await verifyOwner();
+      const project = await this.getOwnedClipContext(row.clip_id, row.user_id).catch((error: unknown) => {
+        if (error instanceof AppError && [404, 410].includes(error.status)) return null;
+        throw error;
+      });
+      if (!project) continue;
+      await this.executeClipRender({
+        clipId: row.clip_id, userId: row.user_id, sourceId: project.sourceId,
+        aspectRatio: project.aspectRatio, allowAutoRetry: false
+      });
+    }
+  }
+
   private async resolveOutputTierForUser(userId: string): Promise<{
     resolution: ClipResolution;
     watermarked: boolean;

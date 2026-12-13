@@ -664,21 +664,6 @@ export class QueueService {
           );
           qualifying = filtered.qualifying;
           weaker = filtered.weaker;
-        } else if (stage.status === "rendering" && analysisOutput) {
-          const nowIso = this.clock.now().toISOString();
-          await runPgTransaction(sql, async (tx) => {
-            await this.analysisService.persistCandidatesAndCache(
-              {
-                jobId: job.id,
-                context,
-                analysisOutput: analysisOutput!,
-                qualifying,
-                weaker,
-                nowIso
-              },
-              tx
-            );
-          });
         }
 
         await this.waitDelay(delayMs);
@@ -687,7 +672,12 @@ export class QueueService {
       this.processingAbort.signal.throwIfAborted();
 
       const completedAt = this.clock.now().toISOString();
+      const output = analysisOutput;
+      if (!output) throw new Error("Analysis did not return a result.");
       await runPgTransaction(sql, async (tx) => {
+        await this.analysisService.persistCandidatesAndCache({
+          jobId: job.id, context, analysisOutput: output, qualifying, weaker, nowIso: completedAt
+        }, tx);
         await tx`
           UPDATE analysis_jobs
           SET status = 'completed',
@@ -792,6 +782,19 @@ export class QueueService {
   /**
    * Processes the next highest-priority queued job (if any) and returns its ID.
    */
+  /** Run under the single native worker lease, before accepting new requests. */
+  async recoverInterruptedJobs(): Promise<void> {
+    const sql = requirePg(this.pg);
+    await sql`
+      UPDATE analysis_jobs
+      SET status = 'queued', friendly_stage = 'Waiting to restart',
+          technical_detail = NULL, started_at = NULL, queue_position = 0,
+          eta_seconds = 0, progress_pct = 0
+      WHERE status = ANY(${ACTIVE_STATUSES}::text[])
+    `;
+    await this.recalculateQueueMetrics();
+  }
+
   async stepNextJob(): Promise<string | null> {
     const next = await this.pickNextQueuedJob();
     if (!next) {

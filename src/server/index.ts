@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { assertLocalNodeMediaEnvironment, makeNodeMediaAdapters, reconcileNodeSourceStorage } from "./adapters/node-real-media.js";
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
+import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
+import { acquireNativeWorkerLease } from "./adapters/native-worker-lease.js";
 import { getAppUrl, getDatabaseUrl, getSupabasePublicConfig, loadDotEnv } from "./db/env.js";
 import { createPgClient } from "./db/pg-client.js";
 
@@ -12,17 +14,18 @@ loadDotEnv();
 
 const port = Number(process.env.PORT ?? "3000");
 const mode = process.env.VIRALITY_MEDIA_MODE ?? "stub";
-if (mode !== "stub" && mode !== "node") {
-  throw new Error("VIRALITY_MEDIA_MODE must be stub or node in the Node app.");
+if (mode !== "stub" && mode !== "node" && mode !== "hosted") {
+  throw new Error("VIRALITY_MEDIA_MODE must be stub, node or hosted in the Node app.");
 }
 if (mode === "node" && process.env.NODE_ENV === "production") {
   throw new Error("Local Node media mode is not supported in production.");
 }
 const databaseUrl = getDatabaseUrl();
+const hosted = mode === "hosted" ? await getHostedNativeConfig(process.env, databaseUrl) : undefined;
 const lifetime = new AbortController();
 let speechToText: LocalWhisperAdapter | undefined;
-if (mode === "node") {
-  assertLocalNodeMediaEnvironment(databaseUrl, getSupabasePublicConfig().url, getAppUrl());
+if (mode !== "stub") {
+  if (!hosted) assertLocalNodeMediaEnvironment(databaseUrl, getSupabasePublicConfig().url, getAppUrl());
   const adapter = await createLocalSpeechToText(process.env, console.info, lifetime.signal);
   if (!(adapter instanceof LocalWhisperAdapter)) throw new Error("Local Node media mode requires Whisper and a readable model.");
   const exec = promisify(execFile);
@@ -38,10 +41,28 @@ if (mode === "node") {
 const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
-  rootDir: resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
+  rootDir: hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
 }) : undefined;
 
-const instance = createApp({ pg, ...nodeMedia?.overrides });
+const instance = createApp({
+  pg, ...nodeMedia?.overrides, ...(hosted ? { enableDevOutbox: false } : {})
+});
+const lease = mode !== "stub" ? await acquireNativeWorkerLease(pg).catch(async (error: unknown) => {
+  await pg.end({ timeout: 5 });
+  throw error;
+}) : undefined;
+try {
+  if (lease) {
+    await lease.verify();
+    await instance.services.queue.recoverInterruptedJobs();
+    await instance.services.renderService.recoverInterruptedRenders(lease.verify);
+    await lease.verify();
+  }
+} catch (error) {
+  await lease?.release();
+  await pg.end({ timeout: 5 });
+  throw error;
+}
 
 const httpServer = serve({
   fetch: instance.app.fetch,
@@ -53,6 +74,7 @@ let shuttingDown = false;
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (leaseTimer) clearInterval(leaseTimer);
   const deadline = setTimeout(() => process.exit(1), 20_000);
   deadline.unref();
   lifetime.abort();
@@ -62,6 +84,7 @@ async function shutdown(): Promise<void> {
       new Promise<void>((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve())),
       instance.waitForBackgroundTasks()
     ]);
+    await lease?.release();
     await pg.end({ timeout: 5 });
     clearTimeout(deadline);
   } catch {
@@ -69,6 +92,19 @@ async function shutdown(): Promise<void> {
     process.exitCode = 1;
   }
 }
+let checkingLease = false;
+const leaseTimer = lease ? setInterval(() => {
+  if (checkingLease || shuttingDown) return;
+  checkingLease = true;
+  void lease.verify().catch(() => {
+    console.error("Native media worker lost its database lease.");
+    process.exitCode = 1;
+    void shutdown();
+  }).finally(() => { checkingLease = false; });
+}, 3_000) : undefined;
+leaseTimer?.unref();
+if (lease) instance.services.queue.startBackgroundProcessing();
+
 process.once("SIGINT", () => { void shutdown(); });
 process.once("SIGTERM", () => { void shutdown(); });
 

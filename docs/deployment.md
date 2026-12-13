@@ -45,3 +45,55 @@ VIRALITY_REAL_STT=1 pnpm test:e2e --skip-build real-speech-upload
 The browser test uploads a bounded extract, checks a timed transcript and trim,
 then decodes the downloaded MP4 locally. It does not contact YouTube or prove
 a hosted production worker.
+
+## Hosted native exports (upload-only)
+
+Run the Node app on a dedicated Linux host behind an HTTPS reverse proxy.
+This is a **different runtime** from the existing Cloudflare Worker; do not
+route production traffic to it until a private staging deployment has passed.
+Keep the managed Worker’s capability flags unchanged. The hosted Node profile
+does not enable YouTube import, Dodo checkout or social publishing.
+
+Use one replica and a direct PostgreSQL connection, not a transaction pooler.
+Prepare a separate staging database and real staging Supabase Auth, provision
+the project schema with `pnpm db:setup` (never `--reset` on existing data), and
+configure the Supabase Site URL and auth redirect allowlist for the staging
+origin. Back up and monitor PostgreSQL and the dedicated media volume. Run
+the service as an unprivileged user; place `VIRALITY_MEDIA_ROOT` on a mounted,
+private, writable volume owned by that user (mode 0700) before starting. Only
+use a trusted reverse proxy on the same host; the app binds loopback. The
+PostgreSQL startup lease rejects a second worker using the same DB. An abruptly
+interrupted analysis is requeued without reserving minutes again. Pending
+renders recover before the service begins accepting requests.
+
+Install from the lockfile, build with `pnpm build`, and run the same source
+revision under a service supervisor. Install Node 22+, FFmpeg with libass,
+ffprobe, whisper.cpp and a verified model, just as described above.
+Keep all settings in the host's private secret store / restricted environment
+file; never use a committed environment file. The production profile checks:
+
+- `NODE_ENV=production`, `VIRALITY_MEDIA_MODE=hosted`, and a loopback app port,
+  for example `PORT=3000`.
+- `APP_URL` and `SUPABASE_URL` are HTTPS origins. Set private
+  `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`. Use the staging project
+  for staging; production test runs must never use staging fixtures.
+- `DATABASE_URL` uses a directly reachable server with
+  `?sslmode=verify-full`; install the database trust root if needed. Do not
+  disable certificate checks or put secrets in command arguments or logs.
+- `VIRALITY_MEDIA_ROOT` exists before the process starts; `WHISPER_BIN` and
+  `WHISPER_MODEL_PATH` point to the native binary and checked model.
+- A supervisor runs `node --import tsx src/server/index.ts` from the built
+  checkout and gives it at least 25 seconds to stop before forced termination.
+  Set storage, CPU and memory quotas and monitor free space, active jobs and
+  process restarts. Use an HTTPS proxy with a multipart body cap slightly
+  above 50 MiB (e.g. 52 MiB), and rate-limit account and upload traffic.
+
+Before exposing the service, confirm the media volume is mounted, run the
+browser flow against isolated staging with real sign-in, verify captions/playback,
+restart during processing and after rendering, and verify that another account
+cannot download the clip. Then test a representative longer video inside the
+upload cap. Confirm the provider gates are off and the Node backend does not
+serve a development outbox. Check queue health and disk/CPU limits under
+representative load. Run the public stage health checks before switching any
+traffic. The Cloudflare Worker remains the fallback; don't share its database
+with an independently deployed staging server.

@@ -38,7 +38,8 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
         }).overrides);
 
     try {
-      const context = await browser.newContext({ acceptDownloads: true });
+      const fixtureTLS = staging && Boolean(process.env.VIRALITY_HOSTED_TEST_TLS_CERT);
+      const context = await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: fixtureTLS });
       try {
         await context.route("**/*", (route) => new URL(route.request().url()).origin === server.baseUrl
           ? route.continue() : route.abort());
@@ -132,7 +133,7 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
           const persisted = join(root, "after-restart.mp4");
           await again.saveAs(persisted);
           assert.equal(digest(await readFile(persisted)), before, "The downloaded MP4 is byte-identical after restart.");
-          const denied = await browser.newContext();
+          const denied = await browser.newContext({ ignoreHTTPSErrors: fixtureTLS });
           try {
             await denied.route("**/*", (route) => new URL(route.request().url()).origin === server.baseUrl
               ? route.continue() : route.abort());
@@ -145,6 +146,13 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
           } finally {
             await denied.close();
           }
+
+          const clipId = /\/clips\/([a-f0-9-]+)\/download$/.exec(path)?.[1];
+          assert.ok(clipId, "A persisted clip URL must contain its clip ID.");
+          await server.restart(clipId);
+          await page.reload({ waitUntil: "networkidle" });
+          await ready.waitFor({ state: "visible" });
+          assert.equal(await captions(), edited, "Interrupted render was recovered from the persistent source.");
 
           await ready.locator('[data-testid^="edit-clip-btn-"]').click();
           await startField.fill((newStart + 0.125).toFixed(3));
