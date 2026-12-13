@@ -173,7 +173,7 @@ export function ApprovalBoardPage() {
     statusFilter === "all" ? APPROVAL_STATUSES : ([statusFilter] as const);
 
   return (
-    <AppShell>
+    <AppShell dashboard>
       <div className="sv-stack-lg sv-board-page">
         <PageHeader
           eyebrow="Publishing Pipeline"

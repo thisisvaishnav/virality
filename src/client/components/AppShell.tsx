@@ -54,8 +54,7 @@ const STUDIO_NAV = [
     heading: "Tools",
     items: [
       { to: "/dashboard/workspaces?view=templates", label: "Brand Templates", icon: "auto_awesome", ownerOnly: false },
-      { to: "/dashboard/calendar", label: "Calendar", icon: "calendar", ownerOnly: false },
-      { to: "/dashboard/board?view=schedule", label: "Social Scheduler", icon: "schedule", ownerOnly: false },
+      { to: "/dashboard/calendar", label: "Social Scheduler", icon: "calendar", ownerOnly: false },
       { to: "/dashboard/billing", label: "Minute Usage", name: "Billing and Minute Usage", icon: "credit_card", ownerOnly: true },
       { to: "/dashboard/configure", label: "Clip Settings", name: "Clip Settings · Configure", icon: "tune", ownerOnly: false },
       { to: "/dashboard/workspaces", label: "Workspaces", icon: "workspaces", ownerOnly: false }
@@ -135,9 +134,7 @@ export function AppShell({ children, dashboard = false, settingsPage = false }: 
   const currentStudioDestination =
     pathname === "/dashboard/workspaces" && new URLSearchParams(search).get("view") === "templates"
       ? "/dashboard/workspaces?view=templates"
-      : pathname === "/dashboard/board" && new URLSearchParams(search).get("view") === "schedule"
-        ? "/dashboard/board?view=schedule"
-        : pathname;
+      : pathname;
 
   const renderStudioNavigation = (mobile: boolean) => STUDIO_NAV.map((group, groupIndex) => (
     <div className="sv-dashboard-nav-group" key={groupIndex}>
