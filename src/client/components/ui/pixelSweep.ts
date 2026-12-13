@@ -114,51 +114,38 @@ function computeTransientWaveIntensity(
   return isFleck ? Math.max(waveBase, 0.7) : waveBase;
 }
 
-function computeIrregularWaveLead(
-  ny: number,
-  col: number,
-  row: number,
-  bayer: number,
-  baseFront: number
-): number {
-  // Multi-frequency organic wave curve plus stepped row-band and Bayer scatter so the
-  // advancing wavefront moves as an irregular undulating frontier rather than a straight line.
+function computeWaveRowShape(ny: number, row: number): number {
   const waveCurve =
     Math.sin(ny * Math.PI * 2.3 + 0.55) * 0.52 +
     Math.sin(ny * Math.PI * 5.4 - 1.15) * 0.31 +
     Math.cos(ny * Math.PI * 10.7 + 2.1) * 0.17;
-  const curveNorm = (waveCurve + 1) * 0.5;
-  const bandNoise = hashNoise(Math.floor(row / 2), 19);
-  const localScatter = (bayer - 0.5) * 0.16 + (hashNoise(col, row) - 0.5) * 0.14;
-  const shape = Math.max(0, Math.min(1, curveNorm * 0.68 + bandNoise * 0.32 + localScatter));
-  const envelope = Math.min(1, baseFront / 0.14);
-  return shape * MAX_WAVE_LEAD * envelope;
+  return (waveCurve + 1) * 0.5 * 0.68 + hashNoise(Math.floor(row / 2), 19) * 0.32;
 }
 
-function applyIdleBlink(
-  baseIdx: number,
-  col: number,
-  row: number,
-  rampLength: number,
-  timeMs: number | undefined
-): number | null {
-  if (timeMs === undefined || timeMs < 0) {
-    return baseIdx;
-  }
-  // Only ~7% of lit resting pixels act as sparse ambient blinkers.
-  if (hashNoise(col * 3.1 + 17, row * 5.7 + 29) <= 0.93) {
-    return baseIdx;
-  }
-  const periodMs = 3400 + hashNoise(col * 7.3 + 3, row * 11.1 + 5) * 3600;
-  const phaseMs = hashNoise(col * 13.7 + 1, row * 17.9 + 2) * periodMs;
-  const cyclePos = ((timeMs + phaseMs) % periodMs) / periodMs;
+interface BlinkTiming {
+  periodMs: number;
+  phaseMs: number;
+}
 
-  if (cyclePos >= 0.14) {
-    return baseIdx;
-  }
-  if (cyclePos < 0.065) {
-    return null;
-  }
+function blinkTiming(col: number, row: number): BlinkTiming | null {
+  if (hashNoise(col * 3.1 + 17, row * 5.7 + 29) <= 0.93) return null;
+  const periodMs = 3400 + hashNoise(col * 7.3 + 3, row * 11.1 + 5) * 3600;
+  return {
+    periodMs,
+    phaseMs: hashNoise(col * 13.7 + 1, row * 17.9 + 2) * periodMs
+  };
+}
+
+function blinkColor(
+  baseIdx: number,
+  rampLength: number,
+  timeMs: number,
+  periodMs: number,
+  phaseMs: number
+): number | null {
+  const cyclePos = ((timeMs + phaseMs) % periodMs) / periodMs;
+  if (cyclePos >= 0.14) return baseIdx;
+  if (cyclePos < 0.065) return null;
   const brightCap = rampLength > 1 ? rampLength - 2 : 0;
   return Math.min(rampLength - 1, Math.max(baseIdx, Math.min(brightCap, baseIdx + 2)));
 }
@@ -203,7 +190,11 @@ export interface RenderDitheredGridOptions {
  * clipped and animated by an irregular right-to-left wave sweep progress in [0, 1]
  * and subtle post-sweep idle pixel blinking via `blinkTimeMs`.
  */
-export function renderDitheredGrid(
+export function renderDitheredGrid(ctx: CanvasRenderingContext2D, options: RenderDitheredGridOptions): void {
+  drawGrid(ctx, options);
+}
+
+function drawGrid(
   ctx: CanvasRenderingContext2D,
   {
     width,
@@ -214,7 +205,8 @@ export function renderDitheredGrid(
     gradient,
     sweepProgress = 1,
     blinkTimeMs
-  }: RenderDitheredGridOptions
+  }: RenderDitheredGridOptions,
+  collectBlinker?: (col: number, row: number, baseIdx: number, timing: BlinkTiming) => void
 ): void {
   ctx.clearRect(0, 0, width, height);
   if (sweepProgress <= 0 || ramp.length === 0) {
@@ -228,50 +220,93 @@ export function renderDitheredGrid(
     ? 1 + SWEEP_WAVE_BAND
     : sweepProgress * (1 + SWEEP_WAVE_BAND);
 
+  const maxLead = MAX_WAVE_LEAD * Math.min(1, baseFront / 0.14);
+  const colDenominator = Math.max(1, cols - 1);
+  const rowDenominator = Math.max(1, rows - 1);
+  const firstColumn = isResting ? 0 : Math.max(0, Math.floor((1 - baseFront - maxLead) * colDenominator));
+
   for (let r = 0; r < rows; r++) {
-    const ny = r / Math.max(1, rows - 1);
-
-    for (let c = 0; c < cols; c++) {
-      const nx = c / Math.max(1, cols - 1);
-      const raw = gradient(nx, ny);
+    const ny = r / rowDenominator;
+    const rowShape = isResting ? 0 : computeWaveRowShape(ny, r);
+    for (let c = firstColumn; c < cols; c++) {
+      const nx = c / colDenominator;
       const bayer = ((BAYER8[r & 7]?.[c & 7] ?? 0) + 0.5) / 64;
-
       let t: number;
       if (isResting) {
-        t = toRestingIntensity(raw);
-        if (t === 0) {
-          continue;
-        }
+        t = toRestingIntensity(gradient(nx, ny));
+        if (t === 0) continue;
       } else {
-        const waveLead = computeIrregularWaveLead(ny, c, r, bayer, baseFront);
-        const cellFront = baseFront + waveLead;
-        const dist = cellFront - (1 - nx);
-        if (dist <= 0) {
-          continue;
-        }
+        const localScatter = (bayer - 0.5) * 0.16 + (hashNoise(c, r) - 0.5) * 0.14;
+        const shape = Math.max(0, Math.min(1, rowShape + localScatter));
+        const waveLead = shape * MAX_WAVE_LEAD * Math.min(1, baseFront / 0.14);
+        const dist = baseFront + waveLead - (1 - nx);
+        if (dist <= 0) continue;
         const revealFactor = smoothstep01(dist / SWEEP_REVEAL_BAND);
-        const baseT = toRestingIntensity(raw * revealFactor);
-        const waveT = computeTransientWaveIntensity(dist, c, r);
-        t = Math.max(baseT, waveT);
-        if (t <= MIN_EFFECTIVE_INTENSITY) {
-          continue;
-        }
+        const baseT = toRestingIntensity(gradient(nx, ny) * revealFactor);
+        t = Math.max(baseT, computeTransientWaveIntensity(dist, c, r));
+        if (t <= MIN_EFFECTIVE_INTENSITY) continue;
       }
 
       const jitter = (hashNoise(c, r) - 0.5) * 0.09;
-      if (t > bayer + jitter) {
-        const baseIdx = Math.min(ramp.length - 1, Math.floor(t * ramp.length));
-        const idx = isResting
-          ? applyIdleBlink(baseIdx, c, r, ramp.length, blinkTimeMs)
-          : baseIdx;
-        if (idx === null) {
-          continue;
-        }
-        ctx.fillStyle = ramp[idx] ?? ramp[0]!;
-        ctx.fillRect(c * pixelSize, r * pixelSize, pixelSize - gap, pixelSize - gap);
-      }
+      if (!(t > bayer + jitter)) continue;
+      const baseIdx = Math.min(ramp.length - 1, Math.floor(t * ramp.length));
+      const timing = isResting && (collectBlinker || (blinkTimeMs !== undefined && blinkTimeMs >= 0))
+        ? blinkTiming(c, r)
+        : null;
+      if (timing) collectBlinker?.(c, r, baseIdx, timing);
+      const idx = timing && blinkTimeMs !== undefined && blinkTimeMs >= 0
+        ? blinkColor(baseIdx, ramp.length, blinkTimeMs, timing.periodMs, timing.phaseMs)
+        : baseIdx;
+      if (idx === null) continue;
+      ctx.fillStyle = ramp[idx] ?? ramp[0]!;
+      ctx.fillRect(c * pixelSize, r * pixelSize, pixelSize - gap, pixelSize - gap);
     }
   }
+}
+
+/** Paint the resting frame once; a tick updates only blinkers whose color changed. */
+export function paintRestingDither(
+  ctx: CanvasRenderingContext2D,
+  options: Omit<RenderDitheredGridOptions, "sweepProgress" | "blinkTimeMs">
+): (timeMs: number) => void {
+  const { pixelSize = 6, gap = 1, ramp = DEFAULT_DARK_RAMP } = options;
+  const size = pixelSize - gap;
+  const columns = Math.ceil(options.width / pixelSize);
+  const pendingPositions: number[] = [];
+  const pendingColors: number[] = [];
+  const pendingPeriods: number[] = [];
+  const pendingPhases: number[] = [];
+  drawGrid(ctx, options, (col, row, base, timing) => {
+    pendingPositions.push(row * columns + col);
+    pendingColors.push(base);
+    pendingPeriods.push(timing.periodMs);
+    pendingPhases.push(timing.phaseMs);
+  });
+
+  const positions = Uint32Array.from(pendingPositions);
+  const baseColors = Int32Array.from(pendingColors);
+  const previousColors = baseColors.slice();
+  const periods = Float64Array.from(pendingPeriods);
+  const phases = Float64Array.from(pendingPhases);
+  const off = -1;
+
+  return (timeMs) => {
+    for (let i = 0; i < positions.length; i++) {
+      const base = baseColors[i]!;
+      const next = timeMs < 0 ? base : blinkColor(base, ramp.length, timeMs, periods[i]!, phases[i]!) ?? off;
+      if (next === previousColors[i]) continue;
+      previousColors[i] = next;
+      const position = positions[i]!;
+      const x = (position % columns) * pixelSize;
+      const y = Math.floor(position / columns) * pixelSize;
+      if (next === off) {
+        ctx.clearRect(x, y, size, size);
+      } else {
+        ctx.fillStyle = ramp[next] ?? ramp[0]!;
+        ctx.fillRect(x, y, size, size);
+      }
+    }
+  };
 }
 
 /**

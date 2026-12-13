@@ -6,6 +6,7 @@ import {
   bottomPixelGradient,
   ctaPixelGradient,
   heroPixelGradient,
+  paintRestingDither,
   queryReducedMotionMedia,
   renderDitheredGrid,
   startIdlePixelBlink,
@@ -232,6 +233,7 @@ export function mountDitheredCanvas({
   const alreadyCompleted = Boolean(sweepCompletedRef?.current);
   let latestProgress = isSweepTrigger && !reducedMotion && !alreadyCompleted ? 0 : 1;
   let latestBlinkTimeMs: number | undefined;
+  let paintBlinkFrame: ((timeMs: number) => void) | undefined;
 
   if (isSweepTrigger && (reducedMotion || alreadyCompleted) && sweepCompletedRef) {
     sweepCompletedRef.current = true;
@@ -257,16 +259,14 @@ export function mountDitheredCanvas({
     if (!ctx) {
       return;
     }
-    renderDitheredGrid(ctx, {
-      width: w,
-      height: h,
-      pixelSize,
-      gap,
-      ramp,
-      gradient,
-      sweepProgress: progress,
-      blinkTimeMs: progress >= 1 ? blinkTimeMs : undefined
-    });
+    const options = { width: w, height: h, pixelSize, gap, ramp, gradient };
+    if (progress >= 1 && idleBlink && !reducedMotion) {
+      paintBlinkFrame = paintRestingDither(ctx, options);
+      if (blinkTimeMs !== undefined) paintBlinkFrame(blinkTimeMs);
+    } else {
+      paintBlinkFrame = undefined;
+      renderDitheredGrid(ctx, { ...options, sweepProgress: progress });
+    }
   };
 
   let stopReveal: (() => void) | undefined;
@@ -282,7 +282,8 @@ export function mountDitheredCanvas({
           return;
         }
         latestBlinkTimeMs = timeMs;
-        render(1, timeMs);
+        if (paintBlinkFrame) paintBlinkFrame(timeMs);
+        else render(1, timeMs);
       }
     });
   };
