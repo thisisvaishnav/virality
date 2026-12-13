@@ -15,7 +15,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
 
       await page.getByPlaceholder("Paste a YouTube link").first().fill(targetUrl);
-      await page.getByRole("button", { name: "Create my clips" }).first().click();
+      await page.getByRole("button", { name: "Continue", exact: true }).first().click();
 
       await page.waitForURL("**/signup**");
       const pendingCard = page.getByTestId("pending-source-card");
@@ -278,7 +278,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
         .getByPlaceholder("Paste a YouTube link")
         .first()
         .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-      await page.getByRole("button", { name: "Create my clips" }).first().click();
+      await page.getByRole("button", { name: "Continue", exact: true }).first().click();
       await page.waitForURL("**/signup**");
       await assertSkeuoAuthSurface("/signup");
       await page.getByTestId("pending-source-card").waitFor({ state: "visible" });

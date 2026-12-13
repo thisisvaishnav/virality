@@ -10,7 +10,7 @@ import {
 import type { AuthSessionDto, SessionActorDto } from "../../shared/types.js";
 import { ApiClientError, api, subscribeSeatSuspended } from "./api.js";
 import { saveActiveWorkspacePreference } from "./auth-helpers.js";
-import { readStoredPendingSource } from "./pending-source.js";
+import { readStoredPendingSource, setPendingUploadFile } from "./pending-source.js";
 import { getSupabaseClient } from "./supabase.js";
 
 export interface AuthContextValue {
@@ -152,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         const { data } = supabase.auth.onAuthStateChange((event) => {
           if (event === "SIGNED_OUT") {
+            setPendingUploadFile(null);
             generationRef.current += 1;
             clearAuthState();
             setLoading(false);
@@ -194,6 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    setPendingUploadFile(null);
     try {
       const supabase = await getSupabaseClient();
       await supabase.auth.signOut();
