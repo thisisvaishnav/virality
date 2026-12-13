@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { FREE_TRIAL_LIMITS } from "../../shared/plans.js";
 import {
   CLIP_TYPE_LABELS,
   FIX_CONFIDENCES,
@@ -24,23 +25,18 @@ import type {
 } from "../adapters/ports.js";
 import {
   isUuid,
-  pgNullableTimestampSchema,
-  pgTimestampSchema,
   requirePg,
   runPgTransaction,
   toPgJsonValue,
   type PgQueryable,
   type PgSql
 } from "../db/pg-client.js";
+import { toAnalysisJobDto } from "../db/analysis-job-dto.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta, LedgerService } from "./ledger.js";
 import type { SourceService, UpdateProjectConfigInput } from "./source.js";
-import {
-  TRIAL_MAX_CLIPS_PER_RUN,
-  type RequestFingerprint,
-  type TrialService
-} from "./trial.js";
+import type { RequestFingerprint, TrialService } from "./trial.js";
 
 function unwrapJson(raw: unknown): unknown {
   if (typeof raw === "string") {
@@ -83,29 +79,6 @@ const HIDDEN_QUALITY_THRESHOLDS: Record<QualityMode, number> = {
   more_volume: 58
 };
 
-const analysisJobRowSchema = z.object({
-  id: z.string(),
-  project_id: z.string(),
-  workspace_id: z.string(),
-  account_id: z.string(),
-  timeframe_start_sec: z.number(),
-  timeframe_end_sec: z.number(),
-  reused_minutes: z.number(),
-  billed_minutes: z.number(),
-  status: z.string(),
-  friendly_stage: z.string(),
-  technical_detail: z.string().nullable(),
-  progress_pct: z.number(),
-  queue_tier: z.enum(["agency", "pro", "free"]),
-  queue_position: z.number(),
-  eta_seconds: z.number(),
-  is_congested: z.boolean(),
-  failure_reason: z.string().nullable().optional(),
-  started_at: pgNullableTimestampSchema,
-  completed_at: pgNullableTimestampSchema,
-  created_at: pgTimestampSchema
-});
-
 const candidateMomentRowSchema = z.object({
   id: z.string(),
   project_id: z.string(),
@@ -138,32 +111,6 @@ const transcriptCueSchema = z.object({
   endSec: z.number(),
   text: z.string()
 });
-
-function toAnalysisJobDto(raw: unknown): AnalysisJobDto {
-  const row = analysisJobRowSchema.parse(raw);
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    workspaceId: row.workspace_id,
-    userId: row.account_id,
-    timeframeStartSec: row.timeframe_start_sec,
-    timeframeEndSec: row.timeframe_end_sec,
-    reusedMinutes: row.reused_minutes,
-    billedMinutes: row.billed_minutes,
-    status: row.status,
-    friendlyStage: row.friendly_stage,
-    technicalDetail: row.technical_detail,
-    progressPct: row.progress_pct,
-    queueTier: row.queue_tier,
-    queuePosition: row.queue_position,
-    etaSeconds: row.eta_seconds,
-    isCongested: row.is_congested,
-    failureReason: row.failure_reason ?? null,
-    startedAt: row.started_at,
-    completedAt: row.completed_at,
-    createdAt: row.created_at
-  };
-}
 
 function toCandidateMomentDto(raw: unknown): CandidateMomentDto {
   const row = candidateMomentRowSchema.parse(raw);
@@ -236,8 +183,8 @@ function buildQualityFraming(
   isTrial: boolean
 ): QualityFramingDto {
   return {
-    maxClipsCeiling: isTrial ? TRIAL_MAX_CLIPS_PER_RUN : MAX_CANDIDATES_PER_RUN,
-    headline: isTrial ? "Up to 3 diverse trial clips" : "Up to 20 quality clips",
+    maxClipsCeiling: isTrial ? FREE_TRIAL_LIMITS.maxClipsPerRun : MAX_CANDIDATES_PER_RUN,
+    headline: isTrial ? `Up to ${FREE_TRIAL_LIMITS.maxClipsPerRun} diverse trial clips` : "Up to 20 quality clips",
     qualityMode: config.qualityMode,
     clipType: config.clipType,
     zeroResultExplanation:
@@ -256,7 +203,6 @@ export interface AnalyzeProjectOverrides {
   timeframeEndSec?: number;
 }
 
-export { toAnalysisJobDto };
 
 export interface PreparedAnalysisContext {
   project: ProjectMomentsResultDto["project"];
@@ -949,7 +895,7 @@ export class AnalysisService {
       : [];
 
     const isTrial = await this.trial.isTrialUser(userId);
-    const clipLimit = isTrial ? TRIAL_MAX_CLIPS_PER_RUN : MAX_CANDIDATES_PER_RUN;
+    const clipLimit = isTrial ? FREE_TRIAL_LIMITS.maxClipsPerRun : MAX_CANDIDATES_PER_RUN;
     const moments = allMoments
       .filter((m) => !m.isWeakerCandidate)
       .slice(0, clipLimit);
@@ -982,7 +928,7 @@ export class AnalysisService {
         ? buildQualityFraming(details.config, moments.length, isTrial)
         : {
             maxClipsCeiling: clipLimit,
-            headline: isTrial ? "Up to 3 diverse trial clips" : "Up to 20 quality clips",
+            headline: isTrial ? `Up to ${FREE_TRIAL_LIMITS.maxClipsPerRun} diverse trial clips` : "Up to 20 quality clips",
             qualityMode: details.config.qualityMode,
             clipType: details.config.clipType,
             zeroResultExplanation: null,

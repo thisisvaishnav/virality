@@ -1,3 +1,4 @@
+import { PAID_CLIP_RETENTION_DAYS, PAID_SOURCE_RETENTION_DAYS } from "./retention.js";
 import type { PlanTier } from "./types.js";
 
 export interface PlanDefinition {
@@ -21,6 +22,12 @@ export interface PlanDefinition {
   paidClipRetentionDays: number | null;
 }
 
+export const FREE_TRIAL_LIMITS = {
+  maxSourceMinutes: 10,
+  maxClipsPerRun: 3,
+  retentionHours: 24
+} as const;
+
 export const PLANS: Record<PlanTier, PlanDefinition> = {
   free_trial: {
     tier: "free_trial",
@@ -33,12 +40,12 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     maxWorkspaces: 1,
     includedSeats: 1,
     extraSeatMonthlyCents: null,
-    maxClipsPerRun: 3,
+    maxClipsPerRun: FREE_TRIAL_LIMITS.maxClipsPerRun,
     maxResolution: "720p",
     watermarkRequired: true,
     directPublishingEnabled: false,
-    trialMaxSourceMinutes: 10,
-    trialRetentionHours: 24,
+    trialMaxSourceMinutes: FREE_TRIAL_LIMITS.maxSourceMinutes,
+    trialRetentionHours: FREE_TRIAL_LIMITS.retentionHours,
     paidSourceRetentionDays: null,
     paidClipRetentionDays: null
   },
@@ -59,8 +66,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     directPublishingEnabled: true,
     trialMaxSourceMinutes: null,
     trialRetentionHours: null,
-    paidSourceRetentionDays: 30,
-    paidClipRetentionDays: 90
+    paidSourceRetentionDays: PAID_SOURCE_RETENTION_DAYS,
+    paidClipRetentionDays: PAID_CLIP_RETENTION_DAYS
   },
   agency: {
     tier: "agency",
@@ -79,8 +86,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     directPublishingEnabled: true,
     trialMaxSourceMinutes: null,
     trialRetentionHours: null,
-    paidSourceRetentionDays: 30,
-    paidClipRetentionDays: 90
+    paidSourceRetentionDays: PAID_SOURCE_RETENTION_DAYS,
+    paidClipRetentionDays: PAID_CLIP_RETENTION_DAYS
   }
 };
 

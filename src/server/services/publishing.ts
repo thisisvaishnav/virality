@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { computeRetentionMetrics } from "../../shared/retention.js";
 import {
   APPROVAL_STATUSES,
   PROJECT_STATUSES,
@@ -26,10 +25,10 @@ import {
   toPgJsonValue,
   type PgSql
 } from "../db/pg-client.js";
+import { toClipDto } from "../db/clip-dto.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { QueueService } from "./queue.js";
-import { toClipDto } from "./render.js";
 import type { SourceService } from "./source.js";
 import type { TrialService } from "./trial.js";
 import type { WorkspaceService } from "./workspace.js";
@@ -171,12 +170,11 @@ export class PublishingService {
     const nowMs = this.clock.now().getTime();
     const base = toClipDto(raw, nowMs);
     const extra = boardClipExtraSchema.parse(raw);
-    const clipMetrics = computeRetentionMetrics(base.retentionExpiresAt, nowMs);
     const isExpired =
       extra.project_status === "expired" ||
       (extra.project_expires_at !== null &&
         Date.parse(extra.project_expires_at) <= nowMs) ||
-      clipMetrics.isExpired;
+      base.isExpired;
 
     return {
       ...base,
