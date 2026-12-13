@@ -3,17 +3,15 @@ import { MobilePodcastCoverWall } from "../PodcastCovers.js";
 import { YouTubeLinkForm } from "../YouTubeLinkForm.js";
 import {
   DitheredCanvas,
-  GlassSheen,
   HardwareChassis,
   Icon,
   RecessedWell,
-  SkeuoBadge,
-  StatusLed,
   Typography,
   studioAccentGradient
 } from "../ui/index.js";
 
 import "./home-video-intake.css";
+import "./desktop-hero.css";
 
 const TIMELINE_FRAMES_BEFORE = [0.4, 0.4, 0.45] as const;
 const TIMELINE_FRAMES_ACTIVE = [0, 1, 2] as const;
@@ -33,7 +31,7 @@ export function HeroSection() {
               tone="default"
               data-component-id="typography-display"
             >
-              <span className="sv-hero-desktop-copy">One long video. Endless short-form content.</span>
+              <span className="sv-hero-desktop-copy">Turn long videos into short clips</span>
               <span className="sv-hero-mobile-copy">Shorts worth stopping for.</span>
             </Typography>
 
@@ -41,12 +39,10 @@ export function HeroSection() {
               as="p"
               variant="body-lg"
               tone="muted"
-              style={{ maxWidth: "65ch" }}
               data-component-id="typography-body"
             >
               <span className="sv-hero-desktop-copy">
-                Find the best moments, add captions, and create scroll-stopping shorts without
-                hours of editing.
+                Pick a highlight, edit the captions, and export a vertical MP4 for Shorts or Reels.
               </span>
               <span className="sv-hero-mobile-copy">
                 See how long-form podcasts can look as vertical clips.
@@ -67,7 +63,7 @@ export function HeroSection() {
 
           {/* Hero Studio Preview Frame (Hardware Monitor Chassis) */}
           <div className="sv-hero-preview" data-testid="hero-studio-preview">
-            <HardwareChassis showScrews screwSize="sm" className="sv-hero-monitor">
+            <HardwareChassis className="sv-hero-monitor">
               <DitheredCanvas
                 id="studio-pixel-accent"
                 pixelSize={5}
@@ -79,28 +75,8 @@ export function HeroSection() {
 
               {/* Studio Top Bar */}
               <div className="sv-monitor-topbar">
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <StatusLed size={10} />
-                  <Typography
-                    variant="label-md"
-                    tone="default"
-                    style={{ letterSpacing: "0.05em" }}
-                  >
-                    CLIP PREVIEW
-                  </Typography>
-                </div>
-                <SkeuoBadge
-                  variant="well"
-                  rounded="sm"
-                  style={{
-                    padding: "2px 10px",
-                    borderColor: "rgba(48, 48, 48, 0.8)"
-                  }}
-                >
-                  <Typography variant="label-sm" tone="muted">
-                    Example edit · 1080×1920
-                  </Typography>
-                </SkeuoBadge>
+                <Typography variant="label-md" tone="default">Clip preview</Typography>
+                <span className="sv-monitor-example">Sample edit</span>
               </div>
 
               {/* Video Viewport with 9:16 Crop Frame */}
@@ -111,7 +87,6 @@ export function HeroSection() {
                     alt="Surfer riding a deep teal wave inside the Virality 9:16 portrait crop editor"
                     style={{ width: "100%", height: "100%", objectFit: "cover" }}
                   />
-                  <GlassSheen />
                   <div
                     aria-hidden="true"
                     style={{
@@ -121,18 +96,6 @@ export function HeroSection() {
                       pointerEvents: "none"
                     }}
                   />
-
-                  <HardwareChassis className="sv-monitor-badge-tl">
-                    <Typography variant="label-sm" tone="default" tabularNums>
-                      Source · 16:9
-                    </Typography>
-                  </HardwareChassis>
-
-                  <HardwareChassis className="sv-monitor-badge-bl">
-                    <Typography variant="label-sm" tone="lime" tabularNums>
-                      9:16 crop
-                    </Typography>
-                  </HardwareChassis>
 
                   <div className="sv-crop-frame">
                     <span
@@ -168,7 +131,7 @@ export function HeroSection() {
                       <Typography
                         variant="label-lg"
                         tone="inverse"
-                        className="skeuo-btn-lime sv-monitor-caption-bottom"
+                        className="sv-monitor-caption-bottom"
                         style={{ fontFamily: "var(--sv-font-headline)" }}
                       >
                         the wave.
@@ -184,22 +147,10 @@ export function HeroSection() {
                   <Typography
                     variant="label-sm"
                     tone="muted"
-                    style={{ letterSpacing: "0.05em" }}
                   >
-                    SELECTED MOMENT
+                    Selected moment
                   </Typography>
-                  <SkeuoBadge
-                    variant="well"
-                    rounded="sm"
-                    style={{
-                      padding: "2px 8px",
-                      borderColor: "rgba(48, 48, 48, 0.8)"
-                    }}
-                  >
-                    <Typography variant="label-md" tone="lime" tabularNums>
-                      00:28
-                    </Typography>
-                  </SkeuoBadge>
+                  <span className="sv-monitor-example sv-tabular">28 sec</span>
                 </div>
 
                 <RecessedWell className="sv-timeline-strip">

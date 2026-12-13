@@ -54,7 +54,7 @@ export function LandingPage() {
         <MarketingNav
           links={HEADER_NAV_LINKS}
           signInLink={{ label: "Sign in", href: "/login" }}
-          primaryCta={{ label: "Generate video", href: "/signup" }}
+          primaryCta={{ label: "Create account", href: "/signup" }}
         />
         <HeroSection />
       </AtmosphericSection>

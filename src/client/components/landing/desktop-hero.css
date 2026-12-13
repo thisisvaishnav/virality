@@ -1,0 +1,111 @@
+@media (min-width: 640px) {
+  .sv-homepage .sv-hero-inner {
+    padding-block: clamp(36px, 4vw, 62px) clamp(56px, 8vw, 104px);
+  }
+
+  .sv-homepage .sv-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(26px, 3vw, 42px);
+  }
+
+  .sv-homepage .sv-hero-copy {
+    align-items: center;
+    gap: 20px;
+    text-align: center;
+  }
+
+  .sv-homepage .sv-hero-copy h1 {
+    max-width: min(23ch, 100%);
+    font-size: clamp(52px, 6.5vw, 98px);
+    line-height: .98;
+    letter-spacing: -.045em;
+    text-wrap: balance;
+  }
+
+  .sv-homepage .sv-hero-copy > p {
+    max-width: 54ch;
+    text-wrap: pretty;
+  }
+
+  .sv-homepage .sv-hero-source .sv-pill-lime-rail {
+    display: none;
+  }
+
+  .sv-homepage .sv-hero .sv-hero-mobile-samples {
+    padding: 10px 16px;
+    min-height: 44px;
+    border: 1px solid #454743;
+    border-radius: 8px;
+    background: #1b1c1a;
+    color: var(--sv-dark-on-surface);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .sv-homepage .sv-hero .sv-hero-mobile-samples:hover {
+    background: #292b27;
+  }
+
+  .sv-homepage .sv-hero-monitor {
+    width: min(100%, 920px);
+    max-width: none;
+    margin-inline: auto;
+    border-radius: 16px;
+    padding: clamp(14px, 2vw, 22px);
+    background: #171817;
+    border: 1px solid #353733;
+    box-shadow: none;
+  }
+
+  .sv-homepage .sv-studio-pixel-accent {
+    filter: brightness(.22);
+  }
+
+  .sv-homepage .sv-monitor-viewport-well {
+    aspect-ratio: 2.25;
+    background: #101211;
+    box-shadow: none;
+  }
+
+  .sv-homepage .sv-crop-frame {
+    width: auto;
+    aspect-ratio: 9 / 16;
+    box-shadow: none;
+  }
+
+  .sv-homepage .sv-monitor-caption-bottom {
+    background: var(--sv-acid-lime);
+    border-radius: 3px;
+  }
+
+  .sv-homepage .sv-monitor-example {
+    color: var(--sv-dark-on-surface-variant);
+    font: 500 14px var(--sv-font-body);
+  }
+
+  .sv-homepage .sv-monitor-topbar > span:first-child {
+    font-family: var(--sv-font-body);
+    font-size: 14px;
+    letter-spacing: 0;
+  }
+
+  .sv-homepage #hero-pixel-gradient {
+    filter: brightness(.63);
+  }
+
+  .sv-homepage .sv-header-actions > a[href="/signup"] {
+    background: #222420;
+    box-shadow: none;
+    text-shadow: none;
+  }
+
+  .sv-homepage .sv-header-actions > a[href="/signup"]::before {
+    display: none;
+  }
+
+  .sv-homepage .sv-header-actions > a[href="/signup"] .sv-tone-inverse,
+  .sv-homepage .sv-header-actions > a[href="/signup"] svg {
+    color: var(--sv-dark-on-surface);
+  }
+}
