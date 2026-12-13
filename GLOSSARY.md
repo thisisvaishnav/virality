@@ -1,6 +1,6 @@
 # Virality
 
-Virality turns long-form videos into ready-to-approve short clips across isolated client workflows and multi-seat agency collaboration.
+Virality turns long-form videos into ready-to-approve short clips across isolated client workflows and multi-seat agency collaboration. For what each deployment allows, see [Business rules](docs/business-rules.md).
 
 ## Language
 
@@ -17,11 +17,11 @@ The person whose **Identity** created an **Account** and who controls subscripti
 _Avoid_: Admin, superuser, primary user
 
 **Seat**:
-A billable capacity slot on an **Account** occupied by either the **Account Owner** or a **Member** in an invited, active, or suspended state.
+An **Account** capacity slot. The **Account Owner** uses one slot without an `account_seats` row. A non-owner seat has an invited, active, or suspended state. Invited and active non-owner seats count against capacity.
 _Avoid_: License, user slot
 
 **Member**:
-An authenticated teammate who occupies a **Seat** on an **Account** via a single-use invite, signing in with their own **Identity** without granular role tiers.
+A teammate who accepts a Supabase Auth invitation and signs in with their own **Identity**. An active **Member** can use the shared workspace workflow but cannot administer the **Account**.
 _Avoid_: Editor, reviewer, sub-user, collaborator
 
 **Actor**:

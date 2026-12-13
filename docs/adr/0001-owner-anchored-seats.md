@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [0002: Supabase Auth BFF, Accounts/Seats Split, and Default-Deny Postgres RLS](0002-supabase-auth-bff-and-postgres-rls.md).
+Superseded by [0002: Supabase Auth BFF, Accounts/Seats Split, and Default-Deny Postgres RLS](0002-supabase-auth-bff-and-postgres-rls.md). The decision below is historical. Do not use the legacy tables, session fields, or invite-token storage to implement current behavior.
 
 ## Decision
 
