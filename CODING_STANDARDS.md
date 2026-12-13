@@ -16,3 +16,8 @@ Non-mechanical judgement rules beyond static checks:
 
 ## Analytics Over Write-Only Audit Tables
 - Record lifecycle, seat, and connection audit events via `AnalyticsService.track` (`src/server/services/analytics.ts`) instead of creating write-only tables without a read path or UI consumer.
+
+## Module Boundaries
+- Keep persistence row validation and DTO mapping in `src/server/db/`. A service can reuse a mapper without importing the service that writes those rows.
+- Keep plan limits in `src/shared/plans.ts`. Use the same status projection for auth sessions and trial enforcement rather than calculating eligibility twice.
+- Run `pnpm audit:deps` to inspect the TypeScript import graph. `pnpm check` rejects new runtime cycles and imports across the client/server boundary or from shared code into either layer. The graph covers imports that resolve to TypeScript modules, not database, HTTP, or UI state dependencies.

@@ -1,6 +1,6 @@
 # Virality business rules
 
-This reference describes the behavior implemented on the main branch. A plan entitlement is not proof that the deployment has a working provider. Each section links to the code that owns the rule. Use that code for values and edge cases.
+This reference describes the behavior implemented in this checkout. A plan entitlement is not proof that the deployment has a working provider. Each section links to the code that owns the rule. Use that code for values and edge cases.
 
 ## Deployment availability
 
@@ -20,10 +20,10 @@ Read the [auth routes](../src/server/routes/auth.ts), [Actor middleware](../src/
 
 ## Plans, trial, and retention
 
-- [Plan definitions](../src/shared/plans.ts) own prices, monthly allowances, workspace and seat capacity, clip limits, and export options. [The trial service](../src/server/services/trial.ts) owns the trial guards.
+- [Plan definitions](../src/shared/plans.ts) own prices, monthly allowances, workspace and seat capacity, clip limits, and export options. [Trial status](../src/server/services/trial-status.ts) supplies both the auth session and the trial service. [The trial service](../src/server/services/trial.ts) enforces the guards.
 - Free Trial admits one analysis attempt on an eligible Account. It checks normalized email, device hash, and IP hash against consumed trials. The 10-minute cap applies to the selected range, even on a longer source. The trial offers up to three distinct qualifying moments, basic trim and caption text edits, and watermarked 720p exports. It does not offer direct publishing.
 - Trial projects have a 24-hour window. The service assigns an expiry on ingest and refreshes it when the analysis attempt is accepted. A processing failure can restore a failed trial attempt. Retained trial projects can become paid when the Account upgrades. See [trial](../src/server/services/trial.ts) and [billing](../src/server/services/billing.ts).
-- Paid sources have 30-day retention and paid clips have 90-day retention. An expired source blocks reprocessing but does not immediately expire its ready clips. Expiry is an access rule, not a guarantee that object storage has purged all bytes. See [retention helpers](../src/shared/retention.ts), [source operations](../src/server/services/source.ts), and [clip access](../src/server/services/render.ts).
+- Paid sources have 30-day retention and paid clips have 90-day retention. An expired source blocks reprocessing but does not immediately expire its ready clips. Expiry is an access rule, not a guarantee that object storage has purged all bytes. See [retention helpers](../src/shared/retention.ts), [source operations](../src/server/services/source.ts), and [clip access](../src/server/services/render.ts). The [clip row mapper](../src/server/db/clip-dto.ts) exposes retention to both rendering and publishing.
 
 ## Processing minutes and jobs
 
