@@ -28,8 +28,8 @@ import {
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
-import { MEDIA_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
-import { useMediaUnavailable } from "../lib/media-availability.js";
+import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
+import { useMediaAvailability } from "../lib/media-availability.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
 
@@ -120,7 +120,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
-  const mediaUnavailable = useMediaUnavailable();
+  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability();
   const [intakeUrl, setIntakeUrl] = useState("");
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
@@ -178,7 +178,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
   const handleIntakeSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (mediaUnavailable || intakeInFlight.current) return;
+    if (youtubeUnavailable || intakeInFlight.current) return;
     const trimmed = intakeUrl.trim();
     if (!extractYouTubeVideoId(trimmed)) {
       setIntakeError("Paste a valid YouTube video link to continue.");
@@ -244,8 +244,10 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
           <Card as="section" className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
               <h2 id="dashboard-intake-title">Start with YouTube</h2>
-              <p role={mediaUnavailable ? "status" : undefined}>
-                {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : "Paste a video link to preview it and choose your clip settings."}
+              <p role={youtubeUnavailable ? "status" : undefined}>
+                {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : youtubeUnavailable
+                  ? YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE
+                  : "Paste a video link to preview it and choose your clip settings."}
               </p>
             </div>
 
@@ -255,14 +257,14 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                 <YouTubeBadgeIcon width={24} height={17} />
                 <label className="sr-only" htmlFor="dashboard-youtube-url">Paste a YouTube link to analyze</label>
                 <Input className="sv-dashboard-input" id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube link..."
-                  value={intakeUrl} disabled={mediaUnavailable} aria-invalid={Boolean(intakeError)}
+                  value={intakeUrl} disabled={youtubeUnavailable} aria-invalid={Boolean(intakeError)}
                   aria-describedby={intakeError ? "dashboard-intake-error" : undefined}
                   onChange={(event) => {
                     setIntakeUrl(event.target.value);
                     setIntakeError(null);
                     setIntakeUploadFallback(false);
                   }} />
-                <Button className="sv-dashboard-button" type="submit" disabled={intakeLoading || mediaUnavailable}>
+                <Button className="sv-dashboard-button" type="submit" disabled={intakeLoading || youtubeUnavailable}>
                   {intakeLoading ? "Checking link…" : "Continue"}
                   <Icon name="chevron_right" size={18} />
                 </Button>
@@ -288,7 +290,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
           </Card>
         </div>
 
-        {session.pendingSource && !mediaUnavailable ? (
+        {session.pendingSource && !youtubeUnavailable ? (
           <Banner
             tone="lime"
             testId="dashboard-pending-source"

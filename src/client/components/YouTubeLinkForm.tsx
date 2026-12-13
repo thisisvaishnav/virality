@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MEDIA_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
+import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
 import { formatDuration } from "../../shared/marketing.js";
 import type { YouTubeMetadataPreviewDto } from "../../shared/types.js";
 import { api, ApiClientError } from "../lib/api.js";
-import { useMediaUnavailable } from "../lib/media-availability.js";
+import { useMediaAvailability } from "../lib/media-availability.js";
 import { savePendingSource, toPendingSourceFromPreview } from "../lib/pending-source.js";
 import { Link, navigate } from "../lib/router.js";
 import {
@@ -38,7 +38,7 @@ export function YouTubeLinkForm({
   submitLabel = "Create my clips",
   folderTab
 }: YouTubeLinkFormProps) {
-  const mediaUnavailable = useMediaUnavailable();
+  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability();
   const [sourceUrl, setSourceUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<YouTubeMetadataPreviewDto | null>(null);
@@ -100,7 +100,7 @@ export function YouTubeLinkForm({
       debounceRef.current = null;
     }
 
-    if (mediaUnavailable || !trimmed) {
+    if (youtubeUnavailable || !trimmed) {
       setPreview(null);
       setErrorMessage(null);
       setShowUploadFallback(false);
@@ -127,11 +127,11 @@ export function YouTubeLinkForm({
         debounceRef.current = null;
       }
     };
-  }, [sourceUrl, mediaUnavailable]);
+  }, [sourceUrl, youtubeUnavailable]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (mediaUnavailable) return;
+    if (youtubeUnavailable) return;
     const trimmed = sourceUrl.trim();
     if (!trimmed) {
       navigate("/signup");
@@ -241,10 +241,13 @@ export function YouTubeLinkForm({
       submitLabel={submitLabel}
       submitLoadingLabel="Inspecting..."
       loading={submitting}
-      disabled={mediaUnavailable}
+      disabled={youtubeUnavailable}
       onSubmit={(event) => void handleSubmit(event)}
-      belowHint={mediaUnavailable ? (
-        <p role="status">{MEDIA_UNAVAILABLE_MESSAGE}</p>
+      belowHint={youtubeUnavailable ? (
+        <>
+          <p role="status">{mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE}</p>
+          {!mediaUnavailable ? <Link to="/signup?mode=upload">Upload a video after signing up</Link> : null}
+        </>
       ) : (
         <>
           <Link to="/signup?mode=upload" className="sv-upload-fallback-link">
@@ -257,7 +260,7 @@ export function YouTubeLinkForm({
           ) : null}
         </>
       )}
-      feedback={mediaUnavailable ? null : feedbackNode}
+      feedback={youtubeUnavailable ? null : feedbackNode}
     />
   );
 }

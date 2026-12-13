@@ -602,6 +602,7 @@ export interface PublicConfigDto {
   trustClaims: TrustClaimsDto;
   providerAvailability: ProviderAvailabilityDto;
   mediaGenerationAvailable: boolean;
+  youtubeGenerationAvailable: boolean;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;

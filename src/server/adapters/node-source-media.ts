@@ -1,0 +1,300 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createWriteStream, openAsBlob } from "node:fs";
+import { lstat, mkdir, opendir, rm, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type {
+  MediaUploadInput,
+  MediaUploadPort,
+  MediaUploadResult
+} from "./ports.js";
+
+const MEDIA_KEY = /^media:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
+const DEFAULT_UPLOAD_BYTES = 50 * 1024 * 1024;
+const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
+const MAX_PROBE_STDOUT_BYTES = 16_384;
+const MAX_DURATION_SEC = 24 * 60 * 60;
+
+export type SourceContainer = "mov" | "matroska";
+
+
+export class FileSourceMediaStorage {
+  private readonly root: string;
+
+  constructor(rootDirectory: string) {
+    if (!rootDirectory.trim()) throw new Error("A private source media directory is required.");
+    this.root = resolve(rootDirectory);
+  }
+
+  pathFor(key: string): string {
+    const id = MEDIA_KEY.exec(key)?.[1];
+    if (!id) throw new Error("Invalid source media key.");
+    return join(this.root, id);
+  }
+
+  private async ensurePrivateDirectory(): Promise<void> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    const entry = await lstat(this.root);
+    if (!entry.isDirectory() || (entry.mode & 0o077) !== 0) {
+      throw new Error("Source media directory must be a private directory (mode 0700).");
+    }
+  }
+
+  async save(file: Blob, maxBytes = DEFAULT_UPLOAD_BYTES): Promise<string> {
+    if (file.size <= 0 || file.size > maxBytes) throw new Error("Invalid source media size.");
+    await this.ensurePrivateDirectory();
+    const key = `media:${randomUUID()}`;
+    const destination = this.pathFor(key);
+    const output = createWriteStream(destination, { flags: "wx", mode: 0o600 });
+    let created = false;
+    output.once("open", () => { created = true; });
+    try {
+      await pipeline(Readable.from(readBlob(file)), capBytes(maxBytes), output);
+      return key;
+    } catch (err) {
+      if (created) await rm(destination, { force: true });
+      throw err;
+    }
+  }
+
+  async exists(key: string): Promise<boolean> {
+    try {
+      const path = this.pathFor(key);
+      const directory = await lstat(this.root);
+      if (!directory.isDirectory() || (directory.mode & 0o077) !== 0) return false;
+      const entry = await lstat(path);
+      return entry.isFile() && entry.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async inputFormatFor(key: string): Promise<SourceContainer | null> {
+    if (!await this.exists(key)) return null;
+    return detectSourceContainer(await openAsBlob(this.pathFor(key)));
+  }
+
+  async listOlderThan(cutoff: Date): Promise<string[]> {
+    const threshold = cutoff.getTime();
+    if (!Number.isFinite(threshold)) throw new Error("Invalid source media cutoff.");
+    await this.ensurePrivateDirectory();
+    const entries = await opendir(this.root);
+    const keys: string[] = [];
+    for await (const entry of entries) {
+      const key = `media:${entry.name}`;
+      if (!entry.isFile() || !MEDIA_KEY.test(key)) continue;
+      const path = this.pathFor(key);
+      let info;
+      try {
+        info = await lstat(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      if (info.isFile() && info.mtimeMs < threshold) keys.push(key);
+    }
+    return keys.sort();
+  }
+
+  async remove(key: string): Promise<void> {
+    const path = this.pathFor(key);
+    await this.ensurePrivateDirectory();
+    await rm(path, { force: true });
+  }
+}
+
+async function* readBlob(blob: Blob): AsyncGenerator<Uint8Array> {
+  const reader = blob.stream().getReader();
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      yield chunk.value;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function capBytes(maxBytes: number): Transform {
+  let size = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        done(new Error("Media exceeds its byte limit."));
+      } else {
+        done(null, chunk);
+      }
+    }
+  });
+}
+
+function childExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+  return new Promise((accept, reject) => {
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    timer.unref();
+    child.once("error", (error) => { clearTimeout(timer); reject(error); });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) reject(new Error("Media process timed out."));
+      else if (code === 0) accept();
+      else reject(new Error("Media process exited unsuccessfully."));
+    });
+  });
+}
+
+function positiveLimit(value: number, label: string): number {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid ${label}.`);
+  return value;
+}
+
+function readDocType(header: Uint8Array): string | null {
+  // Read EBML IDs and sizes from the bounded header; do not follow absolute data offsets.
+  function readVint(offset: number, stripFlag: boolean): { value: number; width: number } | null {
+    const first = header[offset];
+    if (!first) return null;
+    let width = 1;
+    let bit = 0x80;
+    while ((first & bit) === 0 && width < 8) {
+      width += 1;
+      bit >>= 1;
+    }
+    if (width > 4 || offset + width > header.length) return null;
+    let value = stripFlag ? first & (bit - 1) : first;
+    for (let index = 1; index < width; index += 1) {
+      value = value * 256 + (header[offset + index] ?? 0);
+    }
+    return { value, width };
+  }
+  const length = readVint(4, true);
+  if (!length) return null;
+  let offset = 4 + length.width;
+  const end = Math.min(header.length, offset + length.value);
+  while (offset < end) {
+    const id = readVint(offset, false);
+    if (!id) return null;
+    offset += id.width;
+    const size = readVint(offset, true);
+    if (!size) return null;
+    offset += size.width;
+    if (offset + size.value > end) return null;
+    if (id.value === 0x4282) {
+      return Buffer.from(header.subarray(offset, offset + size.value)).toString("ascii");
+    }
+    offset += size.value;
+  }
+  return null;
+}
+
+export async function detectSourceContainer(blob: Blob): Promise<SourceContainer | null> {
+  const header = Buffer.from(await blob.slice(0, 4096).arrayBuffer());
+  const atom = header.toString("ascii", 4, 8);
+  if (atom === "ftyp" || atom === "moov" || atom === "mdat" || atom === "wide" || atom === "free") {
+    return "mov";
+  }
+  if (header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) &&
+      readDocType(header) === "webm") {
+    return "matroska";
+  }
+  return null;
+}
+
+async function probeDuration(
+  executable: string,
+  filePath: string,
+  format: SourceContainer,
+  timeoutMs: number
+): Promise<number> {
+  const child = spawn(executable, [
+    "-v", "error", "-protocol_whitelist", "file", "-f", format,
+    ...(format === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
+    "-show_entries", "format=duration:stream=codec_type", "-of", "json", filePath
+  ], { stdio: ["ignore", "pipe", "ignore"] });
+  const done = childExit(child, timeoutMs);
+  const chunks: Buffer[] = [];
+  let stdoutBytes = 0;
+  const collect = (async () => {
+    for await (const chunk of child.stdout) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stdoutBytes += bytes.length;
+      if (stdoutBytes > MAX_PROBE_STDOUT_BYTES) {
+        child.kill("SIGKILL");
+        throw new Error("Media probe output limit exceeded.");
+      }
+      chunks.push(bytes);
+    }
+  })();
+  await Promise.all([done, collect]);
+
+  const result = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+    format?: { duration?: string };
+    streams?: Array<{ codec_type?: string }>;
+  };
+  const duration = Number(result.format?.duration);
+  if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_DURATION_SEC ||
+      !result.streams?.some((stream) => stream.codec_type === "video")) {
+    throw new Error("Invalid video duration or missing video stream.");
+  }
+  return Math.ceil(duration);
+}
+
+export interface NodeMediaUploadOptions {
+  maxBytes?: number;
+  probeTimeoutMs?: number;
+  ffprobePath?: string;
+}
+
+export class NodeMediaUploadAdapter implements MediaUploadPort {
+  readonly maxBytes: number;
+  private readonly timeoutMs: number;
+  private readonly ffprobePath: string;
+
+  constructor(private readonly storage: FileSourceMediaStorage, options: NodeMediaUploadOptions = {}) {
+    this.maxBytes = positiveLimit(options.maxBytes ?? DEFAULT_UPLOAD_BYTES, "upload byte cap");
+    this.timeoutMs = positiveLimit(options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS, "probe timeout");
+    this.ffprobePath = options.ffprobePath ?? "ffprobe";
+  }
+
+  async inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult> {
+    const file = input.file;
+    if (!file || file.size !== input.sizeBytes || file.size <= 0 || file.size > this.maxBytes) {
+      return {
+        ok: false,
+        code: "invalid_file",
+        reason: `Upload a non-empty video no larger than ${Math.ceil(this.maxBytes / 1024 / 1024)} MB.`
+      };
+    }
+
+    let key: string | null = null;
+    try {
+      const format = await detectSourceContainer(file);
+      if (!format) {
+        return { ok: false, code: "unsupported_format", reason: "Upload an MP4, MOV, or WebM video." };
+      }
+      key = await this.storage.save(file, this.maxBytes);
+      const durationSec = await probeDuration(this.ffprobePath, this.storage.pathFor(key), format, this.timeoutMs);
+      const title = input.fileName.split(/[\\/]/).pop()
+        ?.replace(/\.[^.]+$/, "").replace(/[\p{Cc}]/gu, "").trim().slice(0, 255) || "Uploaded video";
+      return { ok: true, title, durationSec, filePath: key };
+    } catch {
+      if (key) await this.storage.remove(key);
+      return { ok: false, code: "invalid_file", reason: "The uploaded video could not be read." };
+    }
+  }
+
+  exists(filePath: string): Promise<boolean> {
+    return this.storage.exists(filePath);
+  }
+
+  remove(filePath: string): Promise<void> {
+    return this.storage.remove(filePath);
+  }
+}

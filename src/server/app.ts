@@ -36,7 +36,7 @@ import {
   SupabaseAuthAdminAdapter
 } from "./adapters/supabase-auth.js";
 import { AnalyticsService } from "./services/analytics.js";
-import { MEDIA_UNAVAILABLE_MESSAGE } from "../shared/media-availability.js";
+import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../shared/media-availability.js";
 import { AnalysisService } from "./services/analysis.js";
 import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
@@ -115,6 +115,8 @@ export interface AppOverrides {
   assetsFetcher?: AssetsFetcher | null;
   enableDevOutbox?: boolean;
   mediaGenerationAvailable?: boolean;
+  youtubeGenerationAvailable?: false;
+  allowFixtureIntegrations?: false;
   env?: Record<string, string | undefined>;
 }
 
@@ -148,9 +150,14 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     env.NODE_ENV !== "production" ||
     Boolean(overrides.youtubeMetadata && overrides.mediaUpload && overrides.transcriptionScoring && overrides.render)
   );
-  const youtubeMetadata = mediaGenerationAvailable
+  const youtubeGenerationAvailable = mediaGenerationAvailable && overrides.youtubeGenerationAvailable !== false;
+  const unavailableYouTube = (): never => {
+    if (!mediaGenerationAvailable) return unavailableMedia();
+    throw new AppError(503, "YOUTUBE_CLIPPING_UNAVAILABLE", YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE, { manualUploadFallback: true });
+  };
+  const youtubeMetadata = youtubeGenerationAvailable
     ? overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter()
-    : { inspectUrl: async () => unavailableMedia() };
+    : { inspectUrl: async () => unavailableYouTube() };
   const mediaUpload = mediaGenerationAvailable
     ? overrides.mediaUpload ?? new StubMediaUploadAdapter()
     : { inspectUpload: async () => unavailableMedia() };
@@ -165,7 +172,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const pg = overrides.pg ?? null;
-  const allowFixtureIntegrations = env.NODE_ENV !== "production" && !overrides.assetsFetcher;
+  const allowFixtureIntegrations = overrides.allowFixtureIntegrations !== false &&
+    env.NODE_ENV !== "production" && !overrides.assetsFetcher;
   const providerAvailability = {
     billing: allowFixtureIntegrations || !(billing instanceof StubBillingAdapter),
     socialPublishing: allowFixtureIntegrations || !(socialPublish instanceof StubSocialPublishAdapter)
@@ -250,6 +258,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics,
     trial,
+    analysis.getCachedCues.bind(analysis),
     workspaces
   );
   queue.setOnAnalysisCompleted(
@@ -358,11 +367,13 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   // Reject before parsing an upload, creating a project, editing a clip, or reserving minutes.
   // Unavailable adapters above also protect any work already queued on this deployment.
+  if (!youtubeGenerationAvailable) {
+    for (const route of ["/api/public/youtube-metadata", "/api/sources/youtube/inspect", "/api/sources/youtube"]) {
+      app.post(route, () => unavailableYouTube());
+    }
+  }
   if (!mediaGenerationAvailable) {
     const mediaPostRoutes = [
-      "/api/public/youtube-metadata",
-      "/api/sources/youtube/inspect",
-      "/api/sources/youtube",
       "/api/sources/upload",
       "/api/projects/:id/analyze",
       "/api/projects/:id/render",
@@ -383,6 +394,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       providerAvailability,
       supabaseConfig,
       mediaGenerationAvailable,
+      youtubeGenerationAvailable,
       pg,
       clock
     })

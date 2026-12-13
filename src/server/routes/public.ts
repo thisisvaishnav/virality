@@ -22,6 +22,7 @@ export interface PublicRouteDeps {
   trustClaims: TrustClaimsDto;
   providerAvailability: ProviderAvailabilityDto;
   mediaGenerationAvailable: boolean;
+  youtubeGenerationAvailable: boolean;
   supabaseConfig: {
     url: string;
     publishableKey: string;
@@ -39,7 +40,8 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
       supabasePublishableKey: deps.supabaseConfig.publishableKey,
       trustClaims: deps.trustClaims,
       providerAvailability: deps.providerAvailability,
-      mediaGenerationAvailable: deps.mediaGenerationAvailable
+      mediaGenerationAvailable: deps.mediaGenerationAvailable,
+      youtubeGenerationAvailable: deps.youtubeGenerationAvailable
     };
     return c.json(payload, 200);
   });

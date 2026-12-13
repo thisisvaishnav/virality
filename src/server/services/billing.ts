@@ -270,7 +270,8 @@ export class BillingService {
 
         await tx`
           UPDATE sources
-          SET status = CASE WHEN status = 'expired' THEN 'ready' ELSE status END,
+          SET status = CASE WHEN status = 'expired' AND failure_code IS DISTINCT FROM 'MEDIA_PURGED'
+                            THEN 'ready' ELSE status END,
               retention_expires_at = ${sourceRetentionIso}
           WHERE account_id = ${input.userId}
             AND deleted_at IS NULL
