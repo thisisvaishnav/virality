@@ -1,4 +1,4 @@
-import heroSurferImg from "../../assets/hero-surfer.jpg";
+import { SurferPreviewImage } from "./SurferPreviewImage.js";
 import { Typography } from "../ui/index.js";
 import "./features-workflow.css";
 
@@ -25,7 +25,7 @@ export function FeaturesSection() {
         <ol className="sv-feature-flow-steps" role="list">
           <li className="sv-feature-flow-step">
             <div className="sv-feature-flow-visual sv-feature-flow-source" aria-hidden="true">
-              <img src={heroSurferImg} alt="" loading="lazy" />
+              <SurferPreviewImage alt="" loading="lazy" />
               <div className="sv-feature-flow-timeline">
                 <span>03:14</span>
                 <strong>28 sec selected</strong>
@@ -43,7 +43,7 @@ export function FeaturesSection() {
 
           <li className="sv-feature-flow-step">
             <div className="sv-feature-flow-visual sv-feature-flow-edit" aria-hidden="true">
-              <img src={heroSurferImg} alt="" loading="lazy" />
+              <SurferPreviewImage alt="" loading="lazy" />
               <div className="sv-feature-flow-crop">
                 <span>9:16</span>
                 <strong>Wait for the wave.</strong>
@@ -61,7 +61,7 @@ export function FeaturesSection() {
           <li className="sv-feature-flow-step">
             <div className="sv-feature-flow-visual sv-feature-flow-export" aria-hidden="true">
               <div className="sv-feature-flow-output">
-                <img src={heroSurferImg} alt="" loading="lazy" />
+                <SurferPreviewImage alt="" loading="lazy" />
                 <div>
                   <svg viewBox="0 0 24 24" fill="none">
                     <path d="m5 12 4 4L19 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />

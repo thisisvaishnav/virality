@@ -185,11 +185,12 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const studioPreview = page.getByTestId("hero-studio-preview");
       await studioPreview.waitFor({ state: "visible" });
       await studioPreview.getByText("Clip preview", { exact: true }).waitFor();
-      const heroImgLoaded = await studioPreview
-        .locator("img")
-        .first()
-        .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
-      assert.equal(heroImgLoaded, true, "Hero studio preview image must load cleanly");
+      const heroImage = await studioPreview.locator("img").first().evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        return { width: img.naturalWidth, url: img.currentSrc };
+      });
+      assert.equal(heroImage.width, 1600);
+      assert.match(heroImage.url, /\/hero-surfer-(?!960-)[^/]+\.webp$/);
 
       assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
 
@@ -536,6 +537,21 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const covers = wall.getByRole("link", { name: /watch the original on YouTube/i });
       assert.equal(await covers.count(), 3);
       assert.equal(await mobileHero.getByTestId("hero-studio-preview").isVisible(), false);
+      const hiddenHeroImages = await mobileHero.getByTestId("hero-studio-preview").locator("img")
+        .evaluateAll((images: HTMLImageElement[]) => images.map((img) => img.currentSrc));
+      assert.ok(hiddenHeroImages.length > 0 && hiddenHeroImages.every((src) => src.startsWith("data:image/svg+xml")));
+
+      const workflowPreview = page.locator("#features img").first();
+      await workflowPreview.scrollIntoViewIfNeeded();
+      const mobilePreview = await workflowPreview.evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const resource = performance.getEntriesByName(img.currentSrc)[0] as PerformanceResourceTiming | undefined;
+        return { width: img.naturalWidth, url: img.currentSrc, bytes: resource?.encodedBodySize ?? 0 };
+      });
+      assert.equal(mobilePreview.width, 960);
+      assert.match(mobilePreview.url, /\/hero-surfer-960-[^/]+\.webp$/);
+      assert.ok(mobilePreview.bytes > 0 && mobilePreview.bytes <= 50_000, "The mobile workflow image must stay under 50 KB");
+
       assert.equal(await mobileHero.getByRole("heading", { name: "Shorts worth stopping for." }).isVisible(), true);
       for (const width of [320, 375, 390, 430]) {
         await page.setViewportSize({ width, height: 812 });
