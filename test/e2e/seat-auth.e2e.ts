@@ -405,7 +405,7 @@ export async function runSeatAuthE2e(browser: Browser): Promise<void> {
     assert.equal(
       await memberPage
         .locator("header")
-        .getByRole("link", { name: /Generate video/i })
+        .getByRole("link", { name: "Create account" })
         .getAttribute("href"),
       "/signup"
     );

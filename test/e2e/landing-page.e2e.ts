@@ -47,7 +47,7 @@ async function assertSignedInPublicHeader(page: Page): Promise<void> {
     "/dashboard"
   );
   assert.equal(await header.getByRole("link", { name: "Sign in" }).count(), 0);
-  assert.equal(await header.getByRole("link", { name: /Generate video/i }).count(), 0);
+  assert.equal(await header.getByRole("link", { name: /Generate video|Create account/i }).count(), 0);
   assert.equal(await header.getByTestId("public-identity-trigger").count(), 1);
 }
 
@@ -91,10 +91,10 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.waitForFunction(() => document.title === "Pricing | Virality");
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       const rootText = (await page.locator(".sv-root").textContent()) ?? "";
-      assert.match(rootText, /One long video\. Endless short-form content\./);
+      assert.match(rootText, /Turn long videos into short clips/);
       assert.match(
         rootText,
-        /Find the best moments, add captions, and create scroll-stopping shorts without hours of editing\./
+        /Pick a highlight, edit the captions, and export a vertical MP4 for Shorts or Reels\./
       );
       const studio = page.getByRole("region", { name: "Turn a long video into a short clip." });
       const steps = studio.getByRole("listitem");
@@ -172,7 +172,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const header = page.locator("header");
       assert.equal(await header.getByRole("link", { name: "Pricing" }).getAttribute("href"), "/pricing");
       assert.equal(await header.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
-      assert.equal(await header.getByRole("link", { name: /Generate video/i }).getAttribute("href"), "/signup");
+      assert.equal(await header.getByRole("link", { name: "Create account" }).getAttribute("href"), "/signup");
       assert.equal(await header.getByRole("link", { name: "FAQ" }).getAttribute("href"), "#faq");
 
       const footer = page.locator("footer");
@@ -184,7 +184,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       // Hero studio preview monitor & local surfer image loaded
       const studioPreview = page.getByTestId("hero-studio-preview");
       await studioPreview.waitFor({ state: "visible" });
-      assert.match((await studioPreview.textContent()) ?? "", /CLIP PREVIEW/);
+      await studioPreview.getByText("Clip preview", { exact: true }).waitFor();
       const heroImgLoaded = await studioPreview
         .locator("img")
         .first()
@@ -193,34 +193,17 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
 
-      // Clip preview monitor is scaled down (~520px vs ~693px) with a wider gap from hero copy
-      const heroLayout = await page.evaluate(() => {
-        const copy = document.querySelector(".sv-hero-copy")?.getBoundingClientRect();
-        const monitor = document.querySelector(".sv-hero-monitor")?.getBoundingClientRect();
-        const container = document.querySelector(".sv-hero-inner")?.getBoundingClientRect();
-        if (!copy || !monitor || !container) {
-          return null;
-        }
-        return {
-          monitorWidth: monitor.width,
-          monitorRight: monitor.right,
-          containerRight: container.right,
-          horizontalGap: monitor.left - copy.right
-        };
-      });
-      assert.ok(heroLayout, "Expected hero copy, monitor, and container elements");
-      assert.ok(
-        heroLayout.monitorWidth >= 500 && heroLayout.monitorWidth <= 540,
-        `Expected hero clip preview width in 500..540px, got ${heroLayout.monitorWidth}px`
-      );
-      assert.ok(
-        heroLayout.horizontalGap >= 96,
-        `Expected wider horizontal gap (>= 96px) between hero copy and clip preview, got ${heroLayout.horizontalGap}px`
-      );
-      assert.ok(
-        heroLayout.monitorRight <= heroLayout.containerRight + 1,
-        `Expected clip preview to stay inside hero container (${heroLayout.monitorRight} <= ${heroLayout.containerRight})`
-      );
+      const hero = page.getByTestId("hero-section");
+      const heading = await hero.getByRole("heading", { name: "Turn long videos into short clips" }).boundingBox();
+      const upload = await hero.getByRole("button", { name: "Upload a video" }).boundingBox();
+      const sampleLink = await hero.getByRole("link", { name: "Explore sample clips" }).boundingBox();
+      const monitor = await studioPreview.locator(".sv-hero-monitor").boundingBox();
+      assert.ok(heading && upload && sampleLink && monitor);
+      assert.ok(heading.y + heading.height < upload.y && upload.y + upload.height < sampleLink.y);
+      assert.ok(sampleLink.y + sampleLink.height < monitor.y, "The clip preview belongs below the controls");
+      assert.ok(monitor.width >= 840 && monitor.width <= 920);
+      assert.ok(Math.abs(heading.x + heading.width / 2 - monitor.x - monitor.width / 2) <= 2);
+      await page.locator("#hero-pixel-gradient").waitFor({ state: "visible" });
 
       // InteractiveDemoSlot is removed from /
       assert.equal(await page.getByTestId("interactive-demo-slot").count(), 0);
@@ -741,11 +724,11 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await mobileIdentityMenu.getByRole("menuitem", { name: "Sign out" }).click();
       await page
         .locator("header")
-        .getByRole("link", { name: /Generate video/i })
+        .getByRole("link", { name: "Create account" })
         .waitFor({ state: "visible" });
       assert.equal(new URL(page.url()).pathname, "/");
       assert.equal(
-        await page.locator("header").getByRole("link", { name: /Generate video/i }).getAttribute("href"),
+        await page.locator("header").getByRole("link", { name: "Create account" }).getAttribute("href"),
         "/signup"
       );
       assert.equal(await page.locator("header").getByTestId("public-identity-trigger").count(), 0);
