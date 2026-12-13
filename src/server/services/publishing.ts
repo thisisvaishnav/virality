@@ -78,6 +78,14 @@ function parseHashtags(raw: unknown): string[] {
   return parsed.success ? parsed.data : [];
 }
 
+function immutablePublishStatus(): AppError {
+  return new AppError(
+    409,
+    "PUBLISH_STATUS_IMMUTABLE",
+    "Use the publishing workflow to schedule or publish a clip. Approval changes do not alter existing posts."
+  );
+}
+
 function toPublishJobDto(raw: unknown): PublishJobDto {
   const row = publishJobRowSchema.parse(raw);
   return {
@@ -333,27 +341,29 @@ export class PublishingService {
     const current = await this.getOwnedBoardClip(input.clipId, input.userId);
     if (input.approvalStatus === "published" || input.approvalStatus === "scheduled") {
       this.requireSocialPublish();
+      throw immutablePublishStatus();
+    }
+    if (current.approvalStatus === "scheduled" || current.approvalStatus === "published") {
+      throw immutablePublishStatus();
     }
     await this.trial.assertClipNotExpired(current.id, current.projectId, input.userId);
 
-    if (
-      current.renderStatus !== "ready" &&
-      (input.approvalStatus === "approved" ||
-        input.approvalStatus === "scheduled" ||
-        input.approvalStatus === "published")
-    ) {
+    if (current.renderStatus !== "ready" && input.approvalStatus === "approved") {
       throw new AppError(
         400,
         "CLIP_NOT_READY",
-        "Clip must finish rendering before it can be approved, scheduled, or published."
+        "Clip must finish rendering before it can be approved."
       );
     }
 
     const sql = requirePg(this.pg);
     await runPgTransaction(sql, async (tx) => {
-      await tx`
-        UPDATE clips SET approval_status = ${input.approvalStatus} WHERE id = ${current.id}
+      const updated = await tx`
+        UPDATE clips SET approval_status = ${input.approvalStatus}
+        WHERE id = ${current.id} AND approval_status NOT IN ('scheduled', 'published')
+        RETURNING id
       `;
+      if (updated.length === 0) throw immutablePublishStatus();
 
       if (input.approvalStatus === "approved") {
         const pendingRows = await tx`

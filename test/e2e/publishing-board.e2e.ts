@@ -219,6 +219,11 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
     assert.ok(clip1TestId);
     const clip1Id = clip1TestId.replace("board-clip-", "");
 
+    const approvalSelect = page.getByTestId(`board-status-select-${clip1Id}`);
+    for (const state of ["scheduled", "published"]) {
+      assert.equal(await approvalSelect.locator(`option[value="${state}"]`).isDisabled(), true);
+    }
+
     // Transition clip 1: Ready -> Needs Review -> Approved
     await page.getByTestId(`board-status-select-${clip1Id}`).selectOption("needs_review");
     await page
@@ -305,6 +310,7 @@ export async function runPublishingBoardE2e(browser: Browser): Promise<void> {
       .getByTestId("board-group-published")
       .locator(`[data-testid="board-clip-${clip1Id}"]`)
       .waitFor({ state: "visible" });
+    assert.equal(await approvalSelect.isDisabled(), true);
     assert.equal(socialPublish.publishedPosts.length, 2);
     assert.ok(
       socialPublish.publishedPosts.every((p) => p.title.length > 0 && p.destinationLabel.length > 0)
