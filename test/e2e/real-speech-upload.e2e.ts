@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -16,7 +17,8 @@ const processLimits = { timeout: 30_000, maxBuffer: 1024 * 1024 };
 export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
   const sample = process.env.VIRALITY_STT_SAMPLE;
   if (!sample) throw new Error("Set VIRALITY_STT_SAMPLE to a local MP4.");
-  const root = await mkdtemp(join(tmpdir(), "virality-real-speech-e2e-"));
+  const staging = process.env.VIRALITY_ISOLATED_STAGING === "1";
+  const root = await mkdtemp(join(staging ? process.env.VIRALITY_STAGING_DATA_DIR ?? tmpdir() : tmpdir(), "virality-real-speech-e2e-"));
   try {
     const upload = join(root, "speaking-sample.mp4");
     // Re-encode locally to stay below the product's real 50 MiB upload cap.
@@ -28,9 +30,12 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
     const statuses: string[] = [];
     const speechToText = await createLocalSpeechToText(process.env, (status) => statuses.push(status));
     assert.ok(speechToText instanceof LocalWhisperAdapter, statuses.join("\n"));
-    const server = await startE2eServer({}, (pg) => makeNodeMediaAdapters(pg, {
-      rootDir: join(root, "private-media"), speechToText
-    }).overrides);
+    const mediaDirectory = join(root, "private-media");
+    const server = staging
+      ? await (await import("./isolated-native-staging.js")).startIsolatedNativeStaging(mediaDirectory)
+      : await startE2eServer({}, (pg) => makeNodeMediaAdapters(pg, {
+          rootDir: mediaDirectory, speechToText
+        }).overrides);
 
     try {
       const context = await browser.newContext({ acceptDownloads: true });
@@ -116,6 +121,38 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
           "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4
         ], processLimits);
         assert.ok(Math.abs(Number(stdout) - (newEnd - newStart)) < 0.25);
+        if ("restart" in server) {
+          const digest = (buffer: Buffer) => createHash("sha256").update(buffer).digest("hex");
+          const before = digest(await readFile(mp4));
+          await server.restart();
+          await page.reload({ waitUntil: "networkidle" });
+          await ready.waitFor({ state: "visible" });
+          assert.equal(await captions(), edited, "Edited captions survived the actual Node process restart.");
+          const [again] = await Promise.all([page.waitForEvent("download"), link.click()]);
+          const persisted = join(root, "after-restart.mp4");
+          await again.saveAs(persisted);
+          assert.equal(digest(await readFile(persisted)), before, "The downloaded MP4 is byte-identical after restart.");
+          const denied = await browser.newContext();
+          try {
+            await denied.route("**/*", (route) => new URL(route.request().url()).origin === server.baseUrl
+              ? route.continue() : route.abort());
+            const response = await denied.request.get(server.baseUrl + path, { maxRedirects: 0 });
+            assert.equal(response.status(), 401, "Signed-out users must not be able to fetch the clip.");
+            const other = await denied.newPage();
+            await signupAndVerifyOwner(other, server.baseUrl, "other.staging@example.com");
+            const forbidden = await other.request.get(server.baseUrl + path, { headers: await getBearerHeaders(other) });
+            assert.ok([403, 404].includes(forbidden.status()), "Other accounts must not be able to fetch the clip.");
+          } finally {
+            await denied.close();
+          }
+
+          await ready.locator('[data-testid^="edit-clip-btn-"]').click();
+          await startField.fill((newStart + 0.125).toFixed(3));
+          await page.getByTestId("save-clip-edits-btn").click();
+          await page.getByTestId("clip-editor-saved-banner").waitFor({ timeout: 60_000 });
+          assert.notEqual(await captions(), edited, "The retained source must still render after restart.");
+          process.stdout.write("Staging worker restarted; persistence, re-render and access checks passed.\n");
+        }
       } finally {
         await context.close();
       }
