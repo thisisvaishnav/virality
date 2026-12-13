@@ -1,4 +1,4 @@
-import heroSurferImg from "../../assets/hero-surfer.jpg";
+import { SurferPreviewImage } from "./SurferPreviewImage.js";
 import { MobilePodcastCoverWall } from "../PodcastCovers.js";
 import { YouTubeLinkForm } from "../YouTubeLinkForm.js";
 import {
@@ -82,8 +82,8 @@ export function HeroSection() {
               {/* Video Viewport with 9:16 Crop Frame */}
               <RecessedWell className="sv-monitor-viewport-well">
                 <div className="sv-monitor-viewport-inner">
-                  <img
-                    src={heroSurferImg}
+                  <SurferPreviewImage
+                    desktopOnly
                     alt="Surfer riding a deep teal wave inside the Virality 9:16 portrait crop editor"
                     style={{ width: "100%", height: "100%", objectFit: "cover" }}
                   />
@@ -155,9 +155,9 @@ export function HeroSection() {
 
                 <RecessedWell className="sv-timeline-strip">
                   {TIMELINE_FRAMES_BEFORE.map((opacity, index) => (
-                    <img
+                    <SurferPreviewImage
                       key={`before-${index}`}
-                      src={heroSurferImg}
+                      desktopOnly
                       alt=""
                       style={{
                         width: "100%",
@@ -169,18 +169,18 @@ export function HeroSection() {
                   ))}
                   <div className="sv-timeline-selection">
                     {TIMELINE_FRAMES_ACTIVE.map((idx) => (
-                      <img
+                      <SurferPreviewImage
                         key={`active-${idx}`}
-                        src={heroSurferImg}
+                        desktopOnly
                         alt=""
                         style={{ width: "100%", height: "100%", objectFit: "cover" }}
                       />
                     ))}
                   </div>
                   {TIMELINE_FRAMES_AFTER.map((opacity, index) => (
-                    <img
+                    <SurferPreviewImage
                       key={`after-${index}`}
-                      src={heroSurferImg}
+                      desktopOnly
                       alt=""
                       style={{
                         width: "100%",

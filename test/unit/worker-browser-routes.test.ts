@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import worker from "../../src/server/worker.js";
+import worker, { createWorkerHandler } from "../../src/server/worker.js";
+import type { PgSql } from "../../src/server/db/pg-client.js";
 
 describe("Worker browser routes", () => {
   it("serves known pages and legacy URLs without disguising missing pages or assets", async () => {
@@ -40,5 +41,51 @@ describe("Worker browser routes", () => {
     } finally {
       await Promise.all(pending);
     }
+  });
+
+  it("skips API initialization only for recognized browser GET and HEAD requests", async () => {
+    let pgClients = 0;
+    const promises: Promise<unknown>[] = [];
+    const handler = createWorkerHandler({
+      createPg: () => {
+        pgClients++;
+        return { end: async () => {} } as PgSql;
+      }
+    });
+    const env = {
+      NODE_ENV: "production",
+      HYPERDRIVE: { connectionString: "postgresql://bench.invalid/virality" },
+      ASSETS: {
+        async fetch(input: RequestInfo | URL, init?: RequestInit) {
+          const url = new URL(input instanceof Request ? input.url : input);
+          const method = input instanceof Request ? input.method : init?.method;
+          return url.pathname === "/"
+            ? new Response(method === "HEAD" ? null : "<html>shell</html>", { headers: { "content-type": "text/html" } })
+            : new Response("Not found", { status: 404 });
+        }
+      }
+    };
+    const get = (path: string, method = "GET") =>
+      handler.fetch(new Request("https://virality.example" + path, { method }), env, {
+        waitUntil: promise => { promises.push(promise); },
+        passThroughOnException() {}
+      });
+    for (const path of ["/", "/dashboard", "/dashboard/jobs/example", "/auth/callback?code=sample"]) {
+      const res = await get(path);
+      expect(await res.text()).toBe("<html>shell</html>");
+    }
+    const legacy = await get("/app/calendar?view=month");
+    expect([legacy.status, legacy.headers.get("location")]).toEqual([308, "/dashboard/calendar?view=month"]);
+    expect(await (await get("/dashboard", "HEAD")).text()).toBe("");
+    expect(pgClients).toBe(0);
+    expect(promises).toHaveLength(0);
+
+    const health = await get("/api/health");
+    expect(await health.json()).toMatchObject({ ok: true });
+    expect((await get("/api/clips/example/download")).status).toBe(401);
+    expect((await get("/unknown")).status).toBe(404);
+    expect((await get("/dashboard", "POST")).status).toBe(404);
+    await Promise.all(promises);
+    expect(pgClients).toBe(4);
   });
 });

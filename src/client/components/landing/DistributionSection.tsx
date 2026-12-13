@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from "react";
-import heroSurferImg from "../../assets/hero-surfer.jpg";
+import { SurferPreviewImage } from "./SurferPreviewImage.js";
 import {
   AnimatedRadialConnectors,
   GlassSheen,
@@ -78,8 +78,8 @@ function RadialClipCard({
             overflow: "hidden"
           }}
         >
-          <img
-            src={heroSurferImg}
+          <SurferPreviewImage
+            loading="lazy"
             alt={alt}
             style={{
               width: "100%",
@@ -201,8 +201,8 @@ export function DistributionSection() {
                       overflow: "hidden"
                     }}
                   >
-                    <img
-                      src={heroSurferImg}
+                    <SurferPreviewImage
+                      loading="lazy"
                       alt="Full 16:9 YouTube source video"
                       style={{
                         width: "100%",

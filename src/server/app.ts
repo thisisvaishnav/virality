@@ -7,6 +7,7 @@ import { browserRouteTitle } from "../shared/browser-routes.js";
 import { canonicalDashboardUrl } from "../shared/dashboard-path.js";
 import { getAppUrl, getSupabasePublicConfig, getSupabaseSecretKey } from "./db/env.js";
 import type { PgSql } from "./db/pg-client.js";
+import { serveBrowserAsset, type AssetsFetcher } from "./browser-assets.js";
 import type {
   AuthAdminPort,
   BillingPort,
@@ -88,10 +89,6 @@ export interface AppServices {
   pgAuth: PgAuthService | null;
   trustClaims: TrustClaimsDto;
   supabaseConfig: { url: string; publishableKey: string };
-}
-
-export interface AssetsFetcher {
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 }
 
 export interface AppOverrides {
@@ -422,25 +419,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   if (overrides.assetsFetcher) {
     const assetsFetcher = overrides.assetsFetcher;
-    app.all("*", async (c) => {
-      const canonical = canonicalDashboardUrl(c.req.path);
-      if ((c.req.method === "GET" || c.req.method === "HEAD") && canonical !== c.req.path) {
-        return c.redirect(canonical + new URL(c.req.url).search, 308);
-      }
-      const asset = await assetsFetcher.fetch(c.req.raw);
-      const read = c.req.method === "GET" || c.req.method === "HEAD";
-      if (!read || asset.status !== 404) return asset;
-      const title = browserRouteTitle(c.req.path);
-      if (!title && extname(c.req.path)) return asset;
-
-      const shell = await assetsFetcher.fetch(new URL("/", c.req.url), { method: c.req.method });
-      if (!shell.ok) return asset;
-      if (title) return shell;
-      return new Response(shell.body, {
-        status: 404,
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
-      });
-    });
+    app.all("*", (c) => serveBrowserAsset(c.req.raw, c.req.path, assetsFetcher));
   } else if (overrides.assetsFetcher === undefined) {
     const clientDistDir = resolve(
       overrides.clientDistDir ?? join(process.cwd(), "dist", "client")
