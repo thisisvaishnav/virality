@@ -434,8 +434,8 @@ export const api = {
     const originalMax = input.file.size > MULTIPART_UPLOAD_MAX_BYTES
       ? await fetchPublicConfig().then((config) => config.originalUploadMaxBytes)
       : undefined;
-    if (originalMax !== undefined) {
-      if (input.file.size > originalMax) {
+    if (input.file.size > MULTIPART_UPLOAD_MAX_BYTES) {
+      if (originalMax === undefined || input.file.size > originalMax) {
         throw new ApiClientError(413, "FILE_TOO_LARGE", "That video exceeds the original upload size limit.");
       }
       return requestJson<SourceIngestResultDto>("/api/sources/upload-original", {

@@ -888,20 +888,25 @@ export class RenderService {
     await this.sourceService.assertMediaAvailable(sourceId, userId);
     const sql = requirePg(this.pg);
 
-    await sql`
+    // A retry is a state transition, not a force re-encode. Only the caller
+    // that claims a failed row can schedule native work for it.
+    const [claimed] = await sql<Array<{ id: string }>>`
       UPDATE clips
       SET render_status = 'queued',
           render_error = NULL
-      WHERE id = ${clip.id}
+      WHERE id = ${clip.id} AND render_status = 'failed' AND deleted_at IS NULL
+      RETURNING id
     `;
 
-    this.scheduleClipRender({
-      clipId: clip.id,
-      userId,
-      sourceId,
-      aspectRatio,
-      allowAutoRetry: false
-    });
+    if (claimed) {
+      this.scheduleClipRender({
+        clipId: claimed.id,
+        userId,
+        sourceId,
+        aspectRatio,
+        allowAutoRetry: false
+      });
+    }
 
     return await this.getClip(clip.id, userId);
   }

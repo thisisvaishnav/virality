@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { StubRenderAdapter } from "../../src/server/adapters/stubs.js";
 import type {
   RenderClipInput,
@@ -243,11 +243,28 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
 
     // Clear persistent failure and manually retry
     render.clearFailuresForClip(persistentFailMomentId);
-    const retryRes = await harness.instance.app.request(`/api/clips/${persistentClip.id}/retry`, {
+    const retryStarted = createDeferred<void>();
+    const releaseRetry = createDeferred<void>();
+    const normalRender = render.renderClip.bind(render);
+    const attempts = vi.spyOn(render, "renderClip").mockImplementation(async (input) => {
+      if (input.clipId === persistentClip.id) {
+        retryStarted.resolve();
+        await releaseRetry.promise;
+      }
+      return normalRender(input);
+    });
+    const retryPath = `/api/clips/${persistentClip.id}/retry`;
+    const retry = () => harness!.instance.app.request(retryPath, {
       method: "POST",
       headers: owner.headers
     });
-    expect(retryRes.status).toBe(202);
+    try {
+      expect((await retry()).status).toBe(202);
+      await retryStarted.promise;
+      expect((await retry()).status).toBe(202);
+    } finally {
+      releaseRetry.resolve();
+    }
 
     let recovered: ClipItem | null = null;
     for (let i = 0; i < 40; i++) {
@@ -264,6 +281,9 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect(recovered?.renderStatus).toBe("ready");
     expect(recovered?.renderError).toBeNull();
     expect(recovered?.mediaUrl).toBe(`/api/clips/${persistentClip.id}/download`);
+    expect((await retry()).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    expect(attempts.mock.calls.filter(([input]) => input.clipId === persistentClip.id)).toHaveLength(1);
   });
 
   it("enforces 720p watermarked output for free trial and 1080p clean output for paid workspaces with valid MP4 downloads", async () => {
