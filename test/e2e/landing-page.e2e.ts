@@ -222,6 +222,25 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.ok(uploadAction.x > linkAction.x + linkAction.width, "Desktop upload belongs to the right of Continue");
       assert.ok(Math.abs(uploadAction.y + uploadAction.height / 2 - linkAction.y - linkAction.height / 2) <= 2);
 
+      const palette = await heroSection.locator(".sv-hero-source").evaluate((source) => {
+        const button = source.querySelector<HTMLButtonElement>("button[type=submit]")!;
+        const upload = source.querySelector<HTMLButtonElement>(".sv-hero-upload")!;
+        const probe = document.createElement("span");
+        source.append(probe);
+        probe.style.backgroundColor = "var(--sv-acid-lime)";
+        const lime = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return {
+          lime,
+          primary: getComputedStyle(button).backgroundColor,
+          primaryRadius: getComputedStyle(button).borderRadius,
+          uploadRadius: getComputedStyle(upload).borderRadius
+        };
+      });
+      assert.equal(palette.primary, palette.lime, "Use Virality's lime token for the sole primary source action");
+      assert.equal(palette.primaryRadius, palette.uploadRadius);
+      assert.equal(linkAction.height, uploadAction.height);
+
       const input = heroSection.getByPlaceholder("Paste a YouTube link...");
       await input.fill("https://example.com/video");
       await heroSection.getByRole("button", { name: "Continue", exact: true }).click();

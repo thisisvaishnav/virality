@@ -1,7 +1,8 @@
 .sv-homepage .sv-hero .sv-hero-source {
   width: min(100%, 760px);
   container-type: inline-size;
-  --sv-source-focus: #a9c7ff;
+  --sv-source-focus: var(--sv-acid-lime);
+  --sv-source-control-height: 48px;
 }
 
 .sv-homepage .sv-hero .sv-hero-source .sv-input-wrap {
@@ -14,8 +15,9 @@
 }
 
 .sv-homepage .sv-hero .sv-hero-source .sv-pill-form {
-  background: #151f24;
-  border: 1px solid #526371;
+  background: var(--sv-dark-surface-container);
+  border: 1px solid var(--sv-dark-outline-variant);
+  border-radius: var(--sv-radius-md);
   box-shadow: none;
 }
 
@@ -24,16 +26,16 @@
 }
 
 .sv-homepage .sv-hero .sv-hero-source .sv-pill-input::placeholder {
-  color: #a7b0b7;
+  color: var(--sv-dark-on-surface-variant);
 }
 
 .sv-homepage .sv-hero .sv-hero-source .sv-pill-form > button {
-  min-height: 44px;
+  min-height: var(--sv-source-control-height);
   padding-inline: 20px;
-  border: 1px solid #5378df;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #2e59c7, #1e409f);
-  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--sv-radius-default);
+  background: var(--sv-acid-lime);
+  color: var(--sv-charcoal-frame);
   box-shadow: none;
 }
 
@@ -42,7 +44,7 @@
 }
 
 .sv-homepage .sv-hero .sv-hero-source .sv-pill-form > button:hover:not(:disabled) {
-  background: #234eb9;
+  background: var(--sv-lime-soft);
 }
 
 .sv-homepage .sv-hero .sv-hero-source .sv-pill-helper-row {
@@ -55,7 +57,7 @@
 }
 
 .sv-homepage .sv-hero .sv-hero-source-or {
-  color: #c6cfd7;
+  color: var(--sv-dark-on-surface-variant);
   font-size: 14px;
 }
 
@@ -64,19 +66,19 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 50px;
+  min-height: var(--sv-source-control-height);
   padding: 8px 20px;
-  border: 1px solid #596a76;
-  border-radius: 999px;
-  background: #1d282d;
-  color: #fff;
+  border: 1px solid var(--sv-dark-outline);
+  border-radius: var(--sv-radius-default);
+  background: var(--sv-dark-surface-container);
+  color: var(--sv-dark-on-surface);
   font: 600 14px var(--sv-font-body);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .sv-homepage .sv-hero-upload:hover:not(:disabled) {
-  background: #293840;
+  background: var(--sv-dark-surface-bright);
 }
 
 .sv-homepage .sv-hero-upload:focus-visible,
@@ -88,7 +90,7 @@
 .sv-homepage .sv-hero .sv-hero-source-error {
   grid-column: 1 / -1;
   margin: 0;
-  color: #ffb4ac;
+  color: var(--sv-dark-error);
   text-align: start;
   font-size: 14px;
 }
@@ -102,7 +104,10 @@
 
 @media (max-width: 639px) {
   .sv-homepage .sv-hero .sv-hero-source .sv-pill-helper-row {
-    justify-content: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    text-align: center;
   }
 }
 
