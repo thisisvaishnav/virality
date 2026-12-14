@@ -156,6 +156,9 @@ describe("Operations Approval Board, Unified Publishing, Advisory Recommendation
 
   afterEach(async () => {
     harness.instance.close();
+    // A test can finish just after enqueueing a render. Drain it before the
+    // fixture drops its schema under an in-flight Postgres transaction.
+    await harness.instance.waitForBackgroundTasks();
     await harness.ctx.cleanup();
   });
 
