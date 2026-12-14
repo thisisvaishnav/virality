@@ -5,6 +5,7 @@ import { FileSourceMediaStorage, NodeMediaUploadAdapter } from "./node-source-me
 import { makeNodeSourceResolver } from "./node-source-resolver.js";
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
 import { NodeClipRenderAdapter } from "./node-clip-render.js";
+import { NativeJobLimiter } from "./native-job-limiter.js";
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -36,19 +37,28 @@ interface NodeMediaOptions {
   rootDir: string;
   clock?: Clock;
   speechToText?: SpeechToTextPort;
+  allow8k?: boolean;
 }
 
 export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const storage = new FileSourceMediaStorage(options.rootDir);
   const mediaUpload = new NodeMediaUploadAdapter(storage);
   const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date());
+  const analysis = new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText });
+  const renderer = new NodeClipRenderAdapter({ resolveSource, allow8k: options.allow8k, maxConcurrent: options.allow8k ? 1 : 2 });
+  const nativeBudget = options.allow8k ? new NativeJobLimiter() : null;
   const overrides = {
     mediaGenerationAvailable: true,
     youtubeGenerationAvailable: false,
     allowFixtureIntegrations: false,
     mediaUpload,
-    transcriptionScoring: new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText }),
-    render: new NodeClipRenderAdapter({ resolveSource })
+    transcriptionScoring: nativeBudget ? {
+      analyze: (input) => nativeBudget.run(() => analysis.analyze(input), input.signal)
+    } : analysis,
+    render: nativeBudget ? {
+      renderClip: (input) => nativeBudget.run(() => renderer.renderClip(input)).catch(() =>
+        ({ ok: false, reason: "The native media worker is busy." } as const))
+    } : renderer
   } satisfies AppOverrides;
   return { overrides, storage };
 }

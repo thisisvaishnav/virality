@@ -16,6 +16,7 @@ export interface NodeClipRenderOptions {
   maxOutputBytes?: number;
   timeoutMs?: number;
   maxConcurrent?: number;
+  allow8k?: boolean;
 }
 
 const probe = promisify(execFile);
@@ -23,6 +24,48 @@ const MAX_CUE_COUNT = 500;
 const MAX_CUE_TEXT = 1_000;
 const MAX_CLIP_SECONDS = 180;
 const MAX_WAITING = 32;
+const MAX_8K_INPUT_PIXELS = 36_000_000;
+const MAX_8K_INPUT_EDGE = 8192;
+const DCI_4K_PIXELS = 4096 * 2160;
+
+interface OriginalVideoTrack {
+  index: number;
+  width: number;
+  height: number;
+  disposition?: { default?: number };
+  avg_frame_rate?: string;
+  r_frame_rate?: string;
+}
+
+export function selectOriginalVideoTrack(streams: readonly OriginalVideoTrack[]): OriginalVideoTrack | undefined {
+  return streams.filter(({ index, width, height }) =>
+    Number.isSafeInteger(index) && index >= 0 &&
+    [width, height].every(edge => Number.isSafeInteger(edge) && edge > 0 && edge <= MAX_8K_INPUT_EDGE) &&
+    width * height <= MAX_8K_INPUT_PIXELS
+  ).sort((a, b) => b.width * b.height - a.width * a.height ||
+    Number(b.disposition?.default === 1) - Number(a.disposition?.default === 1) || a.index - b.index)[0];
+}
+
+function downsampleFramesBeforeResize(track: OriginalVideoTrack | undefined): boolean {
+  // Avoid scaling frames that a straight high-frame-rate downsample will discard.
+  // Keep the old order when the rate hints disagree, or the output needs extra frames.
+  if (!track || track.avg_frame_rate !== track.r_frame_rate) return false;
+  const rate = /^(\d+)\/(\d+)$/.exec(track.avg_frame_rate ?? "");
+  return Boolean(rate && Number(rate[2]) > 0 && Number(rate[1]) / Number(rate[2]) >= 48);
+}
+
+async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska"): Promise<OriginalVideoTrack> {
+  // Uppercase V excludes attached artwork. Select the original track without remuxing or rescaling the source.
+  const { stdout } = await probe("ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-f", format,
+    ...(format === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
+    "-select_streams", "V", "-show_entries", "stream=index,width,height,avg_frame_rate,r_frame_rate:stream_disposition=default", "-of", "json", path
+  ], { timeout: 10_000, maxBuffer: 16_384 });
+  const { streams = [] } = JSON.parse(stdout) as { streams?: OriginalVideoTrack[] };
+  const track = selectOriginalVideoTrack(streams);
+  if (!track) throw new Error("No original track fits the renderer limits.");
+  return track;
+}
 type Appearance = RenderClipInput["appearance"];
 type Cue = RenderClipInput["captionCues"][number];
 
@@ -177,6 +220,11 @@ export class NodeClipRenderAdapter implements RenderPort {
         (source.inputFormat !== "mov" && source.inputFormat !== "matroska")) {
         return { ok: false, reason: "Source media is unavailable or the clip exceeds its duration." };
       }
+      const videoTrack = this.options.allow8k
+        ? await probeOriginalVideoTrack(source.path, source.inputFormat)
+        : undefined;
+      const decoderThreads = videoTrack && videoTrack.width * videoTrack.height > DCI_4K_PIXELS ? "1" : "2";
+      const maxPixels = this.options.allow8k ? String(MAX_8K_INPUT_PIXELS) : "20000000";
       const cues = relativeCues(input.captionCues, input.startSec, input.endSec);
       directory = await mkdtemp(join(tmpdir(), "virality-render-"));
       const output = join(directory, "clip.mp4");
@@ -188,19 +236,21 @@ export class NodeClipRenderAdapter implements RenderPort {
       const offset = Number.isFinite(input.cropOffsetX) ? Math.max(-50, Math.min(50, input.cropOffsetX)) : 0;
       // Positive editor offset moves the video right, so the crop window moves left.
       const xRatio = ((50 - offset) / 100).toFixed(4);
+      const earlyFps = downsampleFramesBeforeResize(videoTrack);
       const videoFilter = [
+        ...(earlyFps ? ["fps=30"] : []),
         // Crop in source pixels using display aspect, then scale only to the final bounds.
         `crop=w='max(2,2*trunc(min(iw,ih*${width}/${height}/sar)/2))':h='max(2,2*trunc(min(ih,iw*sar*${height}/${width})/2))':x='(iw-ow)*${xRatio}':y='(ih-oh)/2'`,
-        `scale=${width}:${height}`, "setsar=1", "fps=30",
+        `scale=${width}:${height}`, "setsar=1", ...(!earlyFps ? ["fps=30"] : []),
         ...(useAss ? ["ass=captions.ass"] : [])
       ].join(",");
       await encode(this.options.ffmpegPath ?? "ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-        "-filter_threads", "2", "-threads", "2", "-max_pixels", "20000000", "-ss", input.startSec.toFixed(6),
+        "-filter_threads", "2", "-threads", decoderThreads, "-max_pixels", maxPixels, "-ss", input.startSec.toFixed(6),
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
-        "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-map", videoTrack ? `0:${videoTrack.index}` : "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
         "-t", duration.toFixed(6), "-vf", videoFilter,
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22",
         "-threads:v", "2", "-c:a", "aac", "-b:a", "128k", "-ac", "2",

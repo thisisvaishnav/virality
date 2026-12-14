@@ -41,6 +41,7 @@ if (mode !== "stub") {
 const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
+  allow8k: process.env.VIRALITY_ENABLE_8K === "1",
   rootDir: hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
 }) : undefined;
 

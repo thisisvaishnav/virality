@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { NodeClipRenderAdapter } from "../../src/server/adapters/node-clip-render.js";
+import { NodeClipRenderAdapter, selectOriginalVideoTrack } from "../../src/server/adapters/node-clip-render.js";
 import type { RenderClipInput } from "../../src/server/adapters/ports.js";
 
 const nativeAvailable = ["ffmpeg", "ffprobe"].every((exe) => {
@@ -69,6 +69,16 @@ function brightPixels(
 }
 
 describe("Node clip rendering", () => {
+  it("chooses the highest frame dimensions within the bound rather than the first track", () => {
+    const low = { index: 0, width: 854, height: 480, disposition: { default: 1 } };
+    const high = { index: 2, width: 7680, height: 4320 };
+    const tooLarge = { index: 3, width: 12000, height: 6000 };
+    expect(selectOriginalVideoTrack([low, high, tooLarge])).toBe(high);
+    expect(selectOriginalVideoTrack([tooLarge, low])).toBe(low);
+    expect(selectOriginalVideoTrack([tooLarge])).toBeUndefined();
+    expect(selectOriginalVideoTrack([{ ...low, index: 4, disposition: { default: 0 } }, low])).toBe(low);
+  });
+
   it.skipIf(!nativeAvailable && process.env.VIRALITY_REAL_MEDIA_TESTS !== "1")("renders real paid and trial MP4, relative cues and the trial-only watermark", async () => {
     const directory = await mkdtemp(join(tmpdir(), "virality-render-fixture-"));
     try {
@@ -118,6 +128,79 @@ describe("Node clip rendering", () => {
       await rm(directory, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it.runIf(process.env.VIRALITY_REAL_HIGHRES_TESTS === "1")("exports identical output when discarding 60 fps frames before spatial filters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-4k60-"));
+    try {
+      const path = join(dir, "60fps.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=60:d=2",
+        "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-threads:v", "2",
+        "-preset", "ultrafast", "-crf", "34", "-c:a", "aac", path
+      ]);
+      const resolveSource = async () => ({ path, durationSec: 2, inputFormat: "mov" as const });
+      const input = { ...renderInput, startSec: 0.25, endSec: 1.65 };
+      const before = await new NodeClipRenderAdapter({ resolveSource }).renderClip(input);
+      const after = await new NodeClipRenderAdapter({ resolveSource, allow8k: true }).renderClip(input);
+      if (!before.ok || !after.ok) throw new Error("Both render paths must succeed.");
+      expect(after.vttContent).toBe(before.vttContent);
+      expect(after.mediaBytes).toEqual(before.mediaBytes);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it.runIf(process.env.VIRALITY_REAL_HIGHRES_TESTS === "1")("renders 8K original frames, not a 480p proxy", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "virality-8k-"));
+    try {
+      const original = join(directory, "original.mp4");
+      const proxy = join(directory, "proxy.mp4");
+      const out = join(directory, "clip.mp4");
+      const multi = join(directory, "preview-first.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=7680x4320:r=6:d=3",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+        "-c:v", "libx264", "-threads:v", "1", "-preset", "ultrafast", "-crf", "34",
+        "-c:a", "aac", original
+      ]);
+      execFileSync("ffmpeg", [
+        "-v", "error", "-threads", "1", "-i", original, "-vf", "scale=854:480,setsar=1",
+        "-c:v", "libx264", "-threads:v", "1", "-preset", "ultrafast", "-c:a", "copy", proxy
+      ]);
+      execFileSync("ffmpeg", [
+        "-v", "error", "-i", proxy, "-i", original, "-map", "0:v", "-map", "1:v", "-map", "1:a",
+        "-disposition:v:0", "default", "-disposition:v:1", "0", "-c", "copy", multi
+      ]);
+      const resolveAt = (path: string) => async () => ({ path, durationSec: 3, inputFormat: "mov" as const });
+      const request = { ...renderInput, endSec: 2.75, resolution: "1080p" as const, watermarked: false };
+      expect((await new NodeClipRenderAdapter({ resolveSource: resolveAt(original) }).renderClip(request)).ok).toBe(false);
+
+      const high = await new NodeClipRenderAdapter({ resolveSource: resolveAt(original), allow8k: true }).renderClip(request);
+      const low = await new NodeClipRenderAdapter({ resolveSource: resolveAt(proxy), allow8k: true }).renderClip(request);
+      const mixed = await new NodeClipRenderAdapter({ resolveSource: resolveAt(multi), allow8k: true }).renderClip(request);
+      if (!high.ok || !low.ok || !mixed.ok) throw new Error("Original, mixed input and control must render.");
+      expect(mixed.vttContent).toBe(high.vttContent);
+      expect(high.vttContent).toBe(low.vttContent);
+      expect(high.vttContent).toContain("first cue");
+      await writeFile(out, high.mediaBytes);
+      const lowPath = join(directory, "low-clip.mp4");
+      await writeFile(lowPath, low.mediaBytes);
+      const frames = (path: string) => execFileSync("ffmpeg", [
+        "-v", "error", "-i", path, "-an", "-f", "framemd5", "-"
+      ], { encoding: "utf8" });
+      const mixedPath = join(directory, "mixed-clip.mp4");
+      await writeFile(mixedPath, mixed.mediaBytes);
+      expect(frames(out)).not.toBe(frames(lowPath));
+      expect(frames(out)).toBe(frames(mixedPath));
+      const resultProbe = inspect(out);
+      expect(resultProbe.streams[0]).toMatchObject({ codec_name: "h264", width: 1080, height: 1920 });
+      expect(resultProbe.streams[1]?.codec_name).toBe("aac");
+      expect(Number(resultProbe.format.duration)).toBeCloseTo(1.75, 1);
+      execFileSync("ffmpeg", ["-v", "error", "-i", out, "-map", "0:v", "-map", "0:a", "-f", "null", "-"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("requests only scoped source resolution and rejects out-of-range input before encoding", async () => {
     const resolveSource = vi.fn(async () => ({
