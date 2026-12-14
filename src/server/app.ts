@@ -164,7 +164,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const transcriptionScoring = mediaGenerationAvailable
     ? overrides.transcriptionScoring ?? new StubTranscriptionScoringAdapter()
     : { analyze: async () => unavailableMedia() };
-  const render = mediaGenerationAvailable
+  const render: RenderPort = mediaGenerationAvailable
     ? overrides.render ?? new StubRenderAdapter()
     : { renderClip: async () => unavailableMedia() };
   const email = overrides.email ?? new StubEmailAdapter(clock);
@@ -397,6 +397,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       mediaGenerationAvailable,
       youtubeGenerationAvailable,
       originalUploadMaxBytes: source.maxOriginalUploadBytes,
+      export4kAvailable: render.supports4k,
       pg,
       clock
     })

@@ -24,6 +24,7 @@ export interface PublicRouteDeps {
   mediaGenerationAvailable: boolean;
   youtubeGenerationAvailable: boolean;
   originalUploadMaxBytes?: number;
+  export4kAvailable?: boolean;
   supabaseConfig: {
     url: string;
     publishableKey: string;
@@ -43,6 +44,7 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
       providerAvailability: deps.providerAvailability,
       mediaGenerationAvailable: deps.mediaGenerationAvailable,
       youtubeGenerationAvailable: deps.youtubeGenerationAvailable,
+      ...(deps.export4kAvailable ? { export4kAvailable: true } : {}),
       ...(deps.originalUploadMaxBytes !== undefined ? { originalUploadMaxBytes: deps.originalUploadMaxBytes } : {})
     };
     return c.json(payload, 200);

@@ -604,6 +604,7 @@ export interface PublicConfigDto {
   mediaGenerationAvailable: boolean;
   youtubeGenerationAvailable: boolean;
   originalUploadMaxBytes?: number;
+  export4kAvailable?: boolean;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;
@@ -735,7 +736,7 @@ export const APPROVAL_STATUSES = [
 ] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
-export const CLIP_RESOLUTIONS = ["720p", "1080p"] as const;
+export const CLIP_RESOLUTIONS = ["720p", "1080p", "2160p"] as const;
 export type ClipResolution = (typeof CLIP_RESOLUTIONS)[number];
 
 export const EDITOR_FONT_FAMILIES = [

@@ -38,6 +38,7 @@ interface NodeMediaOptions {
   clock?: Clock;
   speechToText?: SpeechToTextPort;
   allow8k?: boolean;
+  allow4kExport?: boolean;
   originalUploadMaxBytes?: number;
   shutdownSignal?: AbortSignal;
 }
@@ -49,8 +50,12 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   });
   const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date());
   const analysis = new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText });
-  const renderer = new NodeClipRenderAdapter({ resolveSource, allow8k: options.allow8k, maxConcurrent: options.allow8k ? 1 : 2 });
-  const nativeBudget = options.allow8k ? new NativeJobLimiter() : null;
+  const lowConcurrency = Boolean(options.allow8k || options.allow4kExport);
+  const renderer = new NodeClipRenderAdapter({
+    resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport,
+    maxConcurrent: lowConcurrency ? 1 : 2
+  });
+  const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
   const overrides = {
     mediaGenerationAvailable: true,
     youtubeGenerationAvailable: false,
@@ -60,6 +65,7 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
       analyze: (input) => nativeBudget.run(() => analysis.analyze(input), input.signal)
     } : analysis,
     render: nativeBudget ? {
+      supports4k: renderer.supports4k,
       renderClip: (input) => nativeBudget.run(() => renderer.renderClip(input)).catch(() =>
         ({ ok: false, reason: "The native media worker is busy." } as const))
     } : renderer

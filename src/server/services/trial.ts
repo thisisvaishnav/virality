@@ -959,11 +959,11 @@ export class TrialService {
       return;
     }
 
-    if (input.requestedResolution === "1080p") {
+    if (input.requestedResolution === "1080p" || input.requestedResolution === "2160p") {
       throw new AppError(
         403,
         "TRIAL_UPGRADE_REQUIRED",
-        "1080p HD export requires Pro or Agency. Free trial exports 720p watermarked clips.",
+        "Higher-resolution exports require Pro or Agency. Free trial exports 720p watermarked clips.",
         { feature: "resolution_1080p" }
       );
     }

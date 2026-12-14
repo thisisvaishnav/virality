@@ -52,6 +52,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [topNInput, setTopNInput] = useState<number>(3);
   const [clipsData, setClipsData] = useState<ProjectClipsResultDto | null>(null);
   const [startingRender, setStartingRender] = useState(false);
+  const [export4kAvailable, setExport4kAvailable] = useState(false);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -87,6 +88,11 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     void loadMoments();
+    let current = true;
+    void api.getPublicConfig().then(config => {
+      if (current) setExport4kAvailable(config.export4kAvailable === true);
+    }).catch(() => {});
+    return () => { current = false; };
   }, [projectId]);
 
   const hasPendingRenders = Boolean(
@@ -259,6 +265,24 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     }
   };
 
+  const handleExport4k = async () => {
+    if (!activeMoment || !guardUnexpired()) return;
+    setActionError(null);
+    setActionNotice(null);
+    setStartingRender(true);
+    try {
+      const result = await api.renderProjectClips(projectId, {
+        momentIds: [activeMoment.id], resolution: "2160p"
+      });
+      setClipsData(result);
+      setActionNotice("Check Rendered clips for the 4K version. Existing clips are unchanged.");
+    } catch (err: unknown) {
+      reportActionError(err, "Could not export this moment in 4K.");
+    } finally {
+      setStartingRender(false);
+    }
+  };
+
   const handleRenderSelected = async () => {
     if (!data || !guardUnexpired()) return;
     const chosenIds = [
@@ -399,6 +423,13 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           <Banner tone="lime" testId="render-handoff-banner">
             {actionNotice}
           </Banner>
+        ) : null}
+
+        {export4kAvailable && (session?.user.plan === "pro" || session?.user.plan === "agency") && activeMoment ? (
+          <SkeuoButton variant="ghost" size="sm" disabled={startingRender || isExpired}
+            onClick={() => void handleExport4k()}>
+            Export current moment in 4K
+          </SkeuoButton>
         ) : null}
 
         {moments.length > 0 ? (

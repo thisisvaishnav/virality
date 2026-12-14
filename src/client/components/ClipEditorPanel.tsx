@@ -224,7 +224,7 @@ export function ClipEditorPanel({
           >
             <div className="sv-row-between sv-w-full">
               <SkeuoBadge variant="tab" size="sm">
-                {clip.watermarked ? "Virality Trial · 720p" : "1080p Clean"}
+                {clip.watermarked ? "Virality Trial · 720p" : `${clip.resolution} Clean`}
               </SkeuoBadge>
               <Typography variant="label-sm" tone="muted" tabularNums>
                 Crop X: {cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`}

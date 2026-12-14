@@ -22,7 +22,8 @@ import {
 const renderProjectBodySchema = z
   .object({
     momentIds: z.array(z.string().min(1)).optional(),
-    topN: z.number().int().min(1).max(20).optional()
+    topN: z.number().int().min(1).max(20).optional(),
+    resolution: z.literal("2160p").optional()
   })
   .optional();
 
@@ -301,7 +302,8 @@ export function createProjectRoutes(
       projectId,
       userId: auth.user.id,
       momentIds: parsed.data?.momentIds,
-      topN: parsed.data?.topN
+      topN: parsed.data?.topN,
+      resolution: parsed.data?.resolution
     });
     return c.json(result, 202);
   });

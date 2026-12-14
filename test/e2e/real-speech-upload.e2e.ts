@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import type { Browser } from "playwright-core";
 import { YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../../src/shared/media-availability.js";
 import { createLocalSpeechToText, LocalWhisperAdapter } from "../../src/server/adapters/node-whisper.js";
+import { createPgClient } from "../../src/server/db/pg-client.js";
 import { makeNodeMediaAdapters } from "../../src/server/adapters/node-real-media.js";
 import { getBearerHeaders, openCompletedClips, signupAndVerifyOwner, startE2eServer } from "./harness.js";
 
@@ -190,6 +191,44 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
           await page.getByTestId("clip-editor-saved-banner").waitFor({ timeout: 60_000 });
           assert.notEqual(await captions(), edited, "The retained source must still render after restart.");
           process.stdout.write("Staging worker restarted; persistence, re-render and access checks passed.\n");
+        }
+        if (process.env.VIRALITY_E2E_4K_EXPORT === "1") {
+          const databaseUrl = process.env.TEST_DATABASE_URL;
+          assert.ok(staging && original && databaseUrl, "4K browser proof requires the isolated staging fixture.");
+          const target = new URL(databaseUrl);
+          assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(target.hostname) &&
+            target.pathname.endsWith("_staging_test"), "Use only a disposable local staging database.");
+          const db = createPgClient(databaseUrl);
+          try {
+            const rows = await db`UPDATE accounts SET plan = 'pro' WHERE owner_email = 'real.speech@example.com' RETURNING id`;
+            assert.equal(rows.length, 1);
+          } finally {
+            await db.end();
+          }
+          await page.reload({ waitUntil: "networkidle" });
+          const export4k = page.getByRole("button", { name: "Export current moment in 4K" });
+          await export4k.waitFor({ state: "visible" });
+          const started = performance.now();
+          await export4k.click();
+          const ready4k = ready.filter({ hasText: "2160p" });
+          await ready4k.waitFor({ state: "visible", timeout: 125_000 });
+          const [uhd] = await Promise.all([
+            page.waitForEvent("download"),
+            ready4k.getByRole("link", { name: "Download clip" }).click()
+          ]);
+          const uhdf = join(root, "browser-4k-export.mp4");
+          await uhd.saveAs(uhdf);
+          const evidence = await exec("ffprobe", [
+            "-v", "error", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "json", uhdf
+          ], processLimits);
+          const parsed = JSON.parse(evidence.stdout);
+          assert.ok(parsed.streams.some((stream: {codec_name?: string; width?: number; height?: number}) =>
+            stream.codec_name === "h264" && stream.width === 2160 && stream.height === 3840));
+          await exec("ffmpeg", ["-v", "error", "-xerror", "-i", uhdf, "-map", "0:v", "-map", "0:a", "-f", "null", "-"], {
+            ...processLimits, timeout: 60_000
+          });
+          assert.equal((await page.request.get(server.baseUrl + path, { headers: await getBearerHeaders(page) })).status(), 200);
+          process.stdout.write(JSON.stringify({ browser4kVerifiedMs: performance.now() - started, media: parsed }) + "\n");
         }
       } finally {
         await context.close();

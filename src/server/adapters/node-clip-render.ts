@@ -17,6 +17,7 @@ export interface NodeClipRenderOptions {
   timeoutMs?: number;
   maxConcurrent?: number;
   allow8k?: boolean;
+  allow4kExport?: boolean;
 }
 
 const probe = promisify(execFile);
@@ -37,11 +38,11 @@ interface OriginalVideoTrack {
   r_frame_rate?: string;
 }
 
-export function selectOriginalVideoTrack(streams: readonly OriginalVideoTrack[]): OriginalVideoTrack | undefined {
+export function selectOriginalVideoTrack(streams: readonly OriginalVideoTrack[], maxPixels = MAX_8K_INPUT_PIXELS): OriginalVideoTrack | undefined {
   return streams.filter(({ index, width, height }) =>
     Number.isSafeInteger(index) && index >= 0 &&
     [width, height].every(edge => Number.isSafeInteger(edge) && edge > 0 && edge <= MAX_8K_INPUT_EDGE) &&
-    width * height <= MAX_8K_INPUT_PIXELS
+    width * height <= maxPixels
   ).sort((a, b) => b.width * b.height - a.width * a.height ||
     Number(b.disposition?.default === 1) - Number(a.disposition?.default === 1) || a.index - b.index)[0];
 }
@@ -54,7 +55,7 @@ function downsampleFramesBeforeResize(track: OriginalVideoTrack | undefined): bo
   return Boolean(rate && Number(rate[2]) > 0 && Number(rate[1]) / Number(rate[2]) >= 48);
 }
 
-async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska"): Promise<OriginalVideoTrack> {
+async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska", maxPixels: number): Promise<OriginalVideoTrack> {
   // Uppercase V excludes attached artwork. Select the original track without remuxing or rescaling the source.
   const { stdout } = await probe("ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-f", format,
@@ -62,7 +63,7 @@ async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska")
     "-select_streams", "V", "-show_entries", "stream=index,width,height,avg_frame_rate,r_frame_rate:stream_disposition=default", "-of", "json", path
   ], { timeout: 10_000, maxBuffer: 16_384 });
   const { streams = [] } = JSON.parse(stdout) as { streams?: OriginalVideoTrack[] };
-  const track = selectOriginalVideoTrack(streams);
+  const track = selectOriginalVideoTrack(streams, maxPixels);
   if (!track) throw new Error("No original track fits the renderer limits.");
   return track;
 }
@@ -70,8 +71,8 @@ type Appearance = RenderClipInput["appearance"];
 type Cue = RenderClipInput["captionCues"][number];
 
 function dimensions(aspect: string, resolution: string): [number, number] {
-  if (resolution !== "720p" && resolution !== "1080p") throw new Error("Invalid resolution.");
-  const short = resolution === "1080p" ? 1080 : 720;
+  if (resolution !== "720p" && resolution !== "1080p" && resolution !== "2160p") throw new Error("Invalid resolution.");
+  const short = resolution === "2160p" ? 2160 : resolution === "1080p" ? 1080 : 720;
   const long = (short * 16) / 9;
   switch (aspect) {
     case "9:16": return [short, long];
@@ -182,6 +183,7 @@ function encode(executable: string, args: string[], directory: string, timeoutMs
 /** Requires FFmpeg with libx264, AAC, libass, and local fonts. Captions use
  * static styles; per-word animation, decorations and brand assets are not rendered. */
 export class NodeClipRenderAdapter implements RenderPort {
+  get supports4k(): boolean { return this.options.allow4kExport === true; }
   private active = 0;
   private readonly waiting: Array<() => void> = [];
   private readonly parallelism: number;
@@ -211,6 +213,10 @@ export class NodeClipRenderAdapter implements RenderPort {
         duration < 0.1 || duration > MAX_CLIP_SECONDS) {
         return { ok: false, reason: "The clip boundaries are outside the supported range." };
       }
+      const is4k = input.resolution === "2160p";
+      if (is4k && (!this.supports4k || input.watermarked || duration > 60)) {
+        return { ok: false, reason: "4K is available for clean exports up to 60 seconds on an enabled native worker." };
+      }
       const [width, height] = dimensions(input.aspectRatio, input.resolution);
       // Ownership and source format are verified by the resolver, not by client input.
       const { accountId, workspaceId } = input;
@@ -220,11 +226,15 @@ export class NodeClipRenderAdapter implements RenderPort {
         (source.inputFormat !== "mov" && source.inputFormat !== "matroska")) {
         return { ok: false, reason: "Source media is unavailable or the clip exceeds its duration." };
       }
-      const videoTrack = this.options.allow8k
-        ? await probeOriginalVideoTrack(source.path, source.inputFormat)
+      const maxPixels = this.options.allow8k ? MAX_8K_INPUT_PIXELS : 20_000_000;
+      const videoTrack = this.options.allow8k || is4k
+        ? await probeOriginalVideoTrack(source.path, source.inputFormat, maxPixels)
         : undefined;
+      if (is4k && (!videoTrack || Math.min(videoTrack.width, videoTrack.height) < 2160 ||
+          Math.max(videoTrack.width, videoTrack.height) < 3840)) {
+        return { ok: false, reason: "4K export requires a 4K or higher original." };
+      }
       const decoderThreads = videoTrack && videoTrack.width * videoTrack.height > DCI_4K_PIXELS ? "1" : "2";
-      const maxPixels = this.options.allow8k ? String(MAX_8K_INPUT_PIXELS) : "20000000";
       const cues = relativeCues(input.captionCues, input.startSec, input.endSec);
       directory = await mkdtemp(join(tmpdir(), "virality-render-"));
       const output = join(directory, "clip.mp4");
@@ -244,15 +254,19 @@ export class NodeClipRenderAdapter implements RenderPort {
         `scale=${width}:${height}`, "setsar=1", ...(!earlyFps ? ["fps=30"] : []),
         ...(useAss ? ["ass=captions.ass"] : [])
       ].join(",");
+      // Leave room for the audio, H.264 buffer and MP4 container inside the
+      // existing stored-export cap. The final size and duration still gate success.
+      const bitrateKbps = Math.max(256, Math.min(35_000, Math.floor(this.maxBytes * 8 * 0.8 / (duration + 2) / 1000) - 128));
       await encode(this.options.ffmpegPath ?? "ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-        "-filter_threads", "2", "-threads", decoderThreads, "-max_pixels", maxPixels, "-ss", input.startSec.toFixed(6),
+        "-filter_threads", "2", "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", input.startSec.toFixed(6),
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
         "-map", videoTrack ? `0:${videoTrack.index}` : "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
         "-t", duration.toFixed(6), "-vf", videoFilter,
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22",
+        ...(is4k ? ["-maxrate", `${bitrateKbps}k`, "-bufsize", `${bitrateKbps}k`] : []),
         "-threads:v", "2", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
         "-movflags", "+faststart", "-fs", String(this.maxBytes + 1), "-f", "mp4", output
       ], directory, this.timeoutMs);

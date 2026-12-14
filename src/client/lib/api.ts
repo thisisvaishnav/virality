@@ -615,7 +615,7 @@ export const api = {
 
   renderProjectClips(
     projectId: string,
-    payload?: { momentIds?: string[]; topN?: number }
+    payload?: { momentIds?: string[]; topN?: number; resolution?: "2160p" }
   ): Promise<ProjectClipsResultDto> {
     return requestJson<ProjectClipsResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/render`,

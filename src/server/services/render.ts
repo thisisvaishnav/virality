@@ -505,14 +505,21 @@ export class RenderService {
 
       if (this.isClosed) return;
 
-      // Check if batch reached terminal state and reconcile partial/full render failures fairly
+      // One moment may have a standard export and a 4K variant. A failed
+      // alternative must not count as a failed moment when one export succeeded.
       const countRows = await sql`
-        SELECT
-          COALESCE(SUM(CASE WHEN render_status IN ('queued', 'rendering') THEN 1 ELSE 0 END), 0)::int AS pending_cnt,
-          COALESCE(SUM(CASE WHEN render_status = 'failed' THEN 1 ELSE 0 END), 0)::int AS failed_cnt,
-          COUNT(*)::int AS total_cnt
-        FROM clips
-        WHERE project_id = ${current.projectId} AND deleted_at IS NULL
+        WITH moments AS (
+          SELECT bool_or(render_status = 'ready') AS ready,
+                 bool_or(render_status IN ('queued', 'rendering')) AS pending,
+                 bool_or(render_status = 'failed') AS failed
+          FROM clips
+          WHERE project_id = ${current.projectId} AND deleted_at IS NULL
+          GROUP BY COALESCE(moment_id, id)
+        )
+        SELECT COUNT(*) FILTER (WHERE NOT ready AND pending)::int AS pending_cnt,
+               COUNT(*) FILTER (WHERE NOT ready AND NOT pending AND failed)::int AS failed_cnt,
+               COUNT(*)::int AS total_cnt
+        FROM moments
       `;
       const counts = countRows[0] ? renderCountRowSchema.parse(countRows[0]) : undefined;
 
@@ -556,12 +563,24 @@ export class RenderService {
     userId: string;
     momentIds?: string[];
     topN?: number;
+    resolution?: "2160p";
   }): Promise<ProjectClipsResultDto> {
     await this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
     await this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
     await this.sourceService.assertMediaAvailable(details.source.id, input.userId);
 
+    const tier = await this.resolveOutputTierForUser(input.userId);
+    const requested4k = input.resolution === "2160p";
+    if (requested4k && tier.watermarked) {
+      throw new AppError(403, "TRIAL_UPGRADE_REQUIRED", "4K export requires Pro or Agency.", { feature: "resolution_1080p" });
+    }
+    if (requested4k && !this.renderPort.supports4k) {
+      throw new AppError(503, "CLIP_4K_UNAVAILABLE", "4K export is not enabled on this worker.");
+    }
+    if (requested4k && (input.topN !== undefined || input.momentIds?.length !== 1)) {
+      throw new AppError(400, "CLIP_4K_LIMIT", "Select exactly one moment to export in 4K.");
+    }
     const sql = requirePg(this.pg);
     const latestJobRows = await sql<Array<{ id: string }>>`
       SELECT id
@@ -634,7 +653,11 @@ export class RenderService {
 
     await this.trial.assertRenderCountAllowed(input.userId, targetMoments.length);
 
-    const { resolution, watermarked } = await this.resolveOutputTierForUser(input.userId);
+    if (requested4k && targetMoments.some((moment) => moment.end_sec - moment.start_sec > 60)) {
+      throw new AppError(400, "CLIP_4K_LIMIT", "4K exports are limited to 60 seconds.");
+    }
+    const resolution: ClipResolution = requested4k ? "2160p" : tier.resolution;
+    const { watermarked } = tier;
     const cachedCues = await this.readSourceCues(details.source.id, details.config.language);
     const defaultAppearance: ClipAppearanceDto = {
       captionStyle: details.config.captionStyle,
@@ -661,16 +684,19 @@ export class RenderService {
       }
 
       for (const moment of targetMoments) {
-        const existingRows = await tx<Array<{ id: string }>>`
-          SELECT id FROM clips
+        const existingRows = await tx<Array<{ id: string; render_status: string }>>`
+          SELECT id, render_status FROM clips
           WHERE project_id = ${input.projectId}
             AND moment_id = ${moment.id}
+            AND (resolution = '2160p') = ${requested4k}
             AND deleted_at IS NULL
-          LIMIT 1
+          ORDER BY seq LIMIT 1
         `;
         const existing = existingRows[0];
         const cues = this.buildInitialCues(cachedCues, moment);
 
+        // Keep the earlier render intact while a distinct 4K variant is made.
+        if (requested4k && existing && existing.render_status !== "failed") continue;
         if (existing) {
           await tx`
             UPDATE clips
@@ -839,7 +865,18 @@ export class RenderService {
       accentColor: input.appearance?.accentColor ?? clip.appearance.accentColor
     };
 
-    const { resolution, watermarked } = await this.resolveOutputTierForUser(projectUserId);
+    const tier = await this.resolveOutputTierForUser(projectUserId);
+    if (clip.resolution === "2160p" && tier.watermarked) {
+      throw new AppError(403, "TRIAL_UPGRADE_REQUIRED", "Editing a 4K export requires Pro or Agency.", { feature: "resolution_1080p" });
+    }
+    if (clip.resolution === "2160p" && !this.renderPort.supports4k) {
+      throw new AppError(503, "CLIP_4K_UNAVAILABLE", "4K export is not enabled on this worker.");
+    }
+    const resolution: ClipResolution = !tier.watermarked && clip.resolution === "2160p" ? "2160p" : tier.resolution;
+    const { watermarked } = tier;
+    if (resolution === "2160p" && nextEnd - nextStart > 60) {
+      throw new AppError(400, "CLIP_4K_LIMIT", "4K exports are limited to 60 seconds.");
+    }
     const sql = requirePg(this.pg);
 
     await sql`
@@ -885,6 +922,12 @@ export class RenderService {
   async retryClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
     const { clip, sourceId, aspectRatio } = await this.getOwnedClipContext(clipId, userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
+    if (clip.resolution === "2160p") {
+      await this.trial.assertDownloadOptionAllowed({ userId, requestedResolution: "2160p" });
+      if (!this.renderPort.supports4k) {
+        throw new AppError(503, "CLIP_4K_UNAVAILABLE", "4K export is not enabled on this worker.");
+      }
+    }
     await this.sourceService.assertMediaAvailable(sourceId, userId);
     const sql = requirePg(this.pg);
 
@@ -927,7 +970,7 @@ export class RenderService {
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
     await this.trial.assertDownloadOptionAllowed({
       userId,
-      requestedResolution: options?.requestedResolution,
+      requestedResolution: clip.resolution === "2160p" ? "2160p" : options?.requestedResolution,
       requestedClean: options?.requestedClean
     });
 
@@ -939,6 +982,9 @@ export class RenderService {
       );
     }
 
+    if (options?.requestedResolution === "2160p" && clip.resolution !== "2160p") {
+      throw new AppError(409, "CLIP_4K_NOT_RENDERED", "Render a 4K version before downloading it.");
+    }
     const mediaBytes = await this.mediaStorage.getRenderedMedia(clip.id);
     if (!mediaBytes || mediaBytes.byteLength === 0) {
       throw new AppError(

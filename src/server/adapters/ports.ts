@@ -2,6 +2,7 @@ import type {
   AspectRatio,
   BillingInterval,
   ClipAppearanceDto,
+  ClipResolution,
   ClipType,
   PlanTier,
   QualityMode,
@@ -134,7 +135,7 @@ export interface RenderClipInput {
   startSec: number;
   endSec: number;
   aspectRatio: AspectRatio;
-  resolution: "720p" | "1080p";
+  resolution: ClipResolution;
   watermarked: boolean;
   captionCues: TranscriptCue[];
   cropOffsetX: number;
@@ -153,6 +154,7 @@ export type RenderClipOutput =
     };
 
 export interface RenderPort {
+  readonly supports4k?: boolean;
   renderClip(input: RenderClipInput): Promise<RenderClipOutput>;
 }
 

@@ -149,3 +149,16 @@ Set `VIRALITY_ENABLE_8K=1` only on the isolated native worker after the high-res
 To proof-test intake, set `VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES=536870912` and pass a locally authorized video with spoken audio over 50 MiB via `VIRALITY_E2E_ORIGINAL_FILE`. The browser test checks the streaming endpoint, hashes stored bytes against the input, and then checks discovery, captions, a playable export, and restart recovery. Use the disposable staging database and environment above, not a live account. The limit is opt-in; regular multipart uploads remain capped at 50 MiB. Start with a limit well below the disk quota, configure the reverse proxy to stream (not buffer) the original request body, and enforce its idle limits. Allow enough time for actual upstream client speeds within the documented hard deadline.
 
 Range experiments are not a public media-fetch route. Only test immutable, explicitly approved provider objects. Preflight an exact 206 range response, pin a strong object validator, and cap total bytes including repeated reads and preroll. If the origin cannot prove stable byte ranges, use a single bounded private spool only if the source and quota permit; otherwise stop and request the original file. Do not relax the native media parser's network restrictions.
+
+### Opt-in 4K clip export
+
+Set `VIRALITY_ENABLE_4K_EXPORTS=1` on an isolated native worker to test the
+**Export current moment in 4K** option on Project Review. It makes a separate
+2160p-class MP4 for one Pro or Agency moment at a time, up to 60 seconds, and
+does not replace the standard 1080p clip or change the 720p trial. A 4K or
+higher original must be available. Portrait output is 2160×3840; cropping may
+reduce the usable source detail. The existing output byte cap remains in
+place and the native worker processes one media job at a time with this flag.
+Do not enable it on the public worker until staging has verified resource
+usage and downloads on the intended hardware. This does not enable fetching
+from YouTube or affect uploaded-original retention.
