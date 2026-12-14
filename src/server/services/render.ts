@@ -1,3 +1,4 @@
+import { clipMetadataColumns } from "../db/clip-metadata-query.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -69,7 +70,6 @@ const clipRowSchema = z.object({
   render_error: z.string().nullable(),
   approval_status: z.enum(APPROVAL_STATUSES),
   media_url: z.string().nullable(),
-  vtt_content: z.string().nullable().optional(),
   retention_expires_at: pgNullableTimestampSchema.optional(),
   created_at: pgTimestampSchema
 });
@@ -302,7 +302,7 @@ export class RenderService {
     }
     const sql = requirePg(this.pg);
     const rows = await sql`
-      SELECT c.*, p.account_id AS owner_user_id, p.source_id AS source_id
+      SELECT ${clipMetadataColumns(sql)}, p.account_id AS owner_user_id, p.source_id AS source_id
       FROM clips c
       JOIN projects p ON p.id = c.project_id
       WHERE c.id = ${clipId}
@@ -344,7 +344,8 @@ export class RenderService {
       if (this.isClosed) return null;
       try {
         const rows = await sql`
-          SELECT * FROM clips WHERE id = ${input.clipId} AND deleted_at IS NULL LIMIT 1
+          SELECT ${clipMetadataColumns(sql)} FROM clips c
+          WHERE c.id = ${input.clipId} AND c.deleted_at IS NULL LIMIT 1
         `;
         return rows[0] ? toClipDto(rows[0], this.clock.now().getTime()) : null;
       } catch {
@@ -754,7 +755,7 @@ export class RenderService {
     const sql = requirePg(this.pg);
 
     const rows = await sql`
-      SELECT c.*
+      SELECT ${clipMetadataColumns(sql)}
       FROM clips c
       LEFT JOIN candidate_moments m ON m.id = c.moment_id
       WHERE c.project_id = ${projectId} AND c.deleted_at IS NULL

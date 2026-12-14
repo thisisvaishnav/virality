@@ -1,3 +1,4 @@
+import { clipMetadataColumns } from "../db/clip-metadata-query.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { computeRetentionMetrics } from "../../shared/retention.js";
@@ -206,7 +207,7 @@ export class PublishingService {
     }
     const sql = requirePg(this.pg);
     const rows = await sql`
-      SELECT c.*, p.title AS project_title, p.status AS project_status,
+      SELECT ${clipMetadataColumns(sql)}, p.title AS project_title, p.status AS project_status,
              p.expires_at AS project_expires_at, m.transcript_excerpt AS transcript_excerpt
       FROM clips c
       JOIN projects p ON p.id = c.project_id
@@ -253,7 +254,7 @@ export class PublishingService {
     const sql = requirePg(this.pg);
 
     const clipRows = (await sql`
-      SELECT c.*, p.title AS project_title, p.status AS project_status,
+      SELECT ${clipMetadataColumns(sql)}, p.title AS project_title, p.status AS project_status,
              p.expires_at AS project_expires_at, m.transcript_excerpt AS transcript_excerpt
       FROM clips c
       JOIN projects p ON p.id = c.project_id
