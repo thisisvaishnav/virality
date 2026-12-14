@@ -17,7 +17,7 @@ const MEDIA_KEY = /^media:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3
 const DEFAULT_UPLOAD_BYTES = MULTIPART_UPLOAD_MAX_BYTES;
 const MAX_ORIGINAL_BYTES = 16 * 1024 ** 3;
 const MIN_FREE_AFTER_ORIGINAL = 1024 ** 3;
-const ORIGINAL_TIMEOUT_MS = 30 * 60_000;
+export const ORIGINAL_UPLOAD_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
 const MAX_PROBE_STDOUT_BYTES = 16_384;
 const MAX_DURATION_SEC = 24 * 60 * 60;
@@ -355,7 +355,7 @@ export class NodeMediaUploadAdapter implements MediaUploadPort {
     }
     this.originalActive = true;
     const signal = AbortSignal.any([
-      original.signal, AbortSignal.timeout(ORIGINAL_TIMEOUT_MS),
+      original.signal, AbortSignal.timeout(ORIGINAL_UPLOAD_TIMEOUT_MS),
       ...(this.shutdownSignal ? [this.shutdownSignal] : [])
     ]);
     let key: string | undefined;

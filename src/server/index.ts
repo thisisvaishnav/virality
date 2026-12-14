@@ -1,9 +1,9 @@
-import { nativeOriginalUploadBytes } from "./adapters/node-source-media.js";
 import { serve } from "@hono/node-server";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
 import { assertLocalNodeMediaEnvironment, makeNodeMediaAdapters, reconcileNodeSourceStorage } from "./adapters/node-real-media.js";
+import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapters/node-source-media.js";
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
 import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
@@ -39,11 +39,14 @@ if (mode !== "stub") {
   }
   speechToText = adapter;
 }
+const originalUploadMaxBytes = speechToText
+  ? nativeOriginalUploadBytes(process.env.VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES)
+  : undefined;
 const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
-  originalUploadMaxBytes: nativeOriginalUploadBytes(process.env.VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES),
+  originalUploadMaxBytes,
   shutdownSignal: lifetime.signal,
   rootDir: hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
 }) : undefined;
@@ -71,7 +74,12 @@ try {
 const httpServer = serve({
   fetch: instance.app.fetch,
   port,
-  hostname: "127.0.0.1"
+  hostname: "127.0.0.1",
+  // Node's default five-minute request timeout would terminate valid large uploads
+  // before the authenticated streaming deadline. The reverse proxy owns idle limits.
+  ...(originalUploadMaxBytes !== undefined
+    ? { serverOptions: { requestTimeout: ORIGINAL_UPLOAD_TIMEOUT_MS + 60_000, headersTimeout: 60_000 } }
+    : {})
 });
 
 let shuttingDown = false;

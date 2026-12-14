@@ -135,7 +135,9 @@ location = /api/sources/upload-original {
 
 Make the proxy's body-size cap agree with the configured worker cap, and
 ensure existing authentication, TLS, logging and rate limits also cover
-this exact endpoint. The app does not require the Content-Length header but
+this exact endpoint. Enabling the native original route opens a 31-minute
+loopback HTTP request timeout (headers still have a 60-second deadline);
+enforce client-body idle and size limits at the proxy for all routes. The app does not require the Content-Length header but
 validates it when present and always counts the streamed body. Only send an
 original you are authorized to process. Test slow or aborted clients, limited
 storage, and memory use under your actual reverse proxy before rollout.
