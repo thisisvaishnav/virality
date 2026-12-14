@@ -57,6 +57,7 @@ const ROUTES = [
   "POST /api/projects/:id/render",
   "POST /api/public/youtube-metadata",
   "POST /api/sources/upload",
+  "POST /api/sources/upload-original",
   "POST /api/sources/youtube",
   "POST /api/sources/youtube/inspect",
   "POST /api/workspaces",
