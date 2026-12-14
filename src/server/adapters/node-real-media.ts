@@ -38,11 +38,15 @@ interface NodeMediaOptions {
   clock?: Clock;
   speechToText?: SpeechToTextPort;
   allow8k?: boolean;
+  originalUploadMaxBytes?: number;
+  shutdownSignal?: AbortSignal;
 }
 
 export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const storage = new FileSourceMediaStorage(options.rootDir);
-  const mediaUpload = new NodeMediaUploadAdapter(storage);
+  const mediaUpload = new NodeMediaUploadAdapter(storage, {
+    maxOriginalBytes: options.originalUploadMaxBytes, shutdownSignal: options.shutdownSignal
+  });
   const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date());
   const analysis = new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText });
   const renderer = new NodeClipRenderAdapter({ resolveSource, allow8k: options.allow8k, maxConcurrent: options.allow8k ? 1 : 2 });

@@ -603,6 +603,7 @@ export interface PublicConfigDto {
   providerAvailability: ProviderAvailabilityDto;
   mediaGenerationAvailable: boolean;
   youtubeGenerationAvailable: boolean;
+  originalUploadMaxBytes?: number;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;

@@ -375,6 +375,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   if (!mediaGenerationAvailable) {
     const mediaPostRoutes = [
       "/api/sources/upload",
+      "/api/sources/upload-original",
       "/api/projects/:id/analyze",
       "/api/projects/:id/render",
       "/api/clips/:id/retry"
@@ -395,6 +396,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       supabaseConfig,
       mediaGenerationAvailable,
       youtubeGenerationAvailable,
+      originalUploadMaxBytes: source.maxOriginalUploadBytes,
       pg,
       clock
     })

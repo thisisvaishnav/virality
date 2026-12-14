@@ -49,8 +49,9 @@ import type {
   YouTubeInspectResultDto,
   YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
+import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import { buildRequestHeaders } from "./auth-helpers.js";
-import { getCurrentAccessToken } from "./supabase.js";
+import { fetchPublicConfig, getCurrentAccessToken } from "./supabase.js";
 
 const DEVICE_ID_STORAGE_KEY = "virality_device_id";
 
@@ -424,12 +425,30 @@ export const api = {
     });
   },
 
-  uploadSource(input: {
+  async uploadSource(input: {
     file: File;
     durationHintSec?: number;
     workspaceId?: string;
     resumePending?: boolean;
   }): Promise<SourceIngestResultDto> {
+    const originalMax = input.file.size > MULTIPART_UPLOAD_MAX_BYTES
+      ? await fetchPublicConfig().then((config) => config.originalUploadMaxBytes)
+      : undefined;
+    if (originalMax !== undefined) {
+      if (input.file.size > originalMax) {
+        throw new ApiClientError(413, "FILE_TOO_LARGE", "That video exceeds the original upload size limit.");
+      }
+      return requestJson<SourceIngestResultDto>("/api/sources/upload-original", {
+        method: "POST",
+        body: input.file,
+        headers: {
+          "content-type": "application/octet-stream",
+          "x-virality-upload-name": encodeURIComponent(input.file.name),
+          "x-virality-upload-size": String(input.file.size),
+          ...(input.workspaceId ? { "x-virality-workspace": input.workspaceId } : {})
+        }
+      });
+    }
     const formData = new FormData();
     formData.append("file", input.file);
     if (input.durationHintSec !== undefined) {

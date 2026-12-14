@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FileSourceMediaStorage, NodeMediaUploadAdapter } from "../../src/server/adapters/node-source-media.js";
+import { FileSourceMediaStorage, NodeMediaUploadAdapter, nativeOriginalUploadBytes } from "../../src/server/adapters/node-source-media.js";
 
 describe("Node source media adapters", () => {
   let root: string;
@@ -55,6 +55,48 @@ describe("Node source media adapters", () => {
     await expect(adapter.inspectUpload({ ...metadata, file: tooLarge, sizeBytes: tooLarge.size }))
       .resolves.toMatchObject({ ok: false, code: "invalid_file" });
     await expect(readdir(join(root, "private"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps the original route opt-in and validates its configuration", () => {
+    expect(nativeOriginalUploadBytes(undefined)).toBeUndefined();
+    expect(nativeOriginalUploadBytes("6442450944")).toBe(6442450944);
+    for (const value of ["0", "-1", "Infinity", "1.2", "17179869185"]) {
+      expect(() => nativeOriginalUploadBytes(value)).toThrow("VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES");
+    }
+  });
+
+  it("rejects concurrent originals and removes the partial file on abort", async () => {
+    const adapter = new NodeMediaUploadAdapter(storage, {maxOriginalBytes: 65536});
+    const aborter = new AbortController();
+    let cancelled = false;
+    let started!: () => void;
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const prefix = Buffer.alloc(4096);
+        prefix.write("ftyp", 4);
+        controller.enqueue(prefix);
+      },
+      pull() { started(); },
+      cancel() { cancelled = true; }
+    });
+    const input = { fileName: "original.mp4", mimeType: "application/octet-stream", sizeBytes: 65536 };
+    const pending = adapter.inspectUpload({...input, original: {body, signal: aborter.signal}});
+    try {
+      await reading;
+      const other = new Blob(["second"]).stream();
+      await expect(adapter.inspectUpload({...input, original: {body: other, signal: new AbortController().signal}}))
+        .resolves.toMatchObject({ok: false, code: "original_busy"});
+    } finally {
+      aborter.abort();
+      await expect(pending).resolves.toMatchObject({ok: false, code: "invalid_file"});
+    }
+    expect(cancelled).toBe(true);
+    expect(await readdir(join(root, "private"))).toEqual([]);
+    const bad = new Blob([new Uint8Array(8192)]).stream();
+    await expect(adapter.inspectUpload({...input, original: {body: bad, signal: new AbortController().signal}}))
+      .resolves.toMatchObject({ok: false, code: "unsupported_format"});
+    expect(await readdir(join(root, "private"))).toEqual([]);
   });
 
   const hasMediaBinaries = ["ffmpeg", "ffprobe"].every(

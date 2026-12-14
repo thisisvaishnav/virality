@@ -44,6 +44,7 @@ export interface MediaUploadInput {
   sizeBytes: number;
   durationHintSec?: number;
   file?: Blob;
+  original?: { body: ReadableStream<Uint8Array>; signal: AbortSignal };
 }
 
 export type MediaUploadResult =
@@ -55,12 +56,13 @@ export type MediaUploadResult =
     }
   | {
       ok: false;
-      code: "invalid_file" | "unsupported_format";
+      code: "invalid_file" | "unsupported_format" | "original_busy" | "insufficient_storage";
       reason: string;
     };
 
 export interface MediaUploadPort {
   readonly maxBytes?: number;
+  readonly maxOriginalBytes?: number;
   exists?(filePath: string): Promise<boolean>;
   remove?(filePath: string): Promise<void>;
   inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult>;

@@ -101,3 +101,41 @@ serve a development outbox. Check queue health and disk/CPU limits under
 representative load. Run the public stage health checks before switching any
 traffic. The Cloudflare Worker remains the fallback; don't share its database
 with an independently deployed staging server.
+
+
+### Optional large original uploads (isolated native worker)
+
+Leave `VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES` unset by default. Set a byte
+limit deliberately (at most 16 GiB) only on a privately tested native worker.
+For example, `7516192768` allows files up to 7 GiB. This does not change the
+50 MiB limit on ordinary multipart requests. For larger files, Configure uses
+an authenticated binary request only when the native worker advertises this
+cap. The request streams directly to the private source-media directory.
+Only one original upload can acquire the worker's ingest slot; no second
+large body is stored while it is busy. The worker requires the declared byte
+count to match, reserves at least 1 GiB available headroom at admission, and
+caps transfer time at 30 minutes. This is not a filesystem quota: check all
+other writers, retention expiry, and free space on the mounted private volume.
+Unfinished original uploads are not resumable with this transport. The worker
+does not fetch a URL submitted by the browser and does not open YouTube import.
+
+The HTTPS reverse proxy must not spool large request bodies. For example,
+configure Nginx specifically for the original endpoint:
+
+~~~nginx
+location = /api/sources/upload-original {
+    client_max_body_size 7g;
+    client_body_timeout 60s;
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
+    proxy_read_timeout 31m;
+    proxy_pass http://127.0.0.1:3000;
+}
+~~~
+
+Make the proxy's body-size cap agree with the configured worker cap, and
+ensure existing authentication, TLS, logging and rate limits also cover
+this exact endpoint. The app does not require the Content-Length header but
+validates it when present and always counts the streamed body. Only send an
+original you are authorized to process. Test slow or aborted clients, limited
+storage, and memory use under your actual reverse proxy before rollout.

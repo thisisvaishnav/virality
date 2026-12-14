@@ -142,6 +142,50 @@ export function createSourceRoutes(
     return c.json(result, 201);
   });
 
+  router.post("/upload-original", async (c) => {
+    const auth = c.get("auth");
+    const body = c.req.raw.body;
+    try {
+      const max = sourceService.maxOriginalUploadBytes;
+      if (max === undefined) {
+        throw new AppError(503, "ORIGINAL_UPLOAD_UNAVAILABLE", "Large original uploads are not enabled here.");
+      }
+      const rawSize = c.req.header("x-virality-upload-size") ?? "";
+      const sizeBytes = /^\d+$/u.test(rawSize) ? Number(rawSize) : Number.NaN;
+      if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
+        throw new AppError(400, "INVALID_FILE", "Declare the original file size in bytes.");
+      }
+      const contentLength = c.req.header("content-length");
+      if (sizeBytes > max || (contentLength !== undefined && Number(contentLength) > max)) {
+        throw new AppError(413, "FILE_TOO_LARGE", "That video exceeds the original upload size limit.");
+      }
+      if (!body || (contentLength !== undefined && Number(contentLength) !== sizeBytes) ||
+          c.req.header("content-type")?.toLowerCase() !== "application/octet-stream") {
+        throw new AppError(400, "INVALID_FILE", "Send the original file as a binary request body.");
+      }
+      const rawName = c.req.header("x-virality-upload-name") ?? "";
+      let fileName: string;
+      try {
+        if (!rawName || rawName.length > 4096) throw new Error();
+        fileName = decodeURIComponent(rawName);
+      } catch {
+        throw new AppError(400, "INVALID_FILE", "Provide a valid original file name.");
+      }
+      const result = await sourceService.ingestUpload({
+        userId: auth.user.id,
+        workspaceId: c.req.header("x-virality-workspace") ?? auth.activeWorkspace.id,
+        upload: {
+          fileName, mimeType: "application/octet-stream", sizeBytes,
+          original: { body, signal: c.req.raw.signal }
+        }
+      });
+      return c.json(result, 201);
+    } catch (error) {
+      if (body && !body.locked) void body.cancel().catch(() => undefined);
+      throw error;
+    }
+  });
+
   router.get("/:id", async (c) => {
     const auth = c.get("auth");
     const source = await sourceService.getSourceById(c.req.param("id"), auth.user.id);

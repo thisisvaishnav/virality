@@ -1,10 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, openAsBlob } from "node:fs";
-import { lstat, mkdir, opendir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, opendir, rm, stat, statfs } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
+import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import type {
   MediaUploadInput,
   MediaUploadPort,
@@ -12,13 +14,28 @@ import type {
 } from "./ports.js";
 
 const MEDIA_KEY = /^media:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
-const DEFAULT_UPLOAD_BYTES = 50 * 1024 * 1024;
+const DEFAULT_UPLOAD_BYTES = MULTIPART_UPLOAD_MAX_BYTES;
+const MAX_ORIGINAL_BYTES = 16 * 1024 ** 3;
+const MIN_FREE_AFTER_ORIGINAL = 1024 ** 3;
+const ORIGINAL_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
 const MAX_PROBE_STDOUT_BYTES = 16_384;
 const MAX_DURATION_SEC = 24 * 60 * 60;
 
 export type SourceContainer = "mov" | "matroska";
 
+
+export function nativeOriginalUploadBytes(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const bytes = /^\d+$/u.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > MAX_ORIGINAL_BYTES) {
+    throw new Error("VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES must be a positive integer up to 17179869184.");
+  }
+  return bytes;
+}
+
+class InsufficientMediaStorageError extends Error {}
+class UnsupportedSourceContainerError extends Error {}
 
 export class FileSourceMediaStorage {
   private readonly root: string;
@@ -45,13 +62,33 @@ export class FileSourceMediaStorage {
   async save(file: Blob, maxBytes = DEFAULT_UPLOAD_BYTES): Promise<string> {
     if (file.size <= 0 || file.size > maxBytes) throw new Error("Invalid source media size.");
     await this.ensurePrivateDirectory();
+    return this.writePrivate(Readable.from(readBlob(file)), capBytes(maxBytes));
+  }
+
+  async saveOriginal(
+    body: ReadableStream<Uint8Array>, sizeBytes: number, signal: AbortSignal
+  ): Promise<string> {
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_ORIGINAL_BYTES) {
+      throw new Error("Invalid source media size.");
+    }
+    signal.throwIfAborted();
+    await this.ensurePrivateDirectory();
+    const disk = await statfs(this.root, { bigint: true });
+    if (disk.bavail * disk.bsize < BigInt(sizeBytes) + BigInt(MIN_FREE_AFTER_ORIGINAL)) {
+      throw new InsufficientMediaStorageError();
+    }
+    const readable = Readable.fromWeb(body as NodeReadableStream<Uint8Array>);
+    return this.writePrivate(readable, capBytes(sizeBytes, true), signal);
+  }
+
+  private async writePrivate(input: Readable, limiter: Transform, signal?: AbortSignal): Promise<string> {
     const key = `media:${randomUUID()}`;
     const destination = this.pathFor(key);
     const output = createWriteStream(destination, { flags: "wx", mode: 0o600 });
     let created = false;
     output.once("open", () => { created = true; });
     try {
-      await pipeline(Readable.from(readBlob(file)), capBytes(maxBytes), output);
+      await pipeline(input, limiter, output, { signal });
       return key;
     } catch (err) {
       if (created) await rm(destination, { force: true });
@@ -119,16 +156,25 @@ async function* readBlob(blob: Blob): AsyncGenerator<Uint8Array> {
   }
 }
 
-function capBytes(maxBytes: number): Transform {
+function capBytes(maxBytes: number, requireExact = false): Transform {
   let size = 0;
+  let prefixLength = 0;
+  let prefix = requireExact ? Buffer.alloc(Math.min(4096, maxBytes)) : undefined;
   return new Transform({
     transform(chunk: Buffer, _encoding, done) {
       size += chunk.length;
-      if (size > maxBytes) {
-        done(new Error("Media exceeds its byte limit."));
-      } else {
-        done(null, chunk);
-      }
+      if (size > maxBytes) return done(new Error("Media exceeds its byte limit."));
+      if (!prefix) return done(null, chunk);
+      const n = chunk.copy(prefix, prefixLength);
+      prefixLength += n;
+      if (prefixLength < prefix.length) return done();
+      if (!detectSourceContainerHeader(prefix)) return done(new UnsupportedSourceContainerError());
+      this.push(prefix);
+      prefix = undefined;
+      done(null, chunk.subarray(n));
+    },
+    flush(done) {
+      done(requireExact && size !== maxBytes ? new Error("Media does not match its declared size.") : null);
     }
   });
 }
@@ -195,7 +241,10 @@ function readDocType(header: Uint8Array): string | null {
 }
 
 export async function detectSourceContainer(blob: Blob): Promise<SourceContainer | null> {
-  const header = Buffer.from(await blob.slice(0, 4096).arrayBuffer());
+  return detectSourceContainerHeader(Buffer.from(await blob.slice(0, 4096).arrayBuffer()));
+}
+
+function detectSourceContainerHeader(header: Buffer): SourceContainer | null {
   const atom = header.toString("ascii", 4, 8);
   if (atom === "ftyp" || atom === "moov" || atom === "mdat" || atom === "wide" || atom === "free") {
     return "mov";
@@ -250,20 +299,28 @@ export interface NodeMediaUploadOptions {
   maxBytes?: number;
   probeTimeoutMs?: number;
   ffprobePath?: string;
+  maxOriginalBytes?: number;
+  shutdownSignal?: AbortSignal;
 }
 
 export class NodeMediaUploadAdapter implements MediaUploadPort {
   readonly maxBytes: number;
+  readonly maxOriginalBytes?: number;
+  private readonly shutdownSignal?: AbortSignal;
+  private originalActive = false;
   private readonly timeoutMs: number;
   private readonly ffprobePath: string;
 
   constructor(private readonly storage: FileSourceMediaStorage, options: NodeMediaUploadOptions = {}) {
     this.maxBytes = positiveLimit(options.maxBytes ?? DEFAULT_UPLOAD_BYTES, "upload byte cap");
+    this.maxOriginalBytes = nativeOriginalUploadBytes(options.maxOriginalBytes?.toString());
+    this.shutdownSignal = options.shutdownSignal;
     this.timeoutMs = positiveLimit(options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS, "probe timeout");
     this.ffprobePath = options.ffprobePath ?? "ffprobe";
   }
 
   async inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult> {
+    if (input.original) return this.inspectOriginal(input, input.original);
     const file = input.file;
     if (!file || file.size !== input.sizeBytes || file.size <= 0 || file.size > this.maxBytes) {
       return {
@@ -280,14 +337,59 @@ export class NodeMediaUploadAdapter implements MediaUploadPort {
         return { ok: false, code: "unsupported_format", reason: "Upload an MP4, MOV, or WebM video." };
       }
       key = await this.storage.save(file, this.maxBytes);
-      const durationSec = await probeDuration(this.ffprobePath, this.storage.pathFor(key), format, this.timeoutMs);
-      const title = input.fileName.split(/[\\/]/).pop()
-        ?.replace(/\.[^.]+$/, "").replace(/[\p{Cc}]/gu, "").trim().slice(0, 255) || "Uploaded video";
-      return { ok: true, title, durationSec, filePath: key };
+      return await this.inspectStored(key, format, input.fileName);
     } catch {
       if (key) await this.storage.remove(key);
       return { ok: false, code: "invalid_file", reason: "The uploaded video could not be read." };
     }
+  }
+
+  private async inspectOriginal(
+    input: MediaUploadInput, original: NonNullable<MediaUploadInput["original"]>
+  ): Promise<MediaUploadResult> {
+    const invalid = { ok: false, code: "invalid_file", reason: "The uploaded original could not be read." } as const;
+    if (!this.maxOriginalBytes || !Number.isSafeInteger(input.sizeBytes) ||
+        input.sizeBytes <= 0 || input.sizeBytes > this.maxOriginalBytes) return invalid;
+    if (this.originalActive) {
+      return { ok: false, code: "original_busy", reason: "Another original is uploading. Try again shortly." };
+    }
+    this.originalActive = true;
+    const signal = AbortSignal.any([
+      original.signal, AbortSignal.timeout(ORIGINAL_TIMEOUT_MS),
+      ...(this.shutdownSignal ? [this.shutdownSignal] : [])
+    ]);
+    let key: string | undefined;
+    let accepted = false;
+    try {
+      key = await this.storage.saveOriginal(original.body, input.sizeBytes, signal);
+      const format = await this.storage.inputFormatFor(key);
+      if (!format) return { ok: false, code: "unsupported_format", reason: "Upload an MP4, MOV, or WebM video." };
+      const result = await this.inspectStored(key, format, input.fileName);
+      signal.throwIfAborted();
+      accepted = true;
+      return result;
+    } catch (err) {
+      if (err instanceof UnsupportedSourceContainerError) {
+        return { ok: false, code: "unsupported_format", reason: "Upload an MP4, MOV, or WebM video." };
+      }
+      if (err instanceof InsufficientMediaStorageError) {
+        return { ok: false, code: "insufficient_storage", reason: "Not enough private media space for this original." };
+      }
+      return invalid;
+    } finally {
+      try {
+        if (key && !accepted) await this.storage.remove(key);
+      } finally {
+        this.originalActive = false;
+      }
+    }
+  }
+
+  private async inspectStored(key: string, format: SourceContainer, fileName: string): Promise<MediaUploadResult> {
+    const durationSec = await probeDuration(this.ffprobePath, this.storage.pathFor(key), format, this.timeoutMs);
+    const title = fileName.split(/[\\/]/).pop()
+      ?.replace(/\.[^.]+$/, "").replace(/[\p{Cc}]/gu, "").trim().slice(0, 255) || "Uploaded video";
+    return { ok: true, title, durationSec, filePath: key };
   }
 
   exists(filePath: string): Promise<boolean> {

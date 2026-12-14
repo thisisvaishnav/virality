@@ -1,3 +1,4 @@
+import { nativeOriginalUploadBytes } from "./adapters/node-source-media.js";
 import { serve } from "@hono/node-server";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -42,6 +43,8 @@ const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
+  originalUploadMaxBytes: nativeOriginalUploadBytes(process.env.VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES),
+  shutdownSignal: lifetime.signal,
   rootDir: hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
 }) : undefined;
 

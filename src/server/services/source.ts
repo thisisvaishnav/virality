@@ -350,6 +350,10 @@ export class SourceService {
     return this.mediaUpload.maxBytes;
   }
 
+  get maxOriginalUploadBytes(): number | undefined {
+    return this.mediaUpload.maxOriginalBytes;
+  }
+
   async assertMediaAvailable(sourceId: string, userId: string): Promise<void> {
     if (!this.mediaUpload.exists) return;
     const [row] = await requirePg(this.pg)<Array<{ file_path: string | null }>>`
@@ -540,6 +544,8 @@ export class SourceService {
     const sql = requirePg(this.pg);
     const result = await this.mediaUpload.inspectUpload(input.upload);
     if (!result.ok) {
+      if (result.code === "original_busy") throw new AppError(429, "ORIGINAL_UPLOAD_BUSY", result.reason);
+      if (result.code === "insufficient_storage") throw new AppError(507, "MEDIA_STORAGE_FULL", result.reason);
       throw new AppError(
         422,
         result.code === "unsupported_format" ? "UNSUPPORTED_FORMAT" : "INVALID_FILE",
@@ -549,6 +555,9 @@ export class SourceService {
     const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
     try {
+      if (input.upload.original?.signal.aborted) {
+        throw new AppError(422, "INVALID_FILE", "The original upload was interrupted.");
+      }
       await runPgTransaction(sql, async (tx) => {
         await tx`
           INSERT INTO sources (
