@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -29,7 +29,16 @@ interface Options {
   model: string;
   tempRoot?: string;
   timeoutMs?: number;
+  threads?: number;
   shutdownSignal?: AbortSignal;
+}
+
+export function localWhisperThreads(configured?: string, available = availableParallelism()): number {
+  const value = configured?.trim();
+  if (value && !/^[1-4]$/u.test(value)) {
+    throw new Error("WHISPER_THREADS must be an integer from 1 to 4.");
+  }
+  return Math.min(value ? Number(value) : 4, available);
 }
 
 async function usableFile(path: string, mode: number): Promise<boolean> {
@@ -62,8 +71,9 @@ export async function createLocalSpeechToText(
     : (env.PATH ?? "").split(delimiter).filter(isAbsolute).map((dir) => join(dir, name));
   for (const binary of candidates) {
     if (await usableFile(binary, constants.X_OK)) {
+      const threads = localWhisperThreads(env.WHISPER_THREADS);
       report("Local speech-to-text enabled.");
-      return new LocalWhisperAdapter({ binary, model, shutdownSignal });
+      return new LocalWhisperAdapter({ binary, model, threads, shutdownSignal });
     }
   }
   return disabled("Local speech-to-text unavailable: executable WHISPER_BIN not found.");
@@ -107,7 +117,11 @@ function hasAudiblePcm(wav: Buffer): boolean {
 export class LocalWhisperAdapter implements SpeechToTextPort {
   private active = 0;
 
-  constructor(private readonly options: Options) {}
+  private readonly threads: number;
+
+  constructor(private readonly options: Options) {
+    this.threads = localWhisperThreads(options.threads?.toString());
+  }
 
   async transcribe(input: Request): Promise<TranscriptCue[]> {
     const { path, inputFormat, timeframeStartSec: start, timeframeEndSec: end } = input;
@@ -174,7 +188,7 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
       const requested = input.language.toLowerCase().split("-")[0] ?? "auto";
       const language = /^[a-z]{2,3}$/u.test(requested) && requested !== "all" ? requested : "auto";
       await exec(this.options.binary, [
-        "-m", this.options.model, "-f", wav, "-l", language, "-t", "4",
+        "-m", this.options.model, "-f", wav, "-l", language, "-t", String(this.threads),
         "--no-prints", "--no-fallback", "--output-json", "--output-file", output
       ], opts);
       const jsonPath = output + ".json";

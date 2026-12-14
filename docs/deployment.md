@@ -82,6 +82,10 @@ file; never use a committed environment file. The production profile checks:
   disable certificate checks or put secrets in command arguments or logs.
 - `VIRALITY_MEDIA_ROOT` exists before the process starts; `WHISPER_BIN` and
   `WHISPER_MODEL_PATH` point to the native binary and checked model.
+  Whisper uses at most four threads and never more than the process CPU
+  affinity allows. Set `WHISPER_THREADS=2` on a two-vCPU worker if your
+  supervisor limits CPU by quota rather than affinity. Set it to a lower
+  value only if your own measurements show lower overall job latency.
 - A supervisor runs `node --import tsx src/server/index.ts` from the built
   checkout and gives it at least 25 seconds to stop before forced termination.
   Set storage, CPU and memory quotas and monitor free space, active jobs and

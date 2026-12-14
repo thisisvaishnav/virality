@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import { createLocalSpeechToText, LocalWhisperAdapter, parseWhisperCues } from "../../src/server/adapters/node-whisper.js";
+import { createLocalSpeechToText, LocalWhisperAdapter, localWhisperThreads, parseWhisperCues } from "../../src/server/adapters/node-whisper.js";
 
 const exec = promisify(execFile);
 const media = process.env.VIRALITY_REAL_MEDIA_TESTS === "1";
@@ -17,6 +17,16 @@ const json = JSON.stringify({ transcription: [
 ] });
 
 describe("local Whisper", () => {
+  it("caps native Whisper threads to the CPU affinity and accepts a lower worker budget", () => {
+    expect(localWhisperThreads(undefined, 2)).toBe(2);
+    expect(localWhisperThreads(undefined, 16)).toBe(4);
+    expect(localWhisperThreads("4", 2)).toBe(2);
+    expect(localWhisperThreads(" 1 ", 2)).toBe(1);
+    for (const invalid of ["0", "5", "2.5", "auto"]) {
+      expect(() => localWhisperThreads(invalid, 2)).toThrow("WHISPER_THREADS");
+    }
+  });
+
   it("converts milliseconds, sorts, clips malformed bounds, and skips non-speech labels", () => {
     expect(parseWhisperCues(json, 10, 11)).toEqual([
       { startSec: 10.1, endSec: 10.9, text: "First." },
@@ -48,11 +58,12 @@ describe("local Whisper", () => {
       await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=128x72:d=5", "-f", "lavfi", "-i", "sine=d=5", "-c:v", "libx264", "-c:a", "aac", path]);
       await writeFile(binary, [
         "#!/bin/sh", "set -eu",
-        'while [ "$#" -gt 0 ]; do case "$1" in -f) wav="$2"; shift;; --output-file) output="$2"; shift;; esac; shift; done',
+        'while [ "$#" -gt 0 ]; do case "$1" in -f) wav="$2"; shift;; -t) threads="$2"; shift;; --output-file) output="$2"; shift;; esac; shift; done',
+        'test "$threads" = 1',
         'test "$(ffprobe -v error -show_entries stream=sample_rate,channels -of csv=p=0 "$wav")" = "16000,1"',
         'cat > "$output.json" <<\'JSON\'', json, "JSON", ""
       ].join("\n"), { mode: 0o700 });
-      const adapter = new LocalWhisperAdapter({ binary, model: join(dir, "dummy-model"), tempRoot });
+      const adapter = new LocalWhisperAdapter({ binary, model: join(dir, "dummy-model"), tempRoot, threads: 1 });
       await expect(adapter.transcribe({ ...params, path })).resolves.toEqual([
         { startSec: 1.1, endSec: 1.9, text: "First." },
         { startSec: 1.9, endSec: 2.2, text: "Second." }
