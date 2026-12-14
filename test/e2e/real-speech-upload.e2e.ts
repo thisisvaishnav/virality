@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -20,9 +20,10 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
   const staging = process.env.VIRALITY_ISOLATED_STAGING === "1";
   const root = await mkdtemp(join(staging ? process.env.VIRALITY_STAGING_DATA_DIR ?? tmpdir() : tmpdir(), "virality-real-speech-e2e-"));
   try {
-    const upload = join(root, "speaking-sample.mp4");
+    const original = process.env.VIRALITY_E2E_ORIGINAL_FILE;
+    const upload = original ?? join(root, "speaking-sample.mp4");
     // Re-encode locally to stay below the product's real 50 MiB upload cap.
-    await exec("ffmpeg", [
+    if (!original) await exec("ffmpeg", [
       "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", "mov", "-i", sample,
       "-t", "90", "-map", "0:v:0", "-map", "0:a:0", "-vf", "scale=-2:360",
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-threads", "2", "-c:a", "aac", upload
@@ -34,15 +35,19 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
     const server = staging
       ? await (await import("./isolated-native-staging.js")).startIsolatedNativeStaging(mediaDirectory)
       : await startE2eServer({}, (pg) => makeNodeMediaAdapters(pg, {
-          rootDir: mediaDirectory, speechToText
+          rootDir: mediaDirectory, speechToText,
+          allow8k: process.env.VIRALITY_ENABLE_8K === "1",
+          ...(original ? { originalUploadMaxBytes: 512 * 1024 ** 2 } : {})
         }).overrides);
 
     try {
       const fixtureTLS = staging && Boolean(process.env.VIRALITY_HOSTED_TEST_TLS_CERT);
       const context = await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: fixtureTLS });
       try {
-        await context.route("**/*", (route) => new URL(route.request().url()).origin === server.baseUrl
-          ? route.continue() : route.abort());
+        const sameOrigin = server.baseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        // Do not intercept the giant same-origin request: Playwright's CDP
+        // interception can deserialize a second copy of the entire upload.
+        await context.route(new RegExp(`^(?!${sameOrigin}/)https?://`), (route) => route.abort());
         const page = await context.newPage();
         await signupAndVerifyOwner(page, server.baseUrl, "real.speech@example.com");
         const config = await page.request.get(server.baseUrl + "/api/public/config");
@@ -62,21 +67,46 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
         await page.getByText(YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
         assert.equal(await page.getByRole("button", { name: "Load YouTube video" }).isEnabled(), false);
         assert.equal(await page.getByTestId("generate-clips-btn").isEnabled(), false);
+        const uploadStart = performance.now();
+        const originalResponse = original ? page.waitForResponse(response =>
+          new URL(response.url()).pathname === "/api/sources/upload-original" &&
+          response.request().method() === "POST", { timeout: 120_000 }) : undefined;
         await page.getByLabel("Upload video file").setInputFiles(upload);
+        if (originalResponse) assert.equal((await originalResponse).status(), 201);
         await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
+        const uploadMs = performance.now() - uploadStart;
+        if (original) {
+          const entries = await readdir(mediaDirectory);
+          assert.equal(entries.length, 1, "A single raw source must be retained.");
+          const digestFile = async (file: string) => {
+            const { createReadStream } = await import("node:fs");
+            const hash = createHash("sha256");
+            for await (const bytes of createReadStream(file)) hash.update(bytes);
+            return hash.digest("hex");
+          };
+          assert.equal(await digestFile(join(mediaDirectory, entries[0]!)), await digestFile(upload));
+        }
         await page.getByLabel("Clip duration").selectOption("custom");
         await page.getByLabel("Min clip duration (sec)").fill("15");
         await page.getByLabel("Max clip duration (sec)").fill("60");
         await page.getByLabel("Quality control").selectOption("more_volume");
+        const analyzeStart = performance.now();
         await page.getByTestId("generate-clips-btn").click();
         await page.waitForURL("**/dashboard/jobs/**");
         await page.getByTestId("view-clips-btn").waitFor({ state: "visible", timeout: 90_000 });
+        const analyzeMs = performance.now() - analyzeStart;
         await openCompletedClips(page);
         await page.getByTestId("moment-card-1").waitFor({ state: "visible" });
         await page.getByLabel("Top N:").fill("1");
+        const renderStart = performance.now();
         await page.getByTestId("generate-top-n-btn").click();
         const ready = page.locator('[data-testid^="clip-card-"][data-clip-status="ready"]');
         await ready.waitFor({ state: "visible", timeout: 60_000 });
+        if (original) {
+          process.stdout.write(JSON.stringify({
+            originalIntakeMs: uploadMs, discoveryMs: analyzeMs, firstReadyMs: performance.now() - renderStart
+          }) + "\n");
+        }
         const link = ready.getByRole("link", { name: "Download clip" });
         const path = await link.getAttribute("href");
         assert.ok(path);

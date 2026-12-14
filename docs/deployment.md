@@ -141,3 +141,11 @@ enforce client-body idle and size limits at the proxy for all routes. The app do
 validates it when present and always counts the streamed body. Only send an
 original you are authorized to process. Test slow or aborted clients, limited
 storage, and memory use under your actual reverse proxy before rollout.
+
+### Private high-resolution staging gate
+
+Set `VIRALITY_ENABLE_8K=1` only on the isolated native worker after the high-resolution tests pass. With it enabled, Virality probes real video tracks (not attached artwork), prefers the largest track within 36 million pixels and 8192 pixels per edge, and renders the selected interval from the retained original. It still applies the existing output plan: vertical 1080p for paid exports, 720p watermarked for trials. The native worker serializes analysis and rendering in this mode. For tracks above DCI 4K, FFmpeg uses a single input decoder thread. Export and detector timeouts are unchanged.
+
+To proof-test intake, set `VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES=536870912` and pass a locally authorized video with spoken audio over 50 MiB via `VIRALITY_E2E_ORIGINAL_FILE`. The browser test checks the streaming endpoint, hashes stored bytes against the input, and then checks discovery, captions, a playable export, and restart recovery. Use the disposable staging database and environment above, not a live account. The limit is opt-in; regular multipart uploads remain capped at 50 MiB. Start with a limit well below the disk quota, configure the reverse proxy to stream (not buffer) the original request body, and enforce its idle limits. Allow enough time for actual upstream client speeds within the documented hard deadline.
+
+Range experiments are not a public media-fetch route. Only test immutable, explicitly approved provider objects. Preflight an exact 206 range response, pin a strong object validator, and cap total bytes including repeated reads and preroll. If the origin cannot prove stable byte ranges, use a single bounded private spool only if the source and quota permit; otherwise stop and request the original file. Do not relax the native media parser's network restrictions.

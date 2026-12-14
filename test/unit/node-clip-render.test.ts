@@ -129,6 +129,32 @@ describe("Node clip rendering", () => {
     }
   }, 30_000);
 
+  it.runIf(process.env.VIRALITY_REAL_HIGHRES_TESTS === "1")("renders a 4K VP9 WebM original to vertical H.264 MP4", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-webm-4k-"));
+    try {
+      const path = join(dir, "4k.webm");
+      const out = join(dir, "vertical.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=6:d=2",
+        "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libvpx-vp9", "-threads:v", "2",
+        "-cpu-used", "8", "-b:v", "0", "-crf", "40", "-c:a", "libopus", path
+      ]);
+      const resolveSource = async () => ({ path, durationSec: 2, inputFormat: "matroska" as const });
+      const input = { ...renderInput, startSec: 0.25, endSec: 1.65, resolution: "1080p" as const };
+      const result = await new NodeClipRenderAdapter({ resolveSource, allow8k: true }).renderClip(input);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.vttContent).toContain("first cue");
+      await writeFile(out, result.mediaBytes);
+      expect(inspect(out).streams).toEqual([
+        expect.objectContaining({ codec_name: "h264", width: 1080, height: 1920 }),
+        expect.objectContaining({ codec_name: "aac" })
+      ]);
+      execFileSync("ffmpeg", ["-v", "error", "-xerror", "-i", out, "-map", "0:v", "-map", "0:a", "-f", "null", "-"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it.runIf(process.env.VIRALITY_REAL_HIGHRES_TESTS === "1")("exports identical output when discarding 60 fps frames before spatial filters", async () => {
     const dir = await mkdtemp(join(tmpdir(), "virality-4k60-"));
     try {
