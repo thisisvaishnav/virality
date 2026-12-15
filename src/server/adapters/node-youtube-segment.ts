@@ -243,7 +243,7 @@ async function readRange(
     if (error === "range_unsupported" || error === "transfer_failed") throw error;
     throw "transfer_failed";
   } finally {
-    if (!agent || !completed) {
+    if (!agent || (!completed && observeSocket)) {
       if (agent && socket && !socket.closed) socketClosed = new Promise(resolve => socket?.once("close", () => resolve()));
       request?.destroy();
     }
