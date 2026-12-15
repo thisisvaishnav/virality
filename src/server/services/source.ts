@@ -25,8 +25,10 @@ import type {
   Clock,
   MediaUploadInput,
   MediaUploadPort,
+  StagedYouTubeIngest,
   YouTubeFailureCode,
-  YouTubeMetadataPort
+  YouTubeMetadataPort,
+  YouTubeMetadataResult
 } from "../adapters/ports.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
@@ -257,6 +259,8 @@ function mapYouTubeFailure(code: YouTubeFailureCode): {
       return { status: 422, apiCode: "REGION_RESTRICTED", persistFailure: true };
     case "metadata_unavailable":
       return { status: 422, apiCode: "YOUTUBE_UNAVAILABLE", persistFailure: false };
+    case "not_permitted":
+      return { status: 403, apiCode: "YOUTUBE_SOURCE_NOT_PERMITTED", persistFailure: false };
     case "invalid_url":
       return { status: 400, apiCode: "INVALID_YOUTUBE_URL", persistFailure: false };
   }
@@ -302,7 +306,8 @@ export class SourceService {
     workspaces: WorkspaceService,
     ledger: LedgerService,
     analytics: AnalyticsService,
-    trial: TrialService
+    trial: TrialService,
+    private readonly stagedYouTube?: StagedYouTubeIngest
   ) {
     this.pg = pg;
     this.clock = clock;
@@ -325,9 +330,35 @@ export class SourceService {
     return ws;
   }
 
+  private async inspectYouTubeMetadata(url: string): Promise<YouTubeMetadataResult> {
+    if (!this.stagedYouTube) return this.youtubeMetadata.inspectUrl(url);
+    let link: URL;
+    try {
+      link = new URL(url);
+    } catch {
+      return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube link." };
+    }
+    const videoId = extractYouTubeVideoId(url);
+    if (link.protocol !== "https:" || link.username || link.password || link.port ||
+        !videoId || !/^[a-zA-Z0-9_-]{11}$/u.test(videoId)) {
+      return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube link." };
+    }
+    if (!(await this.stagedYouTube.permission.isVideoPermitted(videoId))) {
+      return { ok: false, code: "not_permitted", reason: "This video isn’t approved for import. Upload the original to continue." };
+    }
+    // Fetch metadata for the authorized ID, not a caller-provided URL.
+    const result = await this.stagedYouTube.metadata.inspectUrl(`https://www.youtube.com/watch?v=${videoId}`);
+    if (result.ok && (result.videoId !== videoId || !Number.isSafeInteger(result.durationSec) ||
+        result.durationSec <= 0 || result.durationSec > 86_400 || !result.title.trim() ||
+        !URL.canParse(result.thumbnailUrl) || new URL(result.thumbnailUrl).protocol !== "https:")) {
+      return { ok: false, code: "metadata_unavailable", reason: "The video metadata could not be verified. Upload the original to continue." };
+    }
+    return result;
+  }
+
   async inspectYouTubeOnly(url: string): Promise<YouTubeInspectResultDto> {
     const trimmed = url.trim();
-    const result = await this.youtubeMetadata.inspectUrl(trimmed);
+    const result = await this.inspectYouTubeMetadata(trimmed);
     if (!result.ok) {
       const mapped = mapYouTubeFailure(result.code);
       throw new AppError(mapped.status, mapped.apiCode, result.reason, {
@@ -355,12 +386,13 @@ export class SourceService {
   }
 
   async assertMediaAvailable(sourceId: string, userId: string): Promise<void> {
-    if (!this.mediaUpload.exists) return;
-    const [row] = await requirePg(this.pg)<Array<{ file_path: string | null }>>`
-      SELECT file_path FROM sources WHERE id = ${sourceId} AND account_id = ${userId}
-        AND kind = 'upload' AND status = 'ready' AND deleted_at IS NULL
+    if (!this.mediaUpload.exists && !this.stagedYouTube) return;
+    const [row] = await requirePg(this.pg)<Array<{ kind: "upload" | "youtube"; file_path: string | null }>>`
+      SELECT kind, file_path FROM sources WHERE id = ${sourceId} AND account_id = ${userId}
+        AND status = 'ready' AND deleted_at IS NULL
     `;
-    if (!row?.file_path || !(await this.mediaUpload.exists(row.file_path))) {
+    if (row?.kind !== "upload" || (this.mediaUpload.exists &&
+        (!row.file_path || !(await this.mediaUpload.exists(row.file_path))))) {
       throw new AppError(422, "SOURCE_MEDIA_UNAVAILABLE", "This source has no available video. Upload the original file to continue.", {
         fallbackAction: "manual_upload"
       });
@@ -407,7 +439,7 @@ export class SourceService {
     }
     const workspace = await this.resolveWorkspace(input.userId, input.workspaceId);
     const trimmedUrl = input.url.trim();
-    const result = await this.youtubeMetadata.inspectUrl(trimmedUrl);
+    const result = await this.inspectYouTubeMetadata(trimmedUrl);
     const nowIso = this.clock.now().toISOString();
     const sql = requirePg(this.pg);
 

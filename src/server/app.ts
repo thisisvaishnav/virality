@@ -17,6 +17,7 @@ import type {
   MediaUploadPort,
   RenderPort,
   SocialPublishPort,
+  StagedYouTubeIngest,
   TranscriptionScoringPort,
   YouTubeMetadataPort
 } from "./adapters/ports.js";
@@ -116,6 +117,7 @@ export interface AppOverrides {
   enableDevOutbox?: boolean;
   mediaGenerationAvailable?: boolean;
   youtubeGenerationAvailable?: false;
+  stagedYouTube?: StagedYouTubeIngest;
   allowFixtureIntegrations?: false;
   env?: Record<string, string | undefined>;
 }
@@ -151,6 +153,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     Boolean(overrides.youtubeMetadata && overrides.mediaUpload && overrides.transcriptionScoring && overrides.render)
   );
   const youtubeGenerationAvailable = mediaGenerationAvailable && overrides.youtubeGenerationAvailable !== false;
+  const stagedYouTube = env.NODE_ENV !== "production" && mediaGenerationAvailable && !youtubeGenerationAvailable
+    ? overrides.stagedYouTube : undefined;
   const unavailableYouTube = (): never => {
     if (!mediaGenerationAvailable) return unavailableMedia();
     throw new AppError(503, "YOUTUBE_CLIPPING_UNAVAILABLE", YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE, { manualUploadFallback: true });
@@ -229,7 +233,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     workspaces,
     ledger,
     analytics,
-    trial
+    trial,
+    stagedYouTube
   );
   const analysis = new AnalysisService(
     pg,
@@ -368,8 +373,11 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   // Reject before parsing an upload, creating a project, editing a clip, or reserving minutes.
   // Unavailable adapters above also protect any work already queued on this deployment.
   if (!youtubeGenerationAvailable) {
-    for (const route of ["/api/public/youtube-metadata", "/api/sources/youtube/inspect", "/api/sources/youtube"]) {
-      app.post(route, () => unavailableYouTube());
+    app.post("/api/public/youtube-metadata", () => unavailableYouTube());
+    if (!stagedYouTube) {
+      for (const route of ["/api/sources/youtube/inspect", "/api/sources/youtube"]) {
+        app.post(route, () => unavailableYouTube());
+      }
     }
   }
   if (!mediaGenerationAvailable) {

@@ -15,6 +15,7 @@ export interface Clock {
 
 export type YouTubeFailureCode =
   | "invalid_url"
+  | "not_permitted"
   | "private"
   | "deleted"
   | "region_restricted"
@@ -37,6 +38,21 @@ export type YouTubeMetadataResult =
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
   captions?(videoId: string, language: string): Promise<TranscriptCue[]>;
+}
+
+export interface YouTubeSourcePermission {
+  isVideoPermitted(videoId: string): Promise<boolean>;
+}
+
+export interface StagedYouTubeIngest {
+  metadata: Pick<YouTubeMetadataPort, "inspectUrl">;
+  permission: YouTubeSourcePermission;
+}
+
+export interface AuthorizedYouTubeSource {
+  kind: "youtube";
+  videoId: string;
+  durationSec: number;
 }
 
 export interface MediaUploadInput {
