@@ -61,6 +61,7 @@ interface NodeMediaOptions {
   host4kRoot?: string;
   renderScratchRoot?: string;
   originalUploadMaxBytes?: number;
+  standaloneClipperFetch?: import("./ports.js").YouTubeSegmentRenderPort["fetch"];
   shutdownSignal?: AbortSignal;
 }
 
@@ -109,9 +110,9 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport, shutdownSignal: options.shutdownSignal,
     youtube: youtubeMoments && resolveAuthorizedSource ? {
       authorize: async (access) => (await resolveAuthorizedSource(access))?.videoId === access.videoId,
-      fetch: ({ resolution, ...input }) => youtubeMoments({
+      fetch: options.standaloneClipperFetch ?? (({ resolution, ...input }) => youtubeMoments({
         ...input, desiredResolution: resolution === "2160p" ? 2160 : resolution === "720p" ? 720 : 1080
-      })
+      }))
     } : undefined,
     maxConcurrent: lowConcurrency ? 1 : 2
   });

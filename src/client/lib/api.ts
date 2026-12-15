@@ -438,6 +438,7 @@ export const api = {
     durationHintSec?: number;
     workspaceId?: string;
     resumePending?: boolean;
+    recoveryProjectId?: string;
   }): Promise<SourceIngestResultDto> {
     const originalMax = input.file.size > MULTIPART_UPLOAD_MAX_BYTES
       ? await fetchPublicConfig().then((config) => config.originalUploadMaxBytes)
@@ -453,12 +454,14 @@ export const api = {
           "content-type": "application/octet-stream",
           "x-virality-upload-name": encodeURIComponent(input.file.name),
           "x-virality-upload-size": String(input.file.size),
+          ...(input.recoveryProjectId ? { "x-virality-recovery-project": input.recoveryProjectId } : {}),
           ...(input.workspaceId ? { "x-virality-workspace": input.workspaceId } : {})
         }
       });
     }
     const formData = new FormData();
     formData.append("file", input.file);
+    if (input.recoveryProjectId) formData.append("recoveryProjectId", input.recoveryProjectId);
     if (input.durationHintSec !== undefined) {
       formData.append("durationHintSec", String(input.durationHintSec));
     }

@@ -26,7 +26,7 @@ import type {
   YouTubeMetadataPort,
   YouTubeMetadataResult
 } from "../adapters/ports.js";
-import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { extractYouTubeVideoId, SOURCE_UPLOAD_REQUIRED_CODE } from "../../shared/youtube.js";
 import {
   isUuid,
   requirePg,
@@ -543,6 +543,55 @@ export class SourceService {
       costPreview,
       balance
     };
+  }
+
+  async attachOriginalForRecovery(input: {
+    projectId: string; userId: string; workspaceId: string; upload: MediaUploadInput;
+  }): Promise<SourceIngestResultDto> {
+    const { projectId, userId, workspaceId, upload } = input;
+    const { project, source } = await this.getProjectAndSource(projectId, userId);
+    if (project.workspaceId !== workspaceId) throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    await this.trial.assertProjectNotExpired(projectId, userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
+    if (source.kind !== "youtube" || source.failureCode !== SOURCE_UPLOAD_REQUIRED_CODE) {
+      throw new AppError(409, "UPLOAD_RECOVERY_UNAVAILABLE", "This project is not waiting for an original video.");
+    }
+    const result = await this.mediaUpload.inspectUpload(upload);
+    if (!result.ok) throw new AppError(result.code === "original_busy" ? 429 : result.code === "insufficient_storage" ? 507 : 422,
+      "RECOVERY_UPLOAD_FAILED", result.reason);
+    try {
+      if (!result.filePath?.startsWith("media:")) {
+        throw new AppError(422, "INVALID_FILE", "Choose a playable original video file.");
+      }
+      if (upload.original?.signal.aborted || Math.abs(result.durationSec - source.durationSec) > 1) {
+        throw new AppError(422, "ORIGINAL_DURATION_MISMATCH", "Upload the same full-length video so the saved timestamps still line up.");
+      }
+      const now = this.clock.now().toISOString();
+      const [attached] = await requirePg(this.pg)`
+        UPDATE sources s
+        SET kind = 'upload', file_path = ${result.filePath}, failure_code = NULL, failure_reason = NULL
+        FROM projects p
+        WHERE s.id = ${source.id} AND s.account_id = ${userId} AND s.workspace_id = ${workspaceId}
+          AND s.kind = 'youtube' AND s.status = 'ready' AND s.deleted_at IS NULL AND s.file_path IS NULL
+          AND s.failure_code = ${SOURCE_UPLOAD_REQUIRED_CODE}
+          AND (s.retention_expires_at IS NULL OR s.retention_expires_at > ${now}::timestamptz)
+          AND p.id = ${projectId} AND p.source_id = s.id AND p.account_id = s.account_id AND p.workspace_id = s.workspace_id
+          AND p.deleted_at IS NULL AND p.status NOT IN ('deleted', 'expired')
+          AND (p.expires_at IS NULL OR p.expires_at > ${now}::timestamptz)
+          AND NOT EXISTS (SELECT 1 FROM clips c WHERE c.project_id = p.id AND c.deleted_at IS NULL
+            AND (c.render_status IN ('queued', 'rendering') OR c.end_sec > ${result.durationSec}))
+          AND NOT EXISTS (SELECT 1 FROM analysis_jobs j WHERE j.project_id = p.id
+            AND j.status NOT IN ('completed', 'failed'))
+        RETURNING s.id
+      `;
+      if (!attached) {
+        throw new AppError(409, "UPLOAD_RECOVERY_UNAVAILABLE", "Wait for current jobs to finish and upload the full original video.");
+      }
+    } catch (error) {
+      if (result.filePath) await this.mediaUpload.remove?.(result.filePath).catch(() => undefined);
+      throw error;
+    }
+    return this.getProjectDetails(projectId, userId);
   }
 
   async getSourceById(sourceId: string, userId: string): Promise<SourceDto> {

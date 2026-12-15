@@ -25,3 +25,6 @@ export function extractYouTubeVideoId(rawUrl: string): string | null {
   }
   return null;
 }
+
+export const SOURCE_UPLOAD_REQUIRED_CODE = "SOURCE_UPLOAD_REQUIRED";
+export const SOURCE_UPLOAD_REQUIRED_MESSAGE = "YouTube blocked access. Upload the original to finish this clip.";

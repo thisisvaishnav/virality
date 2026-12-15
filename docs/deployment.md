@@ -287,3 +287,26 @@ DASH MPD parsing and live YouTube origin indexing are not enabled.
 Set `VIRALITY_FFMPEG_THREADS=2` for the tested two-vCPU staging
 configuration (valid values 1–4). The 4K lane defaults to one job and
 larger-than-DCI-4K input still caps the decoder at one thread.
+
+### Standalone YouTube clipper and manual source recovery (private staging)
+
+Keep bounded media retrieval as the default. The standalone Python acquisition
+experiment is opt-in only with the authorized YouTube catalog on the native
+staging worker. Set `VIRALITY_STANDALONE_CLIPPER_PYTHON` to the installed
+virtualenv's executable and `VIRALITY_STANDALONE_CLIPPER_SCRIPT` to the
+reviewed `yt_clipper.py`, both absolute paths. Deno, FFmpeg, FFprobe, GNU
+`timeout`, and `prlimit` must be on the service PATH. This does not enable the
+feature on Cloudflare or on the public Node worker.
+
+The queue still discovers moments first. This optional runner receives only the
+selected start/end timestamps for a catalog-authorized source, without implicit
+quality fallback or credentials inherited from Node. It enforces a maximum
+60-second requested clip and a 64 MiB **output-file** limit, not a network byte
+limit. Leave this mode off if strict byte-range acquisition is required.
+
+On a typed `source_access_error`, Moment Review asks for the matching full
+original instead of repeatedly retrying YouTube. Uploading through that action
+keeps the project, source ID, moment boundaries, and retention deadline. Upload
+the same full-length video; duration validation is a safeguard, not proof that
+two videos have identical content. The saved clips can then retry through the
+existing private FFmpeg renderer, without running discovery again.

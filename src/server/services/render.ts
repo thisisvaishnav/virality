@@ -1,3 +1,4 @@
+import { SOURCE_UPLOAD_REQUIRED_CODE, SOURCE_UPLOAD_REQUIRED_MESSAGE } from "../../shared/youtube.js";
 import { clipMetadataColumns } from "../db/clip-metadata-query.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -251,6 +252,9 @@ export class RenderService {
   private async requireRenderSource(
     source: RenderSource, language: string, accountId: string, workspaceId: string
   ): Promise<YouTubeRenderDescriptor | undefined> {
+    if (source.kind === "youtube" && source.failureCode === SOURCE_UPLOAD_REQUIRED_CODE) {
+      throw new AppError(409, SOURCE_UPLOAD_REQUIRED_CODE, SOURCE_UPLOAD_REQUIRED_MESSAGE, { fallbackAction: "manual_upload" });
+    }
     const youtube = this.describeYouTubeSource(source, language);
     if (!youtube) {
       await this.sourceService.assertMediaAvailable(source.id, accountId);
@@ -544,6 +548,13 @@ export class RenderService {
             AND render_status = 'rendering' RETURNING id
         `;
         if (!failed) return;
+        if (input.youtubeSource && result.reason === SOURCE_UPLOAD_REQUIRED_MESSAGE) {
+          await sql`
+            UPDATE sources SET failure_code = ${SOURCE_UPLOAD_REQUIRED_CODE}, failure_reason = ${SOURCE_UPLOAD_REQUIRED_MESSAGE}
+            WHERE id = ${input.sourceId} AND account_id = ${input.userId} AND workspace_id = ${current.workspaceId}
+              AND kind = 'youtube' AND status = 'ready' AND deleted_at IS NULL
+          `;
+        }
 
         if (!this.isClosed) {
           await this.analytics.track({

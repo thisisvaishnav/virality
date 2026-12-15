@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SOURCE_UPLOAD_REQUIRED_CODE, SOURCE_UPLOAD_REQUIRED_MESSAGE } from "../../shared/youtube.js";
 import type {
   CandidateMomentDto,
   ClipDto,
@@ -48,6 +49,8 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [expandedScores, setExpandedScores] = useState<Record<string, boolean>>({});
   const [showWeaker, setShowWeaker] = useState(false);
   const [savingBoundaries, setSavingBoundaries] = useState(false);
+  const [recoveringSource, setRecoveringSource] = useState(false);
+  const recoveryFile = useRef<HTMLInputElement>(null);
 
   const loadVersion = useRef(0);
   const [clipLoadError, setClipLoadError] = useState(false);
@@ -333,6 +336,27 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     }
   };
 
+  const handleSourceRecovery = async (file: File) => {
+    if (recoveringSource || !guardUnexpired()) return;
+    setRecoveringSource(true);
+    setActionError(null);
+    try {
+      const queuedClips = clipsData?.clips.filter(clip => clip.renderError === SOURCE_UPLOAD_REQUIRED_MESSAGE) ?? [];
+      const attached = await api.uploadSource({ file, recoveryProjectId: projectId });
+      setData(current => current ? { ...current, source: attached.source } : current);
+      const retries = await Promise.allSettled(queuedClips.map(clip => api.retryClip(clip.id)));
+      setClipsData(await api.getProjectClips(projectId));
+      setActionNotice(retries.some(result => result.status === "rejected")
+        ? "Original attached. Use Retry render on any clips that didn’t restart."
+        : "Original attached. The selected timestamps were kept and the exports restarted.");
+    } catch (error: unknown) {
+      reportActionError(error, "Could not attach the original video.");
+    } finally {
+      setRecoveringSource(false);
+      if (recoveryFile.current) recoveryFile.current.value = "";
+    }
+  };
+
   const handleClipUpdated = (updated: ClipDto) => {
     setClipsData((prev) => {
       if (!prev) return prev;
@@ -480,6 +504,26 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         {clipLoadError && !clipsData ? (
           <Banner tone="danger" role="status">
             Couldn’t load previous exports. Reload this page to try again.
+          </Banner>
+        ) : null}
+
+        {!isExpired && source.kind === "youtube" && (
+          source.failureCode === SOURCE_UPLOAD_REQUIRED_CODE ||
+          clipsData?.clips.some(clip => clip.renderError === SOURCE_UPLOAD_REQUIRED_MESSAGE)
+        ) ? (
+          <Banner tone="warning" role="status" title="Original video needed">
+            <div className="sv-stack-sm">
+              <span>YouTube blocked access. Upload the same full-length video to finish the selected clips.</span>
+              <input ref={recoveryFile} type="file" accept="video/*,.mkv,.mov"
+                hidden aria-label="Original video for this project"
+                onChange={event => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void handleSourceRecovery(file);
+                }} />
+              <SkeuoButton variant="tab" size="sm" disabled={recoveringSource} onClick={() => recoveryFile.current?.click()}>
+                {recoveringSource ? "Attaching original…" : "Upload original to this project"}
+              </SkeuoButton>
+            </div>
           </Banner>
         ) : null}
 

@@ -7,6 +7,7 @@ import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapter
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
 import { createPublisherCanaryScope, getHostedPublisherCanary } from "./adapters/hosted-publisher-canary.js";
+import { createStandaloneClipperFetch } from "./adapters/standalone-youtube-clipper.js";
 import { createTrustedPublisher } from "./adapters/trusted-publisher.js";
 import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
 import { nativeFfmpegThreads } from "./adapters/node-clip-render.js";
@@ -65,8 +66,17 @@ const mediaRequests = process.env.VIRALITY_MEDIA_FETCH_CONCURRENCY ?? "1";
 if (mediaRequests !== "1" && mediaRequests !== "2") throw new Error("VIRALITY_MEDIA_FETCH_CONCURRENCY must be 1 or 2.");
 const pg = createPgClient(databaseUrl);
 const publisherCanary = canary ? createPublisherCanaryScope(pg, canary) : undefined;
+const clipperScript = process.env.VIRALITY_STANDALONE_CLIPPER_SCRIPT;
+const clipperPython = process.env.VIRALITY_STANDALONE_CLIPPER_PYTHON;
+if ((clipperScript || clipperPython) && (mode !== "staging" || !catalog || !clipperScript || !clipperPython)) {
+  throw new Error("The standalone clipper is opt-in for authorized native staging only.");
+}
+const standaloneClipperFetch = clipperScript && clipperPython
+  ? createStandaloneClipperFetch(clipperPython, clipperScript) : undefined;
+
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
+  standaloneClipperFetch,
   ...authorizedYouTube,
   publisherCanary,
   recordYouTubeTransfer: authorizedYouTube ? event => console.info(JSON.stringify({ type: "authorized_media_transfer", ...event })) : undefined,

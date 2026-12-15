@@ -99,6 +99,7 @@ export function createSourceRoutes(
     let durationHintSec: number | undefined;
     let workspaceId: string | undefined;
     let resumePending = false;
+    let recoveryProjectId: string | undefined;
 
     if (contentType.includes("multipart/form-data")) {
       const body = await c.req.parseBody().catch(() => {
@@ -125,6 +126,7 @@ export function createSourceRoutes(
       }
       resumePending =
         body["resumePending"] === "true" || body["resumePending"] === "1";
+      if (typeof body["recoveryProjectId"] === "string") recoveryProjectId = body["recoveryProjectId"];
     } else {
       const rawBody = await c.req.json().catch(() => null);
       const parsed = jsonUploadSchema.safeParse(rawBody);
@@ -142,6 +144,15 @@ export function createSourceRoutes(
       durationHintSec = parsed.data.durationHintSec;
       workspaceId = parsed.data.workspaceId;
       resumePending = parsed.data.resumePending ?? false;
+    }
+
+    if (recoveryProjectId) {
+      if (!file) throw new AppError(422, "INVALID_FILE", "Choose the original video file.");
+      const result = await sourceService.attachOriginalForRecovery({
+        userId: auth.user.id, workspaceId: auth.activeWorkspace.id, projectId: recoveryProjectId,
+        upload: { file, fileName, mimeType, sizeBytes }
+      });
+      return c.json(result, 201);
     }
 
     const result = await sourceService.ingestUpload({
@@ -188,6 +199,15 @@ export function createSourceRoutes(
       } catch {
         throw new AppError(400, "INVALID_FILE", "Provide a valid original file name.");
       }
+      const recoveryProjectId = c.req.header("x-virality-recovery-project");
+      if (recoveryProjectId) {
+        const result = await sourceService.attachOriginalForRecovery({
+          userId: auth.user.id, workspaceId: auth.activeWorkspace.id, projectId: recoveryProjectId,
+          upload: { fileName, mimeType: "application/octet-stream", sizeBytes, original: { body, signal: c.req.raw.signal } }
+        });
+        return c.json(result, 201);
+      }
+
       const result = await sourceService.ingestUpload({
         userId: auth.user.id,
         workspaceId: c.req.header("x-virality-workspace") ?? auth.activeWorkspace.id,

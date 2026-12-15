@@ -1,3 +1,4 @@
+import { SOURCE_UPLOAD_REQUIRED_CODE, SOURCE_UPLOAD_REQUIRED_MESSAGE } from "../../src/shared/youtube.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { NodeClipRenderAdapter } from "../../src/server/adapters/node-clip-render.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { StubRenderAdapter } from "../../src/server/adapters/stubs.js";
+import { StubRenderAdapter, StubTranscriptionScoringAdapter } from "../../src/server/adapters/stubs.js";
 import type {
   RenderClipInput,
   RenderClipOutput,
@@ -290,6 +291,73 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect((await retry()).status).toBe(202);
     await harness.instance.waitForBackgroundTasks();
     expect(attempts.mock.calls.filter(([input]) => input.clipId === persistentClip.id)).toHaveLength(1);
+  });
+
+  it("resumes the same saved timestamps after uploading an original", async () => {
+    const videoId = "dQw4w9WgXcQ";
+    const inspectUpload = vi.fn(async () => ({
+      ok: true as const, title: "Original upload", durationSec: 90, filePath: "media:recovery-test"
+    }));
+    const remove = vi.fn(async () => {});
+    const native = new StubRenderAdapter();
+    const scoring = new StubTranscriptionScoringAdapter();
+    const renderClip = vi.fn(async (input: RenderClipInput) => input.youtubeSource
+      ? { ok: false as const, retryable: false, reason: SOURCE_UPLOAD_REQUIRED_MESSAGE }
+      : native.renderClip(input));
+    harness = await createPgAppHarness({
+      youtubeGenerationAvailable: false,
+      transcriptionScoring: { supportsYouTubeTranscripts: true, analyze: input => scoring.analyze(input) },
+      stagedYouTube: {
+        permission: { isVideoPermitted: async id => id === videoId },
+        captions: { getCaptions: async () => ({ language: "en", intervals: [{ startSec: 0, endSec: 90, cues: [] }] }) },
+        metadata: { inspectUrl: async () => ({ ok: true, videoId, durationSec: 90, title: "Original",
+          thumbnailUrl: "https://example.com/poster.jpg" }) }
+      },
+      mediaUpload: { inspectUpload, remove, exists: async () => true },
+      render: { authorizeYouTubeSource: async () => true, renderClip }
+    });
+    const owner = await bootstrapPgOwner(harness, "recovery-owner@example.com");
+    const unrelated = await bootstrapPgOwner(harness, "recovery-stranger@example.com");
+    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
+    const [project] = await harness.ctx.sql`SELECT source_id FROM projects WHERE id = ${projectId}`;
+    expect((await harness.instance.app.request(`/api/projects/${projectId}/render`, {
+      method: "POST", headers: { ...owner.headers, "content-type": "application/json" },
+      body: JSON.stringify({ momentIds: [momentIds[0]] })
+    })).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    const [blocked] = await harness.ctx.sql`
+      SELECT c.id, c.start_sec, c.end_sec, s.failure_code FROM clips c
+      JOIN projects p ON p.id = c.project_id JOIN sources s ON s.id = p.source_id
+      WHERE p.id = ${projectId}
+    `;
+    expect(blocked?.failure_code).toBe(SOURCE_UPLOAD_REQUIRED_CODE);
+    const balanceAfterBlock = (await harness.instance.services.ledger.getBalanceSummary(owner.userId)).remainingMinutes;
+    const retry = () => harness!.instance.app.request(`/api/clips/${blocked?.id}/retry`,
+      { method: "POST", headers: owner.headers });
+    expect((await retry()).status).toBe(409);
+    const upload = (headers: typeof owner.headers) => {
+      const body = new FormData();
+      body.append("file", new Blob(["original"], { type: "video/mp4" }), "original.mp4");
+      body.append("recoveryProjectId", projectId);
+      return harness!.instance.app.request("/api/sources/upload", { method: "POST", headers, body });
+    };
+    expect((await upload(unrelated.headers)).status).toBe(404);
+    expect(inspectUpload).not.toHaveBeenCalled();
+    inspectUpload.mockResolvedValueOnce({ ok: true, title: "Wrong original", durationSec: 70, filePath: "media:wrong-original" });
+    expect((await upload(owner.headers)).status).toBe(422);
+    expect(remove).toHaveBeenCalledExactlyOnceWith("media:wrong-original");
+    expect((await upload(owner.headers)).status).toBe(201);
+    const [attached] = await harness.ctx.sql`SELECT kind, failure_code FROM sources WHERE id = ${project?.source_id}`;
+    expect(attached).toEqual({ kind: "upload", failure_code: null });
+    expect((await retry()).ok).toBe(true);
+    await harness.instance.waitForBackgroundTasks();
+    const latest = renderClip.mock.calls.at(-1)![0];
+    expect(latest.youtubeSource).toBeUndefined();
+    expect(latest).toMatchObject({ clipId: blocked?.id, startSec: blocked?.start_sec, endSec: blocked?.end_sec });
+    const [ready] = await harness.ctx.sql`SELECT render_status FROM clips WHERE id = ${blocked?.id}`;
+    expect(ready?.render_status).toBe("ready");
+    expect((await harness.instance.services.ledger.getBalanceSummary(owner.userId)).remainingMinutes).toBe(balanceAfterBlock);
+    expect((await harness.instance.app.request(`/api/clips/${blocked?.id}/download`, { headers: unrelated.headers })).status).toBe(404);
   });
 
   it("does not refund a completed moment when its optional 4K variant fails", async () => {

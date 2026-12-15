@@ -188,7 +188,7 @@ export interface YouTubeRenderAccess {
 
 export interface YouTubeRenderSegment {
   path: string;
-  inputFormat: "matroska";
+  inputFormat: "mov" | "matroska";
   sourceTimeAtLocalZeroSec: number;
   durationSec: number;
   dispose(): Promise<void>;

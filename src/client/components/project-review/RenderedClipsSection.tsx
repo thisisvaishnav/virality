@@ -1,3 +1,4 @@
+import { SOURCE_UPLOAD_REQUIRED_MESSAGE } from "../../../shared/youtube.js";
 import { useProviderAvailability } from "../../lib/provider-availability.js";
 import { formatRetentionRemaining } from "../../../shared/retention.js";
 import type {
@@ -89,6 +90,7 @@ function RenderedClipCard({
   onDeleteClip,
   onRequestPaywall
 }: RenderedClipCardProps) {
+  const needsOriginal = youtubeSource && clip.renderError === SOURCE_UPLOAD_REQUIRED_MESSAGE;
   const statusMeta = RENDER_STATUS_META[clip.renderStatus];
 
   return (
@@ -100,16 +102,16 @@ function RenderedClipCard({
       <div className="sv-stack-sm">
         <div className="sv-row-between sv-row-wrap sv-gap-sm">
           <SkeuoBadge
-            variant={statusMeta.badgeVariant}
+            variant={needsOriginal ? "warning" : statusMeta.badgeVariant}
             size="sm"
             data-testid={`clip-status-${clip.id}`}
           >
             <StatusLed
               size={7}
-              tone={statusMeta.ledTone}
+              tone={needsOriginal ? "muted" : statusMeta.ledTone}
               pulse={statusMeta.pulse}
             />
-            <span>{statusMeta.label}</span>
+            <span>{needsOriginal ? "Needs original" : statusMeta.label}</span>
           </SkeuoBadge>
           <div className="sv-cluster sv-gap-xs">
             {clip.retentionExpiresAt || clip.isExpired ? (
@@ -264,10 +266,11 @@ function RenderedClipCard({
 
       {clip.renderStatus === "failed" ? (
         <div className="sv-stack-sm">
-          <Banner tone="danger" role="status">
+          <Banner tone={needsOriginal ? "warning" : "danger"} role="status">
             {clip.renderError ?? "Render failed."}
             {clip.autoRetryCount > 0 ? " (Automatic retry failed)" : ""}
           </Banner>
+          {needsOriginal ? null : (
           <SkeuoButton
             variant="tab"
             size="sm"
@@ -277,7 +280,8 @@ function RenderedClipCard({
             <Icon name="refresh" size={14} />
             <span>Retry render</span>
           </SkeuoButton>
-          {youtubeSource ? (
+          )}
+          {youtubeSource && clip.renderError !== SOURCE_UPLOAD_REQUIRED_MESSAGE ? (
             <SkeuoButton to="/dashboard/configure" variant="ghost" size="sm">Upload original</SkeuoButton>
           ) : null}
         </div>
@@ -323,6 +327,9 @@ export function RenderedClipsSection({
   onRequestPaywall
 }: RenderedClipsSectionProps) {
   const canPublish = useProviderAvailability()?.socialPublishing === true;
+  const needsOriginalCount = youtubeSource
+    ? clipsData.clips.filter(clip => clip.renderStatus === "failed" && clip.renderError === SOURCE_UPLOAD_REQUIRED_MESSAGE).length : 0;
+  const failedCount = Math.max(0, clipsData.summary.failed - needsOriginalCount);
   const activeClip = editingClipId
     ? clipsData.clips.find((c) => c.id === editingClipId)
     : undefined;
@@ -359,10 +366,13 @@ export function RenderedClipsSection({
               </span>
             </SkeuoBadge>
           ) : null}
-          {clipsData.summary.failed > 0 ? (
+          {needsOriginalCount > 0 ? (
+            <SkeuoBadge variant="warning" size="sm">{needsOriginalCount} need the original</SkeuoBadge>
+          ) : null}
+          {failedCount > 0 ? (
             <SkeuoBadge variant="danger" size="sm">
               <StatusLed size={7} tone="danger" />
-              <span>{clipsData.summary.failed} failed</span>
+              <span>{failedCount} failed</span>
             </SkeuoBadge>
           ) : null}
           <SkeuoButton
