@@ -99,7 +99,7 @@ export class ApiClientError extends Error {
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function request(url: string, init?: RequestInit): Promise<Response> {
   const isFormData =
     typeof FormData !== "undefined" && init?.body instanceof FormData;
   const deviceId = getClientDeviceId();
@@ -146,7 +146,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiClientError(res.status, code, message, details);
   }
 
-  return (await res.json()) as T;
+  return res;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  return (await (await request(url, init)).json()) as T;
 }
 
 export const api = {
@@ -571,6 +575,11 @@ export const api = {
     return requestJson<ProjectMomentsResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/moments`
     );
+  },
+
+  async previewYouTubeMoment(projectId: string, momentId: string, signal: AbortSignal): Promise<Blob> {
+    const url = `/api/projects/${encodeURIComponent(projectId)}/moments/${encodeURIComponent(momentId)}/preview`;
+    return (await request(url, { method: "POST", signal })).blob();
   },
 
   updateMoment(

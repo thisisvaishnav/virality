@@ -9,6 +9,7 @@ import { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "./nod
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
 import { NodeClipRenderAdapter } from "./node-clip-render.js";
 import { defaultRenderScratchRoot, reapRenderScratch } from "./native-render-files.js";
+import { makeNodeYouTubePreview } from "./node-youtube-preview.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -89,6 +90,10 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     maxConcurrent: lowConcurrency ? 1 : 2
   });
   const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
+  const preview = youtubeMoments ? makeNodeYouTubePreview({
+    youtubeMoments, scratchRoot, limiter: nativeBudget ?? new NativeJobLimiter(4),
+    shutdownSignal: options.shutdownSignal
+  }) : undefined;
   const transcribeExcerpt = options.speechToText?.transcribeExcerpt?.bind(options.speechToText);
   const audio = options.stagedYouTube && options.youtubeAudioProvider && transcribeExcerpt
     ? new NodeYouTubeAudioAdapter(options.youtubeAudioProvider, { transcribeExcerpt }, {
@@ -110,13 +115,14 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
       supportsYouTubeTranscripts: analysis.supportsYouTubeTranscripts,
       analyze: (input) => nativeBudget.run(() => analysis.analyze(input), input.signal)
     } : analysis,
-    render: nativeBudget ? {
+    render: {
+      previewYouTubeMoment: preview,
       supports4k: renderer.supports4k,
       authorizeYouTubeSource: renderer.authorizeYouTubeSource,
-      renderClip: (input) => input.resolution === "2160p" ? renderer.renderClip(input)
+      renderClip: (input) => !nativeBudget || input.resolution === "2160p" ? renderer.renderClip(input)
         : nativeBudget.run(() => renderer.renderClip(input), input.signal).catch(() =>
           ({ ok: false, reason: "The native media worker is busy." } as const))
-    } : renderer
+    }
   } satisfies AppOverrides;
   return { overrides, storage, youtubeMoments, reapRenderScratch: () => reapRenderScratch(scratchRoot) };
 }

@@ -16,7 +16,7 @@ const OUTPUT_OVERHEAD_BYTES = 1024 * 1024;
 // already delivered when the client rejects a response. It is not a wire cap.
 export const RANGE_READ_BUFFER_BYTES = 2 * MAX_HEADER_BYTES + 64 * 1024;
 
-export type SegmentResolution = 720 | 1080 | 2160;
+export type SegmentResolution = 480 | 720 | 1080 | 2160;
 
 export interface TrackRange {
   url: string;
@@ -229,7 +229,8 @@ export function matchesResolution(width: number, height: number, desired: Segmen
   const long = Math.max(width, height);
   return [width, height].every(value => Number.isSafeInteger(value) && value > 0) &&
     (desired === 2160 ? short >= 2160 && long >= 3840 :
-      desired === 1080 ? short >= 1080 && short < 2160 : short >= 720 && short < 1080);
+      desired === 1080 ? short >= 1080 && short < 2160 :
+      desired === 720 ? short >= 720 && short < 1080 : short >= 360 && short <= 480 && long <= 854);
 }
 
 function tracksFor(window: IndexedWindow) {
@@ -329,7 +330,7 @@ export function createYouTubeSegmentFetcher(options: Options) {
     const { accountId, workspaceId, videoId, startSec, endSec, desiredResolution, maxInputBytes, timeoutMs } = input;
     if (!accountId || !workspaceId || !/^[\w-]{11}$/u.test(videoId) ||
         !Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec ||
-        ![720, 1080, 2160].includes(desiredResolution) || !positiveInteger(maxInputBytes) ||
+        ![480, 720, 1080, 2160].includes(desiredResolution) || !positiveInteger(maxInputBytes) ||
         !positiveInteger(timeoutMs) || timeoutMs > 2_147_483_647) {
       throw error("invalid_request", "Invalid segment request.");
     }

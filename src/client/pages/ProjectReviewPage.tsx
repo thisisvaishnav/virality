@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   CandidateMomentDto,
   ClipDto,
@@ -49,6 +49,8 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [showWeaker, setShowWeaker] = useState(false);
   const [savingBoundaries, setSavingBoundaries] = useState(false);
 
+  const loadVersion = useRef(0);
+  const [clipLoadError, setClipLoadError] = useState(false);
   const [topNInput, setTopNInput] = useState<number>(3);
   const [clipsData, setClipsData] = useState<ProjectClipsResultDto | null>(null);
   const [startingRender, setStartingRender] = useState(false);
@@ -58,16 +60,21 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
   const loadMoments = async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError(null);
+    setClipLoadError(false);
+    setClipsData(null);
+    void api.getProjectClips(projectId).then(clips => {
+      if (loadVersion.current === version) setClipsData(current => current ?? clips);
+    }).catch(() => {
+      if (loadVersion.current === version) setClipLoadError(true);
+    });
     try {
-      const [result, clipsResult] = await Promise.all([
-        api.getProjectMoments(projectId),
-        api.getProjectClips(projectId)
-      ]);
+      const result = await api.getProjectMoments(projectId);
+      if (loadVersion.current !== version) return;
       void refreshSession();
       setData(result);
-      setClipsData(clipsResult);
       const firstMoment = result.moments[0] ?? result.weakerMoments[0] ?? null;
       setActiveMomentId(firstMoment?.id ?? null);
       if (result.moments.length > 0) {
@@ -76,13 +83,14 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         );
       }
     } catch (err: unknown) {
+      if (loadVersion.current !== version) return;
       setError(
         err instanceof ApiClientError
           ? err.message
           : "Unable to load moment analysis."
       );
     } finally {
-      setLoading(false);
+      if (loadVersion.current === version) setLoading(false);
     }
   };
 
@@ -92,7 +100,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     void api.getPublicConfig().then(config => {
       if (current) setExport4kAvailable(config.export4kAvailable === true);
     }).catch(() => {});
-    return () => { current = false; };
+    return () => { current = false; loadVersion.current++; };
   }, [projectId]);
 
   const hasPendingRenders = Boolean(
@@ -252,6 +260,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         prev ? { ...prev, moments: res.moments, weakerMoments: res.weakerMoments } : prev
       );
       const renderRes = await api.renderProjectClips(projectId, { topN: clampedN });
+      setClipLoadError(false);
       setClipsData(renderRes);
       setActionNotice(
         `Rendering top ${res.selectedCount} ranked clip${
@@ -298,6 +307,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       const renderRes = await api.renderProjectClips(projectId, {
         momentIds: chosenIds
       });
+      setClipLoadError(false);
       setClipsData(renderRes);
       setActionNotice(
         `Started progressive rendering for ${chosenIds.length} selected clip${
@@ -426,10 +436,19 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         ) : null}
 
         {export4kAvailable && (session?.user.plan === "pro" || session?.user.plan === "agency") && activeMoment ? (
-          <SkeuoButton variant="ghost" size="sm" disabled={startingRender || isExpired}
-            onClick={() => void handleExport4k()}>
-            Export current moment in 4K
-          </SkeuoButton>
+          <div className="sv-stack-xs">
+            <div>
+              <SkeuoButton variant="ghost" size="sm"
+                disabled={startingRender || isExpired || activeMoment.endSec - activeMoment.startSec > 60}
+                onClick={() => void handleExport4k()}>
+                Export current moment in 4K
+              </SkeuoButton>
+            </div>
+            <Typography as="p" variant="label-sm" tone="muted">
+              Standard export is 1080p. 4K is a separate export for moments up to 60 seconds,
+              only if the original supports it. Source quality is checked when you export.
+            </Typography>
+          </div>
         ) : null}
 
         {moments.length > 0 ? (
@@ -458,9 +477,16 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           />
         ) : null}
 
+        {clipLoadError && !clipsData ? (
+          <Banner tone="danger" role="status">
+            Couldn’t load previous exports. Reload this page to try again.
+          </Banner>
+        ) : null}
+
         {clipsData && clipsData.clips.length > 0 ? (
           <RenderedClipsSection
             clipsData={clipsData}
+            youtubeSource={source.kind === "youtube"}
             aspectRatio={config.aspectRatio}
             totalDuration={totalDuration}
             isFreeTrialPlan={isFreeTrialPlan}
@@ -536,6 +562,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                 aspectRatio={config.aspectRatio}
                 totalDuration={totalDuration}
                 transcriptCues={transcriptCues}
+                youtubePreviewProjectId={data.youtubeMomentPreviewAvailable && !isExpired ? projectId : undefined}
                 savingBoundaries={savingBoundaries}
                 onSaveBoundaries={handleSaveBoundaries}
               />

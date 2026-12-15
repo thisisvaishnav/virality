@@ -184,3 +184,16 @@ attempt.
 Do not enable it on the public worker until staging has verified resource
 usage and downloads on the intended hardware. This does not enable fetching
 from YouTube or affect uploaded-original retention.
+
+### On-demand YouTube review preview (isolated staging)
+
+Review lists scored moments without waiting for media or previous exports.
+In the injected authorized YouTube configuration, selecting **Preview
+moment** requests up to the first 60 seconds of that moment from verified
+360p/480p tracks. This source preview is watermarked; it is not the final
+vertical cut. The worker caps the input at 16 MiB and the response at 8 MiB,
+with a 30-second total deadline, and never falls back to the complete
+original. Preview bytes are returned privately and are not retained or
+charged as processing minutes. A missing index or quality is shown in
+Review, with manual upload as the fallback. Standard and explicit 4K
+exports retain their existing worker and plan limits.

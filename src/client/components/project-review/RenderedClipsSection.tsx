@@ -67,6 +67,7 @@ export const RENDER_STATUS_META: Record<
 interface RenderedClipCardProps {
   clip: ClipDto;
   canPublish: boolean;
+  youtubeSource: boolean;
   isFreeTrialPlan: boolean;
   isExpired: boolean;
   onEditClip: (clipId: string) => void;
@@ -79,6 +80,7 @@ interface RenderedClipCardProps {
 function RenderedClipCard({
   clip,
   canPublish,
+  youtubeSource,
   isFreeTrialPlan,
   isExpired,
   onEditClip,
@@ -275,6 +277,9 @@ function RenderedClipCard({
             <Icon name="refresh" size={14} />
             <span>Retry render</span>
           </SkeuoButton>
+          {youtubeSource ? (
+            <SkeuoButton to="/dashboard/configure" variant="ghost" size="sm">Upload original</SkeuoButton>
+          ) : null}
         </div>
       ) : null}
     </article>
@@ -283,6 +288,7 @@ function RenderedClipCard({
 
 export interface RenderedClipsSectionProps {
   clipsData: ProjectClipsResultDto;
+  youtubeSource: boolean;
   aspectRatio: AspectRatio;
   totalDuration: number;
   isFreeTrialPlan: boolean;
@@ -302,6 +308,7 @@ export interface RenderedClipsSectionProps {
  */
 export function RenderedClipsSection({
   clipsData,
+  youtubeSource,
   aspectRatio,
   totalDuration,
   isFreeTrialPlan,
@@ -375,6 +382,7 @@ export function RenderedClipsSection({
             key={clip.id}
             clip={clip}
             canPublish={canPublish}
+            youtubeSource={youtubeSource}
             isFreeTrialPlan={isFreeTrialPlan}
             isExpired={isExpired}
             onEditClip={onEditClip}

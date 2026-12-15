@@ -153,6 +153,11 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
           "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4
         ], processLimits);
         assert.ok(Math.abs(Number(stdout) - (newEnd - newStart)) < 0.25);
+        await page.reload();
+        await ready.waitFor({ state: "visible" });
+        assert.equal(await captions(), edited, "Reopening an existing uploaded project preserves edited captions.");
+        assert.equal(await page.getByTestId("moment-preview-video").count(), 0,
+          "Uploaded projects must not use the staged YouTube preview.");
         if ("restart" in server) {
           const digest = (buffer: Buffer) => createHash("sha256").update(buffer).digest("hex");
           const before = digest(await readFile(mp4));

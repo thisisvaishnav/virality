@@ -714,6 +714,7 @@ export interface QualityFramingDto {
 }
 
 export interface ProjectMomentsResultDto {
+  youtubeMomentPreviewAvailable?: boolean;
   project: ProjectDto;
   source: SourceDto;
   config: ProjectConfigDto;

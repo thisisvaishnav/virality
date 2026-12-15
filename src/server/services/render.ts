@@ -15,6 +15,7 @@ import {
   type ClipDto,
   type ClipResolution,
   type ProjectClipsResultDto,
+  type ProjectMomentsResultDto,
   type RenderBatchSummaryDto,
   type TranscriptCueDto
 } from "../../shared/types.js";
@@ -359,6 +360,40 @@ export class RenderService {
       });
     }
     return youtube;
+  }
+
+  canPreviewYouTubeMoment(source: RenderSource): boolean {
+    return Boolean(this.describeYouTubeSource(source, "auto") && this.renderPort.previewYouTubeMoment &&
+      !source.isExpired && source.status === "ready");
+  }
+
+  async previewYouTubeMoment(review: ProjectMomentsResultDto, momentId: string, userId: string, signal: AbortSignal) {
+    const { source, project, config, job } = review;
+    const preview = this.renderPort.previewYouTubeMoment;
+    if (!preview || !this.canPreviewYouTubeMoment(source)) {
+      throw new AppError(409, "PREVIEW_UNAVAILABLE", "Video preview is unavailable. Export a clip or upload the original.");
+    }
+    const moment = [...review.moments, ...review.weakerMoments].find(candidate => candidate.id === momentId);
+    if (!moment || job?.status !== "completed") {
+      throw new AppError(404, "MOMENT_NOT_FOUND", "This moment is not available for preview.");
+    }
+    await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
+    const youtube = await this.requireRenderSource(source, config.language, userId, project.workspaceId);
+    if (!youtube) throw new AppError(409, "PREVIEW_UNAVAILABLE", "Video preview is unavailable.");
+    const access = { sourceId: source.id, accountId: userId, workspaceId: project.workspaceId, videoId: youtube.videoId };
+    const result = await preview({
+      ...access, language: config.language, startSec: moment.startSec, endSec: Math.min(moment.startSec + 60, moment.endSec),
+      signal
+    });
+    if (!result.ok) {
+      const status = result.code === "budget_exceeded" ? 413 : result.code === "retryable" ? 503 : 422;
+      throw new AppError(status, `PREVIEW_${result.code.toUpperCase()}`, result.message, { fallbackAction: "manual_upload" });
+    }
+    // Do not deliver bytes if retention or source permission changed in flight.
+    await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
+    await this.requireRenderSource(source, config.language, userId, project.workspaceId);
+    signal.throwIfAborted();
+    return result.mediaBytes;
   }
 
   private async getOwnedClipContext(

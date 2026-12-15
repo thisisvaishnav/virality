@@ -4,6 +4,7 @@ import type {
   CandidateMomentDto,
   TranscriptCueDto
 } from "../../../shared/types.js";
+import { YouTubeMomentPreview } from "./YouTubeMomentPreview.js";
 import { formatDuration } from "../../lib/format.js";
 import {
   Field,
@@ -23,6 +24,7 @@ export interface MomentDetailPanelProps {
   totalDuration: number;
   transcriptCues: readonly TranscriptCueDto[];
   savingBoundaries: boolean;
+  youtubePreviewProjectId?: string;
   onSaveBoundaries: (momentId: string, startSec: number, endSec: number) => Promise<void>;
 }
 
@@ -35,6 +37,7 @@ export function MomentDetailPanel({
   totalDuration,
   transcriptCues,
   savingBoundaries,
+  youtubePreviewProjectId,
   onSaveBoundaries
 }: MomentDetailPanelProps) {
   const [editStartSec, setEditStartSec] = useState<number>(activeMoment.startSec);
@@ -101,9 +104,11 @@ export function MomentDetailPanel({
             <SkeuoBadge variant="tab" size="sm">
               {aspectRatio}
             </SkeuoBadge>
-            <Typography variant="label-sm" tone="muted" tabularNums>
-              Playhead: {formatDuration(previewSec)} / {formatDuration(activeMoment.endSec)}
-            </Typography>
+            {!youtubePreviewProjectId ? (
+              <Typography variant="label-sm" tone="muted" tabularNums>
+                Transcript playhead: {formatDuration(previewSec)} / {formatDuration(activeMoment.endSec)}
+              </Typography>
+            ) : null}
           </div>
           <Typography
             as="p"
@@ -113,14 +118,19 @@ export function MomentDetailPanel({
           >
             {activeMoment.transcriptExcerpt}
           </Typography>
-          <SkeuoButton
-            variant="tab"
-            size="sm"
-            onClick={() => setIsPlayingPreview((prev) => !prev)}
-          >
-            <Icon name="play_arrow" size={15} />
-            <span>{isPlayingPreview ? "Pause preview" : "Preview moment"}</span>
-          </SkeuoButton>
+          {youtubePreviewProjectId ? (
+            <YouTubeMomentPreview
+              key={`${youtubePreviewProjectId}:${activeMoment.id}:${activeMoment.startSec}:${activeMoment.endSec}`}
+              projectId={youtubePreviewProjectId}
+              momentId={activeMoment.id}
+              partial={activeMoment.endSec - activeMoment.startSec > 60}
+            />
+          ) : (
+            <SkeuoButton variant="tab" size="sm" onClick={() => setIsPlayingPreview((prev) => !prev)}>
+              <Icon name="play_arrow" size={15} />
+              <span>{isPlayingPreview ? "Pause preview" : "Preview moment"}</span>
+            </SkeuoButton>
+          )}
         </RecessedWell>
 
         <div className="sv-stack-sm">

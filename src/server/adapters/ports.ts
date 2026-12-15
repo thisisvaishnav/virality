@@ -235,7 +235,18 @@ export type RenderClipOutput =
       retryable?: boolean;
     };
 
+export type YouTubePreviewInput = YouTubeRenderAccess & {
+  startSec: number;
+  endSec: number;
+  language: string;
+  signal: AbortSignal;
+};
+export type YouTubePreviewResult =
+  | { ok: true; mediaBytes: Uint8Array }
+  | { ok: false; code: "unavailable" | "budget_exceeded" | "retryable"; message: string };
+
 export interface RenderPort {
+  readonly previewYouTubeMoment?: (input: YouTubePreviewInput) => Promise<YouTubePreviewResult>;
   readonly supports4k?: boolean;
   readonly authorizeYouTubeSource?: YouTubeSegmentRenderPort["authorize"];
   renderClip(input: RenderClipInput): Promise<RenderClipOutput>;
