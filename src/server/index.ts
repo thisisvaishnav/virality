@@ -7,6 +7,7 @@ import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapter
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
 import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
+import { native4kConcurrency } from "./adapters/native-render-files.js";
 import { acquireNativeWorkerLease } from "./adapters/native-worker-lease.js";
 import { getAppUrl, getDatabaseUrl, getSupabasePublicConfig, loadDotEnv } from "./db/env.js";
 import { createPgClient } from "./db/pg-client.js";
@@ -31,11 +32,11 @@ if (mode !== "stub") {
   if (!(adapter instanceof LocalWhisperAdapter)) throw new Error("Local Node media mode requires Whisper and a readable model.");
   const exec = promisify(execFile);
   try {
-    await Promise.all(["ffmpeg", "ffprobe"].map((name) => exec(name, ["-version"], {
+    await Promise.all(["ffmpeg", "ffprobe", ...(process.platform === "linux" ? ["flock"] : [])].map((name) => exec(name, [name === "flock" ? "--version" : "-version"], {
       timeout: 5_000, maxBuffer: 64 * 1024
     })));
   } catch {
-    throw new Error("Local Node media mode requires FFmpeg and ffprobe on PATH.");
+    throw new Error("Native media mode needs FFmpeg, ffprobe, and Linux flock on PATH.");
   }
   speechToText = adapter;
 }
@@ -47,6 +48,8 @@ const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
   allow4kExport: process.env.VIRALITY_ENABLE_4K_EXPORTS === "1",
+  maxConcurrent4k: native4kConcurrency(process.env.VIRALITY_4K_MAX_CONCURRENT),
+  host4kRoot: hosted ? "/run/lock/virality-host-4k-v1" : undefined,
   originalUploadMaxBytes,
   shutdownSignal: lifetime.signal,
   rootDir: hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
@@ -62,6 +65,7 @@ const lease = mode !== "stub" ? await acquireNativeWorkerLease(pg).catch(async (
 try {
   if (lease) {
     await lease.verify();
+    await nodeMedia?.reapRenderScratch();
     await instance.services.queue.recoverInterruptedJobs();
     await instance.services.renderService.recoverInterruptedRenders(lease.verify);
     await lease.verify();
@@ -127,6 +131,7 @@ if (nodeMedia) {
     if (cleaning || shuttingDown) return;
     cleaning = true;
     try {
+      await nodeMedia.reapRenderScratch();
       await reconcileNodeSourceStorage(instance, pg, nodeMedia.storage, instance.services.clock.now());
     } catch {
       console.warn("Source media reconciliation failed. The next interval will retry.");

@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -7,10 +6,9 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { promisify } from "node:util";
+import { runLockedMediaCommand } from "./native-render-files.js";
 import type { SourceContainer } from "./node-source-media.js";
 
-const exec = promisify(execFile);
 const MAX_HEADER_BYTES = 8 * 1024;
 export const MAX_WINDOW_SECONDS = 180;
 const OUTPUT_OVERHEAD_BYTES = 1024 * 1024;
@@ -54,6 +52,7 @@ interface SegmentRequest extends SourceAccess {
   maxInputBytes: number;
   timeoutMs: number;
   signal?: AbortSignal;
+  lockFds?: readonly number[];
 }
 
 interface DisposableSegment {
@@ -239,16 +238,16 @@ function tracksFor(window: IndexedWindow) {
     : [{ kind: "video" as const, track: window.video }, { kind: "audio" as const, track: window.audio }];
 }
 
-async function muxAndProbe(window: IndexedWindow, directory: string, path: string, signal: AbortSignal) {
+async function muxAndProbe(window: IndexedWindow, directory: string, path: string, signal: AbortSignal, lockFds?: readonly number[]) {
   const local = (track: TrackRange, name: string) => [
     "-protocol_whitelist", "file", "-f", track.inputFormat,
     ...(track.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
     "-i", join(directory, name)
   ];
   async function probe(args: string[]) {
-    return JSON.parse((await exec("ffprobe", [
+    return JSON.parse((await runLockedMediaCommand("ffprobe", [
       "-v", "error", ...args, "-of", "json"
-    ], { signal, killSignal: "SIGKILL", maxBuffer: 64 * 1024 })).stdout) as ProbeResult;
+    ], { signal, lockFds, maxBuffer: 64 * 1024 })).stdout) as ProbeResult;
   }
   const length = window.endSec - window.startSec;
   const nearZero = (value: string | undefined) => typeof value === "string" && Math.abs(Number(value)) <= 0.075;
@@ -284,12 +283,12 @@ async function muxAndProbe(window: IndexedWindow, directory: string, path: strin
     if (kind !== "audio") verifyOrientation(media.streams.find(stream => stream.codec_type === "video"));
   }
 
-  await exec("ffmpeg", [
+  await runLockedMediaCommand("ffmpeg", [
     "-nostdin", "-v", "error", "-xerror",
     ...tracks.flatMap(({ kind, track }) => local(track, kind)),
     "-map", "0:v:0", "-map", tracks.length === 1 ? "0:a:0" : "1:a:0", "-c", "copy",
     "-fs", String(maxOutputBytes), "-f", "matroska", path
-  ], { signal, killSignal: "SIGKILL", maxBuffer: 64 * 1024 });
+  ], { signal, lockFds, maxBuffer: 64 * 1024 });
   const output = ["-protocol_whitelist", "file", "-f", "matroska", "-i", path];
   const media = await probe([...output, "-show_entries", entries]);
   const video = media.streams?.find(stream => stream.codec_type === "video");
@@ -300,9 +299,9 @@ async function muxAndProbe(window: IndexedWindow, directory: string, path: strin
   }
   // Container duration follows the longest stream. Measure packet ends for
   // *both* tracks so a silent/blank tail cannot masquerade as aligned media.
-  const { stdout: packets } = await exec("ffprobe", [
+  const { stdout: packets } = await runLockedMediaCommand("ffprobe", [
     "-v", "error", ...output, "-show_entries", "packet=stream_index,pts_time,duration_time", "-of", "csv=p=0"
-  ], { signal, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+  ], { signal, lockFds, maxBuffer: 4 * 1024 * 1024 });
   const tails = new Map<number, number>();
   for (const line of packets.split("\n")) {
     const [id, pts, packetDuration] = line.split(",", 3);
@@ -371,7 +370,7 @@ export function createYouTubeSegmentFetcher(options: Options) {
       }
       let verified: { width: number; height: number; durationSec: number };
       try {
-        verified = await muxAndProbe(window, work, path, signal);
+        verified = await muxAndProbe(window, work, path, signal, input.lockFds);
       } catch {
         throw error("media_invalid", "The interval could not be verified as playable, aligned media.");
       }

@@ -196,6 +196,9 @@ export interface YouTubeSegmentRenderPort {
     language: string;
     resolution: ClipResolution;
     signal?: AbortSignal;
+    tempRoot?: string;
+    lockFds?: readonly number[];
+    onTransferRetry?: () => Promise<void>;
   }): Promise<YouTubeRenderSegment>;
 }
 
@@ -217,6 +220,7 @@ export interface RenderClipInput {
   /** Server-owned source descriptor. Clip boundaries and cues stay in source time. */
   youtubeSource?: { videoId: string; language: string };
   signal?: AbortSignal;
+  onTransferRetry?: () => Promise<void>;
 }
 
 export type RenderClipOutput =
@@ -228,6 +232,7 @@ export type RenderClipOutput =
   | {
       ok: false;
       reason: string;
+      retryable?: boolean;
     };
 
 export interface RenderPort {

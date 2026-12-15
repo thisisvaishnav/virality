@@ -1,7 +1,7 @@
-import type { PgSql } from "./pg-client.js";
+import type { PgQueryable } from "./pg-client.js";
 
 /** Clip rows for rendering and the UI, excluding MP4 bytes and caption files. */
-export function clipMetadataColumns(sql: PgSql) {
+export function clipMetadataColumns(sql: PgQueryable) {
   return sql`c.id, c.project_id, c.workspace_id, c.moment_id, c.title,
     c.start_sec, c.end_sec, c.caption_cues, c.crop_offset_x, c.appearance,
     c.resolution, c.watermarked, c.render_status, c.auto_retry_count, c.render_error,

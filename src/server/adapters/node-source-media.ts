@@ -10,7 +10,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import {
-  createYouTubeSegmentFetcher, matchesResolution, MAX_WINDOW_SECONDS, SegmentError,
+  createYouTubeSegmentFetcher, matchesResolution, MAX_WINDOW_SECONDS, RANGE_READ_BUFFER_BYTES, SegmentError,
   type IndexedWindow, type SegmentResolution, type TrackRange
 } from "./node-youtube-segment.js";
 import type { makeAuthorizedYouTubeSourceLookup } from "./node-source-resolver.js";
@@ -654,6 +654,7 @@ export function createNodeYouTubeMomentSource(options: {
   resolveAuthorizedSource: ReturnType<typeof makeAuthorizedYouTubeSourceLookup>;
   allowOrigin: (url: URL) => boolean;
   shutdownSignal?: AbortSignal;
+  retryInterrupted?: boolean;
 }) {
   return async (input: {
     sourceId: string;
@@ -667,9 +668,12 @@ export function createNodeYouTubeMomentSource(options: {
     maxInputBytes?: number;
     timeoutMs?: number;
     signal?: AbortSignal;
+    tempRoot?: string;
+    lockFds?: readonly number[];
+    onTransferRetry?: () => Promise<void>;
   }) => {
     const fetchSegment = createYouTubeSegmentFetcher({
-      tempRoot: options.tempRoot ?? tmpdir(),
+      tempRoot: input.tempRoot ?? options.tempRoot ?? tmpdir(),
       allowOrigin: options.allowOrigin,
       lookupAuthorizedSource: async (request, signal) => {
         const source = await options.resolveAuthorizedSource({
@@ -712,12 +716,47 @@ export function createNodeYouTubeMomentSource(options: {
         return { videoId: source.videoId, durationSec: source.durationSec, windows: [selected] };
       }
     });
-    const signals = [input.signal, options.shutdownSignal].filter((signal): signal is AbortSignal => signal !== undefined);
-    return fetchSegment({
-      ...input, desiredResolution: input.desiredResolution ?? 1080,
-      signal: signals.length ? AbortSignal.any(signals) : undefined,
-      maxInputBytes: Math.min(input.maxInputBytes ?? maxMomentInputBytes, maxMomentInputBytes),
-      timeoutMs: Math.min(input.timeoutMs ?? 30_000, 60_000)
-    });
+    const maxInputBytes = Math.min(input.maxInputBytes ?? maxMomentInputBytes, maxMomentInputBytes);
+    const timeoutMs = Math.min(input.timeoutMs ?? 30_000, 60_000);
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 ||
+        !Number.isSafeInteger(maxInputBytes) || maxInputBytes <= 0) {
+      throw new SegmentError("invalid_request", "Invalid segment budget.");
+    }
+    const deadline = performance.now() + timeoutMs;
+    const jobTimeout = AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.any([input.signal, options.shutdownSignal, jobTimeout]
+      .filter((value): value is AbortSignal => value !== undefined));
+    const attemptLimit = options.retryInterrupted ? 2 : 1;
+    let incomingBytes = 0;
+    let socketBytes = 0;
+    // Reserve the range reader's documented socket buffer allowance inside
+    // each attempt. Subsequent attempts spend only the original remainder.
+    const margin = options.retryInterrupted ? RANGE_READ_BUFFER_BYTES : 0;
+    for (let attempt = 0; attempt < attemptLimit; attempt++) {
+      const remaining = maxInputBytes - socketBytes - margin;
+      const remainingMs = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) throw new SegmentError("budget_exceeded", "Segment exhausted its original byte budget. Upload the source.", { incomingBytes, socketBytes });
+      if (remainingMs <= 0) throw new SegmentError("timed_out", "Segment exhausted its original deadline.", { incomingBytes, socketBytes });
+      try {
+        const fetched = await fetchSegment({
+          ...input, desiredResolution: input.desiredResolution ?? 1080, signal,
+          maxInputBytes: remaining, timeoutMs: remainingMs
+        });
+        return { ...fetched, incomingBytes: incomingBytes + fetched.incomingBytes, socketBytes: socketBytes + fetched.socketBytes };
+      } catch (error) {
+        if (!(error instanceof SegmentError)) throw error;
+        incomingBytes += error.incomingBytes;
+        socketBytes += error.socketBytes;
+        if (jobTimeout.aborted && signal.reason === jobTimeout.reason) {
+          throw new SegmentError("timed_out", "Segment exhausted its original deadline.", { incomingBytes, socketBytes });
+        }
+        if (error.code !== "transfer_failed" || attempt + 1 >= attemptLimit ||
+            signal.aborted || maxInputBytes - socketBytes <= margin || performance.now() >= deadline) {
+          throw new SegmentError(error.code, error.message, { incomingBytes, socketBytes });
+        }
+        await input.onTransferRetry?.();
+      }
+    }
+    throw new SegmentError("transfer_failed", "Segment transfer failed.", { incomingBytes, socketBytes });
   };
 }

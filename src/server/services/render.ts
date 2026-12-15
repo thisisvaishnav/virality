@@ -1,5 +1,5 @@
 import { clipMetadataColumns } from "../db/clip-metadata-query.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   PAID_CLIP_RETENTION_DAYS,
@@ -22,7 +22,8 @@ import type {
   ClipMediaStoragePort,
   Clock,
   RenderPort,
-  RenderClipInput
+  RenderClipInput,
+  RenderClipOutput
 } from "../adapters/ports.js";
 import {
   isUuid,
@@ -196,8 +197,28 @@ type ClipRenderWork = {
   sourceId: string;
   aspectRatio: AspectRatio;
   allowAutoRetry: boolean;
+  renderRevision: string;
   youtubeSource?: YouTubeRenderDescriptor;
 };
+
+function renderKey(source: string, account: string, workspace: string, language: string, input: {
+  startSec: number;
+  endSec: number;
+  resolution: ClipResolution;
+  watermarked: boolean;
+  aspectRatio: AspectRatio;
+  cropOffsetX: number;
+  captionCues: TranscriptCueDto[];
+  appearance: ClipAppearanceDto;
+}): string {
+  const { appearance } = input;
+  return createHash("sha256").update(JSON.stringify([
+    source, account, workspace, language, input.startSec, input.endSec, input.resolution,
+    input.watermarked, input.aspectRatio, input.cropOffsetX,
+    input.captionCues.map(({ startSec, endSec, text }) => [startSec, endSec, text]),
+    [appearance.captionStyle, appearance.fontFamily, appearance.primaryColor, appearance.accentColor]
+  ])).digest("hex");
+}
 
 export class RenderService {
   private readonly pg: PgSql | null;
@@ -212,6 +233,7 @@ export class RenderService {
   private readonly activeTasks = new Set<Promise<void>>();
   private isClosed = false;
   private readonly renderAbort = new AbortController();
+  private readonly runningRenders = new Map<string, AbortController>();
 
   constructor(
     pg: PgSql | null,
@@ -251,11 +273,24 @@ export class RenderService {
   /** Recover the previous worker's committed clip rows while holding the native lease. */
   async recoverInterruptedRenders(verifyOwner: () => Promise<void>): Promise<void> {
     const sql = requirePg(this.pg);
-    const rows = await sql<Array<{ clip_id: string; user_id: string }>>`
-      SELECT c.id AS clip_id, p.account_id AS user_id FROM clips c
+    await verifyOwner();
+    // A crashed remote render may already have spent some of its transfer
+    // budget. Never replay it with a fresh budget; allow an explicit new retry.
+    await sql`
+      UPDATE clips c
+      SET render_status = CASE WHEN ${this.stagedYouTubeRender} AND s.kind = 'youtube' THEN 'failed' ELSE 'queued' END,
+          render_error = CASE WHEN ${this.stagedYouTubeRender} AND s.kind = 'youtube'
+            THEN 'The worker stopped during this export. Retry to start a new bounded export.' ELSE NULL END,
+          render_revision = gen_random_uuid()
+      FROM projects p JOIN sources s ON s.id = p.source_id AND s.account_id = p.account_id
+      WHERE c.project_id = p.id AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.render_status = 'rendering'
+    `;
+    await sql`UPDATE clips SET render_revision = gen_random_uuid()
+      WHERE render_status = 'queued' AND deleted_at IS NULL AND render_revision IS NULL`;
+    const rows = await sql<Array<{ clip_id: string; user_id: string; render_revision: string }>>`
+      SELECT c.id AS clip_id, p.account_id AS user_id, c.render_revision FROM clips c
       JOIN projects p ON p.id = c.project_id
-      WHERE c.deleted_at IS NULL AND p.deleted_at IS NULL
-        AND c.render_status IN ('queued', 'rendering')
+      WHERE c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.render_status = 'queued'
       ORDER BY c.created_at, c.seq
     `;
     for (const row of rows) {
@@ -267,8 +302,8 @@ export class RenderService {
       });
       if (!project) continue;
       await this.executeClipRender({
-        clipId: row.clip_id, userId: row.user_id, sourceId: project.sourceId,
-        aspectRatio: project.aspectRatio, allowAutoRetry: false,
+        clipId: row.clip_id, userId: row.user_id, sourceId: project.sourceId, renderRevision: row.render_revision,
+        aspectRatio: project.aspectRatio, allowAutoRetry: true,
         youtubeSource: this.describeYouTubeSource(project.source, project.language)
       });
     }
@@ -377,32 +412,38 @@ export class RenderService {
     if (this.isClosed || !this.pg || !isUuid(input.clipId)) return;
     const sql = this.pg;
 
-    const loadClipRow = async (): Promise<ClipDto | null> => {
-      if (this.isClosed) return null;
-      try {
-        const rows = await sql`
-          SELECT ${clipMetadataColumns(sql)} FROM clips c
-          WHERE c.id = ${input.clipId} AND c.deleted_at IS NULL LIMIT 1
-        `;
-        return rows[0] ? toClipDto(rows[0], this.clock.now().getTime()) : null;
-      } catch {
-        return null;
-      }
-    };
-
-    const current = await loadClipRow();
-    if (!current || this.isClosed) return;
-
+    const revision = input.renderRevision;
+    let current: ClipDto;
     try {
-      await sql`
-        UPDATE clips
-        SET render_status = 'rendering', render_error = NULL
-        WHERE id = ${input.clipId}
+      const [claimed] = await sql`
+        UPDATE clips c SET render_status = 'rendering', render_error = NULL
+        WHERE c.id = ${input.clipId} AND c.render_revision = ${revision}
+          AND c.render_status = 'queued' AND c.deleted_at IS NULL
+        RETURNING ${clipMetadataColumns(sql)}
       `;
-    } catch {
-      return;
-    }
+      if (!claimed || this.isClosed) return;
+      current = toClipDto(claimed, this.clock.now().getTime());
+    } catch { return; }
 
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, this.renderAbort.signal]);
+    this.runningRenders.set(input.clipId, abort);
+    try {
+      await this.runClaimedClip(input, current, signal);
+    } finally {
+      if (this.runningRenders.get(input.clipId) === abort) this.runningRenders.delete(input.clipId);
+    }
+  }
+
+  private async runClaimedClip(input: ClipRenderWork, current: ClipDto, signal: AbortSignal): Promise<void> {
+    const sql = requirePg(this.pg);
+    const revision = input.renderRevision;
+    let autoRetryCount = current.autoRetryCount;
+
+    // A retry does not get a second worker deadline. Keep this inner
+    // deadline separate from deletion/shutdown so it records a terminal failure.
+    const deadline = AbortSignal.timeout(120_000);
+    const attemptSignal = AbortSignal.any([signal, deadline]);
     const runAttempt = async (clip: ClipDto) => {
       try {
         return await this.renderPort.renderClip({
@@ -421,7 +462,17 @@ export class RenderService {
           cropOffsetX: clip.cropOffsetX,
           appearance: clip.appearance,
           ...(input.youtubeSource ? { youtubeSource: input.youtubeSource } : {}),
-          signal: this.renderAbort.signal
+          signal: attemptSignal,
+          onTransferRetry: input.youtubeSource ? async () => {
+            attemptSignal.throwIfAborted();
+            const [live] = await sql`
+              UPDATE clips SET auto_retry_count = auto_retry_count + 1
+              WHERE id = ${input.clipId} AND render_revision = ${revision} AND deleted_at IS NULL
+                AND render_status = 'rendering' RETURNING auto_retry_count
+            `;
+            if (!live) throw new Error("This export is no longer active.");
+            autoRetryCount = Number(live.auto_retry_count);
+          } : undefined
         });
       } catch (err) {
         return {
@@ -432,14 +483,27 @@ export class RenderService {
       }
     };
 
-    let result = await runAttempt(current);
-    let autoRetryCount = current.autoRetryCount;
+    const [active] = await sql`
+      SELECT 1 FROM sources s JOIN projects p ON p.source_id = s.id AND p.account_id = s.account_id
+        JOIN clips c ON c.project_id = p.id AND c.workspace_id = p.workspace_id
+      WHERE c.id = ${input.clipId} AND c.render_revision = ${revision} AND c.deleted_at IS NULL
+        AND p.account_id = ${input.userId} AND p.workspace_id = ${current.workspaceId}
+        AND p.deleted_at IS NULL AND p.status NOT IN ('expired', 'deleted')
+        AND (p.expires_at IS NULL OR p.expires_at > ${this.clock.now().toISOString()}::timestamptz)
+        AND s.id = ${input.sourceId} AND s.workspace_id = p.workspace_id
+        AND s.status = 'ready' AND s.deleted_at IS NULL
+        AND (s.retention_expires_at IS NULL OR s.retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
+        AND (c.retention_expires_at IS NULL OR c.retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
+    `.catch(() => []);
+    let result: RenderClipOutput = active && !signal.aborted ? await runAttempt(current)
+      : { ok: false as const, reason: "The clip source expired, was deleted, or is unavailable." };
 
-    if (!result.ok && input.allowAutoRetry && !input.youtubeSource && !this.isClosed) {
+    if (active && !result.ok && result.retryable !== false && input.allowAutoRetry && !input.youtubeSource && !attemptSignal.aborted) {
       autoRetryCount += 1;
       try {
         await sql`
-          UPDATE clips SET auto_retry_count = ${autoRetryCount} WHERE id = ${input.clipId}
+          UPDATE clips SET auto_retry_count = ${autoRetryCount}
+          WHERE id = ${input.clipId} AND render_revision = ${revision} AND deleted_at IS NULL
         `;
       } catch {
         return;
@@ -447,7 +511,8 @@ export class RenderService {
       result = await runAttempt(current);
     }
 
-    if (this.isClosed) return;
+    if (signal.aborted) return;
+    if (deadline.aborted) result = { ok: false, reason: "The export exhausted its original time budget." };
 
     try {
       if (result.ok && input.youtubeSource) {
@@ -463,7 +528,7 @@ export class RenderService {
           // Lock in the same clip → source order as project deletion.
           const [liveClip] = await tx<Array<{ id: string }>>`
             SELECT id FROM clips WHERE id = ${input.clipId} AND deleted_at IS NULL
-              AND render_status = 'rendering' FOR UPDATE
+              AND render_revision = ${revision} AND render_status = 'rendering' FOR UPDATE
           `;
           if (!liveClip) return false;
           const [liveSource] = await tx<Array<{ id: string }>>`
@@ -490,11 +555,17 @@ export class RenderService {
               AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
               AND EXISTS (
                 SELECT 1 FROM projects p WHERE p.id = clips.project_id AND p.account_id = ${input.userId}
-                  AND p.source_id = ${input.sourceId} AND p.workspace_id = ${current.workspaceId} AND p.status NOT IN ('expired', 'deleted') AND p.deleted_at IS NULL
+                  AND p.source_id = ${input.sourceId} AND p.workspace_id = ${current.workspaceId}
+                  AND p.status NOT IN ('expired', 'deleted') AND p.deleted_at IS NULL
+                  AND (p.expires_at IS NULL OR p.expires_at > ${this.clock.now().toISOString()}::timestamptz)
               )
             RETURNING id
           `;
-          if (!updated) return false;
+          if (!updated) {
+            await tx`UPDATE clips SET render_status = 'failed', render_error = 'The clip expired or was deleted.'
+              WHERE id = ${input.clipId} AND render_revision = ${revision} AND deleted_at IS NULL`;
+            return false;
+          }
           await this.mediaStorage.putRenderedMedia(
             input.clipId,
             renderOutput.mediaBytes,
@@ -525,13 +596,15 @@ export class RenderService {
           });
         }
       } else {
-        await sql`
+        const [failed] = await sql`
           UPDATE clips
           SET render_status = 'failed',
               auto_retry_count = ${autoRetryCount},
               render_error = ${result.reason}
-          WHERE id = ${input.clipId}
+          WHERE id = ${input.clipId} AND render_revision = ${revision} AND deleted_at IS NULL
+            AND render_status = 'rendering' RETURNING id
         `;
+        if (!failed) return;
 
         if (!this.isClosed) {
           await this.analytics.track({
@@ -548,7 +621,7 @@ export class RenderService {
         }
       }
 
-      if (this.isClosed) return;
+      if (signal.aborted) return;
 
       // One moment may have a standard export and a 4K variant. A failed
       // alternative must not count as a failed moment when one export succeeded.
@@ -713,9 +786,12 @@ export class RenderService {
       ? details.project.expiresAt
       : addDaysIso(now, PAID_CLIP_RETENTION_DAYS);
 
-    const queuedClipIds: string[] = [];
+    const queued: Array<{ clipId: string; renderRevision: string }> = [];
 
     await runPgTransaction(sql, async (tx) => {
+      // All duplicate checks and enqueues for this authorized project share
+      // one row lock, including simultaneous HTTP requests in other processes.
+      await tx`SELECT id FROM projects WHERE id = ${input.projectId} AND account_id = ${input.userId} FOR UPDATE`;
       if (!isTrial && clipRetentionExpiresAt) {
         await tx`
           UPDATE projects
@@ -725,80 +801,61 @@ export class RenderService {
       }
 
       for (const moment of targetMoments) {
-        const existingRows = await tx<Array<{ id: string; render_status: string }>>`
+        const [standard] = requested4k ? await tx`
+          SELECT ${clipMetadataColumns(tx)} FROM clips c
+          WHERE c.project_id = ${input.projectId} AND c.moment_id = ${moment.id}
+            AND c.resolution <> '2160p' AND c.deleted_at IS NULL
+          ORDER BY c.seq DESC LIMIT 1
+        ` : [];
+        const edited = standard ? toClipDto(standard, now.getTime()) : undefined;
+        const startSec = edited?.startSec ?? moment.start_sec;
+        const endSec = edited?.endSec ?? moment.end_sec;
+        if (requested4k && endSec - startSec > 60) {
+          throw new AppError(400, "CLIP_4K_LIMIT", "4K exports are limited to 60 seconds.");
+        }
+        const cues = edited?.captionCues ?? this.buildInitialCues(cachedCues, moment);
+        const cropOffsetX = edited?.cropOffsetX ?? 0;
+        const appearance = edited?.appearance ?? defaultAppearance;
+        const key = renderKey(details.source.id, input.userId, details.project.workspaceId, details.config.language, {
+          startSec, endSec, resolution, watermarked, aspectRatio: details.config.aspectRatio,
+          cropOffsetX, captionCues: cues, appearance
+        });
+        const [existing] = await tx<Array<{ id: string; render_status: string }>>`
           SELECT id, render_status FROM clips
-          WHERE project_id = ${input.projectId}
-            AND moment_id = ${moment.id}
-            AND (resolution = '2160p') = ${requested4k}
-            AND deleted_at IS NULL
-          ORDER BY seq LIMIT 1
+          WHERE project_id = ${input.projectId} AND render_key = ${key} AND deleted_at IS NULL
+          ORDER BY (render_status = 'failed') ASC, seq DESC LIMIT 1
         `;
-        const existing = existingRows[0];
-        const cues = this.buildInitialCues(cachedCues, moment);
-
-        // Keep the earlier render intact while a distinct 4K variant is made.
-        if (requested4k && existing && existing.render_status !== "failed") continue;
+        if (existing && existing.render_status !== 'failed') continue;
+        const renderRevision = randomUUID();
+        const clipId = existing?.id ?? randomUUID();
         if (existing) {
           await tx`
-            UPDATE clips
-            SET title = ${moment.summary},
-                start_sec = ${moment.start_sec},
-                end_sec = ${moment.end_sec},
-                caption_cues = ${tx.json(toPgJsonValue(cues))},
-                resolution = ${resolution},
-                watermarked = ${watermarked},
-                render_status = 'queued',
-                auto_retry_count = 0,
-                render_error = NULL,
-                media_url = NULL,
-                vtt_content = NULL,
-                retention_expires_at = COALESCE(retention_expires_at, ${clipRetentionExpiresAt})
-            WHERE id = ${existing.id}
+            UPDATE clips SET render_status = 'queued', render_revision = ${renderRevision}, auto_retry_count = 0,
+              render_error = NULL, media_url = NULL, vtt_content = NULL, retention_expires_at = ${clipRetentionExpiresAt}
+            WHERE id = ${clipId}
           `;
-          await this.mediaStorage.deleteRenderedMedia(existing.id, tx);
-          queuedClipIds.push(existing.id);
+          await this.mediaStorage.deleteRenderedMedia(clipId, tx);
         } else {
-          const clipId = randomUUID();
           await tx`
             INSERT INTO clips (
-              id, project_id, workspace_id, moment_id, title,
-              start_sec, end_sec, caption_cues, crop_offset_x, appearance,
-              resolution, watermarked, render_status, auto_retry_count, render_error,
-              approval_status, media_url, retention_expires_at, deleted_at, created_at
+              id, project_id, workspace_id, moment_id, title, start_sec, end_sec, caption_cues, crop_offset_x, appearance,
+              resolution, watermarked, render_status, auto_retry_count, approval_status, retention_expires_at, created_at,
+              render_key, render_revision
             ) VALUES (
-              ${clipId},
-              ${input.projectId},
-              ${details.project.workspaceId},
-              ${moment.id},
-              ${moment.summary},
-              ${moment.start_sec},
-              ${moment.end_sec},
-              ${tx.json(toPgJsonValue(cues))},
-              0,
-              ${tx.json(toPgJsonValue(defaultAppearance))},
-              ${resolution},
-              ${watermarked},
-              'queued',
-              0,
-              NULL,
-              'ready',
-              NULL,
-              ${clipRetentionExpiresAt},
-              NULL,
-              ${nowIso}
+              ${clipId}, ${input.projectId}, ${details.project.workspaceId}, ${moment.id}, ${edited?.title ?? moment.summary},
+              ${startSec}, ${endSec}, ${tx.json(toPgJsonValue(cues))}, ${cropOffsetX}, ${tx.json(toPgJsonValue(appearance))},
+              ${resolution}, ${watermarked}, 'queued', 0, 'ready', ${clipRetentionExpiresAt}, ${nowIso},
+              ${key}, ${renderRevision}
             )
           `;
-          queuedClipIds.push(clipId);
         }
+        queued.push({ clipId, renderRevision });
       }
     });
 
-    for (const clipId of queuedClipIds) {
+    for (const item of queued) {
       this.scheduleClipRender({
-        clipId,
-        userId: input.userId,
-        sourceId: details.source.id,
-        aspectRatio: details.config.aspectRatio,
+        ...item, userId: input.userId, sourceId: details.source.id, aspectRatio: details.config.aspectRatio,
         allowAutoRetry: true, youtubeSource
       });
     }
@@ -920,27 +977,37 @@ export class RenderService {
     }
     const sql = requirePg(this.pg);
 
-    await sql`
+    const renderRevision = randomUUID();
+    const key = renderKey(sourceId, input.userId, clip.workspaceId, language, {
+      startSec: nextStart, endSec: nextEnd, resolution, watermarked, aspectRatio,
+      cropOffsetX: nextCropOffsetX, captionCues: nextCues, appearance: nextAppearance
+    });
+    const prior = this.runningRenders.get(clip.id);
+    const [changed] = await sql`
       UPDATE clips
-      SET title = ${nextTitle},
-          start_sec = ${nextStart},
-          end_sec = ${nextEnd},
-          caption_cues = ${sql.json(toPgJsonValue(nextCues))},
-          crop_offset_x = ${nextCropOffsetX},
-          appearance = ${sql.json(toPgJsonValue(nextAppearance))},
-          resolution = ${resolution},
-          watermarked = ${watermarked},
-          auto_retry_count = 0,
-          render_error = NULL
-      WHERE id = ${clip.id}
+      SET title = ${nextTitle}, start_sec = ${nextStart}, end_sec = ${nextEnd},
+          caption_cues = ${sql.json(toPgJsonValue(nextCues))}, crop_offset_x = ${nextCropOffsetX},
+          appearance = ${sql.json(toPgJsonValue(nextAppearance))}, resolution = ${resolution},
+          watermarked = ${watermarked}, auto_retry_count = 0, render_error = NULL, render_status = 'queued',
+          render_key = ${key}, render_revision = ${renderRevision}
+      WHERE id = ${clip.id} AND deleted_at IS NULL
+        AND (render_key IS DISTINCT FROM ${key} OR render_status = 'failed')
+      RETURNING id
     `;
+    if (!changed) {
+      if (input.title !== undefined && nextTitle !== clip.title) {
+        await sql`UPDATE clips SET title = ${nextTitle} WHERE id = ${clip.id} AND deleted_at IS NULL`;
+      }
+      return await this.getClip(clip.id, input.userId);
+    }
+    prior?.abort();
 
     await this.executeClipRender({
       clipId: clip.id,
       userId: input.userId,
       sourceId,
       aspectRatio,
-      allowAutoRetry: true, youtubeSource
+      renderRevision, allowAutoRetry: true, youtubeSource
     });
 
     if (
@@ -974,21 +1041,17 @@ export class RenderService {
 
     // A retry is a state transition, not a force re-encode. Only the caller
     // that claims a failed row can schedule native work for it.
+    const renderRevision = randomUUID();
     const [claimed] = await sql<Array<{ id: string }>>`
       UPDATE clips
-      SET render_status = 'queued',
-          render_error = NULL
+      SET render_status = 'queued', render_error = NULL, render_revision = ${renderRevision}
       WHERE id = ${clip.id} AND render_status = 'failed' AND deleted_at IS NULL
       RETURNING id
     `;
 
     if (claimed) {
       this.scheduleClipRender({
-        clipId: claimed.id,
-        userId,
-        sourceId,
-        aspectRatio,
-        allowAutoRetry: false, youtubeSource
+        clipId: claimed.id, userId, sourceId, aspectRatio, renderRevision, allowAutoRetry: false, youtubeSource
       });
     }
 
@@ -1116,6 +1179,8 @@ export class RenderService {
       await tx`
         UPDATE clips
         SET deleted_at = ${nowIso},
+            render_status = CASE WHEN render_status IN ('queued', 'rendering') THEN 'failed' ELSE render_status END,
+            render_error = CASE WHEN render_status IN ('queued', 'rendering') THEN 'Export cancelled.' ELSE render_error END,
             media_url = NULL,
             vtt_content = NULL,
             caption_cues = '[]'::jsonb
@@ -1124,6 +1189,8 @@ export class RenderService {
 
       return preserved;
     });
+
+    this.runningRenders.get(clipId)?.abort();
 
     return {
       ok: true,

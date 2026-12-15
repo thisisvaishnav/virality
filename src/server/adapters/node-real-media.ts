@@ -8,6 +8,7 @@ import {
 import { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "./node-source-resolver.js";
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
 import { NodeClipRenderAdapter } from "./node-clip-render.js";
+import { defaultRenderScratchRoot, reapRenderScratch } from "./native-render-files.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -48,6 +49,9 @@ interface NodeMediaOptions {
   audioTempRoot?: string;
   allow8k?: boolean;
   allow4kExport?: boolean;
+  maxConcurrent4k?: number;
+  host4kRoot?: string;
+  renderScratchRoot?: string;
   originalUploadMaxBytes?: number;
   shutdownSignal?: AbortSignal;
 }
@@ -65,14 +69,16 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     : undefined;
   const youtubeMoments = resolveAuthorizedSource && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
     ? createNodeYouTubeMomentSource({
-      provider: options.youtubeMomentProvider,
+      provider: options.youtubeMomentProvider, retryInterrupted: true,
       tempRoot: options.segmentTempRoot,
       shutdownSignal: options.shutdownSignal,
       allowOrigin: options.allowYouTubeSegmentOrigin,
       resolveAuthorizedSource
     })
     : undefined;
+  const scratchRoot = options.renderScratchRoot ?? options.segmentTempRoot ?? defaultRenderScratchRoot;
   const renderer = new NodeClipRenderAdapter({
+    scratchRoot, maxConcurrent4k: options.maxConcurrent4k, host4kRoot: options.host4kRoot,
     resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport, shutdownSignal: options.shutdownSignal,
     youtube: youtubeMoments && resolveAuthorizedSource ? {
       authorize: async (access) => (await resolveAuthorizedSource(access))?.videoId === access.videoId,
@@ -107,11 +113,12 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     render: nativeBudget ? {
       supports4k: renderer.supports4k,
       authorizeYouTubeSource: renderer.authorizeYouTubeSource,
-      renderClip: (input) => nativeBudget.run(() => renderer.renderClip(input), input.signal).catch(() =>
-        ({ ok: false, reason: "The native media worker is busy." } as const))
+      renderClip: (input) => input.resolution === "2160p" ? renderer.renderClip(input)
+        : nativeBudget.run(() => renderer.renderClip(input), input.signal).catch(() =>
+          ({ ok: false, reason: "The native media worker is busy." } as const))
     } : renderer
   } satisfies AppOverrides;
-  return { overrides, storage, youtubeMoments };
+  return { overrides, storage, youtubeMoments, reapRenderScratch: () => reapRenderScratch(scratchRoot) };
 }
 
 /** Eventual cleanup for expired objects, deleted Workspaces and failed ingests. */

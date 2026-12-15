@@ -15,7 +15,7 @@ let root: string;
 let video: Buffer;
 let audio: Buffer;
 let working: string;
-let mode: "range" | "ignore" | "stall" | "bad-range" | "bad-audio" | "interrupt";
+let mode: "range" | "ignore" | "stall" | "bad-range" | "bad-audio" | "interrupt" | "interrupt-once";
 let served: number;
 let ranges: string[];
 let requests: string[];
@@ -47,7 +47,7 @@ const server = createServer((req, res) => {
     "Content-Range": `bytes ${mode === "bad-range" ? start - 1 : start}-${end}/${size}`,
     "Content-Length": data.length
   });
-  if (mode === "interrupt") {
+  if (mode === "interrupt" || (mode === "interrupt-once" && requests.length === 1)) {
     const prefix = data.subarray(0, 128);
     served += prefix.length;
     res.write(prefix);
@@ -229,7 +229,7 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
   const momentRequest = { ...request(), sourceId: "source", startSec: 1090, endSec: 1120,
     desiredResolution: undefined, language: "en-GB", timeoutMs: 15_000 };
   function momentSource(
-    formats: YouTubeMomentFormat[] | null, durationSec = 1800, allowOrigin = true
+    formats: YouTubeMomentFormat[] | null, durationSec = 1800, allowOrigin = true, retryInterrupted = false
   ) {
     const resolveFormats = vi.fn(async () => formats ? { videoId: id, formats } : null);
     const resolveAuthorizedSource = vi.fn(async ({ accountId, workspaceId, sourceId }) =>
@@ -238,7 +238,7 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
     return {
       resolveFormats, resolveAuthorizedSource,
       get: createNodeYouTubeMomentSource({
-        tempRoot: working, provider: { resolveFormats }, resolveAuthorizedSource,
+        tempRoot: working, provider: { resolveFormats }, resolveAuthorizedSource, retryInterrupted,
         allowOrigin: url => allowOrigin && url.origin === new URL(track("/video", 0, 4).range.url).origin
       })
     };
@@ -390,6 +390,54 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
     ]).get(momentRequest)).rejects.toMatchObject({ code: "media_invalid" });
     expect(requests).toEqual(["/short-in-combined"]);
     expect(await readdir(working)).toEqual([]);
+  });
+
+  it("counts failed-attempt bytes, then retries exactly once within the original job budget", async () => {
+    await begin("interrupt-once");
+    const f = momentSource(current(), 1800, true, true);
+    const onTransferRetry = vi.fn(async () => {});
+    const maxInputBytes = 400_000;
+    const got = await f.get({ ...momentRequest, maxInputBytes, onTransferRetry });
+    try {
+      expect(onTransferRetry).toHaveBeenCalledOnce();
+      expect(requests).toEqual(["/v1080", "/v1080", "/english"]);
+      expect(f.resolveFormats).toHaveBeenCalledTimes(2);
+      expect(got.incomingBytes).toBe(assets.get("/v1080")!.length + assets.get("/english")!.length + 128);
+      expect(got.socketBytes).toBeLessThanOrEqual(maxInputBytes);
+      expect(await readdir(working)).toHaveLength(1);
+    } finally { await got.dispose(); }
+    expect(await readdir(working)).toEqual([]);
+  });
+
+  it("leaves no files on a failed retry and refuses to reset its byte or time budget", async () => {
+    await begin("interrupt");
+    const f = momentSource(current(), 1800, true, true);
+    const needed = assets.get("/v1080")!.length + assets.get("/english")!.length;
+    const tightBudget = needed + RANGE_READ_BUFFER_BYTES + 64;
+    const failed = await f.get({ ...momentRequest, maxInputBytes: tightBudget }).catch(error => error);
+    expect(failed).toMatchObject({ code: "budget_exceeded", incomingBytes: 128 });
+    expect(failed.socketBytes).toBeLessThanOrEqual(tightBudget);
+    expect(requests).toEqual(["/v1080"]);
+    expect(await readdir(working)).toEqual([]);
+
+    await begin("interrupt");
+    const twice = await momentSource(current(), 1800, true, true).get(momentRequest).catch(error => error);
+    expect(twice).toMatchObject({ code: "transfer_failed", incomingBytes: 256 });
+    expect(requests).toEqual(["/v1080", "/v1080"]);
+    expect(await readdir(working)).toEqual([]);
+
+    await begin("stall");
+    const timeout = momentSource(current(), 1800, true, true);
+    await expect(timeout.get({ ...momentRequest, timeoutMs: 65 })).rejects.toMatchObject({ code: "timed_out" });
+    expect(timeout.resolveFormats).toHaveBeenCalledTimes(1);
+    expect(requests).toEqual(["/v1080"]);
+    expect(await readdir(working)).toEqual([]);
+
+    await begin("ignore");
+    const unsupported = momentSource(current(), 1800, true, true);
+    await expect(unsupported.get(momentRequest)).rejects.toMatchObject({ code: "range_unsupported" });
+    expect(unsupported.resolveFormats).toHaveBeenCalledTimes(1);
+    expect(requests).toEqual(["/v1080"]);
   });
 
 });

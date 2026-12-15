@@ -158,7 +158,29 @@ Set `VIRALITY_ENABLE_4K_EXPORTS=1` on an isolated native worker to test the
 does not replace the standard 1080p clip or change the 720p trial. A 4K or
 higher original must be available. Portrait output is 2160×3840; cropping may
 reduce the usable source detail. The existing output byte cap remains in
-place and the native worker processes one media job at a time with this flag.
+place and ordinary media jobs share a single native lane on an 8K/4K-enabled worker.
+On Linux, 4K has a separate host-wide lane guarded by `flock`, with one slot by
+default. Set `VIRALITY_4K_MAX_CONCURRENT` (1–4) only on dedicated staging after
+measuring its headroom; all workers sharing the host must agree. To change an
+initialized host's value, stop all workers first and remove only the
+`limit` configuration file; do not remove lock files. Hosted Linux workers use
+`/run/lock/virality-host-4k-v1` outside service-private temporary directories.
+Provision this directory for the common worker account if necessary and
+keep it on a shared host mount. Local Linux uses
+`/tmp/virality-host-4k-v1`. Non-Linux development keeps a single 4K slot per worker.
+
+Before upgrading an existing **staging** database, run the repository's
+idempotent `pnpm db:setup` (never `--reset`) against that database. It adds
+private clip render-revision metadata and its lookup index. No export
+storage migration is needed for the tested path: finished MP4s remain in
+the existing private Postgres byte store, at most 64 MiB per export.
+Larger exports would need a separate output-storage design.
+
+The startup and periodic cleanup sweep only the private render scratch root.
+It removes hour-old, unlocked render directories and leaves uploads and saved
+clips alone. A crashed remote export is marked failed rather than silently
+restarted with a new transfer budget. An explicit retry is a new bounded
+attempt.
 Do not enable it on the public worker until staging has verified resource
 usage and downloads on the intended hardware. This does not enable fetching
 from YouTube or affect uploaded-original retention.
