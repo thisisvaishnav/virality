@@ -1,7 +1,7 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, open, rm, stat } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -103,6 +103,8 @@ export class SegmentError extends Error {
 
 interface Options {
   tempRoot: string;
+  /** Opt in to a per-acquisition keep-alive pool and parallel audio/video. */
+  maxConcurrentRequests?: 1 | 2;
   // Enforce account/workspace/expiry/provider permission before returning trusted
   // URLs and index metadata, without downloading media. No redirects are followed.
   lookupAuthorizedSource(access: Pick<SegmentRequest, "startSec" | "endSec" | "desiredResolution" | "language"> & SourceAccess,
@@ -158,22 +160,25 @@ function withAbort<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 async function readRange(
-  track: MediaPart, url: URL, path: string, meter: Meter, maxInputBytes: number, signal: AbortSignal, append = false
+  track: MediaPart, url: URL, path: string, meter: Meter, maxInputBytes: number, signal: AbortSignal, append = false,
+  agent?: HttpAgent | HttpsAgent
 ) {
   const { offset, length, objectLength } = track;
   const end = offset + length - 1;
   let socket: Socket | undefined;
   let socketClosed: Promise<void> | undefined;
   let request: ReturnType<typeof httpRequest> | undefined;
+  let observeSocket: (() => void) | undefined;
   let readingBody = false;
+  let completed = false;
   let transportLimitHit = false;
   try {
     await new Promise<void>((resolve, reject) => {
       const open = url.protocol === "https:" ? httpsRequest : httpRequest;
       request = open(url, {
-        signal, agent: false, maxHeaderSize: MAX_HEADER_BYTES,
+        signal, agent: agent ?? false, maxHeaderSize: MAX_HEADER_BYTES,
         headers: { ...(track.wholeSegment ? {} : { Range: `bytes=${offset}-${end}` }),
-          ...(track.etag ? { "If-Match": track.etag } : {}), "Accept-Encoding": "identity", Connection: "close" }
+          ...(track.etag ? { "If-Match": track.etag } : {}), "Accept-Encoding": "identity", ...(agent ? {} : { Connection: "close" }) }
       }, response => {
         const { headers } = response;
         // No redirects, compressed bodies, unknown lengths, 200 fallbacks or partial mismatches.
@@ -205,31 +210,46 @@ async function readRange(
       });
       request.once("socket", current => {
         socket = current;
-        socketClosed = new Promise(resolveClose => current.once("close", () => resolveClose()));
-        // Stop on the first read past the combined body budget plus header allowance.
-        // A peer may have already sent one extra read into the transport; no further
-        // requests are made on any such failure.
-        current.prependListener("data", () => {
-          if (current.bytesRead + meter.socketBytes > maxInputBytes + 2 * MAX_HEADER_BYTES) {
+        if (!agent) socketClosed = new Promise(resolveClose => current.once("close", () => resolveClose()));
+        let measured = agent ? current.bytesRead : 0;
+        observeSocket = () => {
+          const delta = current.bytesRead - measured;
+          if (delta > 0) meter.socketBytes += delta;
+          measured = current.bytesRead;
+          // Count deltas on both active sockets before parsing any received body.
+          // One delivered read can overshoot; do not issue another request after failure.
+          if (meter.socketBytes > maxInputBytes + 2 * MAX_HEADER_BYTES) {
             transportLimitHit = true;
             request?.destroy();
           }
-        });
+        };
+        current.prependListener("data", observeSocket);
+        // On pooled sockets Node can release the connection before the file writer finishes.
+        // Detach at response end so a later request cannot be attributed to this one.
+        if (agent) request?.once("response", response => response.once("end", () => {
+          observeSocket?.();
+          if (observeSocket) current.removeListener("data", observeSocket);
+          observeSocket = undefined;
+        }));
       });
       request.on("error", failure => { if (!readingBody) reject(failure); });
       request.on("close", () => { if (!readingBody) reject("transfer_failed"); });
       request.end();
     });
+    if (transportLimitHit) throw "budget_exceeded";
+    completed = true;
   } catch (error) {
     if (transportLimitHit) throw "budget_exceeded";
     if (error === "range_unsupported" || error === "transfer_failed") throw error;
     throw "transfer_failed";
   } finally {
-    request?.destroy();
+    if (!agent || !completed) {
+      if (agent && socket && !socket.closed) socketClosed = new Promise(resolve => socket?.once("close", () => resolve()));
+      request?.destroy();
+    }
     await socketClosed;
-    // Include response headers and body bytes read into Node before rejection.
-    // This is socket-level accounting, not TCP/TLS wire or peer-side byte accounting.
-    if (socket) meter.socketBytes += socket.bytesRead;
+    observeSocket?.();
+    if (socket && observeSocket) socket.removeListener("data", observeSocket);
   }
 }
 
@@ -413,9 +433,35 @@ export function createYouTubeSegmentFetcher(options: Options) {
       const work = directory = await mkdtemp(join(options.tempRoot, "youtube-segment-"));
       const path = join(work, "segment.mkv");
       try {
-        for (const { kind, parts } of tracks) {
-          for (const [index, { part, url }] of parts.entries()) {
-            await readRange(part, url, join(work, kind), meter, maxInputBytes, signal, index > 0);
+        if (options.maxConcurrentRequests === 2) {
+          const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 2, maxTotalSockets: 2 });
+          const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 2, maxTotalSockets: 2 });
+          const controller = new AbortController();
+          const batchSignal = AbortSignal.any([signal, controller.signal]);
+          try {
+            const jobs = tracks.map(async ({ kind, parts }) => {
+              try {
+                for (const [index, { part, url }] of parts.entries()) {
+                  batchSignal.throwIfAborted();
+                  await readRange(part, url, join(work, kind), meter, maxInputBytes, batchSignal, index > 0,
+                    url.protocol === "https:" ? httpsAgent : httpAgent);
+                }
+              } catch (failure) {
+                controller.abort(failure);
+                throw failure;
+              }
+            });
+            await Promise.allSettled(jobs);
+            batchSignal.throwIfAborted();
+          } finally {
+            httpAgent.destroy();
+            httpsAgent.destroy();
+          }
+        } else {
+          for (const { kind, parts } of tracks) {
+            for (const [index, { part, url }] of parts.entries()) {
+              await readRange(part, url, join(work, kind), meter, maxInputBytes, signal, index > 0);
+            }
           }
         }
       } catch (failure) {

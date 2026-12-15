@@ -21,13 +21,27 @@ let ranges: string[];
 let requests: string[];
 const assets = new Map<string, Buffer>();
 let writes = 0;
+let latencyMs = 0;
+let connectionCount = 0;
+let activeRequests = 0;
+let maxActiveRequests = 0;
 const server = createServer((req, res) => {
   const track = req.url === "/video" ? video : req.url === "/audio" ? audio : assets.get(req.url ?? "");
   if (!track) { res.writeHead(404).end(); return; }
   requests.push(req.url ?? "");
+  activeRequests++;
+  maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+  res.once("close", () => activeRequests--);
+  const endResponse = (data: Buffer) => {
+    const write = () => { if (!res.destroyed) { served += data.length; res.end(data); } };
+    if (latencyMs) {
+      const timer = setTimeout(write, latencyMs);
+      res.once("close", () => clearTimeout(timer));
+    } else write();
+  };
   if (req.url?.startsWith("/selected-part-") && !req.headers.range) {
-    served += track.length;
-    res.writeHead(200, { "Content-Length": track.length }).end(track);
+    res.writeHead(200, { "Content-Length": track.length });
+    endResponse(track);
     return;
   }
   const size = prefixBytes + track.length;
@@ -60,9 +74,9 @@ const server = createServer((req, res) => {
     res.once("close", () => clearTimeout(timer));
     return;
   }
-  served += data.length;
-  res.end(mode === "bad-audio" && req.url === "/audio" ? Buffer.alloc(data.length) : data);
+  endResponse(mode === "bad-audio" && req.url === "/audio" ? Buffer.alloc(data.length) : data);
 });
+server.on("connection", () => { connectionCount++; });
 
 function source(allowed = true): AuthorizedSegmentSource | null {
   if (!allowed) return null;
@@ -145,6 +159,10 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
     requests = [];
     served = 0;
     writes = 0;
+    latencyMs = 0;
+    connectionCount = 0;
+    activeRequests = 0;
+    maxActiveRequests = 0;
     working = await mkdtemp(join(root, "work-"));
   }
 
@@ -188,6 +206,67 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
       expect(fetched).toMatchObject({ incomingBytes: video.length + audio.length, sourceTimeAtLocalZeroSec: 596 });
       expect(fetched.socketBytes).toBeGreaterThan(fetched.incomingBytes);
     } finally { await fetched.dispose(); }
+    expect(await readdir(working)).toEqual([]);
+  });
+
+  it("pools two bounded tracks while preserving order, payload, and cleanup", async () => {
+    const comparisons = [];
+    let reference: Buffer | undefined;
+    for (const parallel of [1, 2, 2, 1] as const) {
+      await begin();
+      latencyMs = 75;
+      const fixture = source()!;
+      const late = fixture.windows[1]!;
+      if (!("video" in late)) throw new Error("Expected separate tracks.");
+      const split = (name: string, data: Buffer, url: string) => {
+        const parts = [];
+        const step = Math.ceil(data.length / 4);
+        for (let offset = 0; offset < data.length; offset += step) {
+          const bytes = data.subarray(offset, offset + step);
+          const partUrl = new URL(`/selected-part-${name}-${offset}`, url);
+          assets.set(partUrl.pathname, bytes);
+          parts.push({ url: partUrl.href, offset: 0, length: bytes.length, objectLength: bytes.length, wholeSegment: true as const });
+        }
+        return parts;
+      };
+      const indexed = { ...fixture, windows: [{ ...late,
+        video: { ...late.video, parts: split("video", video, late.video.url) },
+        audio: { ...late.audio, parts: split("audio", audio, late.audio.url) }
+      }] };
+      const fetch = createYouTubeSegmentFetcher({
+        tempRoot: working, maxConcurrentRequests: parallel, lookupAuthorizedSource: async () => indexed
+      });
+      const started = performance.now();
+      const fetched = await fetch(request());
+      const elapsedMs = Math.round(performance.now() - started);
+      try {
+        expect(requests).toHaveLength(8);
+        expect(connectionCount).toBe(parallel === 1 ? 8 : 2);
+        expect(maxActiveRequests).toBe(parallel);
+        expect(fetched.incomingBytes).toBe(video.length + audio.length);
+        expect(served).toBe(fetched.incomingBytes);
+        expect(fetched.socketBytes).toBeGreaterThan(fetched.incomingBytes);
+        const decoded = execFileSync("ffmpeg", ["-v", "error", "-xerror", "-i", fetched.path,
+          "-map", "0:v:0", "-map", "0:a:0", "-f", "framehash", "-"]);
+        if (!reference) reference = decoded; else expect(decoded).toEqual(reference);
+        comparisons.push({ parallel, elapsedMs, connectionCount,
+          incomingBytes: fetched.incomingBytes, socketBytes: fetched.socketBytes });
+      } finally {
+        await fetched.dispose();
+      }
+      expect(await readdir(working)).toEqual([]);
+    }
+    console.info(JSON.stringify({ case: "pool_loopback_75ms_delay", comparisons }));
+  }, 15_000);
+
+  it("cancels pooled peers and cleans up after an invalid range", async () => {
+    await begin("bad-range");
+    latencyMs = 200;
+    const fetch = createYouTubeSegmentFetcher({
+      tempRoot: working, maxConcurrentRequests: 2, lookupAuthorizedSource: async () => source()
+    });
+    await expect(fetch(request())).rejects.toMatchObject({ code: "range_unsupported" });
+    expect(requests).toHaveLength(2);
     expect(await readdir(working)).toEqual([]);
   });
 
