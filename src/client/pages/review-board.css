@@ -265,3 +265,11 @@
   font-size: 13px;
   line-height: 18px;
 }
+
+.sv-moment-preview-video {
+  display: block;
+  width: 100%;
+  max-height: min(52vh, 480px);
+  border-radius: var(--sv-radius-sm);
+  background: #000;
+}

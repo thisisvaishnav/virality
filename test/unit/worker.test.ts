@@ -67,7 +67,7 @@ describe("Cloudflare Worker fetch entry", () => {
     const { ctx, pending } = createTestCtx();
     const origin = "https://virality.example";
     const cfg = await worker.fetch(new Request(origin + "/api/public/config"), {}, ctx);
-    expect(await cfg.json()).toMatchObject({ mediaGenerationAvailable: false });
+    expect(await cfg.json()).toMatchObject({ mediaGenerationAvailable: false, youtubeGenerationAvailable: false });
 
     for (const [method, path] of [
       ["POST", "/api/public/youtube-metadata"],

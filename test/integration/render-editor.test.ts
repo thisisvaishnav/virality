@@ -1,4 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { NodeClipRenderAdapter } from "../../src/server/adapters/node-clip-render.js";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { StubRenderAdapter } from "../../src/server/adapters/stubs.js";
 import type {
   RenderClipInput,
@@ -243,11 +249,28 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
 
     // Clear persistent failure and manually retry
     render.clearFailuresForClip(persistentFailMomentId);
-    const retryRes = await harness.instance.app.request(`/api/clips/${persistentClip.id}/retry`, {
+    const retryStarted = createDeferred<void>();
+    const releaseRetry = createDeferred<void>();
+    const normalRender = render.renderClip.bind(render);
+    const attempts = vi.spyOn(render, "renderClip").mockImplementation(async (input) => {
+      if (input.clipId === persistentClip.id) {
+        retryStarted.resolve();
+        await releaseRetry.promise;
+      }
+      return normalRender(input);
+    });
+    const retryPath = `/api/clips/${persistentClip.id}/retry`;
+    const retry = () => harness!.instance.app.request(retryPath, {
       method: "POST",
       headers: owner.headers
     });
-    expect(retryRes.status).toBe(202);
+    try {
+      expect((await retry()).status).toBe(202);
+      await retryStarted.promise;
+      expect((await retry()).status).toBe(202);
+    } finally {
+      releaseRetry.resolve();
+    }
 
     let recovered: ClipItem | null = null;
     for (let i = 0; i < 40; i++) {
@@ -264,7 +287,103 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     expect(recovered?.renderStatus).toBe("ready");
     expect(recovered?.renderError).toBeNull();
     expect(recovered?.mediaUrl).toBe(`/api/clips/${persistentClip.id}/download`);
+    expect((await retry()).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    expect(attempts.mock.calls.filter(([input]) => input.clipId === persistentClip.id)).toHaveLength(1);
   });
+
+  it("does not refund a completed moment when its optional 4K variant fails", async () => {
+    const standard = new StubRenderAdapter();
+    harness = await createPgAppHarness({ render: {
+      supports4k: true,
+      renderClip: (input) => input.resolution === "2160p"
+        ? Promise.resolve({ ok: false, reason: "Fixture print budget exceeded." })
+        : standard.renderClip(input)
+    } });
+    const owner = await bootstrapPgOwner(harness, "4k-variant-failure@example.com");
+    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
+    const headers = { ...owner.headers, "content-type": "application/json" };
+    const requestRender = (resolution?: string) => harness!.instance.app.request(`/api/projects/${projectId}/render`, {
+      method: "POST", headers, body: JSON.stringify({ momentIds: [momentIds[0]], resolution })
+    });
+    expect((await requestRender("2160p")).status).toBe(403);
+    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    await harness.ctx.sql`UPDATE candidate_moments SET start_sec = 0, end_sec = 15 WHERE id = ${momentIds[0]!}`;
+    expect((await requestRender()).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    const ledger = await harness.instance.services.ledger.getBalanceSummary(owner.userId);
+    expect((await requestRender("2160p")).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    const clips = await harness.ctx.sql`SELECT resolution, render_status FROM clips WHERE project_id = ${projectId} ORDER BY seq`;
+    expect(clips).toEqual([
+      { resolution: "1080p", render_status: "ready" },
+      { resolution: "2160p", render_status: "failed" }
+    ]);
+    expect((await harness.instance.services.ledger.getBalanceSummary(owner.userId)).remainingMinutes).toBe(ledger.remainingMinutes);
+  });
+
+  it.runIf(process.env.VIRALITY_REAL_HIGHRES_TESTS === "1")("keeps the 1080p download and exports a separate, decodable 4K variant", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "virality-4k-export-"));
+    const exec = promisify(execFile);
+    try {
+      const original = join(directory, "original.mp4");
+      const output = join(directory, "download.mp4");
+      await exec("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=6:d=4",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264",
+        "-threads:v", "1", "-preset", "ultrafast", "-crf", "34", "-c:a", "aac", original
+      ], { timeout: 30_000 });
+      const renderer = new NodeClipRenderAdapter({
+        allow4kExport: true, maxConcurrent: 1,
+        resolveSource: async () => ({ path: original, durationSec: 4, inputFormat: "mov" })
+      });
+      harness = await createPgAppHarness({ render: renderer });
+      const owner = await bootstrapPgOwner(harness, "real-4k-export@example.com");
+      const config = await harness.instance.app.request("/api/public/config");
+      expect((await config.json() as { export4kAvailable: boolean }).export4kAvailable).toBe(true);
+      await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+      const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
+      await harness.ctx.sql`UPDATE candidate_moments SET start_sec = 0.5, end_sec = 2.5 WHERE id = ${momentIds[0]!}`;
+      const headers = { ...owner.headers, "content-type": "application/json" };
+      const requestRender = (resolution?: string) => harness!.instance.app.request(`/api/projects/${projectId}/render`, {
+        method: "POST", headers, body: JSON.stringify({ momentIds: [momentIds[0]], resolution })
+      });
+      expect((await requestRender()).status).toBe(202);
+      await harness.instance.waitForBackgroundTasks();
+      const [base] = await harness.ctx.sql`SELECT id, resolution, media_bytes FROM clips WHERE project_id = ${projectId}`;
+      expect(base?.resolution).toBe("1080p");
+      const saved1080 = Buffer.from(base!.media_bytes as Uint8Array);
+      const mismatch = await harness.instance.app.request(`/api/clips/${base!.id}/download?resolution=2160p`, { headers });
+      expect(mismatch.status).toBe(409);
+      expect((await requestRender("2160p")).status).toBe(202);
+      await harness.instance.waitForBackgroundTasks();
+
+      const [variant] = await harness.ctx.sql`
+        SELECT id, render_status FROM clips WHERE project_id = ${projectId} AND resolution = '2160p'
+      `;
+      expect(variant?.render_status).toBe("ready");
+      const rendered = await harness.instance.app.request(`/api/clips/${variant!.id}/download`, { headers });
+      expect(rendered.status).toBe(200);
+      expect(rendered.headers.get("x-virality-resolution")).toBe("2160p");
+      await writeFile(output, Buffer.from(await rendered.arrayBuffer()));
+      const info = await exec("ffprobe", [
+        "-v", "error", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "json", output
+      ]);
+      const media = JSON.parse(info.stdout);
+      expect(media.streams).toEqual([
+        expect.objectContaining({ codec_name: "h264", width: 2160, height: 3840 }),
+        expect.objectContaining({ codec_name: "aac" })
+      ]);
+      expect(Number(media.format.duration)).toBeCloseTo(2, 1);
+      await exec("ffmpeg", ["-v", "error", "-xerror", "-i", output, "-f", "null", "-"], { timeout: 30_000 });
+      const old = await harness.instance.app.request(`/api/clips/${base!.id}/download`, { headers });
+      expect(Buffer.from(await old.arrayBuffer()).equals(saved1080)).toBe(true);
+      await harness.ctx.sql`UPDATE accounts SET plan = 'free_trial' WHERE id = ${owner.userId}`;
+      expect((await harness.instance.app.request(`/api/clips/${variant!.id}/download?resolution=720p`, { headers })).status).toBe(403);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("enforces 720p watermarked output for free trial and 1080p clean output for paid workspaces with valid MP4 downloads", async () => {
     harness = await createPgAppHarness({

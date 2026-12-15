@@ -133,6 +133,10 @@ export function ClipEditorPanel({
           };
       const res = await api.updateClip(clip.id, payload);
       onUpdated(res.clip);
+      if (res.clip.renderStatus === "failed") {
+        setSaveError(res.clip.renderError ?? "The updated clip could not be rendered.");
+        return;
+      }
       setSaveNotice(
         isFreeTrialPlan
           ? "Basic trim & caption edits saved (720p watermarked)."
@@ -154,7 +158,7 @@ export function ClipEditorPanel({
   };
 
   const maxDuration = Math.max(sourceDurationSec || 1, endSec, 1);
-  const previewCaptionText = cues[0]?.text ?? clip.title;
+  const previewCaptionText = cues[0]?.text ?? "";
   const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
   const captionBg =
     captionStyle === "boxed_word" || captionStyle === "high_contrast"
@@ -220,7 +224,7 @@ export function ClipEditorPanel({
           >
             <div className="sv-row-between sv-w-full">
               <SkeuoBadge variant="tab" size="sm">
-                {clip.watermarked ? "Virality Trial · 720p" : "1080p Clean"}
+                {clip.watermarked ? "Virality Trial · 720p" : `${clip.resolution} Clean`}
               </SkeuoBadge>
               <Typography variant="label-sm" tone="muted" tabularNums>
                 Crop X: {cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`}
@@ -336,7 +340,8 @@ export function ClipEditorPanel({
                   id="clip-trim-start"
                   type="number"
                   min={0}
-                  max={Math.max(0, endSec - 1)}
+                  step="any"
+                  max={endSec}
                   value={startSec}
                   onChange={(e) =>
                     setStartSec(Math.max(0, Number(e.target.value) || 0))
@@ -347,11 +352,12 @@ export function ClipEditorPanel({
                 <Input
                   id="clip-trim-end"
                   type="number"
-                  min={1}
+                  min={0}
+                  step="any"
                   max={maxDuration}
                   value={endSec}
                   onChange={(e) =>
-                    setEndSec(Math.max(1, Number(e.target.value) || 1))
+                    setEndSec(Math.max(0, Number(e.target.value) || 0))
                   }
                 />
               </Field>

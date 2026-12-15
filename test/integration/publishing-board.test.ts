@@ -156,6 +156,9 @@ describe("Operations Approval Board, Unified Publishing, Advisory Recommendation
 
   afterEach(async () => {
     harness.instance.close();
+    // A test can finish just after enqueueing a render. Drain it before the
+    // fixture drops its schema under an in-flight Postgres transaction.
+    await harness.instance.waitForBackgroundTasks();
     await harness.ctx.cleanup();
   });
 
@@ -216,6 +219,37 @@ describe("Operations Approval Board, Unified Publishing, Advisory Recommendation
     expect(filteredBoard.clips[0]?.id).toBe(clipIds[1]);
     expect(filteredBoard.counts.needsReview).toBe(1);
     expect(filteredBoard.counts.approved).toBe(1);
+  });
+
+  it("cannot mark a ready clip scheduled or published without a publish job", async () => {
+    const owner = await createPaidOwner(harness, "publish.status@example.com");
+    const { clipIds } = await createAnalyzedAndRenderedProject(harness, owner.headers, {
+      workspaceId: owner.defaultWorkspaceId,
+      topN: 1
+    });
+    const [clipId] = clipIds;
+    expect(clipId).toBeDefined();
+
+    for (const approvalStatus of ["scheduled", "published"]) {
+      const response = await harness.instance.app.request(`/api/clips/${clipId}/approval`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", ...owner.headers },
+        body: JSON.stringify({ approvalStatus })
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: { code: "PUBLISH_STATUS_IMMUTABLE" }
+      });
+    }
+
+    const response = await harness.instance.app.request("/api/board", { headers: owner.headers });
+    expect(response.status).toBe(200);
+    const board = (await response.json()) as BoardResponseDto;
+    expect(board.clips.find((clip) => clip.id === clipId)).toMatchObject({
+      approvalStatus: "ready",
+      publishJobs: []
+    });
+    expect(socialPublish.publishedPosts).toHaveLength(0);
   });
 
   it("generates side-by-side YT/IG copy + advisory posting times, enforces lazy OAuth per workspace, publishes/schedules both or individually, and tracks analytics", async () => {
@@ -355,6 +389,13 @@ describe("Operations Approval Board, Unified Publishing, Advisory Recommendation
       publishJobs: Array<{ platform: string; status: string; externalPostId: string }>;
     };
     expect(pubBothBody.clip.approvalStatus).toBe("published");
+
+    const manualRevert = await harness.instance.app.request(`/api/clips/${clipA}/approval`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ approvalStatus: "ready" })
+    });
+    expect(manualRevert.status).toBe(409);
     expect(pubBothBody.publishJobs).toHaveLength(2);
     expect(socialPublish.publishedPosts).toHaveLength(2);
     expect(socialPublish.publishedPosts.every((p) => p.workspaceId === betaWs.id)).toBe(true);

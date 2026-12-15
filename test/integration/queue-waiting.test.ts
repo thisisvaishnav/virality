@@ -1,3 +1,4 @@
+import { acquireNativeWorkerLease } from "../../src/server/adapters/native-worker-lease.js";
 import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
@@ -61,6 +62,38 @@ describe("Queue priority, pipeline stages, ETA recalculation, and notifications"
   afterEach(async () => {
     harness.instance.close();
     await harness.ctx.cleanup();
+  });
+
+  it("restarts an interrupted job without reserving minutes again", async () => {
+    const owner = await createOwnerWithPlan(harness, "interrupted.queue@example.com", "pro");
+    const { projectId } = await ingestVideo(harness, owner.headers, "https://youtu.be/recover0001");
+    const response = await harness.instance.app.request(`/api/projects/${projectId}/analyze`, {
+      method: "POST", headers: { "content-type": "application/json", ...owner.headers },
+      body: JSON.stringify({ async: true })
+    });
+    expect(response.status).toBe(202);
+    const { job: { id } } = await response.json() as { job: { id: string } };
+    const sql = harness.ctx.sql;
+    await sql`UPDATE analysis_jobs SET status = 'transcribing', progress_pct = 43, started_at = now() WHERE id = ${id}`;
+    const lease = await acquireNativeWorkerLease(sql);
+    try {
+      await expect(acquireNativeWorkerLease(sql)).rejects.toThrow("already holds");
+      await lease.verify();
+      await harness.instance.services.queue.recoverInterruptedJobs();
+      await harness.instance.services.queue.recoverInterruptedJobs();
+      const [requeued] = await sql`SELECT status, progress_pct, started_at FROM analysis_jobs WHERE id = ${id}`;
+      expect(requeued).toEqual({ status: "queued", progress_pct: 0, started_at: null });
+      expect(await harness.instance.services.queue.drain()).toEqual([id]);
+      const [done] = await sql`SELECT status, settled_minutes, reserved_minutes FROM analysis_jobs WHERE id = ${id}`;
+      expect(done).toEqual({ status: "completed", settled_minutes: done?.reserved_minutes, reserved_minutes: done?.reserved_minutes });
+      expect(done?.reserved_minutes).toBeGreaterThan(0);
+      const ledger = await sql`SELECT entry_type FROM minute_ledger WHERE account_id = ${owner.userId} ORDER BY seq`;
+      expect(ledger.filter((entry) => entry.entry_type === "reserve")).toHaveLength(1);
+      expect(ledger.filter((entry) => entry.entry_type === "settle")).toHaveLength(1);
+    } finally {
+      await lease.release();
+    }
+    await (await acquireNativeWorkerLease(sql)).release();
   });
 
   it("returns the committed job ID while another account's queue row is locked", async () => {

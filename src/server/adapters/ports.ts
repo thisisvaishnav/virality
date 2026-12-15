@@ -2,6 +2,7 @@ import type {
   AspectRatio,
   BillingInterval,
   ClipAppearanceDto,
+  ClipResolution,
   ClipType,
   PlanTier,
   QualityMode,
@@ -14,9 +15,15 @@ export interface Clock {
 
 export type YouTubeFailureCode =
   | "invalid_url"
+  | "not_permitted"
   | "private"
   | "deleted"
-  | "region_restricted";
+  | "region_restricted"
+  | "metadata_unavailable"
+  | "provider_access_rejected"
+  | "provider_temporary_outage"
+  | "provider_network_failure"
+  | "unsupported_video";
 
 export type YouTubeMetadataResult =
   | {
@@ -34,6 +41,26 @@ export type YouTubeMetadataResult =
 
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
+  captions?(videoId: string, language: string): Promise<TranscriptCue[]>;
+}
+
+export interface YouTubeSourcePermission {
+  isVideoPermitted(videoId: string): Promise<boolean>;
+}
+
+export interface StagedYouTubeIngest {
+  /** Optional alternative identity for explicitly trusted publisher URLs. */
+  resolveSourceUrl?(url: URL): { videoId: string; canonicalUrl: string } | null;
+  metadata: Pick<YouTubeMetadataPort, "inspectUrl">;
+  permission: YouTubeSourcePermission;
+  captions?: YouTubeCaptionsPort;
+  audio?: YouTubeAudioTranscriptionPort;
+}
+
+export interface AuthorizedYouTubeSource {
+  kind: "youtube";
+  videoId: string;
+  durationSec: number;
 }
 
 export interface MediaUploadInput {
@@ -41,6 +68,8 @@ export interface MediaUploadInput {
   mimeType: string;
   sizeBytes: number;
   durationHintSec?: number;
+  file?: Blob;
+  original?: { body: ReadableStream<Uint8Array>; signal: AbortSignal };
 }
 
 export type MediaUploadResult =
@@ -52,11 +81,15 @@ export type MediaUploadResult =
     }
   | {
       ok: false;
-      code: "invalid_file" | "unsupported_format";
+      code: "invalid_file" | "unsupported_format" | "original_busy" | "insufficient_storage";
       reason: string;
     };
 
 export interface MediaUploadPort {
+  readonly maxBytes?: number;
+  readonly maxOriginalBytes?: number;
+  exists?(filePath: string): Promise<boolean>;
+  remove?(filePath: string): Promise<void>;
   inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult>;
 }
 
@@ -64,6 +97,33 @@ export interface TranscriptCue {
   startSec: number;
   endSec: number;
   text: string;
+}
+
+export interface TranscriptInterval {
+  startSec: number;
+  endSec: number;
+  cues: TranscriptCue[];
+}
+
+export interface YouTubeCaptionsPort {
+  /** Return only verified coverage, including explicitly known silence. Omit unknown intervals. */
+  getCaptions(input: { videoId: string; language: string; signal?: AbortSignal }): Promise<{
+    language: string;
+    intervals: TranscriptInterval[];
+  } | null>;
+}
+
+export type TranscriptWindow = Pick<TranscriptInterval, "startSec" | "endSec">;
+
+export interface YouTubeAudioTranscriptionPort {
+  transcribe(input: {
+    source: AuthorizedYouTubeSource;
+    sourceId: string;
+    language: string;
+    windows: TranscriptWindow[];
+    signal?: AbortSignal;
+    onProgress?: (fraction: number) => Promise<void>;
+  }): Promise<TranscriptInterval[]>;
 }
 
 export interface ScoredCandidate {
@@ -90,6 +150,8 @@ export interface ScoredCandidate {
 
 export interface TranscriptionScoringInput {
   sourceId: string;
+  accountId?: string;
+  workspaceId?: string;
   youtubeVideoId: string | null;
   title: string;
   timeframeStartSec: number;
@@ -101,6 +163,10 @@ export interface TranscriptionScoringInput {
   durationMinSec: number;
   durationMaxSec: number;
   cachedCues?: TranscriptCue[];
+  /** Internal, already authorized, complete transcript on the original timeline. */
+  youtubeTranscript?: { durationSec: number; cues: TranscriptCue[] };
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => Promise<void>;
 }
 
 export interface TranscriptionScoringResult {
@@ -109,22 +175,58 @@ export interface TranscriptionScoringResult {
 }
 
 export interface TranscriptionScoringPort {
+  readonly supportsYouTubeTranscripts?: boolean;
   analyze(input: TranscriptionScoringInput): Promise<TranscriptionScoringResult>;
+}
+
+export interface YouTubeRenderAccess {
+  sourceId: string;
+  accountId: string;
+  workspaceId: string;
+  videoId: string;
+}
+
+export interface YouTubeRenderSegment {
+  path: string;
+  inputFormat: "matroska";
+  sourceTimeAtLocalZeroSec: number;
+  durationSec: number;
+  dispose(): Promise<void>;
+}
+
+export interface YouTubeSegmentRenderPort {
+  authorize(input: YouTubeRenderAccess): Promise<boolean>;
+  fetch(input: YouTubeRenderAccess & {
+    startSec: number;
+    endSec: number;
+    language: string;
+    resolution: ClipResolution;
+    signal?: AbortSignal;
+    tempRoot?: string;
+    lockFds?: readonly number[];
+    onTransferRetry?: () => Promise<void>;
+  }): Promise<YouTubeRenderSegment>;
 }
 
 export interface RenderClipInput {
   clipId: string;
   momentId?: string | null;
   sourceId: string;
+  accountId?: string;
+  workspaceId?: string;
   title: string;
   startSec: number;
   endSec: number;
   aspectRatio: AspectRatio;
-  resolution: "720p" | "1080p";
+  resolution: ClipResolution;
   watermarked: boolean;
   captionCues: TranscriptCue[];
   cropOffsetX: number;
   appearance?: ClipAppearanceDto;
+  /** Server-owned source descriptor. Clip boundaries and cues stay in source time. */
+  youtubeSource?: { videoId: string; language: string };
+  signal?: AbortSignal;
+  onTransferRetry?: () => Promise<void>;
 }
 
 export type RenderClipOutput =
@@ -136,9 +238,23 @@ export type RenderClipOutput =
   | {
       ok: false;
       reason: string;
+      retryable?: boolean;
     };
 
+export type YouTubePreviewInput = YouTubeRenderAccess & {
+  startSec: number;
+  endSec: number;
+  language: string;
+  signal: AbortSignal;
+};
+export type YouTubePreviewResult =
+  | { ok: true; mediaBytes: Uint8Array }
+  | { ok: false; code: "unavailable" | "budget_exceeded" | "retryable"; message: string };
+
 export interface RenderPort {
+  readonly previewYouTubeMoment?: (input: YouTubePreviewInput) => Promise<YouTubePreviewResult>;
+  readonly supports4k?: boolean;
+  readonly authorizeYouTubeSource?: YouTubeSegmentRenderPort["authorize"];
   renderClip(input: RenderClipInput): Promise<RenderClipOutput>;
 }
 

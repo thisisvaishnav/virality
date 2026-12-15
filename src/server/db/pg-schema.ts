@@ -303,6 +303,8 @@ const PG_SCHEMA_STATEMENTS: readonly string[] = [
     seq BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL
   );`,
 
+  `ALTER TABLE clips ADD COLUMN IF NOT EXISTS render_revision UUID, ADD COLUMN IF NOT EXISTS render_key TEXT;`,
+  `CREATE INDEX IF NOT EXISTS idx_clips_render_key ON clips(project_id, render_key) WHERE deleted_at IS NULL;`,
   `CREATE INDEX IF NOT EXISTS idx_clips_project_id ON clips(project_id);`,
   `CREATE INDEX IF NOT EXISTS idx_clips_workspace_id ON clips(workspace_id);`,
   `CREATE INDEX IF NOT EXISTS idx_clips_moment_id ON clips(moment_id);`,

@@ -54,6 +54,22 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await page.getByTestId("moment-visual-timeline").waitFor({ state: "visible" });
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
 
+      // Old export metadata must not block newly scored moments.
+      const clipList = "**/api/projects/*/clips";
+      const slowClips = async (route: import("playwright-core").Route) => {
+        await route.fulfill({ status: 503, json: { error: { code: "TEST_CLIPS_UNAVAILABLE" } } });
+      };
+      await page.route(clipList, slowClips);
+      try {
+        await page.reload();
+        await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
+        await page.getByText("Couldn’t load previous exports.", { exact: false }).waitFor();
+      } finally {
+        await page.unroute(clipList, slowClips);
+      }
+      await page.reload();
+      await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
+
       // Skeuomorphic surfaces, keyboard focus visibility, and desktop + 375px mobile zero-overflow
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.locator(".sv-root main .skeuo-chassis").first().waitFor({ state: "visible" });
