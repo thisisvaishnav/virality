@@ -340,7 +340,7 @@ export function ConfigurePage({
     if (!trimmed) {
       setYoutubeFailure({
         code: "INVALID_YOUTUBE_URL",
-        message: publisherSourceAvailable ? "Paste a publisher source link or upload a video file below." : "Paste a YouTube link or upload a video file below."
+        message: publisherSourceAvailable ? "Paste an eligible YouTube or publisher link, or upload the original." : "Paste a YouTube link or upload a video file below."
       });
       return;
     }
@@ -723,7 +723,7 @@ export function ConfigurePage({
                   </Typography>
                 </div>
                 <SkeuoBadge variant="neutral" size="sm">
-                  {publisherSourceAvailable ? "Publisher source link or direct upload" : "YouTube link or direct upload"}
+                  {publisherSourceAvailable ? "YouTube, publisher link, or upload" : "YouTube link or direct upload"}
                 </SkeuoBadge>
               </div>
 
@@ -736,21 +736,21 @@ export function ConfigurePage({
               <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
                 <Field
                   htmlFor="configure-source-url"
-                  label={publisherSourceAvailable ? "Publisher source URL" : "YouTube source URL"}
+                  label={publisherSourceAvailable ? "YouTube or publisher source URL" : "YouTube source URL"}
                   className="sv-configure-url-field"
                 >
                   <Input
                     id="configure-source-url"
                     type="url"
                     leadingIcon={<Icon name="link" size={16} />}
-                    placeholder={publisherSourceAvailable ? "Paste an approved publisher source link" : "Paste a YouTube link"}
+                    placeholder={publisherSourceAvailable ? "Paste an eligible YouTube or publisher link" : "Paste a YouTube link"}
                     value={sourceUrl}
                     disabled={youtubeUnavailable}
                     onChange={(event) => setSourceUrl(event.target.value)}
                   />
                 </Field>
                 <SkeuoButton type="submit" variant="tab" size="md" disabled={loadingSource || youtubeUnavailable}>
-                  {loadingSource ? "Inspecting..." : publisherSourceAvailable ? "Load publisher video" : "Load YouTube video"}
+                  {loadingSource ? "Inspecting..." : publisherSourceAvailable ? "Load video" : "Load YouTube video"}
                 </SkeuoButton>
               </form>
 

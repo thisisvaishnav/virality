@@ -18,8 +18,11 @@ import type { ProjectClipsResultDto, ProjectMomentsResultDto, SourceIngestResult
 import { createGoTrueStub } from "../e2e/gotrue-stub.js";
 import { createPgTestContext } from "../helpers/pg-test.js";
 
-const apiBase = "http://127.0.0.1:3098";
-const publisherBase = "https://127.0.0.1:3099";
+const watchLinkProof = process.env.VIRALITY_PUBLISHER_WATCH_LINK_PROOF === "1";
+const apiPort = watchLinkProof ? 3108 : 3098;
+const publisherPort = watchLinkProof ? 3109 : 3099;
+const apiBase = `http://127.0.0.1:${apiPort}`;
+const publisherBase = `https://127.0.0.1:${publisherPort}`;
 const apiKey = "sb_publishable_isolated_publisher_stage";
 const secretKey = "sb_secret_isolated_publisher_stage";
 
@@ -68,7 +71,7 @@ async function main() {
       createReadStream(asset).on("error", () => res.destroy()).pipe(res);
     } catch { res.writeHead(404).end(); }
   });
-  publisher.listen(3099, "127.0.0.1");
+  publisher.listen(publisherPort, "127.0.0.1");
   await once(publisher, "listening");
   const pg = await createPgTestContext(db.href);
   const clock = new SystemClock();
@@ -85,7 +88,7 @@ async function main() {
   const composite = new Hono();
   composite.route("/auth/v1", gotrue.app);
   composite.route("/", instance.app);
-  const app = serve({ fetch: composite.fetch, hostname: "127.0.0.1", port: 3098 });
+  const app = serve({ fetch: composite.fetch, hostname: "127.0.0.1", port: apiPort });
   await once(app, "listening");
   const close = async () => {
     instance.close();
@@ -121,8 +124,12 @@ async function main() {
     const screen = await request("GET", "/dashboard/configure");
     assert.match(await screen.text(), /<html/iu);
     const cold = performance.now();
+    const source = watchLinkProof
+      ? "https://www.youtube.com/watch?v=pubclip0001"
+      : publisherBase + "/releases/pubclip0001.json";
+    if (watchLinkProof) await request("POST", "/api/sources/youtube/inspect", { url: source }, token);
     const pasted = await (await request("POST", "/api/sources/youtube",
-      { url: publisherBase + "/releases/pubclip0001.json" }, token)).json() as SourceIngestResultDto;
+      { url: source }, token)).json() as SourceIngestResultDto;
     const metadataMs = performance.now() - cold;
     const path = "/api/projects/" + pasted.project.id;
     await request("PUT", path + "/config", { ...pasted.config, qualityMode: "more_volume", aspectRatio: "16:9" }, token);
@@ -174,7 +181,7 @@ async function main() {
     const all = (await readdir(directory)).filter(p => !p.endsWith(".m3u8"));
     assert.ok(uhd.length < all.length, "Fetched the entire prepared UHD publisher rendition");
     console.log(JSON.stringify({ verified: true, revision: process.env.VIRALITY_CANDIDATE_REVISION,
-      app: apiBase + "/dashboard/configure", metadataMs, analyzeMs, cachedMs, previewMs, previewBytes, renderAndDownloadMs,
+      app: apiBase + "/dashboard/configure", watchLinkProof, metadataMs, analyzeMs, cachedMs, previewMs, previewBytes, renderAndDownloadMs,
       candidates: result.moments.length + result.weakerMoments.length, transcriptCues: result.transcriptCues.length,
       selectedUhdObjects: uhd.length, totalUhdObjects: all.length, transfers, probe, peakProcessTreeRssKiB, peakScratchBytes, scratchEmpty: true }));
     if (process.env.VIRALITY_PUBLISHER_KEEP_ALIVE === "1") return;
