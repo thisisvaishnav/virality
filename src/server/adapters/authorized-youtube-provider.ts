@@ -10,7 +10,7 @@ import { parseVodHlsIndex, resolveHlsVideoWindow } from "./hls-seek-index.js";
 import { classifyDiscoveryFailure } from "./media-provider-failure.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 import { runLockedMediaCommand } from "./native-render-files.js";
-import { openIndexedAudio } from "./node-youtube-segment.js";
+import { matchesResolution, openIndexedAudio } from "./node-youtube-segment.js";
 import type { YouTubeAudioProvider, YouTubeMomentFormat, YouTubeMomentProvider } from "./node-source-media.js";
 import type { StagedYouTubeIngest, YouTubeMetadataResult } from "./ports.js";
 
@@ -270,12 +270,13 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
         timelineStartSec: selected.startSec, verifyFragmentedInitialization: true as const, parts: [selected.initialization, selected.media].map(p => ({ ...p, url, objectLength, etag })) } };
   }
   const youtubeMomentProvider: YouTubeMomentProvider = {
-    async resolveFormats({ videoId: id, startSec, endSec, signal }) {
+    async resolveFormats({ videoId: id, startSec, endSec, desiredResolution, signal }) {
       const discovered = await lookup(id, signal);
       const allowed = grant(id);
       if (!discovered || !allowed) return null;
       const formats: YouTubeMomentFormat[] = [];
       for (const track of allowed.tracks) {
+        if (desiredResolution && track.kind === "video" && !matchesResolution(track.width, track.height, desiredResolution)) continue;
         const found = discovered.formats.find(f => !f.has_drm && (track.kind === "video"
           ? f.acodec === "none" && mediaCodec(f.vcodec) === track.codec && f.width === track.width && f.height === track.height
           : f.vcodec === "none" && mediaCodec(f.acodec) === track.codec && sameLanguage(f.language, track.language)));

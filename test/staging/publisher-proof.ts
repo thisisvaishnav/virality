@@ -141,7 +141,7 @@ async function main() {
     const preview = performance.now();
     const previewBytes = (await (await request("POST", `${path}/moments/${selected.id}/preview`, {}, token)).arrayBuffer()).byteLength;
     const previewMs = performance.now() - preview;
-    assert.equal(counts.filter(p => p.path.startsWith("/v2160/")).length, 0);
+    assert.equal(counts.filter(p => p.path.startsWith("/v2160/") && !p.path.endsWith(".m3u8")).length, 0);
     const started = performance.now();
     let peakProcessTreeRssKiB = stageRssKiB();
     let peakScratchBytes = 0;

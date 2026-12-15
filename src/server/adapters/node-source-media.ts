@@ -568,6 +568,7 @@ export interface YouTubeMomentProvider {
     videoId: string;
     startSec: number;
     endSec: number;
+    desiredResolution?: SegmentResolution;
     signal: AbortSignal;
   }): Promise<{ videoId: string; formats: readonly YouTubeMomentFormat[] } | null>;
 }
@@ -693,7 +694,7 @@ export function createNodeYouTubeMomentSource(options: {
         }
         let current = null;
         try {
-          current = await options.provider.resolveFormats({ videoId: source.videoId, startSec, endSec, signal });
+          current = await options.provider.resolveFormats({ videoId: source.videoId, startSec, endSec, desiredResolution: request.desiredResolution, signal });
         } catch {
           signal.throwIfAborted();
         }
