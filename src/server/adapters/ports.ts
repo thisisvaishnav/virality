@@ -47,6 +47,7 @@ export interface YouTubeSourcePermission {
 export interface StagedYouTubeIngest {
   metadata: Pick<YouTubeMetadataPort, "inspectUrl">;
   permission: YouTubeSourcePermission;
+  captions?: YouTubeCaptionsPort;
 }
 
 export interface AuthorizedYouTubeSource {
@@ -91,6 +92,20 @@ export interface TranscriptCue {
   text: string;
 }
 
+export interface TranscriptInterval {
+  startSec: number;
+  endSec: number;
+  cues: TranscriptCue[];
+}
+
+export interface YouTubeCaptionsPort {
+  /** Return only verified coverage, including explicitly known silence. Omit unknown intervals. */
+  getCaptions(input: { videoId: string; language: string; signal?: AbortSignal }): Promise<{
+    language: string;
+    intervals: TranscriptInterval[];
+  } | null>;
+}
+
 export interface ScoredCandidate {
   startSec: number;
   endSec: number;
@@ -128,6 +143,8 @@ export interface TranscriptionScoringInput {
   durationMinSec: number;
   durationMaxSec: number;
   cachedCues?: TranscriptCue[];
+  /** Internal, already authorized, complete transcript on the original timeline. */
+  youtubeTranscript?: { durationSec: number; cues: TranscriptCue[] };
   signal?: AbortSignal;
   onProgress?: (fraction: number) => Promise<void>;
 }
@@ -138,6 +155,7 @@ export interface TranscriptionScoringResult {
 }
 
 export interface TranscriptionScoringPort {
+  readonly supportsYouTubeTranscripts?: boolean;
   analyze(input: TranscriptionScoringInput): Promise<TranscriptionScoringResult>;
 }
 

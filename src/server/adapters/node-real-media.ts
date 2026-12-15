@@ -1,6 +1,6 @@
 import type { AppInstance, AppOverrides } from "../app.js";
 import type { PgSql } from "../db/pg-client.js";
-import type { Clock } from "./ports.js";
+import type { Clock, StagedYouTubeIngest } from "./ports.js";
 import { FileSourceMediaStorage, NodeMediaUploadAdapter } from "./node-source-media.js";
 import { makeNodeSourceResolver } from "./node-source-resolver.js";
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
@@ -37,6 +37,7 @@ interface NodeMediaOptions {
   rootDir: string;
   clock?: Clock;
   speechToText?: SpeechToTextPort;
+  stagedYouTube?: StagedYouTubeIngest;
   allow8k?: boolean;
   allow4kExport?: boolean;
   originalUploadMaxBytes?: number;
@@ -59,9 +60,11 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const overrides = {
     mediaGenerationAvailable: true,
     youtubeGenerationAvailable: false,
+    stagedYouTube: options.stagedYouTube,
     allowFixtureIntegrations: false,
     mediaUpload,
     transcriptionScoring: nativeBudget ? {
+      supportsYouTubeTranscripts: analysis.supportsYouTubeTranscripts,
       analyze: (input) => nativeBudget.run(() => analysis.analyze(input), input.signal)
     } : analysis,
     render: nativeBudget ? {

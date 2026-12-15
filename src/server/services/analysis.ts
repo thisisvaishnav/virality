@@ -20,7 +20,9 @@ import type {
   EmailPort,
   ScoredCandidate,
   TranscriptionScoringPort,
-  TranscriptionScoringResult
+  TranscriptionScoringResult,
+  TranscriptInterval,
+  YouTubeCaptionsPort
 } from "../adapters/ports.js";
 import {
   isUuid,
@@ -32,6 +34,8 @@ import {
   type PgQueryable,
   type PgSql
 } from "../db/pg-client.js";
+import type { makeAuthorizedYouTubeSourceLookup } from "../adapters/node-source-resolver.js";
+import { loadYouTubeTranscript } from "./youtube-transcript.js";
 import type { AnalyticsService } from "./analytics.js";
 import { AppError } from "./errors.js";
 import type { JobBillingMeta, LedgerService } from "./ledger.js";
@@ -268,6 +272,13 @@ export interface PreparedAnalysisContext {
   cachedCues: TranscriptCueDto[];
 }
 
+interface StagedYouTubeAnalysis {
+  resolve: ReturnType<typeof makeAuthorizedYouTubeSourceLookup>;
+  captions: YouTubeCaptionsPort;
+}
+
+export type AnalysisOutput = TranscriptionScoringResult & { newCoverage?: TranscriptInterval[] };
+
 export class AnalysisService {
   private readonly pg: PgSql | null;
   private readonly clock: Clock;
@@ -286,7 +297,8 @@ export class AnalysisService {
     ledger: LedgerService,
     analytics: AnalyticsService,
     trial: TrialService,
-    emailPort?: EmailPort
+    emailPort?: EmailPort,
+    private readonly stagedYouTube?: StagedYouTubeAnalysis
   ) {
     this.pg = pg;
     this.clock = clock;
@@ -343,6 +355,27 @@ export class AnalysisService {
     return merged.sort((a, b) => a.startSec - b.startSec);
   }
 
+  usesStagedYouTubeTranscript(sourceKind: PreparedAnalysisContext["source"]["kind"]): boolean {
+    return sourceKind === "youtube" && this.stagedYouTube !== undefined;
+  }
+
+  private async requireAuthorizedYouTube(
+    details: Pick<PreparedAnalysisContext, "project" | "source">,
+    staged: StagedYouTubeAnalysis
+  ) {
+    const source = await staged.resolve({
+      sourceId: details.source.id,
+      accountId: details.project.userId,
+      workspaceId: details.project.workspaceId
+    });
+    if (!source) {
+      throw new AppError(403, "YOUTUBE_NOT_PERMITTED", "This YouTube source is unavailable or no longer approved. Upload the original file to continue.", {
+        fallbackAction: "manual_upload"
+      });
+    }
+    return source;
+  }
+
   async prepareAnalysisContext(input: {
     projectId: string;
     userId: string;
@@ -363,7 +396,9 @@ export class AnalysisService {
       );
     }
 
-    await this.sourceService.assertMediaAvailable(details.source.id, input.userId);
+    const staged = details.source.kind === "youtube" ? this.stagedYouTube : undefined;
+    if (staged) await this.requireAuthorizedYouTube(details, staged);
+    else await this.sourceService.assertMediaAvailable(details.source.id, input.userId);
 
     const effectiveStartSec =
       input.overrides?.timeframeStartSec ?? details.config.timeframeStartSec;
@@ -444,7 +479,7 @@ export class AnalysisService {
     );
     const queueTier = await this.getQueueTierForUser(input.userId);
     const cachedCues =
-      uncoveredSeconds === 0
+      !staged && uncoveredSeconds === 0
         ? await this.getCachedCues(details.source.id, details.config.language)
         : [];
 
@@ -527,8 +562,40 @@ export class AnalysisService {
     context: PreparedAnalysisContext,
     signal?: AbortSignal,
     onProgress?: (fraction: number) => Promise<void>
-  ): Promise<TranscriptionScoringResult> {
-    return this.transcriptionScoring.analyze({
+  ): Promise<AnalysisOutput> {
+    const staged = context.source.kind === "youtube" ? this.stagedYouTube : undefined;
+    let youtubeTranscript: { durationSec: number; cues: TranscriptCueDto[] } | undefined;
+    let newCoverage: TranscriptInterval[] | undefined;
+    if (staged) {
+      signal?.throwIfAborted();
+      const source = await this.requireAuthorizedYouTube(context, staged);
+      const { language, timeframeStartSec: startSec, timeframeEndSec: endSec } = context.config;
+      if (startSec < 0 || endSec <= startSec || endSec > source.durationSec) {
+        throw new AppError(422, "INVALID_TIMEFRAME", "The selected time range is outside the source video.");
+      }
+      const sql = requirePg(this.pg);
+      const rows = await sql<Array<{ start_sec: number; end_sec: number; cues: unknown }>>`
+        SELECT covered_start_sec AS start_sec, covered_end_sec AS end_sec, cues
+        FROM cached_transcripts
+        WHERE source_id = ${context.source.id} AND language = ${language}
+          AND covered_start_sec < ${endSec} AND covered_end_sec > ${startSec}
+        ORDER BY covered_start_sec, covered_end_sec, created_at, id
+      `;
+      const transcript = await loadYouTubeTranscript({
+        source, language, window: { startSec, endSec }, signal, captions: staged.captions,
+        cachedIntervals: rows.map(row => ({ startSec: row.start_sec, endSec: row.end_sec, cues: unwrapJson(row.cues) }))
+      });
+      if (transcript.missingIntervals.length) {
+        throw new AppError(422, "YOUTUBE_TRANSCRIPT_INCOMPLETE", "Captions do not cover the selected time range. Upload the original file to continue.", {
+          missingIntervals: transcript.missingIntervals,
+          fallbackAction: "manual_upload"
+        });
+      }
+      youtubeTranscript = { durationSec: source.durationSec, cues: transcript.cues };
+      newCoverage = transcript.additions;
+    }
+
+    const result = await this.transcriptionScoring.analyze({
       sourceId: context.source.id,
       accountId: context.project.userId,
       workspaceId: context.project.workspaceId,
@@ -544,8 +611,10 @@ export class AnalysisService {
       durationMaxSec: context.config.resolvedDurationMaxSec,
       signal,
       onProgress,
-      cachedCues: context.cachedCues.length > 0 ? context.cachedCues : undefined
+      cachedCues: context.cachedCues.length > 0 ? context.cachedCues : undefined,
+      youtubeTranscript
     });
+    return newCoverage ? { ...result, newCoverage } : result;
   }
 
   async consumeTrialAttemptForContext(
@@ -596,7 +665,7 @@ export class AnalysisService {
     input: {
       jobId: string;
       context: PreparedAnalysisContext;
-      analysisOutput: TranscriptionScoringResult;
+      analysisOutput: AnalysisOutput;
       qualifying: ScoredCandidate[];
       weaker: ScoredCandidate[];
       nowIso: string;
@@ -608,13 +677,13 @@ export class AnalysisService {
     // Deletion and expiry must win over a media result produced while the job was in flight.
     const [activeSource] = await tx<Array<{ id: string }>>`
       SELECT id FROM sources WHERE id = ${context.source.id} AND account_id = ${context.project.userId}
-        AND status = 'ready' AND deleted_at IS NULL
+        AND workspace_id = ${context.project.workspaceId} AND status = 'ready' AND deleted_at IS NULL
         AND (retention_expires_at IS NULL OR retention_expires_at > ${nowIso}::timestamptz)
       FOR UPDATE
     `;
     const [activeProject] = await tx<Array<{ id: string }>>`
       SELECT id FROM projects WHERE id = ${context.project.id} AND account_id = ${context.project.userId}
-        AND source_id = ${context.source.id} AND status NOT IN ('expired', 'deleted') AND deleted_at IS NULL
+        AND workspace_id = ${context.project.workspaceId} AND source_id = ${context.source.id} AND status NOT IN ('expired', 'deleted') AND deleted_at IS NULL
         AND (expires_at IS NULL OR expires_at > ${nowIso}::timestamptz)
       FOR UPDATE
     `;
@@ -678,7 +747,12 @@ export class AnalysisService {
       await persistCandidate(weaker[idx]!, idx + 1, true);
     }
 
-    if (context.uncoveredSeconds > 0 && analysisOutput.cues.length > 0) {
+    const coverage = analysisOutput.newCoverage ?? (
+      context.uncoveredSeconds > 0 && analysisOutput.cues.length > 0
+        ? [{ startSec: context.config.timeframeStartSec, endSec: context.config.timeframeEndSec, cues: analysisOutput.cues }]
+        : []
+    );
+    for (const interval of coverage) {
       await tx`
         INSERT INTO cached_transcripts (
           id, source_id, language, covered_start_sec, covered_end_sec, cues, created_at
@@ -686,9 +760,9 @@ export class AnalysisService {
           ${randomUUID()},
           ${context.source.id},
           ${context.config.language},
-          ${context.config.timeframeStartSec},
-          ${context.config.timeframeEndSec},
-          ${tx.json(toPgJsonValue(analysisOutput.cues))},
+          ${interval.startSec},
+          ${interval.endSec},
+          ${tx.json(toPgJsonValue(interval.cues))},
           ${nowIso}
         )
       `;
@@ -800,7 +874,7 @@ export class AnalysisService {
       }
     });
 
-    let analysisOutput: TranscriptionScoringResult;
+    let analysisOutput: AnalysisOutput;
     try {
       analysisOutput = await this.executeTranscriptionScoring(context);
     } catch (err) {
@@ -873,7 +947,10 @@ export class AnalysisService {
         }
       });
 
+      const transcriptDetails = err instanceof AppError && err.code === "YOUTUBE_TRANSCRIPT_INCOMPLETE"
+        ? err.details : undefined;
       throw new AppError(500, "ANALYSIS_FAILED", failureMessage, {
+        ...(typeof transcriptDetails === "object" && transcriptDetails !== null ? transcriptDetails : {}),
         jobId,
         refundedMinutes: costPreview.billedMinutes
       });
@@ -965,6 +1042,9 @@ export class AnalysisService {
     userId: string
   ): Promise<ProjectMomentsResultDto> {
     const details = await this.sourceService.getProjectDetails(projectId, userId);
+    if (details.source.kind === "youtube" && this.stagedYouTube) {
+      await this.requireAuthorizedYouTube(details, this.stagedYouTube);
+    }
     const sql = requirePg(this.pg);
 
     const jobRows = await sql`

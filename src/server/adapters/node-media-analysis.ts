@@ -122,11 +122,26 @@ function audioCandidates(windows: Window[], min: number, max: number): ScoredCan
 }
 
 export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
+  readonly supportsYouTubeTranscripts = true;
+
   constructor(private readonly options: NodeMediaAnalysisOptions) {}
 
   async analyze(input: TranscriptionScoringInput & Partial<SourceLookup>): Promise<TranscriptionScoringResult> {
     const lookup = { sourceId: input.sourceId, accountId: input.accountId, workspaceId: input.workspaceId };
-    if (input.youtubeVideoId) throw new Error("Local Node mode only analyzes uploaded videos.");
+    if (input.youtubeVideoId) {
+      const transcript = input.youtubeTranscript;
+      if (!transcript) throw new Error("Local Node mode only analyzes uploaded videos without authorized captions.");
+      input.signal?.throwIfAborted();
+      const start = Math.max(0, input.timeframeStartSec);
+      const end = Math.min(input.timeframeEndSec, transcript.durationSec);
+      return {
+        cues: clipCues(transcript.cues, start, end),
+        candidates: selectSentenceCandidates({
+          cues: transcript.cues, timeframeStartSec: start, timeframeEndSec: end,
+          durationMinSec: input.durationMinSec, durationMaxSec: input.durationMaxSec, firstCueMayStartSentence: start === 0
+        })
+      };
+    }
     const source = await this.options.resolveSource(lookup);
     const media = await probe(source.path, source.inputFormat);
     if (!Number.isFinite(source.durationSec) || source.durationSec <= 0) {

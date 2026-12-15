@@ -5,7 +5,7 @@ import type {
   JobStatusResponseDto,
   QueueTier
 } from "../../shared/types.js";
-import type { Clock, TranscriptionScoringResult } from "../adapters/ports.js";
+import type { Clock } from "../adapters/ports.js";
 import {
   isUuid,
   requirePg,
@@ -16,6 +16,7 @@ import {
 import {
   toAnalysisJobDto,
   type AnalysisService,
+  type AnalysisOutput,
   type AnalyzeProjectOverrides
 } from "./analysis.js";
 import type { AnalyticsService } from "./analytics.js";
@@ -589,7 +590,7 @@ export class QueueService {
 
     const delayMs = this.getStageDelayMsForTier(job.queueTier, job.isCongested);
 
-    let analysisOutput: TranscriptionScoringResult | null = null;
+    let analysisOutput: AnalysisOutput | null = null;
     type FilteredCandidates = Awaited<
       ReturnType<AnalysisService["filterAndRankCandidates"]>
     >;
@@ -712,6 +713,7 @@ export class QueueService {
         qualifying
       });
 
+      if (this.analysisService.usesStagedYouTubeTranscript(context.source.kind)) return;
       await this.onAnalysisCompleted?.({
         projectId: context.project.id,
         userId: context.project.userId,

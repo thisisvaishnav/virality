@@ -218,6 +218,7 @@ export function createProjectRoutes(
       : null;
     if (
       ws?.autoGenerateEnabled &&
+      !analysisService.usesStagedYouTubeTranscript(result.source.kind) &&
       !result.project.isTrial &&
       result.moments.length > 0
     ) {

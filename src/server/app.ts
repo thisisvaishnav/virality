@@ -38,6 +38,7 @@ import {
 } from "./adapters/supabase-auth.js";
 import { AnalyticsService } from "./services/analytics.js";
 import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../shared/media-availability.js";
+import { makeAuthorizedYouTubeSourceLookup } from "./adapters/node-source-resolver.js";
 import { AnalysisService } from "./services/analysis.js";
 import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
@@ -165,7 +166,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const mediaUpload = mediaGenerationAvailable
     ? overrides.mediaUpload ?? new StubMediaUploadAdapter()
     : { inspectUpload: async () => unavailableMedia() };
-  const transcriptionScoring = mediaGenerationAvailable
+  const transcriptionScoring: TranscriptionScoringPort = mediaGenerationAvailable
     ? overrides.transcriptionScoring ?? new StubTranscriptionScoringAdapter()
     : { analyze: async () => unavailableMedia() };
   const render: RenderPort = mediaGenerationAvailable
@@ -244,7 +245,11 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics,
     trial,
-    email
+    email,
+    pg && stagedYouTube?.captions && transcriptionScoring.supportsYouTubeTranscripts ? {
+      captions: stagedYouTube.captions,
+      resolve: makeAuthorizedYouTubeSourceLookup(pg, stagedYouTube.permission, () => clock.now())
+    } : undefined
   );
   const queue = new QueueService(
     pg,
