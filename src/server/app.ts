@@ -18,6 +18,7 @@ import type {
   MediaUploadPort,
   RenderPort,
   SocialPublishPort,
+  StagedYouTubeIngest,
   TranscriptionScoringPort,
   YouTubeMetadataPort
 } from "./adapters/ports.js";
@@ -37,7 +38,8 @@ import {
   SupabaseAuthAdminAdapter
 } from "./adapters/supabase-auth.js";
 import { AnalyticsService } from "./services/analytics.js";
-import { MEDIA_UNAVAILABLE_MESSAGE } from "../shared/media-availability.js";
+import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../shared/media-availability.js";
+import { makeAuthorizedYouTubeSourceLookup } from "./adapters/node-source-resolver.js";
 import { AnalysisService } from "./services/analysis.js";
 import { BillingService } from "./services/billing.js";
 import { AppError } from "./services/errors.js";
@@ -112,6 +114,9 @@ export interface AppOverrides {
   assetsFetcher?: AssetsFetcher | null;
   enableDevOutbox?: boolean;
   mediaGenerationAvailable?: boolean;
+  youtubeGenerationAvailable?: false;
+  stagedYouTube?: StagedYouTubeIngest;
+  allowFixtureIntegrations?: false;
   env?: Record<string, string | undefined>;
 }
 
@@ -145,16 +150,23 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     env.NODE_ENV !== "production" ||
     Boolean(overrides.youtubeMetadata && overrides.mediaUpload && overrides.transcriptionScoring && overrides.render)
   );
-  const youtubeMetadata = mediaGenerationAvailable
+  const youtubeGenerationAvailable = mediaGenerationAvailable && overrides.youtubeGenerationAvailable !== false;
+  const stagedYouTube = env.NODE_ENV !== "production" && mediaGenerationAvailable && !youtubeGenerationAvailable
+    ? overrides.stagedYouTube : undefined;
+  const unavailableYouTube = (): never => {
+    if (!mediaGenerationAvailable) return unavailableMedia();
+    throw new AppError(503, "YOUTUBE_CLIPPING_UNAVAILABLE", YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE, { manualUploadFallback: true });
+  };
+  const youtubeMetadata = youtubeGenerationAvailable
     ? overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter()
-    : { inspectUrl: async () => unavailableMedia() };
+    : { inspectUrl: async () => unavailableYouTube() };
   const mediaUpload = mediaGenerationAvailable
     ? overrides.mediaUpload ?? new StubMediaUploadAdapter()
     : { inspectUpload: async () => unavailableMedia() };
-  const transcriptionScoring = mediaGenerationAvailable
+  const transcriptionScoring: TranscriptionScoringPort = mediaGenerationAvailable
     ? overrides.transcriptionScoring ?? new StubTranscriptionScoringAdapter()
     : { analyze: async () => unavailableMedia() };
-  const render = mediaGenerationAvailable
+  const render: RenderPort = mediaGenerationAvailable
     ? overrides.render ?? new StubRenderAdapter()
     : { renderClip: async () => unavailableMedia() };
   const email = overrides.email ?? new StubEmailAdapter(clock);
@@ -162,7 +174,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const billing = overrides.billing ?? new StubBillingAdapter();
 
   const pg = overrides.pg ?? null;
-  const allowFixtureIntegrations = env.NODE_ENV !== "production" && !overrides.assetsFetcher;
+  const allowFixtureIntegrations = overrides.allowFixtureIntegrations !== false &&
+    env.NODE_ENV !== "production" && !overrides.assetsFetcher;
   const providerAvailability = {
     billing: allowFixtureIntegrations || !(billing instanceof StubBillingAdapter),
     socialPublishing: allowFixtureIntegrations || !(socialPublish instanceof StubSocialPublishAdapter)
@@ -218,7 +231,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     workspaces,
     ledger,
     analytics,
-    trial
+    trial,
+    stagedYouTube
   );
   const analysis = new AnalysisService(
     pg,
@@ -228,7 +242,12 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics,
     trial,
-    email
+    email,
+    pg && stagedYouTube?.captions && transcriptionScoring.supportsYouTubeTranscripts ? {
+      captions: stagedYouTube.captions,
+      audio: stagedYouTube.audio,
+      resolve: makeAuthorizedYouTubeSourceLookup(pg, stagedYouTube.permission, () => clock.now())
+    } : undefined
   );
   const queue = new QueueService(
     pg,
@@ -247,7 +266,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics,
     trial,
-    workspaces
+    analysis.getCachedCues.bind(analysis),
+    workspaces,
+    Boolean(stagedYouTube && render.authorizeYouTubeSource)
   );
   queue.setOnAnalysisCompleted(
     async ({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
@@ -355,12 +376,18 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   // Reject before parsing an upload, creating a project, editing a clip, or reserving minutes.
   // Unavailable adapters above also protect any work already queued on this deployment.
+  if (!youtubeGenerationAvailable) {
+    app.post("/api/public/youtube-metadata", () => unavailableYouTube());
+    if (!stagedYouTube) {
+      for (const route of ["/api/sources/youtube/inspect", "/api/sources/youtube"]) {
+        app.post(route, () => unavailableYouTube());
+      }
+    }
+  }
   if (!mediaGenerationAvailable) {
     const mediaPostRoutes = [
-      "/api/public/youtube-metadata",
-      "/api/sources/youtube/inspect",
-      "/api/sources/youtube",
       "/api/sources/upload",
+      "/api/sources/upload-original",
       "/api/projects/:id/analyze",
       "/api/projects/:id/render",
       "/api/clips/:id/retry"
@@ -380,6 +407,11 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       providerAvailability,
       supabaseConfig,
       mediaGenerationAvailable,
+      youtubeGenerationAvailable,
+      authorizedYouTubeGenerationAvailable: Boolean(stagedYouTube && render.authorizeYouTubeSource),
+      publisherSourceAvailable: Boolean(stagedYouTube?.resolveSourceUrl && render.authorizeYouTubeSource),
+      originalUploadMaxBytes: source.maxOriginalUploadBytes,
+      export4kAvailable: render.supports4k,
       pg,
       clock
     })

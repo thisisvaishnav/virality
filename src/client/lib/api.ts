@@ -49,8 +49,9 @@ import type {
   YouTubeInspectResultDto,
   YouTubeMetadataPreviewDto
 } from "../../shared/types.js";
+import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import { buildRequestHeaders } from "./auth-helpers.js";
-import { getCurrentAccessToken } from "./supabase.js";
+import { fetchPublicConfig, getCurrentAccessToken } from "./supabase.js";
 
 const DEVICE_ID_STORAGE_KEY = "virality_device_id";
 
@@ -98,7 +99,7 @@ export class ApiClientError extends Error {
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function request(url: string, init?: RequestInit): Promise<Response> {
   const isFormData =
     typeof FormData !== "undefined" && init?.body instanceof FormData;
   const deviceId = getClientDeviceId();
@@ -145,7 +146,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiClientError(res.status, code, message, details);
   }
 
-  return (await res.json()) as T;
+  return res;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  return (await (await request(url, init)).json()) as T;
 }
 
 export const api = {
@@ -424,12 +429,30 @@ export const api = {
     });
   },
 
-  uploadSource(input: {
+  async uploadSource(input: {
     file: File;
     durationHintSec?: number;
     workspaceId?: string;
     resumePending?: boolean;
   }): Promise<SourceIngestResultDto> {
+    const originalMax = input.file.size > MULTIPART_UPLOAD_MAX_BYTES
+      ? await fetchPublicConfig().then((config) => config.originalUploadMaxBytes)
+      : undefined;
+    if (input.file.size > MULTIPART_UPLOAD_MAX_BYTES) {
+      if (originalMax === undefined || input.file.size > originalMax) {
+        throw new ApiClientError(413, "FILE_TOO_LARGE", "That video exceeds the original upload size limit.");
+      }
+      return requestJson<SourceIngestResultDto>("/api/sources/upload-original", {
+        method: "POST",
+        body: input.file,
+        headers: {
+          "content-type": "application/octet-stream",
+          "x-virality-upload-name": encodeURIComponent(input.file.name),
+          "x-virality-upload-size": String(input.file.size),
+          ...(input.workspaceId ? { "x-virality-workspace": input.workspaceId } : {})
+        }
+      });
+    }
     const formData = new FormData();
     formData.append("file", input.file);
     if (input.durationHintSec !== undefined) {
@@ -554,6 +577,11 @@ export const api = {
     );
   },
 
+  async previewYouTubeMoment(projectId: string, momentId: string, signal: AbortSignal): Promise<Blob> {
+    const url = `/api/projects/${encodeURIComponent(projectId)}/moments/${encodeURIComponent(momentId)}/preview`;
+    return (await request(url, { method: "POST", signal })).blob();
+  },
+
   updateMoment(
     projectId: string,
     momentId: string,
@@ -596,7 +624,7 @@ export const api = {
 
   renderProjectClips(
     projectId: string,
-    payload?: { momentIds?: string[]; topN?: number }
+    payload?: { momentIds?: string[]; topN?: number; resolution?: "2160p" }
   ): Promise<ProjectClipsResultDto> {
     return requestJson<ProjectClipsResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/render`,

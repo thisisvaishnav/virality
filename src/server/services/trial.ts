@@ -127,6 +127,12 @@ function isNearDuplicateCandidate(a: ScoredCandidate, b: ScoredCandidate): boole
  * Owns free-trial eligibility, email + device/IP abuse guards, 10-minute source cap,
  * 3-clip diversity selection, locked capability checks, and 24-hour expiry transitions.
  */
+function trialAttemptUsed(): AppError {
+  return new AppError(403, "TRIAL_ATTEMPT_USED",
+    "Free trial allows one clip-discovery attempt per account. Upgrade to Pro or Agency for monthly processing minutes.",
+    { feature: "trial_used" });
+}
+
 export class TrialService {
   private readonly pg: PgSql | null;
   private readonly clock: Clock;
@@ -359,19 +365,29 @@ export class TrialService {
 
     if (expiredProjects.length > 0) {
       const projectIds = expiredProjects.map((r) => r.id);
-      const sourceIds = expiredProjects.map((r) => r.source_id);
-      await q`
-        UPDATE projects
-        SET status = 'expired'
-        WHERE id = ANY(${projectIds}::uuid[])
-          AND status NOT IN ('deleted', 'expired')
+      const expired = await q<Array<{ source_id: string }>>`
+        UPDATE projects p SET status = 'expired'
+        WHERE p.id = ANY(${projectIds}::uuid[])
+          AND p.is_trial AND p.status NOT IN ('deleted', 'expired')
+          AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = p.account_id AND a.plan = 'free_trial')
+          AND (p.expires_at <= ${nowIso}::timestamptz OR EXISTS (
+            SELECT 1 FROM trial_guards tg
+            WHERE tg.account_id = p.account_id AND tg.trial_expires_at <= ${nowIso}::timestamptz
+          ))
+        RETURNING p.source_id
       `;
-      await q`
-        UPDATE sources
-        SET status = 'expired'
-        WHERE id = ANY(${sourceIds}::uuid[])
-          AND status NOT IN ('deleted', 'expired')
-      `;
+      if (expired.length > 0) {
+        const sourceIds = expired.map((r) => r.source_id);
+        await q`
+          UPDATE sources s SET status = 'expired'
+          WHERE s.id = ANY(${sourceIds}::uuid[])
+            AND s.status NOT IN ('deleted', 'expired')
+            AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.plan = 'free_trial')
+            AND EXISTS (
+              SELECT 1 FROM projects p WHERE p.source_id = s.id AND p.is_trial AND p.status = 'expired'
+            )
+        `;
+      }
     }
 
     // Paid retention enforcement:
@@ -445,6 +461,7 @@ export class TrialService {
     userId: string;
     selectedDurationSec: number;
     fingerprint?: RequestFingerprint;
+    allowUsedAttempt?: boolean;
   }): Promise<void> {
     const account = await this.getAccountPlanRow(input.userId);
     if (!account || account.plan !== "free_trial") {
@@ -480,14 +497,7 @@ export class TrialService {
       );
     }
 
-    if (guard.attempt_used_at !== null) {
-      throw new AppError(
-        403,
-        "TRIAL_ATTEMPT_USED",
-        "Free trial allows one clip-discovery attempt per account. Upgrade to Pro or Agency for monthly processing minutes.",
-        { feature: "trial_used" }
-      );
-    }
+    if (!input.allowUsedAttempt && guard.attempt_used_at !== null) throw trialAttemptUsed();
 
     const conflict = await this.findConflictingConsumedGuard({
       emailNormalized: guard.email_normalized,
@@ -527,6 +537,7 @@ export class TrialService {
       projectId: string;
       sourceId: string;
       fingerprint?: RequestFingerprint;
+      requireUnused?: boolean;
     },
     queryable?: PgQueryable
   ): Promise<void> {
@@ -543,6 +554,7 @@ export class TrialService {
         account.owner_email,
         input.fingerprint
       );
+      if (input.requireUnused && guard.attempt_used_at !== null) throw trialAttemptUsed();
       const now = this.clock.now();
       const nowIso = now.toISOString();
       const expiresAt = new Date(
@@ -613,19 +625,27 @@ export class TrialService {
         WHERE account_id = ${input.userId}
       `;
 
-      if (isUuid(input.projectId)) {
-        await q`
-          UPDATE projects
-          SET expires_at = NULL
-          WHERE id = ${input.projectId} AND account_id = ${input.userId}
-        `;
-      }
-
+      // A failed attempt restores trial eligibility, not indefinite retention
+      // of an actual source file. Keep the original upload deadline.
       if (isUuid(input.sourceId)) {
         await q`
           UPDATE sources
-          SET retention_expires_at = NULL
+          SET retention_expires_at = CASE
+            WHEN file_path LIKE 'media:%' THEN created_at + make_interval(hours => ${FREE_TRIAL_LIMITS.retentionHours}::int)
+            ELSE NULL
+          END
           WHERE id = ${input.sourceId} AND account_id = ${input.userId}
+        `;
+      }
+
+      if (isUuid(input.projectId)) {
+        await q`
+          UPDATE projects p
+          SET expires_at = (
+            SELECT s.retention_expires_at FROM sources s
+            WHERE s.id = p.source_id AND s.account_id = p.account_id AND s.file_path LIKE 'media:%'
+          )
+          WHERE p.id = ${input.projectId} AND p.account_id = ${input.userId}
         `;
       }
     };
@@ -871,11 +891,11 @@ export class TrialService {
       return;
     }
 
-    if (input.requestedResolution === "1080p") {
+    if (input.requestedResolution === "1080p" || input.requestedResolution === "2160p") {
       throw new AppError(
         403,
         "TRIAL_UPGRADE_REQUIRED",
-        "1080p HD export requires Pro or Agency. Free trial exports 720p watermarked clips.",
+        "Higher-resolution exports require Pro or Agency. Free trial exports 720p watermarked clips.",
         { feature: "resolution_1080p" }
       );
     }

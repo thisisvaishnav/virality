@@ -14,3 +14,276 @@
 - For the Node entry point and schema setup, configure `DATABASE_URL`. Do not use the `:6543` transaction pooler. Run `pnpm db:setup` only against the intended database. The `--reset` option drops application tables.
 - Check `GET /api/health` and then `GET /api/public/config`. Liveness does not prove that the database, media ingestion, checkout, or publishing works. See [Deployment availability](business-rules.md#deployment-availability) for the current capability gates.
 - Use `TEST_DATABASE_URL` for the local integration and browser suites. For `pnpm test:live`, set `DATABASE_URL` and Supabase settings to an isolated project. The live smoke test applies schema and creates a temporary identity. Never point it at production.
+
+## Local Node upload (opt-in)
+
+The Cloudflare Worker does not run FFmpeg or Whisper. Keep its media, billing
+and publishing gates disabled until the real hosted integrations are verified.
+The local Node process runs on loopback only and refuses native mode when
+`NODE_ENV=production`. Native mode accepts original video uploads; it does not
+offer YouTube clipping or use fixture checkout/publishing.
+
+Install FFmpeg with the subtitles filter, ffprobe, and whisper.cpp. Use a local
+Whisper model you can read and a private media directory (mode 0700). For example,
+on macOS put the Homebrew `ffmpeg-full` binaries first on your path:
+
+~~~sh
+export PATH="/opt/homebrew/opt/ffmpeg-full/bin:$PATH"
+export WHISPER_BIN=whisper-cli
+export WHISPER_MODEL_PATH="/absolute/path/to/ggml-base.en.bin"
+export VIRALITY_MEDIA_ROOT="/absolute/path/to/private-local-media"
+VIRALITY_MEDIA_MODE=node pnpm dev
+~~~
+
+The process rejects non-loopback app, database, and Supabase URLs in native mode. Upload a valid MP4, MOV or
+WebM from Configure (50 MiB maximum); browser previews and production deployment
+configuration do not enable processing. Source files use private opaque names.
+The local job process handles the timed transcript, moment suggestions and video
+export without a third-party API.
+
+With an isolated PostgreSQL test database and Chromium, set
+`VIRALITY_STT_SAMPLE` to a local MP4 with at least 90 seconds of English speech
+and run:
+
+~~~sh
+VIRALITY_REAL_MEDIA_TESTS=1 VIRALITY_REAL_STT=1 pnpm check
+VIRALITY_REAL_STT=1 pnpm test:e2e --skip-build real-speech-upload
+~~~
+
+The browser test uploads a bounded extract, checks a timed transcript and trim,
+then decodes the downloaded MP4 locally. It does not contact YouTube or prove
+a hosted production worker.
+
+## Hosted native exports (upload-only)
+
+Run the Node app on a dedicated Linux host behind an HTTPS reverse proxy.
+This is a **different runtime** from the existing Cloudflare Worker; do not
+route production traffic to it until a private staging deployment has passed.
+Keep the managed Worker’s capability flags unchanged. The hosted Node profile
+does not enable YouTube import, Dodo checkout or social publishing.
+
+Use one replica and a direct PostgreSQL connection, not a transaction pooler.
+Prepare a separate staging database and real staging Supabase Auth, provision
+the project schema with `pnpm db:setup` (never `--reset` on existing data), and
+configure the Supabase Site URL and auth redirect allowlist for the staging
+origin. Back up and monitor PostgreSQL and the dedicated media volume. Run
+the service as an unprivileged user; place `VIRALITY_MEDIA_ROOT` on a mounted,
+private, writable volume owned by that user (mode 0700) before starting. Only
+use a trusted reverse proxy on the same host; the app binds loopback. The
+PostgreSQL startup lease rejects a second worker using the same DB. An abruptly
+interrupted analysis is requeued without reserving minutes again. Pending
+renders recover before the service begins accepting requests.
+
+Install from the lockfile, build with `pnpm build`, and run the same source
+revision under a service supervisor. Install Node 22+, FFmpeg with libass,
+ffprobe, whisper.cpp and a verified model, just as described above.
+Keep all settings in the host's private secret store / restricted environment
+file; never use a committed environment file. The production profile checks:
+
+- `NODE_ENV=production`, `VIRALITY_MEDIA_MODE=hosted`, and a loopback app port,
+  for example `PORT=3000`.
+- `APP_URL` and `SUPABASE_URL` are HTTPS origins. Set private
+  `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`. Use the staging project
+  for staging; production test runs must never use staging fixtures.
+- `DATABASE_URL` uses a directly reachable server with
+  `?sslmode=verify-full`; install the database trust root if needed. Do not
+  disable certificate checks or put secrets in command arguments or logs.
+- `VIRALITY_MEDIA_ROOT` exists before the process starts; `WHISPER_BIN` and
+  `WHISPER_MODEL_PATH` point to the native binary and checked model.
+  Whisper uses at most four threads and never more than the process CPU
+  affinity allows. Set `WHISPER_THREADS=2` on a two-vCPU worker if your
+  supervisor limits CPU by quota rather than affinity. Set it to a lower
+  value only if your own measurements show lower overall job latency.
+- A supervisor runs `node --import tsx src/server/index.ts` from the built
+  checkout and gives it at least 25 seconds to stop before forced termination.
+  Set storage, CPU and memory quotas and monitor free space, active jobs and
+  process restarts. Use an HTTPS proxy with a multipart body cap slightly
+  above 50 MiB (e.g. 52 MiB), and rate-limit account and upload traffic.
+
+Before exposing the service, confirm the media volume is mounted, run the
+browser flow against isolated staging with real sign-in, verify captions/playback,
+restart during processing and after rendering, and verify that another account
+cannot download the clip. Then test a representative longer video inside the
+upload cap. Confirm the provider gates are off and the Node backend does not
+serve a development outbox. Check queue health and disk/CPU limits under
+representative load. Run the public stage health checks before switching any
+traffic. The Cloudflare Worker remains the fallback; don't share its database
+with an independently deployed staging server.
+
+
+### Optional large original uploads (isolated native worker)
+
+Leave `VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES` unset by default. Set a byte
+limit deliberately (at most 16 GiB) only on a privately tested native worker.
+For example, `7516192768` allows files up to 7 GiB. This does not change the
+50 MiB limit on ordinary multipart requests. For larger files, Configure uses
+an authenticated binary request only when the native worker advertises this
+cap. The request streams directly to the private source-media directory.
+Only one original upload can acquire the worker's ingest slot; no second
+large body is stored while it is busy. The worker requires the declared byte
+count to match, reserves at least 1 GiB available headroom at admission, and
+caps transfer time at 30 minutes. This is not a filesystem quota: check all
+other writers, retention expiry, and free space on the mounted private volume.
+Unfinished original uploads are not resumable with this transport. The worker
+does not fetch a URL submitted by the browser and does not open YouTube import.
+
+The HTTPS reverse proxy must not spool large request bodies. For example,
+configure Nginx specifically for the original endpoint:
+
+~~~nginx
+location = /api/sources/upload-original {
+    client_max_body_size 7g;
+    client_body_timeout 60s;
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
+    proxy_read_timeout 31m;
+    proxy_pass http://127.0.0.1:3000;
+}
+~~~
+
+Make the proxy's body-size cap agree with the configured worker cap, and
+ensure existing authentication, TLS, logging and rate limits also cover
+this exact endpoint. Enabling the native original route opens a 31-minute
+loopback HTTP request timeout (headers still have a 60-second deadline);
+enforce client-body idle and size limits at the proxy for all routes. The app does not require the Content-Length header but
+validates it when present and always counts the streamed body. Only send an
+original you are authorized to process. Test slow or aborted clients, limited
+storage, and memory use under your actual reverse proxy before rollout.
+
+### Private high-resolution staging gate
+
+Set `VIRALITY_ENABLE_8K=1` only on the isolated native worker after the high-resolution tests pass. With it enabled, Virality probes real video tracks (not attached artwork), prefers the largest track within 36 million pixels and 8192 pixels per edge, and renders the selected interval from the retained original. It still applies the existing output plan: vertical 1080p for paid exports, 720p watermarked for trials. The native worker serializes analysis and rendering in this mode. For tracks above DCI 4K, FFmpeg uses a single input decoder thread. Export and detector timeouts are unchanged.
+
+To proof-test intake, set `VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES=536870912` and pass a locally authorized video with spoken audio over 50 MiB via `VIRALITY_E2E_ORIGINAL_FILE`. The browser test checks the streaming endpoint, hashes stored bytes against the input, and then checks discovery, captions, a playable export, and restart recovery. Use the disposable staging database and environment above, not a live account. The limit is opt-in; regular multipart uploads remain capped at 50 MiB. Start with a limit well below the disk quota, configure the reverse proxy to stream (not buffer) the original request body, and enforce its idle limits. Allow enough time for actual upstream client speeds within the documented hard deadline.
+
+Range experiments are not a public media-fetch route. Only test immutable, explicitly approved provider objects. Preflight an exact 206 range response, pin a strong object validator, and cap total bytes including repeated reads and preroll. If the origin cannot prove stable byte ranges, use a single bounded private spool only if the source and quota permit; otherwise stop and request the original file. Do not relax the native media parser's network restrictions.
+
+### Opt-in 4K clip export
+
+Set `VIRALITY_ENABLE_4K_EXPORTS=1` on an isolated native worker to test the
+**Export current moment in 4K** option on Project Review. It makes a separate
+2160p-class MP4 for one Pro or Agency moment at a time, up to 60 seconds, and
+does not replace the standard 1080p clip or change the 720p trial. A 4K or
+higher original must be available. Portrait output is 2160×3840; cropping may
+reduce the usable source detail. The existing output byte cap remains in
+place and ordinary media jobs share a single native lane on an 8K/4K-enabled worker.
+On Linux, 4K has a separate host-wide lane guarded by `flock`, with one slot by
+default. Set `VIRALITY_4K_MAX_CONCURRENT` (1–4) only on dedicated staging after
+measuring its headroom; all workers sharing the host must agree. To change an
+initialized host's value, stop all workers first and remove only the
+`limit` configuration file; do not remove lock files. Hosted Linux workers use
+`/run/lock/virality-host-4k-v1` outside service-private temporary directories.
+Provision this directory for the common worker account if necessary and
+keep it on a shared host mount. Local Linux uses
+`/tmp/virality-host-4k-v1`. Non-Linux development keeps a single 4K slot per worker.
+
+Before upgrading an existing **staging** database, run the repository's
+idempotent `pnpm db:setup` (never `--reset`) against that database. It adds
+private clip render-revision metadata and its lookup index. No export
+storage migration is needed for the tested path: finished MP4s remain in
+the existing private Postgres byte store, at most 64 MiB per export.
+Larger exports would need a separate output-storage design.
+
+The startup and periodic cleanup sweep only the private render scratch root.
+It removes hour-old, unlocked render directories and leaves uploads and saved
+clips alone. A crashed remote export is marked failed rather than silently
+restarted with a new transfer budget. An explicit retry is a new bounded
+attempt.
+Do not enable it on the public worker until staging has verified resource
+usage and downloads on the intended hardware. This does not enable fetching
+from YouTube or affect uploaded-original retention.
+
+### On-demand YouTube review preview (isolated staging)
+
+Review lists scored moments without waiting for media or previous exports.
+In the injected authorized YouTube configuration, selecting **Preview
+moment** requests up to the first 60 seconds of that moment from verified
+360p/480p tracks. This source preview is watermarked; it is not the final
+vertical cut. The worker caps the input at 16 MiB and the response at 8 MiB,
+with a 30-second total deadline, and never falls back to the complete
+original. Preview bytes are returned privately and are not retained or
+charged as processing minutes. A missing index or quality is shown in
+Review, with manual upload as the fallback. Standard and explicit 4K
+exports retain their existing worker and plan limits.
+
+### Authorized indexed acquisition (native staging only)
+
+The candidate provider has no built-in demo video. Its operator-managed
+catalog is the permission boundary, not a list submitted by the user.
+A signed-in workspace member can paste an eligible public link in
+Configure. The anonymous metadata endpoint remains off, and the public
+worker does not enable this path. Use only sources the service is
+authorized to access and transform.
+
+Use `VIRALITY_MEDIA_MODE=staging` with `NODE_ENV=staging` on a private
+worker, or `VIRALITY_MEDIA_MODE=node` with the loopback dev stack.
+The hosted staging mode still requires the existing verified HTTPS,
+PostgreSQL TLS and private media directory checks. Set these absolute
+paths:
+
+- `VIRALITY_AUTHORIZED_YOUTUBE_CATALOG`: a small trusted JSON file, not
+  group/world-writable. It is read at worker startup; restart this
+  isolated worker to apply catalog edits. Grants expire without restart.
+- `VIRALITY_YTDLP_BIN` and `VIRALITY_DENO_BIN`: separately verified,
+  pinned executables. FFmpeg and FFprobe must still be on PATH.
+- `VIRALITY_ENABLE_4K_EXPORTS=1` and
+  `VIRALITY_4K_MAX_CONCURRENT=1` for the low-memory host.
+
+The catalog declares exact HTTPS `origins`, and `sources` with
+`videoId`, `durationSec`, `permittedUntil`, and `tracks`. The tracks
+are independently normalized video (AV1, VP9, or H.264/AVC, with real
+width and height) or audio (AAC or Opus, with language). A track's
+`windows` contain `startSec`, `endSec`, and an exact `range` with
+`url`, `offset`, `length`, `objectLength`, and `inputFormat`
+(`mov` or `matroska`). Instead of one range, the trusted index may
+supply an ordered `parts` array with the initialization and media
+pieces needed to assemble that zero-based track. Each part has the
+same four transport fields. `wholeSegment: true` permits HTTP 200
+only for exactly pre-sized fragment objects; other parts require an
+exact HTTP 206. Whole logical video windows are prohibited.
+
+Declare verified caption `intervals` including known silence, or
+supply optional `audioExcerpts` with AAC/Opus codec, language,
+`bitrateKbps`, and independently normalized, exactly indexed audio
+windows. Media is never acquired for a cached, fully covered
+analysis. A missing precise audio index fails rather than reading
+the original. yt-dlp discovers current format IDs, types and
+languages without downloading. An index must be supplied by the
+authorized media publisher; the candidate does not demux arbitrary
+YouTube DASH/HLS manifests into normalized ranges.
+
+The existing stream validator checks assembled media codec,
+orientation and timeline, and FFmpeg only receives local paths.
+An authorized staging worker emits aggregate input and socket counts
+for previews and selected exports, including bounded retry traffic.
+No URL or account identifier is emitted. This is not a wire-byte
+meter; TCP/TLS framing and discovery metadata are outside those
+counts. Keep ordinary Pro/Agency output at 1080p. The staging 4K
+action is explicit and incompatible sources fail before export.
+
+#### Automatically indexed publisher tracks
+
+An authorized catalog track may now declare `playlist: { url }` in place
+of manual `windows`. This path supports closed, non-encrypted HLS VOD
+playlists with a single fMP4 initialization map, known independent
+segments, and no discontinuities. A publisher may attest
+`independentSegments: true` when the trusted master manifest declares
+it. The worker parses timeline/byte ranges and probes lengths only for
+selected objects (at most three HEAD requests in flight). It validates
+actual fragment timestamps and keyframes before remuxing to local zero.
+Late media, initialization, expected origins and exact response sizes
+remain subject to the existing media/socket meter.
+
+For immutable fragmented MP4, `mp4Index` accepts an authorized object
+URL, exact object length, strong ETag, and publisher-provided
+`initialization` and `index` byte coordinates. The worker reads the small
+SIDX itself, plans the selected media range, pins the ETag on subsequent
+reads, and validates the init structure, codec, timeline and keyframe.
+Unknown SAP types, invalid timelines and changed validators fail closed.
+These entry points remove hand-prepared per-moment windows, not the
+requirement for an approved publisher and track descriptor. Arbitrary
+DASH MPD parsing and live YouTube origin indexing are not enabled.
+
+Set `VIRALITY_FFMPEG_THREADS=2` for the tested two-vCPU staging
+configuration (valid values 1–4). The 4K lane defaults to one job and
+larger-than-DCI-4K input still caps the decoder at one thread.

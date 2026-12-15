@@ -22,7 +22,8 @@ import {
 const renderProjectBodySchema = z
   .object({
     momentIds: z.array(z.string().min(1)).optional(),
-    topN: z.number().int().min(1).max(20).optional()
+    topN: z.number().int().min(1).max(20).optional(),
+    resolution: z.literal("2160p").optional()
   })
   .optional();
 
@@ -205,6 +206,23 @@ export function createProjectRoutes(
       return c.json(queued, 202);
     }
 
+    if (queueService && analysisService.hasStagedYouTubeAudio) {
+      const { source } = await sourceService.getProjectAndSource(projectId, auth.user.id);
+      if (analysisService.usesStagedYouTubeAudio(source.kind)) {
+        // Synchronous callers share the same durable job and ledger as the dashboard.
+        const accepted = await queueService.enqueueJob({ projectId, userId: auth.user.id, overrides, fingerprint });
+        const job = await queueService.waitForStagedAnalysis(accepted.job, c.req.raw.signal);
+        if (job.status === "failed") {
+          const failure = job.failureReason ?? "Processing failed unexpectedly.";
+          throw new AppError(500, "ANALYSIS_FAILED", failure, {
+            jobId: job.id, refundedMinutes: job.billedMinutes,
+            ...(failure.includes("Upload the original file") ? { fallbackAction: "manual_upload" } : {})
+          });
+        }
+        return c.json(await analysisService.getProjectMoments(projectId, auth.user.id, job.id), 201);
+      }
+    }
+
     const result = await analysisService.analyzeProject({
       projectId,
       userId: auth.user.id,
@@ -217,6 +235,7 @@ export function createProjectRoutes(
       : null;
     if (
       ws?.autoGenerateEnabled &&
+      !analysisService.usesStagedYouTubeTranscript(result.source.kind) &&
       !result.project.isTrial &&
       result.moments.length > 0
     ) {
@@ -234,7 +253,18 @@ export function createProjectRoutes(
     const auth = c.get("auth");
     const projectId = c.req.param("id");
     const result = await analysisService.getProjectMoments(projectId, auth.user.id);
-    return c.json(result, 200);
+    return c.json({ ...result, ...(renderService.canPreviewYouTubeMoment(result.source)
+      ? { youtubeMomentPreviewAvailable: true } : {}) }, 200);
+  });
+
+  router.post("/:id/moments/:momentId/preview", async (c) => {
+    const { user } = c.get("auth");
+    const review = await analysisService.getProjectMoments(c.req.param("id"), user.id);
+    const bytes = await renderService.previewYouTubeMoment(review, c.req.param("momentId"), user.id, c.req.raw.signal);
+    return c.body(Uint8Array.from(bytes), 200, {
+      "Content-Type": "video/mp4",
+      "Cache-Control": "private, no-store"
+    });
   });
 
   router.patch("/:id/moments/:momentId", async (c) => {
@@ -301,7 +331,8 @@ export function createProjectRoutes(
       projectId,
       userId: auth.user.id,
       momentIds: parsed.data?.momentIds,
-      topN: parsed.data?.topN
+      topN: parsed.data?.topN,
+      resolution: parsed.data?.resolution
     });
     return c.json(result, 202);
   });

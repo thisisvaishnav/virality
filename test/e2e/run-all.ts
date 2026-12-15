@@ -87,6 +87,16 @@ async function main(): Promise<void> {
       }
     ];
 
+    if (process.env.VIRALITY_REAL_MEDIA_TESTS === "1") {
+      const { runRealClippingE2e } = await import("./real-clipping.e2e.js");
+      suites.push({ name: "real-clipping", run: () => runRealClippingE2e(browser) });
+    }
+
+    if (process.env.VIRALITY_REAL_STT === "1") {
+      const { runRealSpeechUploadE2e } = await import("./real-speech-upload.e2e.js");
+      suites.push({ name: "real-speech-upload", run: () => runRealSpeechUploadE2e(browser) });
+    }
+
     const filters = args
       .filter((arg) => arg !== "--skip-build")
       .map((arg) => arg.trim().toLowerCase())

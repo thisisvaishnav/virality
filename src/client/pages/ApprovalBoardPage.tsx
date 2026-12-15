@@ -439,6 +439,7 @@ export function ApprovalBoardPage() {
                                     className="sv-board-status-select"
                                     data-testid={`board-status-select-${clip.id}`}
                                     value={clip.approvalStatus}
+                                    disabled={clip.approvalStatus === "scheduled" || clip.approvalStatus === "published"}
                                     onChange={(event) =>
                                       void handleStatusChange(
                                         clip,
@@ -448,7 +449,7 @@ export function ApprovalBoardPage() {
                                     options={APPROVAL_STATUSES.map((opt) => ({
                                       value: opt,
                                       label: STATUS_LABELS[opt],
-                                      disabled: !canPublish && (opt === "scheduled" || opt === "published")
+                                      disabled: opt === "scheduled" || opt === "published"
                                     }))}
                                   />
                                 </label>

@@ -55,7 +55,7 @@ export function toSourceDto(raw: unknown, nowMs: number): SourceDto {
     title: row.title,
     thumbnailUrl: row.thumbnail_url,
     durationSec: row.duration_sec,
-    filePath: row.file_path,
+    filePath: row.file_path?.startsWith("media:") ? null : row.file_path,
     status: row.status,
     failureCode: row.failure_code,
     failureReason: row.failure_reason,

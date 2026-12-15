@@ -21,8 +21,10 @@ import type {
   Clock,
   MediaUploadInput,
   MediaUploadPort,
+  StagedYouTubeIngest,
   YouTubeFailureCode,
-  YouTubeMetadataPort
+  YouTubeMetadataPort,
+  YouTubeMetadataResult
 } from "../adapters/ports.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import {
@@ -133,6 +135,18 @@ function mapYouTubeFailure(code: YouTubeFailureCode): {
       return { status: 422, apiCode: "DELETED_VIDEO", persistFailure: true };
     case "region_restricted":
       return { status: 422, apiCode: "REGION_RESTRICTED", persistFailure: true };
+    case "metadata_unavailable":
+      return { status: 422, apiCode: "YOUTUBE_UNAVAILABLE", persistFailure: false };
+    case "provider_access_rejected":
+      return { status: 422, apiCode: "YOUTUBE_PROVIDER_ACCESS_REJECTED", persistFailure: false };
+    case "provider_temporary_outage":
+      return { status: 503, apiCode: "YOUTUBE_PROVIDER_TEMPORARILY_UNAVAILABLE", persistFailure: false };
+    case "provider_network_failure":
+      return { status: 502, apiCode: "YOUTUBE_PROVIDER_NETWORK_FAILURE", persistFailure: false };
+    case "unsupported_video":
+      return { status: 422, apiCode: "YOUTUBE_UNSUPPORTED_VIDEO", persistFailure: false };
+    case "not_permitted":
+      return { status: 403, apiCode: "YOUTUBE_SOURCE_NOT_PERMITTED", persistFailure: false };
     case "invalid_url":
       return { status: 400, apiCode: "INVALID_YOUTUBE_URL", persistFailure: false };
   }
@@ -178,7 +192,8 @@ export class SourceService {
     workspaces: WorkspaceService,
     ledger: LedgerService,
     analytics: AnalyticsService,
-    trial: TrialService
+    trial: TrialService,
+    private readonly stagedYouTube?: StagedYouTubeIngest
   ) {
     this.pg = pg;
     this.clock = clock;
@@ -201,9 +216,37 @@ export class SourceService {
     return ws;
   }
 
+  private async inspectYouTubeMetadata(url: string): Promise<YouTubeMetadataResult> {
+    if (!this.stagedYouTube) return this.youtubeMetadata.inspectUrl(url);
+    let link: URL;
+    try {
+      link = new URL(url);
+    } catch {
+      return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube link." };
+    }
+    const publisher = this.stagedYouTube.resolveSourceUrl?.(link);
+    const videoId = this.stagedYouTube.resolveSourceUrl ? publisher?.videoId : extractYouTubeVideoId(url);
+    if (link.protocol !== "https:" || link.username || link.password ||
+        (!publisher && link.port) || !videoId || !/^[a-zA-Z0-9_-]{11}$/u.test(videoId)) {
+      return { ok: false, code: "invalid_url", reason: this.stagedYouTube.resolveSourceUrl
+        ? "Enter a supported publisher source URL." : "Enter a valid HTTPS YouTube link." };
+    }
+    if (!publisher && !(await this.stagedYouTube.permission.isVideoPermitted(videoId))) {
+      return { ok: false, code: "not_permitted", reason: "This video isn’t approved for import. Upload the original to continue." };
+    }
+    // The URL is canonicalized by the configured provider, never used as an arbitrary fetch target.
+    const result = await this.stagedYouTube.metadata.inspectUrl(publisher?.canonicalUrl ?? `https://www.youtube.com/watch?v=${videoId}`);
+    if (result.ok && (result.videoId !== videoId || !Number.isSafeInteger(result.durationSec) ||
+        result.durationSec <= 0 || result.durationSec > 86_400 || !result.title.trim() ||
+        !URL.canParse(result.thumbnailUrl) || new URL(result.thumbnailUrl).protocol !== "https:")) {
+      return { ok: false, code: "metadata_unavailable", reason: "The video metadata could not be verified. Upload the original to continue." };
+    }
+    return result;
+  }
+
   async inspectYouTubeOnly(url: string): Promise<YouTubeInspectResultDto> {
     const trimmed = url.trim();
-    const result = await this.youtubeMetadata.inspectUrl(trimmed);
+    const result = await this.inspectYouTubeMetadata(trimmed);
     if (!result.ok) {
       const mapped = mapYouTubeFailure(result.code);
       throw new AppError(mapped.status, mapped.apiCode, result.reason, {
@@ -222,6 +265,58 @@ export class SourceService {
     };
   }
 
+  get maxUploadBytes(): number | undefined {
+    return this.mediaUpload.maxBytes;
+  }
+
+  get maxOriginalUploadBytes(): number | undefined {
+    return this.mediaUpload.maxOriginalBytes;
+  }
+
+  async assertMediaAvailable(sourceId: string, userId: string): Promise<void> {
+    if (!this.mediaUpload.exists && !this.stagedYouTube) return;
+    const [row] = await requirePg(this.pg)<Array<{ kind: "upload" | "youtube"; file_path: string | null }>>`
+      SELECT kind, file_path FROM sources WHERE id = ${sourceId} AND account_id = ${userId}
+        AND status = 'ready' AND deleted_at IS NULL
+    `;
+    if (row?.kind !== "upload" || (this.mediaUpload.exists &&
+        (!row.file_path || !(await this.mediaUpload.exists(row.file_path))))) {
+      throw new AppError(422, "SOURCE_MEDIA_UNAVAILABLE", "This source has no available video. Upload the original file to continue.", {
+        fallbackAction: "manual_upload"
+      });
+    }
+  }
+
+  // Contact storage only after the source is expired or logically deleted. A
+  // locked row prevents a concurrent plan upgrade from restoring purged media.
+  async purgeInactiveMedia(sourceId: string | null = null): Promise<void> {
+    const remove = this.mediaUpload.remove?.bind(this.mediaUpload);
+    if (!remove) return;
+    const sql = requirePg(this.pg);
+    const rows = await sql<Array<{ id: string }>>`
+      SELECT id FROM sources WHERE file_path LIKE 'media:%'
+        AND (status = 'deleted' OR (status = 'expired' AND retention_expires_at <= ${this.clock.now().toISOString()}::timestamptz))
+        AND (${sourceId}::uuid IS NULL OR id = ${sourceId}::uuid)
+      ORDER BY seq LIMIT 100
+    `;
+    for (const row of rows) {
+      await runPgTransaction(sql, async (tx) => {
+        const [locked] = await tx<Array<{ file_path: string; status: string }>>`
+          SELECT file_path, status FROM sources WHERE id = ${row.id} AND file_path LIKE 'media:%'
+            AND (status = 'deleted' OR (status = 'expired' AND retention_expires_at <= ${this.clock.now().toISOString()}::timestamptz)) FOR UPDATE
+        `;
+        if (!locked) return;
+        await remove(locked.file_path);
+        await tx`DELETE FROM cached_transcripts WHERE source_id = ${row.id}`;
+        await tx`
+          UPDATE sources SET file_path = NULL,
+            failure_code = CASE WHEN status = 'expired' THEN 'MEDIA_PURGED' ELSE failure_code END
+          WHERE id = ${row.id}
+        `;
+      });
+    }
+  }
+
   async ingestYouTube(input: {
     userId: string;
     workspaceId: string;
@@ -232,7 +327,7 @@ export class SourceService {
     }
     const workspace = await this.resolveWorkspace(input.userId, input.workspaceId);
     const trimmedUrl = input.url.trim();
-    const result = await this.youtubeMetadata.inspectUrl(trimmedUrl);
+    const result = await this.inspectYouTubeMetadata(trimmedUrl);
     const nowIso = this.clock.now().toISOString();
     const sql = requirePg(this.pg);
 
@@ -357,15 +452,6 @@ export class SourceService {
       throw new AppError(404, "USER_NOT_FOUND", "User not found.");
     }
     const workspace = await this.resolveWorkspace(input.userId, input.workspaceId);
-    const result = await this.mediaUpload.inspectUpload(input.upload);
-    if (!result.ok) {
-      throw new AppError(
-        422,
-        result.code === "unsupported_format" ? "UNSUPPORTED_FORMAT" : "INVALID_FILE",
-        result.reason
-      );
-    }
-
     const nowIso = this.clock.now().toISOString();
     const sourceId = randomUUID();
     const projectId = randomUUID();
@@ -375,51 +461,69 @@ export class SourceService {
       ? null
       : addDaysIso(this.clock.now(), PAID_SOURCE_RETENTION_DAYS);
     const sourceRetentionAt = trialExpiresAt ?? paidSourceRetentionAt;
-    const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
     const sql = requirePg(this.pg);
+    const result = await this.mediaUpload.inspectUpload(input.upload);
+    if (!result.ok) {
+      if (result.code === "original_busy") throw new AppError(429, "ORIGINAL_UPLOAD_BUSY", result.reason);
+      if (result.code === "insufficient_storage") throw new AppError(507, "MEDIA_STORAGE_FULL", result.reason);
+      throw new AppError(
+        422,
+        result.code === "unsupported_format" ? "UNSUPPORTED_FORMAT" : "INVALID_FILE",
+        result.reason
+      );
+    }
+    const defaultConfig = buildDefaultConfigFromWorkspace(workspace, result.durationSec);
 
-    await runPgTransaction(sql, async (tx) => {
-      await tx`
-        INSERT INTO sources (
-          id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
-          title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
-        ) VALUES (
-          ${sourceId},
-          ${workspace.id},
-          ${input.userId},
-          'upload',
-          NULL,
-          NULL,
-          ${result.title},
-          NULL,
-          ${result.durationSec},
-          ${result.filePath},
-          'ready',
-          ${sourceRetentionAt},
-          ${nowIso}
-        )
-      `;
+    try {
+      if (input.upload.original?.signal.aborted) {
+        throw new AppError(422, "INVALID_FILE", "The original upload was interrupted.");
+      }
+      await runPgTransaction(sql, async (tx) => {
+        await tx`
+          INSERT INTO sources (
+            id, workspace_id, account_id, kind, youtube_url, youtube_video_id,
+            title, thumbnail_url, duration_sec, file_path, status, retention_expires_at, created_at
+          ) VALUES (
+            ${sourceId},
+            ${workspace.id},
+            ${input.userId},
+            'upload',
+            NULL,
+            NULL,
+            ${result.title},
+            NULL,
+            ${result.durationSec},
+            ${result.filePath},
+            'ready',
+            ${sourceRetentionAt},
+            ${nowIso}
+          )
+        `;
 
-      await tx`
-        INSERT INTO projects (
-          id, workspace_id, account_id, source_id, title, is_trial, status, config,
-          expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
-        ) VALUES (
-          ${projectId},
-          ${workspace.id},
-          ${input.userId},
-          ${sourceId},
-          ${result.title},
-          ${isTrial},
-          'configuring',
-          ${tx.json(toPgJsonValue(defaultConfig))},
-          ${trialExpiresAt},
-          ${paidSourceRetentionAt},
-          NULL,
-          ${nowIso}
-        )
-      `;
-    });
+        await tx`
+          INSERT INTO projects (
+            id, workspace_id, account_id, source_id, title, is_trial, status, config,
+            expires_at, source_retention_expires_at, clip_retention_expires_at, created_at
+          ) VALUES (
+            ${projectId},
+            ${workspace.id},
+            ${input.userId},
+            ${sourceId},
+            ${result.title},
+            ${isTrial},
+            'configuring',
+            ${tx.json(toPgJsonValue(defaultConfig))},
+            ${trialExpiresAt},
+            ${paidSourceRetentionAt},
+            NULL,
+            ${nowIso}
+          )
+        `;
+      });
+    } catch (error) {
+      if (result.filePath) await this.mediaUpload.remove?.(result.filePath).catch(() => undefined);
+      throw error;
+    }
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
@@ -800,7 +904,7 @@ export class SourceService {
         UPDATE sources
         SET status = 'deleted',
             deleted_at = ${nowIso},
-            file_path = NULL
+            file_path = CASE WHEN file_path LIKE 'media:%' THEN file_path ELSE NULL END
         WHERE id = ${sourceId} AND account_id = ${userId}
       `;
 
@@ -809,6 +913,7 @@ export class SourceService {
       `;
     });
 
+    await this.purgeInactiveMedia(sourceId);
     return {
       ok: true,
       deleted: true,
@@ -882,7 +987,7 @@ export class SourceService {
         UPDATE sources
         SET status = 'deleted',
             deleted_at = ${nowIso},
-            file_path = NULL
+            file_path = CASE WHEN file_path LIKE 'media:%' THEN file_path ELSE NULL END
         WHERE id = ${row.source_id} AND account_id = ${userId}
       `;
 
@@ -895,6 +1000,7 @@ export class SourceService {
       `;
     });
 
+    await this.purgeInactiveMedia(row.source_id);
     return {
       ok: true,
       deleted: true,
