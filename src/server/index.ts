@@ -7,6 +7,7 @@ import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapter
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
 import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
+import { nativeFfmpegThreads } from "./adapters/node-clip-render.js";
 import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
 import { native4kConcurrency } from "./adapters/native-render-files.js";
 import { acquireNativeWorkerLease } from "./adapters/native-worker-lease.js";
@@ -62,6 +63,7 @@ const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   recordYouTubeTransfer: authorizedYouTube ? event => console.info(JSON.stringify({ type: "authorized_media_transfer", ...event })) : undefined,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
   allow4kExport: process.env.VIRALITY_ENABLE_4K_EXPORTS === "1",
+  ffmpegThreads: nativeFfmpegThreads(process.env.VIRALITY_FFMPEG_THREADS),
   maxConcurrent4k: native4kConcurrency(process.env.VIRALITY_4K_MAX_CONCURRENT),
   host4kRoot: hosted ? "/run/lock/virality-host-4k-v1" : undefined,
   originalUploadMaxBytes,

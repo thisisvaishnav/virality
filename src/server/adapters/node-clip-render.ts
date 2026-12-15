@@ -19,11 +19,18 @@ export interface NodeClipRenderOptions {
   host4kRoot?: string;
   maxConcurrent4k?: number;
   ffmpegPath?: string;
+  ffmpegThreads?: number;
   maxOutputBytes?: number;
   timeoutMs?: number;
   maxConcurrent?: number;
   allow8k?: boolean;
   allow4kExport?: boolean;
+}
+
+export function nativeFfmpegThreads(value: string | undefined): number {
+  if (value === undefined || value === "") return 2;
+  if (!/^[1-4]$/u.test(value)) throw new Error("VIRALITY_FFMPEG_THREADS must be an integer from 1 to 4.");
+  return Number(value);
 }
 
 const MAX_CUE_COUNT = 500;
@@ -296,7 +303,8 @@ export class NodeClipRenderAdapter implements RenderPort {
           Math.max(videoTrack.width, videoTrack.height) < 3840)) {
         return { ok: false, retryable: false, reason: "4K export requires a 4K or higher original." };
       }
-      const decoderThreads = videoTrack && videoTrack.width * videoTrack.height > DCI_4K_PIXELS ? "1" : "2";
+      const threads = String(nativeFfmpegThreads(this.options.ffmpegThreads?.toString()));
+      const decoderThreads = videoTrack && videoTrack.width * videoTrack.height > DCI_4K_PIXELS ? "1" : threads;
       const cues = relativeCues(input.captionCues, input.startSec, input.endSec);
       const output = join(directory, "clip.mp4");
       const useAss = cues.length > 0 || input.watermarked;
@@ -320,7 +328,7 @@ export class NodeClipRenderAdapter implements RenderPort {
       const bitrateKbps = Math.max(256, Math.min(35_000, Math.floor(this.maxBytes * 8 * 0.8 / (duration + 2) / 1000) - 128));
       await encode(this.options.ffmpegPath ?? "ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-        "-filter_threads", "2", "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", localSeekSec.toFixed(6),
+        "-filter_threads", threads, "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", localSeekSec.toFixed(6),
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
@@ -328,7 +336,7 @@ export class NodeClipRenderAdapter implements RenderPort {
         "-t", duration.toFixed(6), "-vf", videoFilter,
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22",
         ...(is4k ? ["-maxrate", `${bitrateKbps}k`, "-bufsize", `${bitrateKbps}k`] : []),
-        "-threads:v", "2", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+        "-threads:v", threads, "-c:a", "aac", "-b:a", "128k", "-ac", "2",
         "-movflags", "+faststart", "-fs", String(this.maxBytes + 1), "-f", "mp4", output
       ], directory, this.timeoutMs, signal, lockFds);
       const size = (await stat(output)).size;

@@ -19,7 +19,11 @@ export type YouTubeFailureCode =
   | "private"
   | "deleted"
   | "region_restricted"
-  | "metadata_unavailable";
+  | "metadata_unavailable"
+  | "provider_access_rejected"
+  | "provider_temporary_outage"
+  | "provider_network_failure"
+  | "unsupported_video";
 
 export type YouTubeMetadataResult =
   | {

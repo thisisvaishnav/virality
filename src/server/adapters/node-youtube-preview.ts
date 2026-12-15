@@ -13,6 +13,7 @@ const maxPreviewOutput = 8 * 1024 ** 2;
 export function makeNodeYouTubePreview(options: {
   youtubeMoments: ReturnType<typeof createNodeYouTubeMomentSource>;
   scratchRoot: string;
+  ffmpegThreads?: number;
   limiter: NativeJobLimiter;
   shutdownSignal?: AbortSignal;
 }) {
@@ -34,12 +35,13 @@ export function makeNodeYouTubePreview(options: {
           const start = input.startSec - source.sourceTimeAtLocalZeroSec;
           const duration = input.endSec - input.startSec;
           const out = join(scratch.path, "preview.mp4");
+          const threads = String(options.ffmpegThreads ?? 2);
           await run("ffmpeg", [
-            "-v", "error", "-nostdin", "-filter_threads", "1", "-threads", "2",
+            "-v", "error", "-nostdin", "-filter_threads", "1", "-threads", threads,
             "-ss", String(start), "-protocol_whitelist", "file", "-f", "matroska", "-i", source.path,
             "-t", String(duration), "-map", "0:v:0", "-map", "0:a:0", "-map_metadata", "-1",
             "-vf", "fps=24,drawtext=text=Virality Preview:x=12:y=h-th-12:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.65",
-            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads:v", "2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads:v", threads,
             "-b:v", "700k", "-maxrate", "800k", "-bufsize", "1600k", "-c:a", "aac", "-b:a", "64k",
             "-movflags", "+faststart", "-fs", String(maxPreviewOutput), out
           ]);

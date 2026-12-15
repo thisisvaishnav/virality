@@ -252,3 +252,30 @@ No URL or account identifier is emitted. This is not a wire-byte
 meter; TCP/TLS framing and discovery metadata are outside those
 counts. Keep ordinary Pro/Agency output at 1080p. The staging 4K
 action is explicit and incompatible sources fail before export.
+
+#### Automatically indexed publisher tracks
+
+An authorized catalog track may now declare `playlist: { url }` in place
+of manual `windows`. This path supports closed, non-encrypted HLS VOD
+playlists with a single fMP4 initialization map, known independent
+segments, and no discontinuities. A publisher may attest
+`independentSegments: true` when the trusted master manifest declares
+it. The worker parses timeline/byte ranges and probes lengths only for
+selected objects (at most three HEAD requests in flight). It validates
+actual fragment timestamps and keyframes before remuxing to local zero.
+Late media, initialization, expected origins and exact response sizes
+remain subject to the existing media/socket meter.
+
+For immutable fragmented MP4, `mp4Index` accepts an authorized object
+URL, exact object length, strong ETag, and publisher-provided
+`initialization` and `index` byte coordinates. The worker reads the small
+SIDX itself, plans the selected media range, pins the ETag on subsequent
+reads, and validates the init structure, codec, timeline and keyframe.
+Unknown SAP types, invalid timelines and changed validators fail closed.
+These entry points remove hand-prepared per-moment windows, not the
+requirement for an approved publisher and track descriptor. Arbitrary
+DASH MPD parsing and live YouTube origin indexing are not enabled.
+
+Set `VIRALITY_FFMPEG_THREADS=2` for the tested two-vCPU staging
+configuration (valid values 1–4). The 4K lane defaults to one job and
+larger-than-DCI-4K input still caps the decoder at one thread.

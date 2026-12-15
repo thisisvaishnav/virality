@@ -7,7 +7,7 @@ import {
 } from "./node-source-media.js";
 import { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "./node-source-resolver.js";
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
-import { NodeClipRenderAdapter } from "./node-clip-render.js";
+import { nativeFfmpegThreads, NodeClipRenderAdapter } from "./node-clip-render.js";
 import { defaultRenderScratchRoot, reapRenderScratch } from "./native-render-files.js";
 import { SegmentError } from "./node-youtube-segment.js";
 import { makeNodeYouTubePreview } from "./node-youtube-preview.js";
@@ -52,6 +52,7 @@ interface NodeMediaOptions {
   allow8k?: boolean;
   allow4kExport?: boolean;
   maxConcurrent4k?: number;
+  ffmpegThreads?: number;
   recordYouTubeTransfer?: (measurement: {
     resolution: number; intervalSec: number; elapsedMs: number; mediaBytes: number; socketBytes: number; outcome: string
   }) => void;
@@ -98,9 +99,10 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
       throw error;
     }
   });
+  const ffmpegThreads = nativeFfmpegThreads(options.ffmpegThreads?.toString());
   const scratchRoot = options.renderScratchRoot ?? options.segmentTempRoot ?? defaultRenderScratchRoot;
   const renderer = new NodeClipRenderAdapter({
-    scratchRoot, maxConcurrent4k: options.maxConcurrent4k, host4kRoot: options.host4kRoot,
+    scratchRoot, ffmpegThreads, maxConcurrent4k: options.maxConcurrent4k, host4kRoot: options.host4kRoot,
     resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport, shutdownSignal: options.shutdownSignal,
     youtube: youtubeMoments && resolveAuthorizedSource ? {
       authorize: async (access) => (await resolveAuthorizedSource(access))?.videoId === access.videoId,
@@ -112,7 +114,7 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   });
   const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
   const preview = youtubeMoments ? makeNodeYouTubePreview({
-    youtubeMoments, scratchRoot, limiter: nativeBudget ?? new NativeJobLimiter(4),
+    youtubeMoments, scratchRoot, ffmpegThreads, limiter: nativeBudget ?? new NativeJobLimiter(4),
     shutdownSignal: options.shutdownSignal
   }) : undefined;
   const transcribeExcerpt = options.speechToText?.transcribeExcerpt?.bind(options.speechToText);

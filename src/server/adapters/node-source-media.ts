@@ -703,7 +703,7 @@ export function createNodeYouTubeMomentSource(options: {
           ...format,
           windows: format.windows.filter(window =>
             window.endSec <= source.durationSec && (window.startSec > 0 || window.endSec < source.durationSec) &&
-            (window.range.offset > 0 || window.range.length < window.range.objectLength))
+            (window.range.parts !== undefined || window.range.offset > 0 || window.range.length < window.range.objectLength))
         }));
         const selected = selectYouTubeMomentTracks(formats, {
           startSec, endSec, desiredResolution: request.desiredResolution, language: request.language ?? "auto"

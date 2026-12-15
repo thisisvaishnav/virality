@@ -1,11 +1,12 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { verifyMp4Initialization } from "./iso-bmff-sidx.js";
 import { createRenderScratch, defaultRenderScratchRoot, runLockedMediaCommand } from "./native-render-files.js";
 import type { SourceContainer } from "./node-source-media.js";
 
@@ -23,6 +24,7 @@ export interface MediaPart {
   offset: number;
   length: number;
   objectLength: number;
+  etag?: string;
   /** Whole, pre-sized fragment only. Single-object ranges must always return 206. */
   wholeSegment?: true;
 }
@@ -30,6 +32,9 @@ export interface MediaPart {
 export interface TrackRange extends MediaPart {
   inputFormat: SourceContainer;
   expectedCodec?: "av1" | "vp9" | "h264" | "aac" | "opus";
+  /** Nonzero source origin of independently decodable fMP4 media. */
+  timelineStartSec?: number;
+  verifyFragmentedInitialization?: true;
   /** Ordered init/media pieces that assemble one independently timed local track. */
   parts?: readonly MediaPart[];
 }
@@ -113,6 +118,7 @@ function validatedUrl(track: MediaPart): URL | null {
   const { offset, length, objectLength } = track;
   if (!Number.isSafeInteger(offset) || offset < 0 || !positiveInteger(length) ||
       !positiveInteger(objectLength) || offset > objectLength - length ||
+      (track.etag !== undefined && !/^"[^"\r\n]+"$/u.test(track.etag)) ||
       (track.wholeSegment === true && (offset !== 0 || length !== objectLength))) return null;
   try {
     const url = new URL(track.url);
@@ -166,14 +172,15 @@ async function readRange(
       const open = url.protocol === "https:" ? httpsRequest : httpRequest;
       request = open(url, {
         signal, agent: false, maxHeaderSize: MAX_HEADER_BYTES,
-        headers: { ...(track.wholeSegment ? {} : { Range: `bytes=${offset}-${end}` }), "Accept-Encoding": "identity", Connection: "close" }
+        headers: { ...(track.wholeSegment ? {} : { Range: `bytes=${offset}-${end}` }),
+          ...(track.etag ? { "If-Match": track.etag } : {}), "Accept-Encoding": "identity", Connection: "close" }
       }, response => {
         const { headers } = response;
         // No redirects, compressed bodies, unknown lengths, 200 fallbacks or partial mismatches.
         const correctRange = track.wholeSegment
           ? response.statusCode === 200 && headers["content-range"] === undefined
           : response.statusCode === 206 && headers["content-range"] === `bytes ${offset}-${end}/${objectLength}`;
-        if (!correctRange ||
+        if (!correctRange || (track.etag && headers.etag !== track.etag) ||
             headers["content-length"] !== String(length) || headers["transfer-encoding"] ||
             (headers["content-encoding"] !== undefined && headers["content-encoding"] !== "identity")) {
           request?.destroy();
@@ -292,10 +299,24 @@ async function muxAndProbe(window: IndexedWindow, directory: string, path: strin
   }
 
   for (const { kind, track } of tracks) {
+    if (track.verifyFragmentedInitialization) {
+      const length = track.parts?.[0]?.length ?? 0;
+      if (track.inputFormat !== "mov" || !positiveInteger(length) || length > 256 * 1024) {
+        throw new Error("Invalid fragmented MP4 initialization.");
+      }
+      const file = await open(join(directory, kind), "r");
+      try {
+        const bytes = Buffer.alloc(length);
+        if ((await file.read(bytes, 0, length, 0)).bytesRead !== length || !verifyMp4Initialization(bytes)) {
+          throw new Error("Unverified fragmented MP4 initialization.");
+        }
+      } finally { await file.close(); }
+    }
     const media = await probe([...local(track, kind), "-show_entries", entries]);
     const expected = kind === "combined" ? "audio,video" : kind;
     if (media.streams?.map(stream => stream.codec_type).sort().join(",") !== expected ||
-        !hasExpectedDuration(media.format?.duration) ||
+        !(hasExpectedDuration(media.format?.duration) ||
+          (track.timelineStartSec !== undefined && hasExpectedDuration(String(Number(media.format?.duration) - track.timelineStartSec)))) ||
         (track.expectedCodec && !media.streams?.some(stream => stream.codec_name === track.expectedCodec))) {
       throw new Error("Unexpected track duration, streams, or codec");
     }
@@ -306,7 +327,10 @@ async function muxAndProbe(window: IndexedWindow, directory: string, path: strin
         ...local(track, kind), "-select_streams", stream.codec_type === "video" ? "v:0" : "a:0",
         "-read_intervals", "%+#1", "-show_entries", "packet=pts_time"
       ]) : undefined;
-      if (!nearZero(stream.start_time ?? first?.packets?.[0]?.pts_time)) {
+      const actualStart = stream.start_time ?? first?.packets?.[0]?.pts_time;
+      const indexedOrigin = track.timelineStartSec ?? 0;
+      if ((track.timelineStartSec !== undefined && indexedOrigin !== window.startSec) ||
+          actualStart === undefined || !nearZero(String(Number(actualStart) - indexedOrigin))) {
         throw new Error("Unexpected track timeline");
       }
     }

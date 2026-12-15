@@ -1,14 +1,20 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
+import { parseMp4Sidx, selectMp4SidxWindow } from "./iso-bmff-sidx.js";
+import { parseVodHlsIndex, resolveHlsVideoWindow } from "./hls-seek-index.js";
+import { classifyDiscoveryFailure } from "./media-provider-failure.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 import { runLockedMediaCommand } from "./native-render-files.js";
 import { openIndexedAudio } from "./node-youtube-segment.js";
 import type { YouTubeAudioProvider, YouTubeMomentFormat, YouTubeMomentProvider } from "./node-source-media.js";
 import type { StagedYouTubeIngest, YouTubeMetadataResult } from "./ports.js";
 
+const exec = promisify(execFile);
 const maxIndexBytes = 2 * 1024 ** 2;
 const videoId = z.string().regex(/^[\w-]{11}$/u);
 const maxSec = 24 * 3600;
@@ -18,16 +24,21 @@ const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const nonnegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const language = z.string().min(2).max(40);
 const part = z.object({
-  url: z.url(), offset: nonnegative, length: positive, objectLength: positive, wholeSegment: z.literal(true).optional()
+  url: z.url(), offset: nonnegative, length: positive, objectLength: positive, etag: z.string().regex(/^"[^"\r\n]+"$/u).optional(), wholeSegment: z.literal(true).optional()
 });
 const window = z.object({
   startSec: second, endSec: second,
   range: part.extend({ inputFormat: z.enum(["mov", "matroska"]), parts: z.array(part).min(2).max(24).optional() })
 });
 const windows = z.array(window).min(1).max(1200);
+const playlistInput = z.object({ url: z.url(), independentSegments: z.boolean().optional() });
+const byteCoordinates = z.object({ offset: nonnegative, length: positive.max(256 * 1024) });
+const mp4IndexInput = z.object({ url: z.url(), objectLength: positive, etag: z.string().max(256).regex(/^"[^"\r\n]+"$/u),
+  initialization: byteCoordinates, index: byteCoordinates });
+const trackIndex = { windows: windows.optional(), playlist: playlistInput.optional(), mp4Index: mp4IndexInput.optional() };
 const indexedTrack = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("video"), codec: z.enum(["av1", "vp9", "avc"]), width: dim, height: dim, windows }),
-  z.object({ kind: z.literal("audio"), codec: z.enum(["aac", "opus"]), language, isDefault: z.boolean().optional(), windows })
+  z.object({ kind: z.literal("video"), codec: z.enum(["av1", "vp9", "avc"]), width: dim, height: dim, ...trackIndex }),
+  z.object({ kind: z.literal("audio"), codec: z.enum(["aac", "opus"]), language, isDefault: z.boolean().optional(), ...trackIndex })
 ]);
 const captionTrack = z.object({ language, intervals: z.array(z.object({
   startSec: second, endSec: second, cues: z.array(z.object({ startSec: second, endSec: second, text: z.string().min(1).max(2000) })).max(20_000)
@@ -85,7 +96,14 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
   const grants = new Map(catalog.sources.map(source => [source.videoId, source]));
   if (grants.size !== catalog.sources.length) throw new Error("Duplicate acquisition grants.");
   for (const source of grants.values()) {
-    for (const track of source.tracks) for (const indexed of track.windows) {
+    for (const track of source.tracks) {
+      if ([track.windows, track.playlist, track.mp4Index].filter(Boolean).length !== 1 ||
+          (track.playlist && !allowYouTubeSegmentOrigin(new URL(track.playlist.url))) ||
+          (track.mp4Index && !allowYouTubeSegmentOrigin(new URL(track.mp4Index.url)))) {
+        throw new Error("A source track needs exactly one approved media index.");
+      }
+    }
+    for (const track of source.tracks) for (const indexed of track.windows ?? []) {
       if (indexed.endSec <= indexed.startSec || indexed.endSec > source.durationSec ||
           indexed.endSec - indexed.startSec > 180 || (indexed.startSec === 0 && indexed.endSec === source.durationSec) ||
           [indexed.range, ...(indexed.range.parts ?? [])].some(range => !allowYouTubeSegmentOrigin(new URL(range.url)))) {
@@ -136,7 +154,12 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
       const allowed = id ? grant(id) : undefined;
       if (!id || !allowed) return { ok: false, code: "not_permitted", reason: "This source is not approved for acquisition. Upload the original to continue." };
       let found = null;
-      try { found = await lookup(id, AbortSignal.timeout(15_000)); } catch { /* Do not disclose subprocess stderr or URLs. */ }
+      try { found = await lookup(id, AbortSignal.timeout(15_000)); }
+      catch (error) {
+        // Classify bounded stderr locally; do not disclose provider URLs or tokens.
+        const failure = classifyDiscoveryFailure(error);
+        return { ok: false, code: failure.code, reason: failure.message };
+      }
       return found ? { ok: true, videoId: id, title: found.title, thumbnailUrl: found.thumbnail, durationSec: allowed.durationSec }
         : { ok: false, code: "metadata_unavailable", reason: "YouTube discovery could not verify an eligible public source." };
     } },
@@ -146,6 +169,94 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
       return (requested === "auto" ? tracks?.[0] : tracks?.find(t => sameLanguage(t.language, requested))) ?? null;
     } }
   };
+  const playlistCache = new Map<string, { index: ReturnType<typeof parseVodHlsIndex>; until: number }>();
+  async function openPlaylist(url: URL, independent: boolean, signal: AbortSignal) {
+    const key = `${url.href}:${independent}`;
+    const last = playlistCache.get(key);
+    if (last && last.until > now().getTime()) return last.index;
+    const response = await fetch(url, { redirect: "error", signal });
+    const type = response.headers.get("content-type")?.split(";")[0]?.toLowerCase();
+    const length = Number(response.headers.get("content-length"));
+    // This is an index, never open a playable representation as a manifest.
+    if (response.status !== 200 || !response.body ||
+        !["application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl"].includes(type ?? "") ||
+        !Number.isSafeInteger(length) || length <= 0 || length > 1024 ** 2) {
+      await response.body?.cancel();
+      throw new Error("No bounded HLS index was available.");
+    }
+    const reader = response.body.getReader();
+    let bytes = 0;
+    const chunks: Uint8Array[] = [];
+    try {
+      for (;;) {
+        const item = await reader.read();
+        if (item.done) break;
+        bytes += item.value.length;
+        if (bytes > 1024 ** 2) throw new Error("HLS index exceeds its limit.");
+        chunks.push(item.value);
+      }
+    } finally { await reader.cancel().catch(() => {}); }
+    const index = parseVodHlsIndex(Buffer.concat(chunks).toString("utf8"), url, allowYouTubeSegmentOrigin, independent);
+    // Strict cap; callers cannot introduce arbitrary keys beyond the configured protected catalog.
+    if (playlistCache.size >= 32) playlistCache.delete(playlistCache.keys().next().value!);
+    playlistCache.set(key, { index, until: now().getTime() + 30_000 });
+    return index;
+  }
+  async function partSize(url: URL, signal: AbortSignal) {
+    if (!allowYouTubeSegmentOrigin(url)) throw new Error("Unapproved indexed object.");
+    const response = await fetch(url, { method: "HEAD", redirect: "error", signal, headers: { "Accept-Encoding": "identity" } });
+    if (response.status !== 200 || (response.headers.has("content-encoding") &&
+        response.headers.get("content-encoding") !== "identity")) throw new Error("Could not verify object size.");
+    return Number(response.headers.get("content-length"));
+  }
+  const mp4Cache = new Map<string, { index: ReturnType<typeof parseMp4Sidx>; until: number }>();
+  async function indexedMp4(config: z.infer<typeof mp4IndexInput>, startSec: number, endSec: number, sourceDurationSec: number, signal: AbortSignal) {
+    const key = JSON.stringify([config.url, config.etag, config.objectLength, config.index]);
+    const previous = mp4Cache.get(key);
+    let index = previous && previous.until > now().getTime() ? previous.index : undefined;
+    const { offset, length } = config.index;
+    if (!index) {
+      if (offset > config.objectLength - length) throw new Error("Invalid MP4 index range.");
+      const end = offset + length - 1;
+      const range = `bytes ${offset}-${end}/${config.objectLength}`;
+      const response = await fetch(config.url, { redirect: "error", signal, headers: {
+        Range: `bytes=${offset}-${end}`, "If-Match": config.etag, "Accept-Encoding": "identity"
+      } });
+      if (response.status !== 206 || !response.body || response.headers.get("content-range") !== range ||
+          response.headers.get("content-length") !== String(length) || response.headers.get("etag") !== config.etag ||
+          (response.headers.has("content-encoding") && response.headers.get("content-encoding") !== "identity")) {
+        await response.body?.cancel();
+        throw new Error("The publisher did not return the exact immutable MP4 index.");
+      }
+      let bytes = 0;
+      const chunks: Uint8Array[] = [];
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const item = await reader.read();
+          if (item.done) break;
+          bytes += item.value.length;
+          if (bytes > length) throw new Error("The MP4 index exceeded its declared byte budget.");
+          chunks.push(item.value);
+        }
+      } finally { await reader.cancel().catch(() => {}); }
+      if (bytes !== length) throw new Error("Incomplete MP4 index.");
+      index = parseMp4Sidx(Buffer.concat(chunks), offset, config.objectLength);
+      if (mp4Cache.size >= 32) mp4Cache.delete(mp4Cache.keys().next().value!);
+      mp4Cache.set(key, { index, until: now().getTime() + 30_000 });
+    }
+    if (index.references[0]!.startUnits / index.timeScale > 0.15 ||
+        Math.abs(index.references.at(-1)!.endUnits / index.timeScale - sourceDurationSec) > 1) {
+      throw new Error("The MP4 index does not cover the verified source timeline.");
+    }
+    const selected = selectMp4SidxWindow(index, { initialization: config.initialization, startSec, endSec,
+      maxInputBytes: 64 * 1024 ** 2, maxPrerollSec: 6, maxPostrollSec: 6, maxWindowSeconds: 180 });
+    if (!selected) throw new Error("The selected MP4 interval has no bounded random-access window.");
+    const { url, objectLength, etag } = config;
+    return { startSec: selected.startSec, endSec: selected.endSec,
+      range: { url, offset: 0, length: selected.totalBytes, objectLength, inputFormat: "mov" as const,
+        timelineStartSec: selected.startSec, verifyFragmentedInitialization: true as const, parts: [selected.initialization, selected.media].map(p => ({ ...p, url, objectLength, etag })) } };
+  }
   const youtubeMomentProvider: YouTubeMomentProvider = {
     async resolveFormats({ videoId: id, startSec, endSec, signal }) {
       const discovered = await lookup(id, signal);
@@ -156,9 +267,22 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
         const found = discovered.formats.find(f => !f.has_drm && (track.kind === "video"
           ? f.acodec === "none" && mediaCodec(f.vcodec) === track.codec && f.width === track.width && f.height === track.height
           : f.vcodec === "none" && mediaCodec(f.acodec) === track.codec && sameLanguage(f.language, track.language)));
-        const covering = track.windows.filter(w => w.startSec <= startSec && w.endSec >= endSec)
-          .map(w => ({ ...w, range: { ...w.range, expectedCodec: track.codec === "avc" ? "h264" as const : track.codec } }));
-        if (found && covering.length) formats.push(track.kind === "video"
+        if (!found) continue;
+        let covering: YouTubeMomentFormat["windows"] =
+          (track.windows ?? []).filter(w => w.startSec <= startSec && w.endSec >= endSec);
+        if (track.playlist) {
+          try {
+            const index = await openPlaylist(new URL(track.playlist.url), track.playlist.independentSegments === true, signal);
+            if (Math.abs(index.durationSec - allowed.durationSec) > 1) continue;
+            covering = [await resolveHlsVideoWindow(index, { startSec, endSec }, url => partSize(url, signal))];
+          } catch { signal.throwIfAborted(); continue; }
+        }
+        if (track.mp4Index) {
+          try { covering = [await indexedMp4(track.mp4Index, startSec, endSec, allowed.durationSec, signal)]; }
+          catch { signal.throwIfAborted(); continue; }
+        }
+        covering = covering.map(w => ({ ...w, range: { ...w.range, expectedCodec: track.codec === "avc" ? "h264" as const : track.codec } }));
+        if (covering.length) formats.push(track.kind === "video"
           ? { id: found.format_id, kind: "video", width: track.width, height: track.height, windows: covering }
           : { id: found.format_id, kind: "audio", language: track.language, isDefault: track.isDefault, windows: covering });
       }
@@ -206,7 +330,7 @@ export async function loadAuthorizedYouTubeProvider(path: string, ytDlp: string,
   await Promise.all([ytDlp, deno].map(bin => runLockedMediaCommand(bin, ["--version"], { signal, maxBuffer: 4096 })));
   return createAuthorizedYouTubeProvider(raw, async (id, requestSignal) => {
     if (!videoId.safeParse(id).success) throw new Error("Invalid discovery target.");
-    const { stdout } = await runLockedMediaCommand(ytDlp, [
+    const { stdout } = await exec(ytDlp, [
       "--ignore-config", "--no-playlist", "--skip-download", "--dump-single-json", "--no-cache-dir",
       "--no-js-runtimes", "--js-runtimes", `deno:${deno}`, "--socket-timeout", "6", "--retries", "0",
       "--", `https://www.youtube.com/watch?v=${id}`

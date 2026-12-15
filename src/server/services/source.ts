@@ -259,6 +259,14 @@ function mapYouTubeFailure(code: YouTubeFailureCode): {
       return { status: 422, apiCode: "REGION_RESTRICTED", persistFailure: true };
     case "metadata_unavailable":
       return { status: 422, apiCode: "YOUTUBE_UNAVAILABLE", persistFailure: false };
+    case "provider_access_rejected":
+      return { status: 422, apiCode: "YOUTUBE_PROVIDER_ACCESS_REJECTED", persistFailure: false };
+    case "provider_temporary_outage":
+      return { status: 503, apiCode: "YOUTUBE_PROVIDER_TEMPORARILY_UNAVAILABLE", persistFailure: false };
+    case "provider_network_failure":
+      return { status: 502, apiCode: "YOUTUBE_PROVIDER_NETWORK_FAILURE", persistFailure: false };
+    case "unsupported_video":
+      return { status: 422, apiCode: "YOUTUBE_UNSUPPORTED_VIDEO", persistFailure: false };
     case "not_permitted":
       return { status: 403, apiCode: "YOUTUBE_SOURCE_NOT_PERMITTED", persistFailure: false };
     case "invalid_url":
