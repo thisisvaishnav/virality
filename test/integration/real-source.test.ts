@@ -7,6 +7,7 @@ import {
   FileSourceMediaStorage,
   NodeMediaUploadAdapter
 } from "../../src/server/adapters/node-source-media.js";
+import { makeNodeMediaAdapters } from "../../src/server/adapters/node-real-media.js";
 import { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "../../src/server/adapters/node-source-resolver.js";
 import type { YouTubeMetadataPort } from "../../src/server/adapters/ports.js";
 import { createApp } from "../../src/server/app.js";
@@ -191,6 +192,35 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("authorized metada
       isVideoPermitted.mockResolvedValueOnce(false);
       await expect(resolve(access)).resolves.toBeNull();
       expect(adapter.inspectUrl).toHaveBeenCalledTimes(1);
+      expect(adapter.acquire).not.toHaveBeenCalled();
+    } finally { await cleanup(); }
+  });
+
+  it("binds staged moment formats to an approved, active database source before media acquisition", async () => {
+    const { h, owner, other, ingest, cleanup, adapter, isVideoPermitted } = await setup();
+    try {
+      const imported = await ingest();
+      expect(imported.status).toBe(201);
+      const { source } = await imported.json() as { source: { id: string } };
+      const resolveFormats = vi.fn(async () => null);
+      const node = makeNodeMediaAdapters(h.ctx.sql, {
+        rootDir: "/unused-staged-moment-test", clock: h.clock,
+        stagedYouTube: { metadata: adapter, permission: { isVideoPermitted } },
+        youtubeMomentProvider: { resolveFormats },
+        allowYouTubeSegmentOrigin: () => false
+      });
+      expect(node.overrides.youtubeGenerationAvailable).toBe(false);
+      const request = {
+        sourceId: source.id, videoId: id, accountId: owner.userId, workspaceId: owner.workspaceId,
+        startSec: 1090, endSec: 1120
+      };
+      const fetch = node.youtubeMoments!;
+      await expect(fetch({ ...request, workspaceId: other.workspaceId })).rejects.toMatchObject({ code: "source_unavailable" });
+      isVideoPermitted.mockResolvedValueOnce(false);
+      await expect(fetch(request)).rejects.toMatchObject({ code: "source_unavailable" });
+      expect(resolveFormats).not.toHaveBeenCalled();
+      await expect(fetch(request)).rejects.toMatchObject({ code: "formats_unavailable" });
+      expect(resolveFormats).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ videoId: id, startSec: 1087, endSec: 1123 }));
       expect(adapter.acquire).not.toHaveBeenCalled();
     } finally { await cleanup(); }
   });

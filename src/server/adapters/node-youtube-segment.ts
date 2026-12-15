@@ -12,15 +12,15 @@ import type { SourceContainer } from "./node-source-media.js";
 
 const exec = promisify(execFile);
 const MAX_HEADER_BYTES = 8 * 1024;
-const MAX_WINDOW_SECONDS = 180;
+export const MAX_WINDOW_SECONDS = 180;
 const OUTPUT_OVERHEAD_BYTES = 1024 * 1024;
 // Diagnostic allowance for up to two HTTP headers and one Node socket read
 // already delivered when the client rejects a response. It is not a wire cap.
 export const RANGE_READ_BUFFER_BYTES = 2 * MAX_HEADER_BYTES + 64 * 1024;
 
-type Resolution = 720 | 1080 | 2160;
+export type SegmentResolution = 720 | 1080 | 2160;
 
-interface TrackRange {
+export interface TrackRange {
   url: string;
   offset: number;
   length: number;
@@ -28,13 +28,13 @@ interface TrackRange {
   inputFormat: SourceContainer;
 }
 
-interface IndexedWindow {
+export type IndexedWindow = {
   startSec: number;
   endSec: number;
-  resolution: Resolution;
-  video: TrackRange;
-  audio: TrackRange;
-}
+  resolution: SegmentResolution;
+  dimensions?: { width: number; height: number };
+  selection?: { videoFormatId: string; audioFormatId: string } | { combinedFormatId: string };
+} & ({ video: TrackRange; audio: TrackRange } | { combined: TrackRange });
 
 /** A server-owned index. Each window contains independent, zero-based video and audio
  * assets with matching source intervals; byte offsets and timeline anchors are not user input. */
@@ -49,7 +49,8 @@ type SourceAccess = { accountId: string; workspaceId: string; videoId: string };
 interface SegmentRequest extends SourceAccess {
   startSec: number;
   endSec: number;
-  desiredResolution: Resolution;
+  desiredResolution: SegmentResolution;
+  language?: string;
   maxInputBytes: number;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -59,23 +60,30 @@ interface DisposableSegment {
   path: string;
   inputFormat: "matroska";
   sourceTimeAtLocalZeroSec: number;
+  durationSec: number;
   incomingBytes: number;
   socketBytes: number;
   width: number;
   height: number;
+  selection?: IndexedWindow["selection"];
   dispose(): Promise<void>;
 }
 
 type ErrorCode = "invalid_request" | "source_unavailable" | "window_unavailable" |
+  "formats_unavailable" | "resolution_unavailable" | "audio_unavailable" |
   "budget_exceeded" | "range_unsupported" | "transfer_failed" | "media_invalid" | "cancelled" | "timed_out";
 
 type Meter = { incomingBytes: number; socketBytes: number };
 
-class SegmentError extends Error {
-  constructor(readonly code: ErrorCode, message: string, meter: Meter) {
+export class SegmentError extends Error {
+  readonly fallbackOptions: readonly ("lower_quality" | "manual_upload")[];
+  constructor(readonly code: ErrorCode, message: string, meter: Meter = { incomingBytes: 0, socketBytes: 0 }) {
     super(message);
     this.incomingBytes = meter.incomingBytes;
     this.socketBytes = meter.socketBytes;
+    this.fallbackOptions = ["invalid_request", "cancelled"].includes(code) ? []
+      : ["resolution_unavailable", "window_unavailable", "budget_exceeded", "range_unsupported", "media_invalid"].includes(code)
+        ? ["lower_quality", "manual_upload"] : ["manual_upload"];
   }
   readonly incomingBytes: number;
   readonly socketBytes: number;
@@ -85,7 +93,9 @@ interface Options {
   tempRoot: string;
   // Enforce account/workspace/expiry/provider permission before returning trusted
   // URLs and index metadata, without downloading media. No redirects are followed.
-  lookupAuthorizedSource(access: SourceAccess, signal: AbortSignal): Promise<AuthorizedSegmentSource | null>;
+  lookupAuthorizedSource(access: Pick<SegmentRequest, "startSec" | "endSec" | "desiredResolution" | "language"> & SourceAccess,
+    signal: AbortSignal): Promise<AuthorizedSegmentSource | null>;
+  allowOrigin?(url: URL): boolean;
 }
 
 function positiveInteger(n: number) {
@@ -192,52 +202,127 @@ async function readRange(
   }
 }
 
+interface ProbeStream {
+  index?: number;
+  codec_type?: string;
+  width?: number;
+  height?: number;
+  start_time?: string;
+  side_data_list?: Array<{ rotation?: number }>;
+}
+
 interface ProbeResult {
-  streams?: Array<{ codec_type?: string; width?: number; height?: number; start_time?: string }>;
+  streams?: ProbeStream[];
   format?: { duration?: string };
-  packets?: Array<{ flags?: string }>;
+  packets?: Array<{ flags?: string; pts_time?: string }>;
+}
+
+function displayDimensions(video: ProbeStream | undefined) {
+  if (!video?.width || !video.height) throw new Error("Missing video dimensions");
+  const rotation = video.side_data_list?.find(side => side.rotation !== undefined)?.rotation ?? 0;
+  if (!Number.isFinite(rotation) || rotation % 90 !== 0) throw new Error("Unverified display orientation");
+  return Math.abs(rotation % 180) === 90
+    ? { width: video.height, height: video.width } : { width: video.width, height: video.height };
+}
+
+export function matchesResolution(width: number, height: number, desired: SegmentResolution): boolean {
+  const short = Math.min(width, height);
+  const long = Math.max(width, height);
+  return [width, height].every(value => Number.isSafeInteger(value) && value > 0) &&
+    (desired === 2160 ? short >= 2160 && long >= 3840 :
+      desired === 1080 ? short >= 1080 && short < 2160 : short >= 720 && short < 1080);
+}
+
+function tracksFor(window: IndexedWindow) {
+  return "combined" in window
+    ? [{ kind: "combined" as const, track: window.combined }]
+    : [{ kind: "video" as const, track: window.video }, { kind: "audio" as const, track: window.audio }];
 }
 
 async function muxAndProbe(window: IndexedWindow, directory: string, path: string, signal: AbortSignal) {
-  const local = (track: TrackRange, name: string) => ["-protocol_whitelist", "file", "-f", track.inputFormat, "-i", join(directory, name)];
+  const local = (track: TrackRange, name: string) => [
+    "-protocol_whitelist", "file", "-f", track.inputFormat,
+    ...(track.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
+    "-i", join(directory, name)
+  ];
   async function probe(args: string[]) {
     return JSON.parse((await exec("ffprobe", [
       "-v", "error", ...args, "-of", "json"
     ], { signal, killSignal: "SIGKILL", maxBuffer: 64 * 1024 })).stdout) as ProbeResult;
   }
   const length = window.endSec - window.startSec;
-  const nearZero = (value: string | undefined) => Math.abs(Number(value)) <= 0.075;
-  const hasExpectedDuration = (value: string | undefined) => Math.abs(Number(value) - length) <= 0.15;
-  for (const [kind, track] of [["video", window.video], ["audio", window.audio]] as const) {
-    const media = await probe([...local(track, kind), "-show_entries", "stream=codec_type,start_time:format=duration"]);
-    if (media.streams?.length !== 1 || media.streams[0]?.codec_type !== kind ||
-        !nearZero(media.streams[0].start_time) || !hasExpectedDuration(media.format?.duration)) {
-      throw new Error("Unexpected track duration or timeline");
-    }
+  const nearZero = (value: string | undefined) => typeof value === "string" && Math.abs(Number(value)) <= 0.075;
+  const hasExpectedDuration = (value: string | undefined) => typeof value === "string" && Math.abs(Number(value) - length) <= 0.15;
+  const entries = "stream=index,codec_type,width,height,start_time:stream_side_data=rotation:format=duration";
+  const tracks = tracksFor(window);
+  const maxOutputBytes = tracks.reduce((size, { track }) => size + track.length, OUTPUT_OVERHEAD_BYTES);
+
+  function verifyOrientation(video: ProbeStream | undefined) {
+    const dimensions = displayDimensions(video);
+    if (!matchesResolution(dimensions.width, dimensions.height, window.resolution) ||
+        (window.dimensions && (dimensions.width !== window.dimensions.width ||
+          dimensions.height !== window.dimensions.height))) throw new Error("Unexpected resolution or orientation");
+    return dimensions;
   }
+
+  for (const { kind, track } of tracks) {
+    const media = await probe([...local(track, kind), "-show_entries", entries]);
+    const expected = kind === "combined" ? "audio,video" : kind;
+    if (media.streams?.map(stream => stream.codec_type).sort().join(",") !== expected ||
+        !hasExpectedDuration(media.format?.duration)) throw new Error("Unexpected track duration or streams");
+    for (const stream of media.streams) {
+      // Some valid low-frame-rate containers omit stream.start_time. Prove
+      // the initial timestamp from the first packet instead of assuming zero.
+      const first = stream.start_time === undefined ? await probe([
+        ...local(track, kind), "-select_streams", stream.codec_type === "video" ? "v:0" : "a:0",
+        "-read_intervals", "%+#1", "-show_entries", "packet=pts_time"
+      ]) : undefined;
+      if (!nearZero(stream.start_time ?? first?.packets?.[0]?.pts_time)) {
+        throw new Error("Unexpected track timeline");
+      }
+    }
+    if (kind !== "audio") verifyOrientation(media.streams.find(stream => stream.codec_type === "video"));
+  }
+
   await exec("ffmpeg", [
     "-nostdin", "-v", "error", "-xerror",
-    ...local(window.video, "video"), ...local(window.audio, "audio"),
-    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-    "-fs", String(window.video.length + window.audio.length + OUTPUT_OVERHEAD_BYTES),
-    "-f", "matroska", path
+    ...tracks.flatMap(({ kind, track }) => local(track, kind)),
+    "-map", "0:v:0", "-map", tracks.length === 1 ? "0:a:0" : "1:a:0", "-c", "copy",
+    "-fs", String(maxOutputBytes), "-f", "matroska", path
   ], { signal, killSignal: "SIGKILL", maxBuffer: 64 * 1024 });
   const output = ["-protocol_whitelist", "file", "-f", "matroska", "-i", path];
-  const media = await probe([...output, "-show_entries", "stream=codec_type,width,height,start_time:format=duration"]);
+  const media = await probe([...output, "-show_entries", entries]);
   const video = media.streams?.find(stream => stream.codec_type === "video");
   const audio = media.streams?.find(stream => stream.codec_type === "audio");
-  if (!video?.width || !video.height || !nearZero(video.start_time) || !nearZero(audio?.start_time) ||
-      !hasExpectedDuration(media.format?.duration) ||
-      Math.min(video.width, video.height) < window.resolution ||
-      (await stat(path)).size >= window.video.length + window.audio.length + OUTPUT_OVERHEAD_BYTES) {
+  if (!nearZero(video?.start_time) || !nearZero(audio?.start_time) ||
+      !hasExpectedDuration(media.format?.duration) || (await stat(path)).size >= maxOutputBytes) {
     throw new Error("Unexpected segment timeline, size, or streams");
   }
+  // Container duration follows the longest stream. Measure packet ends for
+  // *both* tracks so a silent/blank tail cannot masquerade as aligned media.
+  const { stdout: packets } = await exec("ffprobe", [
+    "-v", "error", ...output, "-show_entries", "packet=stream_index,pts_time,duration_time", "-of", "csv=p=0"
+  ], { signal, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+  const tails = new Map<number, number>();
+  for (const line of packets.split("\n")) {
+    const [id, pts, packetDuration] = line.split(",", 3);
+    const index = id?.trim() ? Number(id) : Number.NaN;
+    const start = pts?.trim() ? Number(pts) : Number.NaN;
+    const duration = packetDuration?.trim() ? Number(packetDuration) : Number.NaN;
+    if (Number.isSafeInteger(index) && Number.isFinite(start)) {
+      const end = start + (Number.isFinite(duration) && duration > 0 ? duration : 0);
+      tails.set(index, Math.max(tails.get(index) ?? -Infinity, end));
+    }
+  }
+  if ([video?.index, audio?.index].some(index =>
+    index === undefined || Math.abs((tails.get(index) ?? -Infinity) - length) > 0.15
+  )) throw new Error("Both tracks must cover the full interval");
   const first = await probe([...output, "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_entries", "packet=flags"]);
   if (!first.packets?.[0]?.flags?.startsWith("K")) throw new Error("Segment does not begin at a keyframe");
-  return { width: video.width, height: video.height };
+  return { ...verifyOrientation(video), durationSec: Number(media.format?.duration) };
 }
 
-/** Offline prototype for one indexed window; never fetches a whole-source fallback. */
+/** Bounded acquisition for one verified indexed window; never fetches a whole-source fallback. */
 export function createYouTubeSegmentFetcher(options: Options) {
   return async (input: SegmentRequest): Promise<DisposableSegment> => {
     const meter = { incomingBytes: 0, socketBytes: 0 };
@@ -254,26 +339,29 @@ export function createYouTubeSegmentFetcher(options: Options) {
     let directory: string | undefined;
     let complete = false;
     try {
-      const source = await withAbort(() => options.lookupAuthorizedSource({ accountId, workspaceId, videoId }, signal), signal);
+      const source = await withAbort(() => options.lookupAuthorizedSource({
+        accountId, workspaceId, videoId, startSec, endSec, desiredResolution, language: input.language
+      }, signal), signal);
       if (!source || source.videoId !== videoId) throw error("source_unavailable", "Authorized source is unavailable.");
       const window = source.windows.find(w => Number.isFinite(source.durationSec) &&
         w.resolution === desiredResolution && w.startSec >= 0 && w.startSec <= startSec &&
         w.endSec >= endSec && w.endSec <= source.durationSec &&
         (w.startSec > 0 || w.endSec < source.durationSec) && w.endSec - w.startSec <= MAX_WINDOW_SECONDS);
-      const videoUrl = window && validatedUrl(window.video);
-      const audioUrl = window && validatedUrl(window.audio);
-      if (!window || !videoUrl || !audioUrl) {
-        throw error("window_unavailable", "No single verified window covers this selection; choose another window or upload the source.");
+      if (!window) throw error("window_unavailable", "No single verified window covers this selection; choose another window or upload the source.");
+      const tracks = tracksFor(window).map(({ kind, track }) => ({ kind, track, url: validatedUrl(track) }));
+      if (tracks.some(({ url }) => !url || (options.allowOrigin && !options.allowOrigin(url)))) {
+        throw error("window_unavailable", "The selected window does not have a verified origin. Use manual upload instead.");
       }
-      if (window.video.length > maxInputBytes - window.audio.length) {
-        throw error("budget_exceeded", "Selected window exceeds the total transfer budget.");
+      if (tracks.reduce((bytes, { track }) => bytes + track.length, 0) > maxInputBytes) {
+        throw error("budget_exceeded", "Selected window exceeds the total transfer budget. Try a lower quality or upload the source.");
       }
       signal.throwIfAborted();
       const work = directory = await mkdtemp(join(options.tempRoot, "youtube-segment-"));
       const path = join(work, "segment.mkv");
       try {
-        await readRange(window.video, videoUrl, join(work, "video"), meter, maxInputBytes, signal);
-        await readRange(window.audio, audioUrl, join(work, "audio"), meter, maxInputBytes, signal);
+        for (const { kind, track, url } of tracks) {
+          await readRange(track, url!, join(work, kind), meter, maxInputBytes, signal);
+        }
       } catch (failure) {
         if (failure === "range_unsupported") {
           throw error("range_unsupported", "Origin did not honor the exact range; upload the source instead.");
@@ -281,18 +369,18 @@ export function createYouTubeSegmentFetcher(options: Options) {
         if (failure === "budget_exceeded") throw error("budget_exceeded", "Segment transfer exceeded the byte budget.");
         throw error("transfer_failed", "Segment transfer was interrupted.");
       }
-      let dimensions: { width: number; height: number };
+      let verified: { width: number; height: number; durationSec: number };
       try {
-        dimensions = await muxAndProbe(window, work, path, signal);
+        verified = await muxAndProbe(window, work, path, signal);
       } catch {
         throw error("media_invalid", "The interval could not be verified as playable, aligned media.");
       }
-      await Promise.all([rm(join(work, "video")), rm(join(work, "audio"))]);
+      await Promise.all(tracks.map(({ kind }) => rm(join(work, kind))));
       signal.throwIfAborted();
       complete = true;
       return {
         path, inputFormat: "matroska", sourceTimeAtLocalZeroSec: window.startSec,
-        ...meter, ...dimensions, dispose: () => rm(work, { force: true, recursive: true })
+        ...meter, ...verified, selection: window.selection, dispose: () => rm(work, { force: true, recursive: true })
       };
     } catch (failure) {
       if (signal.aborted) {

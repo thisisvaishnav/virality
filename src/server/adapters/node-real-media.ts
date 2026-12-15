@@ -1,8 +1,11 @@
 import type { AppInstance, AppOverrides } from "../app.js";
 import type { PgSql } from "../db/pg-client.js";
 import type { Clock, StagedYouTubeIngest } from "./ports.js";
-import { FileSourceMediaStorage, NodeMediaUploadAdapter, NodeYouTubeAudioAdapter, type YouTubeAudioProvider } from "./node-source-media.js";
-import { makeNodeSourceResolver } from "./node-source-resolver.js";
+import {
+  createNodeYouTubeMomentSource, FileSourceMediaStorage, NodeMediaUploadAdapter, NodeYouTubeAudioAdapter,
+  type YouTubeAudioProvider, type YouTubeMomentProvider
+} from "./node-source-media.js";
+import { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "./node-source-resolver.js";
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
 import { NodeClipRenderAdapter } from "./node-clip-render.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
@@ -39,6 +42,9 @@ interface NodeMediaOptions {
   speechToText?: SpeechToTextPort;
   stagedYouTube?: StagedYouTubeIngest;
   youtubeAudioProvider?: YouTubeAudioProvider;
+  youtubeMomentProvider?: YouTubeMomentProvider;
+  allowYouTubeSegmentOrigin?: (url: URL) => boolean;
+  segmentTempRoot?: string;
   audioTempRoot?: string;
   allow8k?: boolean;
   allow4kExport?: boolean;
@@ -86,7 +92,16 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
         ({ ok: false, reason: "The native media worker is busy." } as const))
     } : renderer
   } satisfies AppOverrides;
-  return { overrides, storage };
+  const youtubeMoments = options.stagedYouTube && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
+    ? createNodeYouTubeMomentSource({
+      provider: options.youtubeMomentProvider,
+      tempRoot: options.segmentTempRoot,
+      shutdownSignal: options.shutdownSignal,
+      allowOrigin: options.allowYouTubeSegmentOrigin,
+      resolveAuthorizedSource: makeAuthorizedYouTubeSourceLookup(pg, options.stagedYouTube.permission, () => options.clock?.now() ?? new Date())
+    })
+    : undefined;
+  return { overrides, storage, youtubeMoments };
 }
 
 /** Eventual cleanup for expired objects, deleted Workspaces and failed ingests. */

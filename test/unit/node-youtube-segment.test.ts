@@ -4,7 +4,8 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createNodeYouTubeMomentSource, type YouTubeMomentFormat } from "../../src/server/adapters/node-source-media.js";
 import { createYouTubeSegmentFetcher, RANGE_READ_BUFFER_BYTES, type AuthorizedSegmentSource } from "../../src/server/adapters/node-youtube-segment.js";
 
 const id = "fixture0001";
@@ -14,12 +15,16 @@ let root: string;
 let video: Buffer;
 let audio: Buffer;
 let working: string;
-let mode: "range" | "ignore" | "stall" | "bad-range" | "bad-audio";
+let mode: "range" | "ignore" | "stall" | "bad-range" | "bad-audio" | "interrupt";
 let served: number;
 let ranges: string[];
+let requests: string[];
+const assets = new Map<string, Buffer>();
 let writes = 0;
 const server = createServer((req, res) => {
-  const track = req.url === "/video" ? video : audio;
+  const track = req.url === "/video" ? video : req.url === "/audio" ? audio : assets.get(req.url ?? "");
+  if (!track) { res.writeHead(404).end(); return; }
+  requests.push(req.url ?? "");
   const size = prefixBytes + track.length;
   const range = req.headers.range ?? "";
   ranges.push(range);
@@ -38,11 +43,20 @@ const server = createServer((req, res) => {
   const start = Number(match[1]);
   const end = Number(match[2]);
   const data = start >= prefixBytes ? track.subarray(start - prefixBytes, end - prefixBytes + 1) : Buffer.alloc(end - start + 1);
-  served += data.length;
   res.writeHead(206, {
     "Content-Range": `bytes ${mode === "bad-range" ? start - 1 : start}-${end}/${size}`,
     "Content-Length": data.length
-  }).end(mode === "bad-audio" && req.url === "/audio" ? Buffer.alloc(data.length) : data);
+  });
+  if (mode === "interrupt") {
+    const prefix = data.subarray(0, 128);
+    served += prefix.length;
+    res.write(prefix);
+    const timer = setTimeout(() => res.destroy(), 15);
+    res.once("close", () => clearTimeout(timer));
+    return;
+  }
+  served += data.length;
+  res.end(mode === "bad-audio" && req.url === "/audio" ? Buffer.alloc(data.length) : data);
 });
 
 function source(allowed = true): AuthorizedSegmentSource | null {
@@ -80,9 +94,38 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
     execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=700:sample_rate=16000",
       "-t", "4", "-c:a", "flac", "-vn", a]);
     [video, audio] = await Promise.all([readFile(v), readFile(a)]);
+    for (const [name, size] of [["v480", "854x480"], ["v1080", "1920x1080"], ["v2160", "3840x2160"], ["portrait", "2160x3840"]]) {
+      const path = join(root, name + ".mkv");
+      const combined = name === "v480";
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=blue:size=${size}:rate=1`,
+        ...(combined ? ["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=16000"] : []),
+        "-t", "36", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-g", "4",
+        ...(combined ? ["-c:a", "flac"] : ["-an"]), path]);
+      assets.set("/" + name, await readFile(path));
+    }
+    for (const [name, frequency] of [["english", 700], ["spanish", 800]]) {
+      const path = join(root, name + ".mka");
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=16000`,
+        "-t", "36", "-c:a", "flac", "-vn", path]);
+      assets.set("/" + name, await readFile(path));
+    }
+    const combined = join(root, "combined.mkv");
+    execFileSync("ffmpeg", ["-v", "error", "-i", join(root, "v1080.mkv"), "-i", join(root, "english.mka"),
+      "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", combined]);
+    assets.set("/combined", await readFile(combined));
+    const shortVideo = join(root, "short-in-combined.mkv");
+    execFileSync("ffmpeg", ["-v", "error", "-i", v, "-i", join(root, "english.mka"),
+      "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", shortVideo]);
+    assets.set("/short-in-combined", await readFile(shortVideo));
+    const mp4video = join(root, "separate-video.mp4");
+    const webmAudio = join(root, "separate-audio.webm");
+    execFileSync("ffmpeg", ["-v", "error", "-i", join(root, "v1080.mkv"), "-c", "copy", mp4video]);
+    execFileSync("ffmpeg", ["-v", "error", "-i", join(root, "english.mka"), "-c:a", "libopus", "-b:a", "64k", webmAudio]);
+    assets.set("/separate-video", await readFile(mp4video));
+    assets.set("/separate-audio", await readFile(webmAudio));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-  });
+  }, 30_000);
   afterAll(async () => {
     if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
     if (root) await rm(root, { recursive: true, force: true });
@@ -94,6 +137,7 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
   async function begin(behavior: typeof mode = "range") {
     mode = behavior;
     ranges = [];
+    requests = [];
     served = 0;
     writes = 0;
     working = await mkdtemp(join(root, "work-"));
@@ -161,4 +205,191 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
     await expect(pending).rejects.toMatchObject({ code: "cancelled" });
     expect(await readdir(working)).toEqual([]);
   });
+  function track(path: string, startSec: number, endSec: number) {
+    const a = server.address();
+    if (!a || typeof a === "string") throw new Error("Expected TCP fixture");
+    const data = path === "/video" ? video : path === "/audio" ? audio : assets.get(path)!;
+    return { startSec, endSec, range: {
+      url: `http://127.0.0.1:${a.port}${path}`, offset: prefixBytes,
+      length: data.length, objectLength: prefixBytes + data.length, inputFormat: "matroska" as const
+    } };
+  }
+
+  function current(portrait = false): YouTubeMomentFormat[] {
+    return [
+      { id: "480-combined", kind: "combined", width: 854, height: 480, windows: [track("/v480", 1087, 1123)] },
+      { id: "1080-video", kind: "video", width: 1920, height: 1080, windows: [track("/v1080", 1087, 1123)] },
+      { id: portrait ? "2160-portrait" : "2160-video", kind: "video", width: portrait ? 2160 : 3840,
+        height: portrait ? 3840 : 2160, windows: [track(portrait ? "/portrait" : "/v2160", 1087, 1123)] },
+      { id: "default-es", kind: "audio", language: "es", isDefault: true, windows: [track("/spanish", 1087, 1123)] },
+      { id: "english-audio", kind: "audio", language: "en", windows: [track("/english", 1087, 1123)] }
+    ];
+  }
+
+  const momentRequest = { ...request(), sourceId: "source", startSec: 1090, endSec: 1120,
+    desiredResolution: undefined, language: "en-GB", timeoutMs: 15_000 };
+  function momentSource(
+    formats: YouTubeMomentFormat[] | null, durationSec = 1800, allowOrigin = true
+  ) {
+    const resolveFormats = vi.fn(async () => formats ? { videoId: id, formats } : null);
+    const resolveAuthorizedSource = vi.fn(async ({ accountId, workspaceId, sourceId }) =>
+      accountId === "owner" && workspaceId === "studio" && sourceId === "source"
+        ? { kind: "youtube" as const, videoId: id, durationSec } : null);
+    return {
+      resolveFormats, resolveAuthorizedSource,
+      get: createNodeYouTubeMomentSource({
+        tempRoot: working, provider: { resolveFormats }, resolveAuthorizedSource,
+        allowOrigin: url => allowOrigin && url.origin === new URL(track("/video", 0, 4).range.url).origin
+      })
+    };
+  }
+
+  it.each([
+    [undefined, false, "1080-video", "/v1080", 1920, 1080],
+    [2160, false, "2160-video", "/v2160", 3840, 2160],
+    [2160, true, "2160-portrait", "/portrait", 2160, 3840]
+  ] as const)("acquires the requested tier %s, verifies orientation, and meters both tracks", async (resolution, portrait, videoId, videoPath, width, height) => {
+    await begin();
+    const f = momentSource(current(portrait));
+    const result = await f.get({ ...momentRequest, desiredResolution: resolution });
+    try {
+      const v = track(videoPath, 1087, 1123).range;
+      const a = track("/english", 1087, 1123).range;
+      const fullBytes = v.objectLength + a.objectLength;
+      expect(f.resolveFormats).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ videoId: id, startSec: 1087, endSec: 1123 }));
+      expect(result).toMatchObject({
+        selection: { videoFormatId: videoId, audioFormatId: "english-audio" }, width, height,
+        sourceTimeAtLocalZeroSec: 1087, incomingBytes: v.length + a.length
+      });
+      expect(requests).toEqual([videoPath, "/english"]);
+      expect(ranges).toEqual([v, a].map(item => `bytes=${item.offset}-${item.offset + item.length - 1}`));
+      expect(served).toBe(result.incomingBytes);
+      expect(result.incomingBytes).toBeLessThan(fullBytes / 10);
+      const probe = JSON.parse(execFileSync("ffprobe", [
+        "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,start_time", "-of", "json", result.path
+      ], { encoding: "utf8" }));
+      expect(probe.streams).toMatchObject([{ codec_type: "video", width, height, start_time: "0.000000" }, { codec_type: "audio", start_time: "0.000000" }]);
+      expect(Number(probe.format.duration)).toBeCloseTo(36, 1);
+      console.info(JSON.stringify({ case: videoId, audio: "english-audio", fullBytes,
+        videoBytes: v.length, audioBytes: a.length, mediaBytes: result.incomingBytes,
+        socketBytes: result.socketBytes, paddedWindow: [1087, 1123] }));
+    } finally { await result.dispose(); }
+  }, 15_000);
+
+  it.each([[0, 1, 0, 4], [599, 600, 596, 600]] as const)(
+    "clamps padded interval %s–%s at the source boundary", async (startSec, endSec, from, to) => {
+      await begin();
+      const f = momentSource([
+        { id: "video", kind: "video", width: 1920, height: 1080, windows: [track("/video", from, to)] },
+        { id: "audio", kind: "audio", windows: [track("/audio", from, to)] }
+      ], 600);
+      const result = await f.get({ ...momentRequest, startSec, endSec });
+      try {
+        expect(f.resolveFormats).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startSec: from, endSec: to }));
+        expect(result.sourceTimeAtLocalZeroSec).toBe(from);
+        expect(requests).toEqual(["/video", "/audio"]);
+      } finally { await result.dispose(); }
+    });
+
+  it("authorizes before listing formats, rejects unavailable formats and refuses an unapproved origin", async () => {
+    await begin();
+    const f = momentSource(current(), 1800, false);
+    await expect(f.get({ ...momentRequest, workspaceId: "outside" })).rejects.toMatchObject({ code: "source_unavailable" });
+    await expect(f.get({ ...momentRequest, videoId: "different01" })).rejects.toMatchObject({ code: "source_unavailable" });
+    expect(f.resolveFormats).not.toHaveBeenCalled();
+    await expect(momentSource(null).get(momentRequest)).rejects.toMatchObject({ code: "formats_unavailable" });
+    await expect(f.get(momentRequest)).rejects.toMatchObject({ code: "window_unavailable" });
+    await expect(momentSource(current().filter(format => format.id !== "2160-video"))
+      .get({ ...momentRequest, desiredResolution: 2160 })).rejects.toMatchObject({
+      code: "resolution_unavailable", fallbackOptions: ["lower_quality", "manual_upload"]
+    });
+    await expect(momentSource(current()).get({ ...momentRequest, maxInputBytes: 4 })).rejects.toMatchObject({
+      code: "budget_exceeded", fallbackOptions: ["lower_quality", "manual_upload"]
+    });
+    expect(requests).toEqual([]);
+  });
+
+  it("rechecks permission after resolving formats, before any media request", async () => {
+    await begin();
+    const f = momentSource(current());
+    f.resolveAuthorizedSource
+      .mockResolvedValueOnce({ kind: "youtube", videoId: id, durationSec: 1800 })
+      .mockResolvedValueOnce(null);
+    await expect(f.get(momentRequest)).rejects.toMatchObject({ code: "source_unavailable" });
+    expect(f.resolveFormats).toHaveBeenCalledOnce();
+    expect(requests).toEqual([]);
+    expect(await readdir(working)).toEqual([]);
+  });
+
+  it("refuses a window that reaches far beyond the padded request", async () => {
+    await begin();
+    const f = momentSource([
+      { id: "video", kind: "video", width: 1920, height: 1080, windows: [track("/v1080", 1050, 1160)] },
+      { id: "audio", kind: "audio", windows: [track("/english", 1050, 1160)] }
+    ]);
+    await expect(f.get(momentRequest)).rejects.toMatchObject({ code: "window_unavailable" });
+    expect(requests).toEqual([]);
+  });
+
+  it("never retries an interrupted transfer or downloads its companion track", async () => {
+    await begin("interrupt");
+    const f = momentSource(current());
+    const error = await f.get(momentRequest).catch(error => error);
+    expect(error).toMatchObject({ code: "transfer_failed", fallbackOptions: ["manual_upload"] });
+    expect(requests).toEqual(["/v1080"]);
+    expect(served).toBe(128);
+    expect(error.socketBytes).toBeLessThan(RANGE_READ_BUFFER_BYTES);
+    expect(await readdir(working)).toEqual([]);
+  });
+
+  it("refuses a false portrait claim instead of using the wrong framing", async () => {
+    await begin();
+    const formats = current().map(format => format.id === "2160-video"
+      ? { ...format, width: 2160, height: 3840 } : format);
+    await expect(momentSource(formats).get({ ...momentRequest, desiredResolution: 2160 }))
+      .rejects.toMatchObject({ code: "media_invalid" });
+    expect(requests).toEqual(["/v2160", "/english"]);
+    expect(await readdir(working)).toEqual([]);
+  });
+
+  it("can acquire an aligned 1080p combined range when a separate track is not available", async () => {
+    await begin();
+    const got = await momentSource([
+      { id: "combined-1080", kind: "combined", width: 1920, height: 1080,
+        windows: [track("/combined", 1087, 1123)] }
+    ]).get(momentRequest);
+    try {
+      expect(got.selection).toEqual({ combinedFormatId: "combined-1080" });
+      expect(got.incomingBytes).toBe(assets.get("/combined")!.length);
+      expect(requests).toEqual(["/combined"]);
+    } finally { await got.dispose(); }
+  });
+
+  it("muxes independently indexed MP4 video and WebM audio without giving FFmpeg a URL", async () => {
+    await begin();
+    const mp4 = track("/separate-video", 1087, 1123);
+    const webm = track("/separate-audio", 1087, 1123);
+    const got = await momentSource([
+      { id: "h264", kind: "video", width: 1920, height: 1080, windows: [{ ...mp4, range: { ...mp4.range, inputFormat: "mov" } }] },
+      { id: "opus", kind: "audio", windows: [webm] }
+    ]).get(momentRequest);
+    try {
+      const tracks = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name",
+        "-of", "json", got.path], { encoding: "utf8" }));
+      expect(tracks.streams).toEqual([{ codec_name: "h264" }, { codec_name: "opus" }]);
+      expect(got.incomingBytes).toBe(mp4.range.length + webm.range.length);
+      expect(requests).toEqual(["/separate-video", "/separate-audio"]);
+    } finally { await got.dispose(); }
+  });
+
+  it("rejects a 36-second container when the video packets stop after four seconds", async () => {
+    await begin();
+    await expect(momentSource([
+      { id: "short-in-combined", kind: "combined", width: 1920, height: 1080,
+        windows: [track("/short-in-combined", 1087, 1123)] }
+    ]).get(momentRequest)).rejects.toMatchObject({ code: "media_invalid" });
+    expect(requests).toEqual(["/short-in-combined"]);
+    expect(await readdir(working)).toEqual([]);
+  });
+
 });

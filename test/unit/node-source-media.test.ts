@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FileSourceMediaStorage, NodeMediaUploadAdapter, nativeOriginalUploadBytes } from "../../src/server/adapters/node-source-media.js";
+import { FileSourceMediaStorage, NodeMediaUploadAdapter, nativeOriginalUploadBytes, selectYouTubeMomentTracks } from "../../src/server/adapters/node-source-media.js";
 
 describe("Node source media adapters", () => {
   let root: string;
@@ -129,5 +129,46 @@ describe("Node source media adapters", () => {
     expect(await readdir(join(root, "private"))).toHaveLength(1);
     await adapter.remove(result.filePath);
     expect(await adapter.exists(result.filePath)).toBe(false);
+  });
+});
+
+describe("authorized YouTube moment format selection", () => {
+  const index = {
+    startSec: 1087, endSec: 1123,
+    range: { url: "https://media.example/video", offset: 4096, length: 1_000, objectLength: 100_000, inputFormat: "mov" as const }
+  };
+  const formats = [
+    { id: "combined-480", kind: "combined", width: 854, height: 480, windows: [index] },
+    { id: "video-1080", kind: "video", width: 1920, height: 1080, windows: [index] },
+    { id: "video-2160", kind: "video", width: 3840, height: 2160, windows: [index] },
+    { id: "audio-es", kind: "audio", language: "es", windows: [index] },
+    { id: "audio-en", kind: "audio", language: "en", windows: [index] }
+  ] as const satisfies readonly import("../../src/server/adapters/node-source-media.js").YouTubeMomentFormat[];
+  const select = (available: readonly import("../../src/server/adapters/node-source-media.js").YouTubeMomentFormat[] = formats, resolution = 1080 as 720 | 1080 | 2160) =>
+    selectYouTubeMomentTracks(available, { ...index, desiredResolution: resolution, language: "en" });
+
+  it("prefers_2160_video_and_separate_audio", () => {
+    expect(select(formats, 2160)).toMatchObject({ selection: { videoFormatId: "video-2160", audioFormatId: "audio-en" } });
+    expect(select()).toMatchObject({ selection: { videoFormatId: "video-1080", audioFormatId: "audio-en" } });
+  });
+
+  it("allows portrait 4K but never upgrades 480p or treats a missing audio track as playable", () => {
+    const portrait = { ...formats[2]!, width: 2160, height: 3840 };
+    expect(select([portrait, formats[4]!], 2160)).toMatchObject({ dimensions: { width: 2160, height: 3840 }, selection: { audioFormatId: "audio-en" } });
+    expect(() => select([formats[0]!, formats[1]!, formats[4]!], 2160)).toThrow(/4K/);
+    expect(() => select([formats[2]!], 2160)).toThrow(/audio/i);
+  });
+
+  it("uses a valid combined track only when that tier has no aligned separate pair", () => {
+    const combined = { ...formats[0]!, width: 1920, height: 1080, id: "combined-1080", language: "en" };
+    expect(select([...formats, combined])).toMatchObject({ selection: { videoFormatId: "video-1080", audioFormatId: "audio-en" } });
+    expect(select([combined])).toMatchObject({ selection: { combinedFormatId: "combined-1080" } });
+  });
+
+  it("rejects unsupported seeking and unaligned timestamps instead of choosing an entire original", () => {
+    const alignedVideo = formats[2]!;
+    const misaligned = { ...formats[4]!, windows: [{ ...index, startSec: 1086 }] };
+    expect(() => select([alignedVideo, misaligned], 2160)).toThrow(/align|seek/i);
+    expect(() => select([{ ...alignedVideo, windows: [] }, formats[4]!], 2160)).toThrow(/seek/i);
   });
 });

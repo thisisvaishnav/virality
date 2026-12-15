@@ -9,6 +9,11 @@ import { Readable, Transform } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
+import {
+  createYouTubeSegmentFetcher, matchesResolution, MAX_WINDOW_SECONDS, SegmentError,
+  type IndexedWindow, type SegmentResolution, type TrackRange
+} from "./node-youtube-segment.js";
+import type { makeAuthorizedYouTubeSourceLookup } from "./node-source-resolver.js";
 import type { SpeechToTextPort } from "./node-media-analysis.js";
 import type {
   MediaUploadInput,
@@ -540,4 +545,179 @@ async function verifyAudioExcerpt(path: string, format: SourceContainer, duratio
       !Number.isFinite(seconds) || Math.abs(seconds - duration) > 0.25) {
     throw new Error("Expected a seekable, correctly timed audio-only excerpt.");
   }
+}
+
+interface MomentTrackWindow {
+  startSec: number;
+  endSec: number;
+  range: TrackRange;
+}
+
+export type YouTubeMomentFormat = {
+  id: string;
+  windows: readonly MomentTrackWindow[];
+  language?: string;
+  isDefault?: boolean;
+} & (
+  { kind: "video" | "combined"; width: number; height: number } | { kind: "audio" }
+);
+
+export interface YouTubeMomentProvider {
+  /** Resolve current formats and trustworthy range/timeline indexes; never fetch media here. */
+  resolveFormats(input: {
+    videoId: string;
+    startSec: number;
+    endSec: number;
+    signal: AbortSignal;
+  }): Promise<{ videoId: string; formats: readonly YouTubeMomentFormat[] } | null>;
+}
+
+const maxKeyframeContextSec = 6;
+const maxMomentInputBytes = 64 * 1024 ** 2;
+
+type MomentWindowRequest = { startSec: number; endSec: number; desiredResolution: SegmentResolution; language: string };
+
+export function selectYouTubeMomentTracks(
+  formats: readonly YouTubeMomentFormat[], input: MomentWindowRequest
+): IndexedWindow {
+  const videoFormats = formats.filter(format => format.kind !== "audio" &&
+    matchesResolution(format.width, format.height, input.desiredResolution));
+  if (!formats.length) throw new SegmentError("formats_unavailable", "Video formats are unavailable. Upload the source to continue.");
+  if (!videoFormats.length) {
+    throw new SegmentError("resolution_unavailable",
+      input.desiredResolution === 2160
+        ? "No 4K source format is available. Explicitly choose a lower quality or upload a 4K original."
+        : "No source format meets this quality. Explicitly choose a lower quality or upload the source.");
+  }
+
+  const audios = formats.filter(format => format.kind === "audio");
+  const validWindows = (format: YouTubeMomentFormat) => format.windows.filter(window =>
+    Number.isFinite(window.startSec) && Number.isFinite(window.endSec) && window.startSec >= 0 &&
+    window.startSec <= input.startSec && window.startSec >= input.startSec - maxKeyframeContextSec &&
+    window.endSec >= input.endSec && window.endSec <= input.endSec + maxKeyframeContextSec &&
+    window.endSec > window.startSec && window.endSec - window.startSec <= MAX_WINDOW_SECONDS
+  );
+  function languageRank(format: YouTubeMomentFormat) {
+    const preferred = input.language.toLowerCase();
+    const actual = format.language?.toLowerCase();
+    if (actual && preferred !== "auto") {
+      if (actual === preferred) return 4;
+      if (actual.split("-")[0] === preferred.split("-")[0]) return 3;
+    }
+    return format.isDefault ? 2 : !actual ? 1 : 0;
+  }
+
+  const candidates: Array<{ window: IndexedWindow; languageRank: number; separate: boolean; pixels: number; bytes: number }> = [];
+  for (const format of videoFormats) {
+    if (format.kind === "audio") continue;
+    for (const video of validWindows(format)) {
+      const base = {
+        startSec: video.startSec, endSec: video.endSec, resolution: input.desiredResolution,
+        dimensions: { width: format.width, height: format.height }
+      };
+      const pixels = format.width * format.height;
+      if (format.kind === "combined") {
+        candidates.push({
+          window: { ...base, combined: video.range, selection: { combinedFormatId: format.id } },
+          separate: false, languageRank: languageRank(format), pixels, bytes: video.range.length
+        });
+      } else {
+        for (const track of audios) {
+          const audio = validWindows(track).find(audio => audio.startSec === video.startSec && audio.endSec === video.endSec);
+          if (!audio) continue;
+          candidates.push({
+            window: {
+              ...base, video: video.range, audio: audio.range,
+              selection: { videoFormatId: format.id, audioFormatId: track.id }
+            },
+            separate: true, languageRank: languageRank(track), pixels, bytes: video.range.length + audio.range.length
+          });
+        }
+      }
+    }
+  }
+  const match = candidates.sort((a, b) =>
+    b.languageRank - a.languageRank || Number(b.separate) - Number(a.separate) || a.pixels - b.pixels ||
+    (a.window.endSec - a.window.startSec) - (b.window.endSec - b.window.startSec) || a.bytes - b.bytes
+  )[0];
+  if (match) return match.window;
+  if (!audios.length && videoFormats.every(format => format.kind !== "combined")) {
+    throw new SegmentError("audio_unavailable", "No audio track is available for this source. Upload the original instead.");
+  }
+  throw new SegmentError("window_unavailable",
+    "No verified seek window aligns video and audio. Choose another interval, explicitly lower the quality, or upload the original.");
+}
+
+export function createNodeYouTubeMomentSource(options: {
+  tempRoot?: string;
+  provider: YouTubeMomentProvider;
+  resolveAuthorizedSource: ReturnType<typeof makeAuthorizedYouTubeSourceLookup>;
+  allowOrigin: (url: URL) => boolean;
+  shutdownSignal?: AbortSignal;
+}) {
+  return async (input: {
+    sourceId: string;
+    accountId: string;
+    workspaceId: string;
+    videoId: string;
+    startSec: number;
+    endSec: number;
+    desiredResolution?: SegmentResolution;
+    language?: string;
+    maxInputBytes?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }) => {
+    const fetchSegment = createYouTubeSegmentFetcher({
+      tempRoot: options.tempRoot ?? tmpdir(),
+      allowOrigin: options.allowOrigin,
+      lookupAuthorizedSource: async (request, signal) => {
+        const source = await options.resolveAuthorizedSource({
+          sourceId: input.sourceId, accountId: request.accountId, workspaceId: request.workspaceId
+        });
+        signal.throwIfAborted();
+        if (!source || source.videoId !== request.videoId) return null;
+        if (!Number.isFinite(source.durationSec) || request.endSec > source.durationSec) {
+          throw new SegmentError("invalid_request", "The selected moment is outside the source video.");
+        }
+        const startSec = Math.max(0, request.startSec - 3);
+        const endSec = Math.min(source.durationSec, request.endSec + 3);
+        if (endSec - startSec > MAX_WINDOW_SECONDS) {
+          throw new SegmentError("window_unavailable", "The padded interval is too long. Pick a shorter clip or upload the source.");
+        }
+        let current = null;
+        try {
+          current = await options.provider.resolveFormats({ videoId: source.videoId, startSec, endSec, signal });
+        } catch {
+          signal.throwIfAborted();
+        }
+        signal.throwIfAborted();
+        if (!current || current.videoId !== source.videoId || !Array.isArray(current.formats)) {
+          throw new SegmentError("formats_unavailable", "Current source formats could not be verified. Upload the original to continue.");
+        }
+        const formats = current.formats.map((format: YouTubeMomentFormat) => ({
+          ...format,
+          windows: format.windows.filter(window =>
+            window.endSec <= source.durationSec && (window.startSec > 0 || window.endSec < source.durationSec) &&
+            (window.range.offset > 0 || window.range.length < window.range.objectLength))
+        }));
+        const selected = selectYouTubeMomentTracks(formats, {
+          startSec, endSec, desiredResolution: request.desiredResolution, language: request.language ?? "auto"
+        });
+        const stillAuthorized = await options.resolveAuthorizedSource({
+          sourceId: input.sourceId, accountId: request.accountId, workspaceId: request.workspaceId
+        });
+        signal.throwIfAborted();
+        if (stillAuthorized?.videoId !== source.videoId || stillAuthorized.durationSec !== source.durationSec) return null;
+        return { videoId: source.videoId, durationSec: source.durationSec, windows: [selected] };
+      }
+    });
+    const signals = [input.signal, options.shutdownSignal].filter((signal): signal is AbortSignal => signal !== undefined);
+    return fetchSegment({
+      ...input, desiredResolution: input.desiredResolution ?? 1080,
+      signal: signals.length ? AbortSignal.any(signals) : undefined,
+      maxInputBytes: Math.min(input.maxInputBytes ?? maxMomentInputBytes, maxMomentInputBytes),
+      timeoutMs: Math.min(input.timeoutMs ?? 30_000, 60_000)
+    });
+  };
 }
