@@ -60,8 +60,26 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date());
   const analysis = new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText });
   const lowConcurrency = Boolean(options.allow8k || options.allow4kExport);
+  const resolveAuthorizedSource = options.stagedYouTube
+    ? makeAuthorizedYouTubeSourceLookup(pg, options.stagedYouTube.permission, () => options.clock?.now() ?? new Date())
+    : undefined;
+  const youtubeMoments = resolveAuthorizedSource && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
+    ? createNodeYouTubeMomentSource({
+      provider: options.youtubeMomentProvider,
+      tempRoot: options.segmentTempRoot,
+      shutdownSignal: options.shutdownSignal,
+      allowOrigin: options.allowYouTubeSegmentOrigin,
+      resolveAuthorizedSource
+    })
+    : undefined;
   const renderer = new NodeClipRenderAdapter({
-    resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport,
+    resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport, shutdownSignal: options.shutdownSignal,
+    youtube: youtubeMoments && resolveAuthorizedSource ? {
+      authorize: async (access) => (await resolveAuthorizedSource(access))?.videoId === access.videoId,
+      fetch: ({ resolution, ...input }) => youtubeMoments({
+        ...input, desiredResolution: resolution === "2160p" ? 2160 : resolution === "720p" ? 720 : 1080
+      })
+    } : undefined,
     maxConcurrent: lowConcurrency ? 1 : 2
   });
   const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
@@ -88,19 +106,11 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     } : analysis,
     render: nativeBudget ? {
       supports4k: renderer.supports4k,
-      renderClip: (input) => nativeBudget.run(() => renderer.renderClip(input)).catch(() =>
+      authorizeYouTubeSource: renderer.authorizeYouTubeSource,
+      renderClip: (input) => nativeBudget.run(() => renderer.renderClip(input), input.signal).catch(() =>
         ({ ok: false, reason: "The native media worker is busy." } as const))
     } : renderer
   } satisfies AppOverrides;
-  const youtubeMoments = options.stagedYouTube && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
-    ? createNodeYouTubeMomentSource({
-      provider: options.youtubeMomentProvider,
-      tempRoot: options.segmentTempRoot,
-      shutdownSignal: options.shutdownSignal,
-      allowOrigin: options.allowYouTubeSegmentOrigin,
-      resolveAuthorizedSource: makeAuthorizedYouTubeSourceLookup(pg, options.stagedYouTube.permission, () => options.clock?.now() ?? new Date())
-    })
-    : undefined;
   return { overrides, storage, youtubeMoments };
 }
 

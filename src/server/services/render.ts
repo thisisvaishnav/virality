@@ -21,7 +21,8 @@ import {
 import type {
   ClipMediaStoragePort,
   Clock,
-  RenderPort
+  RenderPort,
+  RenderClipInput
 } from "../adapters/ports.js";
 import {
   isUuid,
@@ -187,6 +188,17 @@ export interface UpdateClipInput {
  * Owns progressive per-clip rendering, single auto-retry + manual retry recovery,
  * 720p watermarked vs 1080p clean export rules, and post-render lightweight edits.
  */
+type RenderSource = Awaited<ReturnType<SourceService["getProjectDetails"]>>["source"];
+type YouTubeRenderDescriptor = NonNullable<RenderClipInput["youtubeSource"]>;
+type ClipRenderWork = {
+  clipId: string;
+  userId: string;
+  sourceId: string;
+  aspectRatio: AspectRatio;
+  allowAutoRetry: boolean;
+  youtubeSource?: YouTubeRenderDescriptor;
+};
+
 export class RenderService {
   private readonly pg: PgSql | null;
   private readonly clock: Clock;
@@ -199,6 +211,7 @@ export class RenderService {
   private readonly workspaces?: WorkspaceService;
   private readonly activeTasks = new Set<Promise<void>>();
   private isClosed = false;
+  private readonly renderAbort = new AbortController();
 
   constructor(
     pg: PgSql | null,
@@ -210,7 +223,8 @@ export class RenderService {
     analytics: AnalyticsService,
     trial: TrialService,
     private readonly readSourceCues: (sourceId: string, language: string) => Promise<TranscriptCueDto[]>,
-    workspaces?: WorkspaceService
+    workspaces?: WorkspaceService,
+    private readonly stagedYouTubeRender = false
   ) {
     this.pg = pg;
     this.clock = clock;
@@ -225,6 +239,7 @@ export class RenderService {
 
   shutdown(): void {
     this.isClosed = true;
+    this.renderAbort.abort();
   }
 
   async waitForIdle(): Promise<void> {
@@ -253,7 +268,8 @@ export class RenderService {
       if (!project) continue;
       await this.executeClipRender({
         clipId: row.clip_id, userId: row.user_id, sourceId: project.sourceId,
-        aspectRatio: project.aspectRatio, allowAutoRetry: false
+        aspectRatio: project.aspectRatio, allowAutoRetry: false,
+        youtubeSource: this.describeYouTubeSource(project.source, project.language)
       });
     }
   }
@@ -287,6 +303,29 @@ export class RenderService {
     );
   }
 
+  private describeYouTubeSource(source: RenderSource, language: string): YouTubeRenderDescriptor | undefined {
+    return this.stagedYouTubeRender && source.kind === "youtube" && source.youtubeVideoId
+      ? { videoId: source.youtubeVideoId, language } : undefined;
+  }
+
+  private async requireRenderSource(
+    source: RenderSource, language: string, accountId: string, workspaceId: string
+  ): Promise<YouTubeRenderDescriptor | undefined> {
+    const youtube = this.describeYouTubeSource(source, language);
+    if (!youtube) {
+      await this.sourceService.assertMediaAvailable(source.id, accountId);
+      return undefined;
+    }
+    if (!(await this.renderPort.authorizeYouTubeSource?.({
+      sourceId: source.id, videoId: youtube.videoId, accountId, workspaceId
+    }))) {
+      throw new AppError(403, "YOUTUBE_NOT_PERMITTED", "This source is no longer approved for YouTube exports. Upload the original to continue.", {
+        fallbackAction: "manual_upload"
+      });
+    }
+    return youtube;
+  }
+
   private async getOwnedClipContext(
     clipId: string,
     userId: string
@@ -294,6 +333,8 @@ export class RenderService {
     clip: ClipDto;
     sourceId: string;
     sourceDurationSec: number;
+    source: RenderSource;
+    language: string;
     aspectRatio: AspectRatio;
     projectUserId: string;
   }> {
@@ -325,18 +366,14 @@ export class RenderService {
       clip,
       sourceId: row.source_id,
       sourceDurationSec: details.source.durationSec,
+      source: details.source,
+      language: details.config.language,
       aspectRatio: details.config.aspectRatio,
       projectUserId: row.owner_user_id
     };
   }
 
-  private async executeClipRender(input: {
-    clipId: string;
-    userId: string;
-    sourceId: string;
-    aspectRatio: AspectRatio;
-    allowAutoRetry: boolean;
-  }): Promise<void> {
+  private async executeClipRender(input: ClipRenderWork): Promise<void> {
     if (this.isClosed || !this.pg || !isUuid(input.clipId)) return;
     const sql = this.pg;
 
@@ -382,7 +419,9 @@ export class RenderService {
           watermarked: clip.watermarked,
           captionCues: clip.captionCues,
           cropOffsetX: clip.cropOffsetX,
-          appearance: clip.appearance
+          appearance: clip.appearance,
+          ...(input.youtubeSource ? { youtubeSource: input.youtubeSource } : {}),
+          signal: this.renderAbort.signal
         });
       } catch (err) {
         return {
@@ -396,7 +435,7 @@ export class RenderService {
     let result = await runAttempt(current);
     let autoRetryCount = current.autoRetryCount;
 
-    if (!result.ok && input.allowAutoRetry && !this.isClosed) {
+    if (!result.ok && input.allowAutoRetry && !input.youtubeSource && !this.isClosed) {
       autoRetryCount += 1;
       try {
         await sql`
@@ -411,6 +450,12 @@ export class RenderService {
     if (this.isClosed) return;
 
     try {
+      if (result.ok && input.youtubeSource) {
+        const allowed = await this.renderPort.authorizeYouTubeSource?.({
+          sourceId: input.sourceId, accountId: input.userId, workspaceId: current.workspaceId, videoId: input.youtubeSource.videoId
+        }).catch(() => false);
+        if (!allowed) result = { ok: false, reason: "The source is no longer approved for YouTube exports." };
+      }
       if (result.ok) {
         const mediaUrl = `/api/clips/${input.clipId}/download`;
         const renderOutput = result;
@@ -423,7 +468,7 @@ export class RenderService {
           if (!liveClip) return false;
           const [liveSource] = await tx<Array<{ id: string }>>`
             SELECT id FROM sources WHERE id = ${input.sourceId} AND account_id = ${input.userId}
-              AND deleted_at IS NULL AND status = 'ready'
+              AND workspace_id = ${current.workspaceId} AND deleted_at IS NULL AND status = 'ready'
               AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
             FOR SHARE
           `;
@@ -445,7 +490,7 @@ export class RenderService {
               AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
               AND EXISTS (
                 SELECT 1 FROM projects p WHERE p.id = clips.project_id AND p.account_id = ${input.userId}
-                  AND p.status NOT IN ('expired', 'deleted') AND p.deleted_at IS NULL
+                  AND p.source_id = ${input.sourceId} AND p.workspace_id = ${current.workspaceId} AND p.status NOT IN ('expired', 'deleted') AND p.deleted_at IS NULL
               )
             RETURNING id
           `;
@@ -541,13 +586,7 @@ export class RenderService {
     }
   }
 
-  private scheduleClipRender(input: {
-    clipId: string;
-    userId: string;
-    sourceId: string;
-    aspectRatio: AspectRatio;
-    allowAutoRetry: boolean;
-  }): void {
+  private scheduleClipRender(input: ClipRenderWork): void {
     const task = this.executeClipRender(input).finally(() => {
       this.activeTasks.delete(task);
     });
@@ -568,7 +607,9 @@ export class RenderService {
     await this.trial.assertProjectNotExpired(input.projectId, input.userId);
     const details = await this.sourceService.getProjectDetails(input.projectId, input.userId);
     await this.trial.assertSourceNotExpiredOrDeleted(details.source.id, input.userId);
-    await this.sourceService.assertMediaAvailable(details.source.id, input.userId);
+    const youtubeSource = await this.requireRenderSource(
+      details.source, details.config.language, input.userId, details.project.workspaceId
+    );
 
     const tier = await this.resolveOutputTierForUser(input.userId);
     const requested4k = input.resolution === "2160p";
@@ -758,7 +799,7 @@ export class RenderService {
         userId: input.userId,
         sourceId: details.source.id,
         aspectRatio: details.config.aspectRatio,
-        allowAutoRetry: true
+        allowAutoRetry: true, youtubeSource
       });
     }
 
@@ -803,11 +844,11 @@ export class RenderService {
   }
 
   async updateClip(input: UpdateClipInput): Promise<{ clip: ClipDto }> {
-    const { clip, sourceId, sourceDurationSec, aspectRatio, projectUserId } =
+    const { clip, sourceId, sourceDurationSec, source, language, aspectRatio, projectUserId } =
       await this.getOwnedClipContext(input.clipId, input.userId);
 
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
-    await this.sourceService.assertMediaAvailable(sourceId, input.userId);
+    const youtubeSource = await this.requireRenderSource(source, language, input.userId, clip.workspaceId);
     await this.trial.assertClipEditAllowed({
       userId: input.userId,
       currentCropOffsetX: clip.cropOffsetX,
@@ -899,7 +940,7 @@ export class RenderService {
       userId: input.userId,
       sourceId,
       aspectRatio,
-      allowAutoRetry: true
+      allowAutoRetry: true, youtubeSource
     });
 
     if (
@@ -920,7 +961,7 @@ export class RenderService {
   }
 
   async retryClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
-    const { clip, sourceId, aspectRatio } = await this.getOwnedClipContext(clipId, userId);
+    const { clip, sourceId, source, language, aspectRatio } = await this.getOwnedClipContext(clipId, userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
     if (clip.resolution === "2160p") {
       await this.trial.assertDownloadOptionAllowed({ userId, requestedResolution: "2160p" });
@@ -928,7 +969,7 @@ export class RenderService {
         throw new AppError(503, "CLIP_4K_UNAVAILABLE", "4K export is not enabled on this worker.");
       }
     }
-    await this.sourceService.assertMediaAvailable(sourceId, userId);
+    const youtubeSource = await this.requireRenderSource(source, language, userId, clip.workspaceId);
     const sql = requirePg(this.pg);
 
     // A retry is a state transition, not a force re-encode. Only the caller
@@ -947,7 +988,7 @@ export class RenderService {
         userId,
         sourceId,
         aspectRatio,
-        allowAutoRetry: false
+        allowAutoRetry: false, youtubeSource
       });
     }
 

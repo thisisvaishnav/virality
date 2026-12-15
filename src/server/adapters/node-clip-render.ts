@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
-import type { RenderClipInput, RenderClipOutput, RenderPort } from "./ports.js";
+import { SegmentError } from "./node-youtube-segment.js";
+import type { RenderClipInput, RenderClipOutput, RenderPort, YouTubeRenderSegment, YouTubeSegmentRenderPort } from "./ports.js";
 
 export interface NodeClipRenderOptions {
   resolveSource(input: {
@@ -12,6 +13,8 @@ export interface NodeClipRenderOptions {
     accountId?: string;
     workspaceId?: string;
   }): Promise<{ path: string; durationSec: number; inputFormat: "mov" | "matroska" }>;
+  youtube?: YouTubeSegmentRenderPort;
+  shutdownSignal?: AbortSignal;
   ffmpegPath?: string;
   maxOutputBytes?: number;
   timeoutMs?: number;
@@ -55,13 +58,13 @@ function downsampleFramesBeforeResize(track: OriginalVideoTrack | undefined): bo
   return Boolean(rate && Number(rate[2]) > 0 && Number(rate[1]) / Number(rate[2]) >= 48);
 }
 
-async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska", maxPixels: number): Promise<OriginalVideoTrack> {
+async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska", maxPixels: number, signal?: AbortSignal): Promise<OriginalVideoTrack> {
   // Uppercase V excludes attached artwork. Select the original track without remuxing or rescaling the source.
   const { stdout } = await probe("ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-f", format,
     ...(format === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
     "-select_streams", "V", "-show_entries", "stream=index,width,height,avg_frame_rate,r_frame_rate:stream_disposition=default", "-of", "json", path
-  ], { timeout: 10_000, maxBuffer: 16_384 });
+  ], { timeout: 10_000, maxBuffer: 16_384, signal, killSignal: "SIGKILL" });
   const { streams = [] } = JSON.parse(stdout) as { streams?: OriginalVideoTrack[] };
   const track = selectOriginalVideoTrack(streams, maxPixels);
   if (!track) throw new Error("No original track fits the renderer limits.");
@@ -157,24 +160,27 @@ function asAss(
   return lines.join("\n") + "\n";
 }
 
-function encode(executable: string, args: string[], directory: string, timeoutMs: number): Promise<void> {
+function encode(executable: string, args: string[], directory: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const child = spawn(executable, args, {
-      cwd: directory,
-      shell: false,
-      stdio: "ignore",
+      cwd: directory, shell: false, stdio: "ignore",
       env: { ...process.env, XDG_CACHE_HOME: directory }
     });
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMs);
+    const stop = () => { child.kill("SIGKILL"); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     timer.unref();
-    child.once("error", (error) => { clearTimeout(timer); reject(error); });
-    child.once("close", (status) => {
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
+    const cleanup = () => {
       clearTimeout(timer);
-      if (status !== 0 || timedOut) reject(new Error("FFmpeg did not finish."));
+      signal?.removeEventListener("abort", stop);
+    };
+    child.once("error", (error) => { cleanup(); reject(error); });
+    child.once("close", (status) => {
+      cleanup();
+      if (status !== 0 || timedOut || signal?.aborted) reject(new Error("FFmpeg did not finish."));
       else resolve();
     });
   });
@@ -183,6 +189,7 @@ function encode(executable: string, args: string[], directory: string, timeoutMs
 /** Requires FFmpeg with libx264, AAC, libass, and local fonts. Captions use
  * static styles; per-word animation, decorations and brand assets are not rendered. */
 export class NodeClipRenderAdapter implements RenderPort {
+  readonly authorizeYouTubeSource?: YouTubeSegmentRenderPort["authorize"];
   get supports4k(): boolean { return this.options.allow4kExport === true; }
   private active = 0;
   private readonly waiting: Array<() => void> = [];
@@ -191,6 +198,7 @@ export class NodeClipRenderAdapter implements RenderPort {
   private readonly timeoutMs: number;
 
   constructor(private readonly options: NodeClipRenderOptions) {
+    this.authorizeYouTubeSource = options.youtube?.authorize.bind(options.youtube);
     this.maxBytes = options.maxOutputBytes ?? 64 * 1024 * 1024;
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.parallelism = options.maxConcurrent ?? 2;
@@ -207,7 +215,11 @@ export class NodeClipRenderAdapter implements RenderPort {
       this.active += 1;
     }
     let directory: string | undefined;
+    let segment: YouTubeRenderSegment | undefined;
+    const signals = [input.signal, this.options.shutdownSignal].filter((signal): signal is AbortSignal => signal !== undefined);
+    const signal = signals.length ? AbortSignal.any(signals) : undefined;
     try {
+      signal?.throwIfAborted();
       const duration = input.endSec - input.startSec;
       if (!Number.isFinite(input.startSec) || input.startSec < 0 || !Number.isFinite(duration) ||
         duration < 0.1 || duration > MAX_CLIP_SECONDS) {
@@ -218,17 +230,36 @@ export class NodeClipRenderAdapter implements RenderPort {
         return { ok: false, reason: "4K is available for clean exports up to 60 seconds on an enabled native worker." };
       }
       const [width, height] = dimensions(input.aspectRatio, input.resolution);
-      // Ownership and source format are verified by the resolver, not by client input.
-      const { accountId, workspaceId } = input;
-      const source = await this.options.resolveSource({ sourceId: input.sourceId, accountId, workspaceId });
-      if (!isAbsolute(source.path) || !Number.isFinite(source.durationSec) ||
-        input.endSec > source.durationSec ||
+      // Only the footage seek is relative to a temporary segment. The clip and
+      // subtitle positions remain on the original source timeline.
+      const { sourceId, accountId, workspaceId, youtubeSource } = input;
+      let source: Awaited<ReturnType<NodeClipRenderOptions["resolveSource"]>>;
+      let localSeekSec = input.startSec;
+      if (youtubeSource) {
+        if (!accountId || !workspaceId || !this.options.youtube) {
+          return { ok: false, reason: "YouTube footage is unavailable. Upload the original to continue." };
+        }
+        segment = await this.options.youtube.fetch({
+          sourceId, accountId, workspaceId, videoId: youtubeSource.videoId, language: youtubeSource.language,
+          startSec: input.startSec, endSec: input.endSec, resolution: input.resolution, signal
+        });
+        source = segment;
+        localSeekSec -= segment.sourceTimeAtLocalZeroSec;
+        if (!Number.isFinite(segment.sourceTimeAtLocalZeroSec) || segment.sourceTimeAtLocalZeroSec < 0) {
+          return { ok: false, reason: "The segment timeline could not be verified. Upload the original to continue." };
+        }
+      } else {
+        source = await this.options.resolveSource({ sourceId, accountId, workspaceId });
+      }
+      signal?.throwIfAborted();
+      if (!isAbsolute(source.path) || !Number.isFinite(source.durationSec) || !Number.isFinite(localSeekSec) ||
+        localSeekSec < 0 || localSeekSec + duration > source.durationSec + (segment ? 1e-6 : 0) ||
         (source.inputFormat !== "mov" && source.inputFormat !== "matroska")) {
-        return { ok: false, reason: "Source media is unavailable or the clip exceeds its duration." };
+        return { ok: false, reason: "Source media is unavailable or does not cover the selected clip." };
       }
       const maxPixels = this.options.allow8k ? MAX_8K_INPUT_PIXELS : 20_000_000;
       const videoTrack = this.options.allow8k || is4k
-        ? await probeOriginalVideoTrack(source.path, source.inputFormat, maxPixels)
+        ? await probeOriginalVideoTrack(source.path, source.inputFormat, maxPixels, signal)
         : undefined;
       if (is4k && (!videoTrack || Math.min(videoTrack.width, videoTrack.height) < 2160 ||
           Math.max(videoTrack.width, videoTrack.height) < 3840)) {
@@ -259,7 +290,7 @@ export class NodeClipRenderAdapter implements RenderPort {
       const bitrateKbps = Math.max(256, Math.min(35_000, Math.floor(this.maxBytes * 8 * 0.8 / (duration + 2) / 1000) - 128));
       await encode(this.options.ffmpegPath ?? "ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-        "-filter_threads", "2", "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", input.startSec.toFixed(6),
+        "-filter_threads", "2", "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", localSeekSec.toFixed(6),
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
@@ -269,35 +300,41 @@ export class NodeClipRenderAdapter implements RenderPort {
         ...(is4k ? ["-maxrate", `${bitrateKbps}k`, "-bufsize", `${bitrateKbps}k`] : []),
         "-threads:v", "2", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
         "-movflags", "+faststart", "-fs", String(this.maxBytes + 1), "-f", "mp4", output
-      ], directory, this.timeoutMs);
+      ], directory, this.timeoutMs, signal);
       const size = (await stat(output)).size;
       if (size <= 0 || size > this.maxBytes) {
         return { ok: false, reason: "The rendered clip exceeds the output limit or is empty." };
       }
       const { stdout } = await probe("ffprobe", [
         "-v", "error", "-protocol_whitelist", "file", "-f", "mov",
-        "-show_entries", "format=duration:stream=codec_type,codec_name,width,height", "-of", "json", output
-      ], { timeout: 10_000, maxBuffer: 256 * 1024 });
+        "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,duration", "-of", "json", output
+      ], { timeout: 10_000, maxBuffer: 256 * 1024, signal, killSignal: "SIGKILL" });
       const encoded = JSON.parse(stdout) as {
         format?: { duration?: string };
-        streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number }>;
+        streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number; duration?: string }>;
       };
       const track = encoded.streams?.find((stream) => stream.codec_type === "video");
       const actual = Number(encoded.format?.duration ?? "0");
+      const audio = encoded.streams?.find(stream => stream.codec_type === "audio");
+      const spansClip = (value?: string) => typeof value === "string" && Math.abs(Number(value) - duration) <= 0.25;
+      if (segment && (audio?.codec_name !== "aac" || !spansClip(audio.duration) || !spansClip(track?.duration))) {
+        return { ok: false, reason: "The encoded audio and video did not both cover the selected interval." };
+      }
       if (track?.codec_name !== "h264" || track.width !== width || track.height !== height ||
           !Number.isFinite(actual) || Math.abs(actual - duration) > 0.25) {
         return { ok: false, reason: "The encoded clip did not match its requested length or size." };
       }
       return { ok: true, mediaBytes: await readFile(output), vttContent: asVtt(cues) };
-    } catch {
-      // Child errors can include private input paths or native diagnostics; do not expose them.
-      return { ok: false, reason: "The source media could not be rendered." };
+    } catch (error) {
+      // Only the bounded fetcher's curated errors survive; never expose native diagnostics or paths.
+      return { ok: false, reason: error instanceof SegmentError ? error.message
+        : signal?.aborted ? "Clip rendering was cancelled." : "The source media could not be rendered." };
     } finally {
-      try {
-        if (directory) await rm(directory, { recursive: true, force: true });
-      } catch {
-        // Don't let an exceptional cleanup failure wedge the concurrency queue.
-      }
+      // One cleanup failure must not skip the other cleanup or wedge the queue.
+      await Promise.allSettled([
+        ...(directory ? [rm(directory, { recursive: true, force: true })] : []),
+        ...(segment ? [Promise.resolve().then(() => segment!.dispose())] : [])
+      ]);
       const next = this.waiting.shift();
       if (next) next();
       else this.active -= 1;

@@ -1,12 +1,18 @@
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createSyntheticMediaFixture } from "../helpers/native-media-fixture.js";
 import { FileSourceMediaStorage, NodeMediaUploadAdapter } from "../../src/server/adapters/node-source-media.js";
 import { LocalWhisperAdapter } from "../../src/server/adapters/node-whisper.js";
 import { NodeMediaAnalysisAdapter } from "../../src/server/adapters/node-media-analysis.js";
-import { reconcileNodeSourceStorage } from "../../src/server/adapters/node-real-media.js";
+import { makeNodeMediaAdapters, reconcileNodeSourceStorage } from "../../src/server/adapters/node-real-media.js";
+import { audioPeak, createTimedClipAudio, createTimedClipVideo, pickFrameColor } from "../helpers/timed-clip-fixture.js";
+import { createApp } from "../../src/server/app.js";
+import type { ScoredCandidate } from "../../src/server/adapters/ports.js";
 import { bootstrapPgOwner, createPgAppHarness } from "../helpers/pg-app.js";
 
 describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifecycle", () => {
@@ -145,4 +151,175 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("Real-source lifec
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("renders only the selected late YouTube moment and keeps 1080p and 4K downloads after segment cleanup", async () => {
+    const root = await mkdtemp(join(tmpdir(), "virality-selected-moment-"));
+    const scratch = join(root, "scratch");
+    await mkdir(scratch);
+    const media = new Map<string, Buffer>();
+    const requests: Array<{ path: string; range: string }> = [];
+    const prefix = 8 * 1024 * 1024;
+    const server = createServer((req, res) => {
+      const path = req.url ?? "";
+      const range = req.headers.range ?? "";
+      requests.push({ path, range });
+      const asset = media.get(path);
+      if (!asset || range !== `bytes=${prefix}-${prefix + asset.length - 1}`) {
+        res.writeHead(416).end();
+        return;
+      }
+      res.writeHead(206, {
+        "Content-Range": `bytes ${prefix}-${prefix + asset.length - 1}/${prefix + asset.length}`,
+        "Content-Length": asset.length
+      }).end(asset);
+    });
+    const h = await createPgAppHarness();
+    let originClosed = false;
+    try {
+      const files = { "/v1080": join(root, "v1080.mkv"), "/v2160": join(root, "v2160.mkv"), "/audio": join(root, "audio.mka") };
+      createTimedClipVideo(files["/v1080"], "1920x1080");
+      createTimedClipVideo(files["/v2160"], "3840x2160");
+      createTimedClipAudio(files["/audio"]);
+      for (const [name, path] of Object.entries(files)) media.set(name, await readFile(path));
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected loopback server.");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const windowFor = (name: keyof typeof files) => {
+        const length = media.get(name)!.length;
+        return { startSec: 1086.5, endSec: 1123.5, range: {
+          url: origin + name, offset: prefix, length, objectLength: prefix + length, inputFormat: "matroska" as const
+        } };
+      };
+      const videoId = "sample00001";
+      let allowed = true;
+      const resolveFormats = vi.fn(async () => ({
+        videoId, formats: [
+          { kind: "video" as const, id: "1080", width: 1920, height: 1080, windows: [windowFor("/v1080")] },
+          { kind: "video" as const, id: "2160", width: 3840, height: 2160, windows: [windowFor("/v2160")] },
+          { kind: "audio" as const, id: "en", language: "en", windows: [windowFor("/audio")] }
+        ]
+      }));
+      const node = makeNodeMediaAdapters(h.ctx.sql, {
+        rootDir: join(root, "uploads"), segmentTempRoot: scratch, clock: h.clock,
+        allow4kExport: true, allowYouTubeSegmentOrigin: url => url.origin === origin,
+        youtubeMomentProvider: { resolveFormats },
+        stagedYouTube: {
+          metadata: { inspectUrl: async () => ({ ok: true, videoId, title: "Independent timed media",
+            thumbnailUrl: "https://example.test/fixture.jpg", durationSec: 1200 }) },
+          permission: { isVideoPermitted: async id => allowed && id === videoId },
+          captions: { getCaptions: async () => ({ language: "en", intervals: [{
+            startSec: 0, endSec: 1200, cues: [{ startSec: 1092, endSec: 1092.8, text: "Aligned caption" }]
+          }] }) }
+        }
+      });
+      const candidates: ScoredCandidate[] = Array.from({ length: 20 }, (_, index) => {
+        const startSec = index === 19 ? 1090 : 30 * index;
+        return {
+          startSec, endSec: startSec + 30, suggestedStartSec: null, suggestedEndSec: null, autoFixed: false,
+          fixConfidence: "none", fixNote: null, summary: "Candidate " + index, oneLineReason: "Synthetic ranking fixture",
+          weakTraitWarning: null, overallScore: 95, strengthLabel: "strong", isWeakerCandidate: false,
+          hookScore: 90, retentionScore: 90, emotionScore: 90, clarityScore: 90, trendScore: 90, transcriptExcerpt: "Aligned caption"
+        };
+      });
+      // Real app, persistence, stage access and native renderer. Only the
+      // scoring output is deterministic so the fixture yields exactly 20.
+      h.instance.close();
+      h.instance = createApp({
+        ...node.overrides, pg: h.ctx.sql, clock: h.clock, jwtVerifier: h.jwtVerifier, authAdmin: h.authAdmin,
+        env: { NODE_ENV: "test" },
+        transcriptionScoring: {
+          supportsYouTubeTranscripts: true,
+          analyze: async input => ({ cues: input.youtubeTranscript?.cues ?? [], candidates })
+        }
+      });
+      const owner = await bootstrapPgOwner(h, "late-render@example.com");
+      const stranger = await bootstrapPgOwner(h, "other-render@example.com");
+      await h.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+      await h.ctx.sql`UPDATE workspaces SET auto_generate_enabled = true WHERE id = ${owner.workspaceId}`;
+      const app = h.instance.app;
+      const post = (path: string, body: unknown, headers = owner.headers) => app.request(path, {
+        method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body)
+      });
+      const imported = await post("/api/sources/youtube", { url: `https://www.youtube.com/watch?v=${videoId}` });
+      expect(imported.status).toBe(201);
+      const { project, source } = await imported.json() as { project: { id: string }; source: { id: string } };
+      const analyzed = await post(`/api/projects/${project.id}/analyze`, {});
+      expect(analyzed.status).toBe(201);
+      const result = await analyzed.json() as { moments: Array<{ id: string; startSec: number; endSec: number }> };
+      expect(result.moments).toHaveLength(20);
+      const selected = result.moments.find(moment => moment.startSec === 1090)!;
+      expect(selected.endSec).toBe(1120);
+      expect(resolveFormats).not.toHaveBeenCalled();
+      expect(requests).toEqual([]);
+      expect(await h.ctx.sql`SELECT id FROM clips`).toHaveLength(0);
+      expect(await h.ctx.sql`SELECT file_path FROM sources WHERE id = ${source.id}`).toEqual([{ file_path: null }]);
+
+      const endpoint = `/api/projects/${project.id}/render`;
+      expect((await post(endpoint, { momentIds: [selected.id] }, stranger.headers)).status).toBe(404);
+      expect((await post(endpoint, { momentIds: [selected.id] })).ok).toBe(true);
+      await h.instance.waitForBackgroundTasks();
+      expect(requests.map(req => req.path)).toEqual(["/v1080", "/audio"]);
+      expect(resolveFormats).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startSec: 1087, endSec: 1123 }));
+      expect(await readdir(scratch)).toEqual([]);
+      allowed = false;
+      expect((await post(endpoint, { momentIds: [selected.id], resolution: "2160p" })).status).toBe(403);
+      expect(resolveFormats).toHaveBeenCalledTimes(1);
+      allowed = true;
+      expect((await post(endpoint, { momentIds: [selected.id], resolution: "2160p" })).ok).toBe(true);
+      await h.instance.waitForBackgroundTasks();
+      expect(requests.map(req => req.path)).toEqual(["/v1080", "/audio", "/v2160", "/audio"]);
+      expect(resolveFormats).toHaveBeenCalledTimes(2);
+      expect(await readdir(scratch)).toEqual([]);
+
+      const clips = await h.ctx.sql<Array<{ id: string; resolution: string; start_sec: number; end_sec: number;
+        render_status: string; render_error: string | null; vtt_content: string; caption_cues: unknown }>>`
+        SELECT id, resolution, start_sec, end_sec, render_status, render_error, vtt_content, caption_cues
+        FROM clips ORDER BY seq`;
+      expect(clips).toHaveLength(2);
+      for (const clip of clips) {
+        expect(clip).toMatchObject({
+          start_sec: 1090, end_sec: 1120, render_status: "ready", render_error: null,
+          caption_cues: [{ startSec: 1092, endSec: 1092.8, text: "Aligned caption" }]
+        });
+        expect(clip.vtt_content).toContain("00:00:02.000 --> 00:00:02.800\nAligned caption");
+      }
+
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      originClosed = true;
+      await Promise.all(Object.values(files).map(file => rm(file)));
+      const sizes = [[1080, 1920], [2160, 3840]] as const;
+      for (const [index, clip] of clips.entries()) {
+        const [width, height] = sizes[index]!;
+        expect(clip.resolution).toBe(index === 0 ? "1080p" : "2160p");
+        const url = `/api/clips/${clip.id}/download`;
+        expect((await app.request(url, { headers: stranger.headers })).status).toBe(404);
+        const download = await app.request(url, { headers: owner.headers });
+        expect(download.status).toBe(200);
+        const output = join(root, `download-${clip.resolution}.mp4`);
+        await writeFile(output, new Uint8Array(await download.arrayBuffer()));
+        const measured = JSON.parse(execFileSync("ffprobe", [
+          "-v", "error", "-show_entries", "stream=codec_name,width,height,duration:format=duration,size",
+          "-of", "json", output
+        ], { encoding: "utf8" }));
+        expect(measured.streams).toMatchObject([{ codec_name: "h264", width, height }, { codec_name: "aac" }]);
+        expect(Number(measured.format.duration)).toBeCloseTo(30, 1);
+        execFileSync("ffmpeg", ["-v", "error", "-xerror", "-threads", "2", "-i", output,
+          "-map", "0:v", "-map", "0:a", "-f", "null", "-"]);
+        expect(pickFrameColor(output, 0)[0]).toBeGreaterThan(160);
+        expect(pickFrameColor(output, 29.93)[2]).toBeGreaterThan(160);
+        expect(audioPeak(output, 2.1)).toBeGreaterThan(8000);
+        console.info(JSON.stringify({ case: "saved_selected_clip", input: index ? [3840, 2160] : [1920, 1080],
+          output: [width, height], durationSec: Number(measured.format.duration), bytes: Number(measured.format.size) }));
+      }
+      expect(await readdir(scratch)).toEqual([]);
+    } finally {
+      h.instance.close();
+      await h.instance.waitForBackgroundTasks();
+      if (!originClosed && server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+      await h.ctx.cleanup();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
 });

@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { NodeClipRenderAdapter, selectOriginalVideoTrack } from "../../src/server/adapters/node-clip-render.js";
+import { audioPeak, createTimedClipVideo, pickFrameColor } from "../helpers/timed-clip-fixture.js";
 import type { RenderClipInput } from "../../src/server/adapters/ports.js";
 
 const nativeAvailable = ["ffmpeg", "ffprobe"].every((exe) => {
@@ -227,6 +228,82 @@ describe("Node clip rendering", () => {
       await rm(directory, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it.runIf(nativeAvailable)("late_moment_keeps_video_audio_and_captions_aligned", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-late-moment-"));
+    try {
+      const path = join(dir, "segment.mkv");
+      const out = join(dir, "clip.mp4");
+      const commandLog = join(dir, "arguments");
+      const ffmpegPath = join(dir, "logged-ffmpeg");
+      await writeFile(ffmpegPath, `#!/bin/sh\nprintf '%s\\n' "$@" > '${commandLog}'\nexec ffmpeg "$@"\n`, { mode: 0o700 });
+      createTimedClipVideo(path, "320x180", true);
+      const resolveSource = vi.fn(async () => { throw new Error("Unexpected full source lookup"); });
+      const dispose = vi.fn(() => rm(path, { force: true }));
+      const fetch = vi.fn(async () => ({ path, inputFormat: "matroska" as const, durationSec: 37,
+        sourceTimeAtLocalZeroSec: 1086.5, dispose }));
+      const adapter = new NodeClipRenderAdapter({ resolveSource, ffmpegPath, youtube: {
+        authorize: async () => true, fetch
+      } });
+      const result = await adapter.renderClip({
+        ...renderInput, startSec: 1090, endSec: 1120, aspectRatio: "16:9", watermarked: false,
+        youtubeSource: { videoId: "sample00001", language: "en" },
+        captionCues: [{ startSec: 1092, endSec: 1092.8, text: "Aligned caption" }]
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error(result.reason);
+      const args = (await readFile(commandLog, "utf8")).split("\n");
+      expect(args[args.indexOf("-ss") + 1]).toBe("3.500000");
+      expect(args[args.indexOf("-t") + 1]).toBe("30.000000");
+      expect(result.vttContent).toContain("00:00:02.000 --> 00:00:02.800\nAligned caption");
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        videoId: "sample00001", language: "en", startSec: 1090, endSec: 1120, resolution: "720p"
+      }));
+      expect(resolveSource).not.toHaveBeenCalled();
+      expect(dispose).toHaveBeenCalledOnce();
+      await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+      await writeFile(out, result.mediaBytes);
+      expect(Number(inspect(out).format.duration)).toBeCloseTo(30, 1);
+      const [red, , blue] = pickFrameColor(out, 0);
+      expect(red).toBeGreaterThan(160);
+      expect(blue).toBeLessThan(35);
+      expect(pickFrameColor(out, 29.93)[2]).toBeGreaterThan(160);
+      expect(pickFrameColor(out, 2.1)[1]).toBeGreaterThan(50);
+      expect(audioPeak(out, 1.75)).toBeLessThan(500);
+      expect(audioPeak(out, 2.1)).toBeGreaterThan(8000);
+      expect(audioPeak(out, 2.52)).toBeLessThan(500);
+      expect(brightPixels(out, 1280, 720, 1.8, 0.72, 1, 0)).toBe(0);
+      expect(brightPixels(out, 1280, 720, 2.2, 0.72, 1, 0)).toBeGreaterThan(80);
+      expect(brightPixels(out, 1280, 720, 3.0, 0.72, 1, 0)).toBe(0);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 60_000);
+
+  it.each(["incomplete segment", "encode failure", "cancelled"])("disposes fetched media on %s", async (failure) => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-render-dispose-"));
+    try {
+      const path = join(dir, "segment.mkv");
+      await writeFile(path, "Unused placeholder for failed render.");
+      const abort = new AbortController();
+      const dispose = vi.fn(() => rm(path, { force: true }));
+      const resolveSource = vi.fn(async () => { throw new Error("Unexpected source fallback"); });
+      const fetch = vi.fn(async () => {
+        if (failure === "cancelled") abort.abort();
+        return { path, inputFormat: "matroska" as const, sourceTimeAtLocalZeroSec: 1086.5,
+          durationSec: failure === "incomplete segment" ? 33.49 : 37, dispose };
+      });
+      const adapter = new NodeClipRenderAdapter({ resolveSource, ffmpegPath: "/usr/bin/false",
+        youtube: { authorize: async () => true, fetch } });
+      const output = await adapter.renderClip({
+        ...renderInput, startSec: 1090, endSec: 1120, signal: abort.signal,
+        youtubeSource: { videoId: "sample00001", language: "en" }
+      });
+      const reason = failure === "incomplete segment" ? /does not cover/ : failure === "cancelled" ? /cancelled/ : /could not be rendered/;
+      expect(output).toMatchObject({ ok: false, reason: expect.stringMatching(reason) });
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(resolveSource).not.toHaveBeenCalled();
+      expect(await readdir(dir)).toEqual([]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
 
   it("requests only scoped source resolution and rejects out-of-range input before encoding", async () => {
     const resolveSource = vi.fn(async () => ({

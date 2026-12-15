@@ -270,7 +270,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics,
     trial,
     analysis.getCachedCues.bind(analysis),
-    workspaces
+    workspaces,
+    Boolean(stagedYouTube && render.authorizeYouTubeSource)
   );
   queue.setOnAnalysisCompleted(
     async ({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {

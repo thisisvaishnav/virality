@@ -173,6 +173,32 @@ export interface TranscriptionScoringPort {
   analyze(input: TranscriptionScoringInput): Promise<TranscriptionScoringResult>;
 }
 
+export interface YouTubeRenderAccess {
+  sourceId: string;
+  accountId: string;
+  workspaceId: string;
+  videoId: string;
+}
+
+export interface YouTubeRenderSegment {
+  path: string;
+  inputFormat: "matroska";
+  sourceTimeAtLocalZeroSec: number;
+  durationSec: number;
+  dispose(): Promise<void>;
+}
+
+export interface YouTubeSegmentRenderPort {
+  authorize(input: YouTubeRenderAccess): Promise<boolean>;
+  fetch(input: YouTubeRenderAccess & {
+    startSec: number;
+    endSec: number;
+    language: string;
+    resolution: ClipResolution;
+    signal?: AbortSignal;
+  }): Promise<YouTubeRenderSegment>;
+}
+
 export interface RenderClipInput {
   clipId: string;
   momentId?: string | null;
@@ -188,6 +214,9 @@ export interface RenderClipInput {
   captionCues: TranscriptCue[];
   cropOffsetX: number;
   appearance?: ClipAppearanceDto;
+  /** Server-owned source descriptor. Clip boundaries and cues stay in source time. */
+  youtubeSource?: { videoId: string; language: string };
+  signal?: AbortSignal;
 }
 
 export type RenderClipOutput =
@@ -203,6 +232,7 @@ export type RenderClipOutput =
 
 export interface RenderPort {
   readonly supports4k?: boolean;
+  readonly authorizeYouTubeSource?: YouTubeSegmentRenderPort["authorize"];
   renderClip(input: RenderClipInput): Promise<RenderClipOutput>;
 }
 
