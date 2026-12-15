@@ -116,6 +116,7 @@ export interface AppOverrides {
   mediaGenerationAvailable?: boolean;
   youtubeGenerationAvailable?: false;
   stagedYouTube?: StagedYouTubeIngest;
+  publisherCanary?: import("./adapters/hosted-publisher-canary.js").PublisherCanaryScope;
   allowFixtureIntegrations?: false;
   env?: Record<string, string | undefined>;
 }
@@ -151,8 +152,12 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     Boolean(overrides.youtubeMetadata && overrides.mediaUpload && overrides.transcriptionScoring && overrides.render)
   );
   const youtubeGenerationAvailable = mediaGenerationAvailable && overrides.youtubeGenerationAvailable !== false;
-  const stagedYouTube = env.NODE_ENV !== "production" && mediaGenerationAvailable && !youtubeGenerationAvailable
-    ? overrides.stagedYouTube : undefined;
+  const publisherCanary = env.NODE_ENV === "production" && overrides.stagedYouTube?.resolveSourceUrl &&
+    overrides.render?.authorizeYouTubeSource
+    ? overrides.publisherCanary : undefined;
+  const stagedYouTube = (env.NODE_ENV !== "production" || publisherCanary) && mediaGenerationAvailable &&
+    !youtubeGenerationAvailable ? overrides.stagedYouTube : undefined;
+  const activePublisherCanary = stagedYouTube ? publisherCanary : undefined;
   const unavailableYouTube = (): never => {
     if (!mediaGenerationAvailable) return unavailableMedia();
     throw new AppError(503, "YOUTUBE_CLIPPING_UNAVAILABLE", YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE, { manualUploadFallback: true });
@@ -246,7 +251,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     pg && stagedYouTube?.captions && transcriptionScoring.supportsYouTubeTranscripts ? {
       captions: stagedYouTube.captions,
       audio: stagedYouTube.audio,
-      resolve: makeAuthorizedYouTubeSourceLookup(pg, stagedYouTube.permission, () => clock.now())
+      resolve: makeAuthorizedYouTubeSourceLookup(pg, stagedYouTube.permission, () => clock.now(), publisherCanary?.allowsAccount)
     } : undefined
   );
   const queue = new QueueService(
@@ -408,8 +413,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       supabaseConfig,
       mediaGenerationAvailable,
       youtubeGenerationAvailable,
-      authorizedYouTubeGenerationAvailable: Boolean(stagedYouTube && render.authorizeYouTubeSource),
-      publisherSourceAvailable: Boolean(stagedYouTube?.resolveSourceUrl && render.authorizeYouTubeSource),
+      authorizedYouTubeGenerationAvailable: !publisherCanary && Boolean(stagedYouTube && render.authorizeYouTubeSource),
+      publisherSourceAvailable: !publisherCanary && Boolean(stagedYouTube?.resolveSourceUrl && render.authorizeYouTubeSource),
+      publisherCanaryAvailable: Boolean(activePublisherCanary),
       originalUploadMaxBytes: source.maxOriginalUploadBytes,
       export4kAvailable: render.supports4k,
       pg,
@@ -420,7 +426,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   app.route("/api/account", createAccountRoutes(authDeps));
   app.route("/api/billing", createBillingRoutes(authDeps, billingService));
   app.route("/api/workspaces", createWorkspaceRoutes(authDeps, workspaces));
-  app.route("/api/sources", createSourceRoutes(authDeps, source));
+  app.route("/api/sources", createSourceRoutes(authDeps, source, publisherCanary));
   app.route(
     "/api/projects",
     createProjectRoutes(authDeps, source, analysis, renderService, queue, workspaces)

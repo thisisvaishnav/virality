@@ -39,10 +39,12 @@ async function asAuthorizedYouTube(
 
 /** Returns identity only. Does not contact the provider or require a local file. */
 export function makeAuthorizedYouTubeSourceLookup(
-  pg: PgSql, permission: YouTubeSourcePermission, now: () => Date = () => new Date()
+  pg: PgSql, permission: YouTubeSourcePermission, now: () => Date = () => new Date(),
+  allowsAccount?: (accountId?: string) => Promise<boolean>
 ) {
   return async (input: PrivateMediaLookup): Promise<AuthorizedYouTubeSource | null> =>
-    asAuthorizedYouTube(await findActiveSource(pg, input, now()), permission);
+    !allowsAccount || await allowsAccount(input.accountId)
+      ? asAuthorizedYouTube(await findActiveSource(pg, input, now()), permission) : null;
 }
 
 /** Use only from authenticated app jobs; never accept paths or keys from clients. */

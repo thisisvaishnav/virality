@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { api } from "./api.js";
 import { fetchPublicConfig } from "./supabase.js";
 
 export function useMediaAvailability(authenticated = false) {
@@ -6,14 +7,16 @@ export function useMediaAvailability(authenticated = false) {
 
   useEffect(() => {
     let active = true;
-    void fetchPublicConfig().then((cfg) => {
+    void fetchPublicConfig().then(async (cfg) => {
+      const canaryAvailable = authenticated && cfg.publisherCanaryAvailable === true &&
+        await api.getPublisherCapability().then(result => result.publisherSourceAvailable === true).catch(() => false);
       if (!active) return;
       const mediaUnavailable = cfg.mediaGenerationAvailable === false;
       setAvailability({
         mediaUnavailable,
-        publisherSourceAvailable: authenticated && cfg.publisherSourceAvailable === true,
+        publisherSourceAvailable: authenticated && (cfg.publisherSourceAvailable === true || canaryAvailable),
         youtubeUnavailable: mediaUnavailable || (cfg.youtubeGenerationAvailable === false &&
-          !(authenticated && cfg.authorizedYouTubeGenerationAvailable === true))
+          !(authenticated && (cfg.authorizedYouTubeGenerationAvailable === true || canaryAvailable)))
       });
     }).catch(() => {
       // The server still rejects unsupported actions if config cannot be loaded.

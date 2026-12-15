@@ -6,6 +6,7 @@ import { assertLocalNodeMediaEnvironment, makeNodeMediaAdapters, reconcileNodeSo
 import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapters/node-source-media.js";
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
+import { createPublisherCanaryScope, getHostedPublisherCanary } from "./adapters/hosted-publisher-canary.js";
 import { createTrustedPublisher } from "./adapters/trusted-publisher.js";
 import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
 import { nativeFfmpegThreads } from "./adapters/node-clip-render.js";
@@ -52,8 +53,9 @@ const originalUploadMaxBytes = speechToText
   : undefined;
 const catalog = process.env.VIRALITY_AUTHORIZED_YOUTUBE_CATALOG;
 const publisherBase = process.env.VIRALITY_PUBLISHER_DESCRIPTOR_BASE;
+const canary = getHostedPublisherCanary(mode, process.env);
 if (catalog && publisherBase) throw new Error("Select one authorized source provider per worker.");
-if ((catalog || publisherBase) && mode !== "staging" && mode !== "node") {
+if ((catalog || publisherBase) && !canary && mode !== "staging" && mode !== "node") {
   throw new Error("The authorized YouTube catalog is limited to native staging.");
 }
 const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
@@ -62,9 +64,11 @@ const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
 const mediaRequests = process.env.VIRALITY_MEDIA_FETCH_CONCURRENCY ?? "1";
 if (mediaRequests !== "1" && mediaRequests !== "2") throw new Error("VIRALITY_MEDIA_FETCH_CONCURRENCY must be 1 or 2.");
 const pg = createPgClient(databaseUrl);
+const publisherCanary = canary ? createPublisherCanaryScope(pg, canary) : undefined;
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
   ...authorizedYouTube,
+  publisherCanary,
   recordYouTubeTransfer: authorizedYouTube ? event => console.info(JSON.stringify({ type: "authorized_media_transfer", ...event })) : undefined,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
   allow4kExport: process.env.VIRALITY_ENABLE_4K_EXPORTS === "1",
@@ -78,7 +82,7 @@ const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
 }) : undefined;
 
 const instance = createApp({
-  pg, ...nodeMedia?.overrides, ...(hosted ? { enableDevOutbox: false } : {})
+  pg, ...nodeMedia?.overrides, publisherCanary, ...(hosted ? { enableDevOutbox: false } : {})
 });
 const lease = mode !== "stub" ? await acquireNativeWorkerLease(pg).catch(async (error: unknown) => {
   await pg.end({ timeout: 5 });
