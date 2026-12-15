@@ -49,6 +49,8 @@ export interface YouTubeSourcePermission {
 }
 
 export interface StagedYouTubeIngest {
+  /** Optional alternative identity for explicitly trusted publisher URLs. */
+  resolveSourceUrl?(url: URL): { videoId: string; canonicalUrl: string } | null;
   metadata: Pick<YouTubeMetadataPort, "inspectUrl">;
   permission: YouTubeSourcePermission;
   captions?: YouTubeCaptionsPort;

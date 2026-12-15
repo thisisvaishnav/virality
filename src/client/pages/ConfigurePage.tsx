@@ -80,7 +80,7 @@ export function ConfigurePage({
   onAnalysisNotStarted: () => void;
   onAnalysisQueued: (jobId: string) => void;
 }) {
-  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability(true);
+  const { mediaUnavailable, youtubeUnavailable, publisherSourceAvailable } = useMediaAvailability(true);
   const analysisInFlight = useRef(false);
   const pendingAnalysis = useRef<{ projectId: string; requestId: string } | null>(null);
   useEffect(() => () => {
@@ -333,7 +333,7 @@ export function ConfigurePage({
     if (!trimmed) {
       setYoutubeFailure({
         code: "INVALID_YOUTUBE_URL",
-        message: "Paste a YouTube link or upload a video file below."
+        message: publisherSourceAvailable ? "Paste a publisher source link or upload a video file below." : "Paste a YouTube link or upload a video file below."
       });
       return;
     }
@@ -710,7 +710,7 @@ export function ConfigurePage({
                   </Typography>
                 </div>
                 <SkeuoBadge variant="neutral" size="sm">
-                  YouTube link or direct upload
+                  {publisherSourceAvailable ? "Publisher source link or direct upload" : "YouTube link or direct upload"}
                 </SkeuoBadge>
               </div>
 
@@ -723,21 +723,21 @@ export function ConfigurePage({
               <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
                 <Field
                   htmlFor="configure-source-url"
-                  label="YouTube source URL"
+                  label={publisherSourceAvailable ? "Publisher source URL" : "YouTube source URL"}
                   className="sv-configure-url-field"
                 >
                   <Input
                     id="configure-source-url"
                     type="url"
                     leadingIcon={<Icon name="link" size={16} />}
-                    placeholder="Paste a YouTube link"
+                    placeholder={publisherSourceAvailable ? "Paste an approved publisher source link" : "Paste a YouTube link"}
                     value={sourceUrl}
                     disabled={youtubeUnavailable}
                     onChange={(event) => setSourceUrl(event.target.value)}
                   />
                 </Field>
                 <SkeuoButton type="submit" variant="tab" size="md" disabled={loadingSource || youtubeUnavailable}>
-                  {loadingSource ? "Inspecting..." : "Load YouTube video"}
+                  {loadingSource ? "Inspecting..." : publisherSourceAvailable ? "Load publisher video" : "Load YouTube video"}
                 </SkeuoButton>
               </form>
 

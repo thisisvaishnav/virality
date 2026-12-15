@@ -604,6 +604,7 @@ export interface PublicConfigDto {
   mediaGenerationAvailable: boolean;
   youtubeGenerationAvailable: boolean;
   authorizedYouTubeGenerationAvailable?: boolean;
+  publisherSourceAvailable?: boolean;
   originalUploadMaxBytes?: number;
   export4kAvailable?: boolean;
 }

@@ -346,16 +346,18 @@ export class SourceService {
     } catch {
       return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube link." };
     }
-    const videoId = extractYouTubeVideoId(url);
-    if (link.protocol !== "https:" || link.username || link.password || link.port ||
-        !videoId || !/^[a-zA-Z0-9_-]{11}$/u.test(videoId)) {
-      return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube link." };
+    const publisher = this.stagedYouTube.resolveSourceUrl?.(link);
+    const videoId = this.stagedYouTube.resolveSourceUrl ? publisher?.videoId : extractYouTubeVideoId(url);
+    if (link.protocol !== "https:" || link.username || link.password ||
+        (!publisher && link.port) || !videoId || !/^[a-zA-Z0-9_-]{11}$/u.test(videoId)) {
+      return { ok: false, code: "invalid_url", reason: this.stagedYouTube.resolveSourceUrl
+        ? "Enter a supported publisher source URL." : "Enter a valid HTTPS YouTube link." };
     }
-    if (!(await this.stagedYouTube.permission.isVideoPermitted(videoId))) {
+    if (!publisher && !(await this.stagedYouTube.permission.isVideoPermitted(videoId))) {
       return { ok: false, code: "not_permitted", reason: "This video isn’t approved for import. Upload the original to continue." };
     }
-    // Fetch metadata for the authorized ID, not a caller-provided URL.
-    const result = await this.stagedYouTube.metadata.inspectUrl(`https://www.youtube.com/watch?v=${videoId}`);
+    // The URL is canonicalized by the configured provider, never used as an arbitrary fetch target.
+    const result = await this.stagedYouTube.metadata.inspectUrl(publisher?.canonicalUrl ?? `https://www.youtube.com/watch?v=${videoId}`);
     if (result.ok && (result.videoId !== videoId || !Number.isSafeInteger(result.durationSec) ||
         result.durationSec <= 0 || result.durationSec > 86_400 || !result.title.trim() ||
         !URL.canParse(result.thumbnailUrl) || new URL(result.thumbnailUrl).protocol !== "https:")) {

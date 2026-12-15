@@ -6,6 +6,7 @@ import { assertLocalNodeMediaEnvironment, makeNodeMediaAdapters, reconcileNodeSo
 import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapters/node-source-media.js";
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
+import { createTrustedPublisher } from "./adapters/trusted-publisher.js";
 import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
 import { nativeFfmpegThreads } from "./adapters/node-clip-render.js";
 import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
@@ -50,12 +51,14 @@ const originalUploadMaxBytes = speechToText
   ? nativeOriginalUploadBytes(process.env.VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES)
   : undefined;
 const catalog = process.env.VIRALITY_AUTHORIZED_YOUTUBE_CATALOG;
-if (catalog && mode !== "staging" && mode !== "node") {
+const publisherBase = process.env.VIRALITY_PUBLISHER_DESCRIPTOR_BASE;
+if (catalog && publisherBase) throw new Error("Select one authorized source provider per worker.");
+if ((catalog || publisherBase) && mode !== "staging" && mode !== "node") {
   throw new Error("The authorized YouTube catalog is limited to native staging.");
 }
 const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
   catalog, process.env.VIRALITY_YTDLP_BIN ?? "", process.env.VIRALITY_DENO_BIN ?? "", lifetime.signal
-) : undefined;
+) : publisherBase ? createTrustedPublisher({ descriptorBase: publisherBase, shutdownSignal: lifetime.signal }) : undefined;
 const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
