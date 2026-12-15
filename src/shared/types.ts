@@ -603,6 +603,7 @@ export interface PublicConfigDto {
   providerAvailability: ProviderAvailabilityDto;
   mediaGenerationAvailable: boolean;
   youtubeGenerationAvailable: boolean;
+  authorizedYouTubeGenerationAvailable?: boolean;
   originalUploadMaxBytes?: number;
   export4kAvailable?: boolean;
 }

@@ -411,6 +411,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       supabaseConfig,
       mediaGenerationAvailable,
       youtubeGenerationAvailable,
+      authorizedYouTubeGenerationAvailable: Boolean(stagedYouTube && render.authorizeYouTubeSource),
       originalUploadMaxBytes: source.maxOriginalUploadBytes,
       export4kAvailable: render.supports4k,
       pg,

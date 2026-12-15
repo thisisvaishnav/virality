@@ -6,6 +6,7 @@ import { assertLocalNodeMediaEnvironment, makeNodeMediaAdapters, reconcileNodeSo
 import { nativeOriginalUploadBytes, ORIGINAL_UPLOAD_TIMEOUT_MS } from "./adapters/node-source-media.js";
 import { createLocalSpeechToText, LocalWhisperAdapter } from "./adapters/node-whisper.js";
 import { createApp } from "./app.js";
+import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
 import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
 import { native4kConcurrency } from "./adapters/native-render-files.js";
 import { acquireNativeWorkerLease } from "./adapters/native-worker-lease.js";
@@ -16,14 +17,18 @@ loadDotEnv();
 
 const port = Number(process.env.PORT ?? "3000");
 const mode = process.env.VIRALITY_MEDIA_MODE ?? "stub";
-if (mode !== "stub" && mode !== "node" && mode !== "hosted") {
-  throw new Error("VIRALITY_MEDIA_MODE must be stub, node or hosted in the Node app.");
+if (mode !== "stub" && mode !== "node" && mode !== "hosted" && mode !== "staging") {
+  throw new Error("VIRALITY_MEDIA_MODE must be stub, node, staging or hosted in the Node app.");
 }
-if (mode === "node" && process.env.NODE_ENV === "production") {
-  throw new Error("Local Node media mode is not supported in production.");
+if ((mode === "node" || mode === "staging") && process.env.NODE_ENV === "production") {
+  throw new Error("Node staging modes cannot be enabled in production.");
+}
+if (mode === "staging" && process.env.NODE_ENV !== "staging") {
+  throw new Error("Hosted staging requires NODE_ENV=staging.");
 }
 const databaseUrl = getDatabaseUrl();
-const hosted = mode === "hosted" ? await getHostedNativeConfig(process.env, databaseUrl) : undefined;
+const hostedEnv = mode === "staging" ? { ...process.env, NODE_ENV: "production" } : process.env;
+const hosted = mode === "hosted" || mode === "staging" ? await getHostedNativeConfig(hostedEnv, databaseUrl) : undefined;
 const lifetime = new AbortController();
 let speechToText: LocalWhisperAdapter | undefined;
 if (mode !== "stub") {
@@ -43,9 +48,18 @@ if (mode !== "stub") {
 const originalUploadMaxBytes = speechToText
   ? nativeOriginalUploadBytes(process.env.VIRALITY_ORIGINAL_UPLOAD_MAX_BYTES)
   : undefined;
+const catalog = process.env.VIRALITY_AUTHORIZED_YOUTUBE_CATALOG;
+if (catalog && mode !== "staging" && mode !== "node") {
+  throw new Error("The authorized YouTube catalog is limited to native staging.");
+}
+const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
+  catalog, process.env.VIRALITY_YTDLP_BIN ?? "", process.env.VIRALITY_DENO_BIN ?? "", lifetime.signal
+) : undefined;
 const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
+  ...authorizedYouTube,
+  recordYouTubeTransfer: authorizedYouTube ? event => console.info(JSON.stringify({ type: "authorized_media_transfer", ...event })) : undefined,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
   allow4kExport: process.env.VIRALITY_ENABLE_4K_EXPORTS === "1",
   maxConcurrent4k: native4kConcurrency(process.env.VIRALITY_4K_MAX_CONCURRENT),

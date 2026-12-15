@@ -120,7 +120,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
-  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability();
+  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability(true);
   const [intakeUrl, setIntakeUrl] = useState("");
   const [intakeLoading, setIntakeLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);

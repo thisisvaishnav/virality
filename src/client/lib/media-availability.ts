@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchPublicConfig } from "./supabase.js";
 
-export function useMediaAvailability() {
+export function useMediaAvailability(authenticated = false) {
   const [availability, setAvailability] = useState({ mediaUnavailable: false, youtubeUnavailable: false });
 
   useEffect(() => {
@@ -11,13 +11,14 @@ export function useMediaAvailability() {
       const mediaUnavailable = cfg.mediaGenerationAvailable === false;
       setAvailability({
         mediaUnavailable,
-        youtubeUnavailable: mediaUnavailable || cfg.youtubeGenerationAvailable === false
+        youtubeUnavailable: mediaUnavailable || (cfg.youtubeGenerationAvailable === false &&
+          !(authenticated && cfg.authorizedYouTubeGenerationAvailable === true))
       });
     }).catch(() => {
       // The server still rejects unsupported actions if config cannot be loaded.
     });
     return () => { active = false; };
-  }, []);
+  }, [authenticated]);
 
   return availability;
 }

@@ -80,7 +80,7 @@ export function ConfigurePage({
   onAnalysisNotStarted: () => void;
   onAnalysisQueued: (jobId: string) => void;
 }) {
-  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability();
+  const { mediaUnavailable, youtubeUnavailable } = useMediaAvailability(true);
   const analysisInFlight = useRef(false);
   const pendingAnalysis = useRef<{ projectId: string; requestId: string } | null>(null);
   useEffect(() => () => {

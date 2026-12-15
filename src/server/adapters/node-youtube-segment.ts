@@ -1,12 +1,12 @@
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { runLockedMediaCommand } from "./native-render-files.js";
+import { createRenderScratch, defaultRenderScratchRoot, runLockedMediaCommand } from "./native-render-files.js";
 import type { SourceContainer } from "./node-source-media.js";
 
 const MAX_HEADER_BYTES = 8 * 1024;
@@ -18,12 +18,20 @@ export const RANGE_READ_BUFFER_BYTES = 2 * MAX_HEADER_BYTES + 64 * 1024;
 
 export type SegmentResolution = 480 | 720 | 1080 | 2160;
 
-export interface TrackRange {
+export interface MediaPart {
   url: string;
   offset: number;
   length: number;
   objectLength: number;
+  /** Whole, pre-sized fragment only. Single-object ranges must always return 206. */
+  wholeSegment?: true;
+}
+
+export interface TrackRange extends MediaPart {
   inputFormat: SourceContainer;
+  expectedCodec?: "av1" | "vp9" | "h264" | "aac" | "opus";
+  /** Ordered init/media pieces that assemble one independently timed local track. */
+  parts?: readonly MediaPart[];
 }
 
 export type IndexedWindow = {
@@ -101,17 +109,31 @@ function positiveInteger(n: number) {
   return Number.isSafeInteger(n) && n > 0;
 }
 
-function validatedUrl(track: TrackRange): URL | null {
-  const { offset, length, objectLength, inputFormat } = track;
+function validatedUrl(track: MediaPart): URL | null {
+  const { offset, length, objectLength } = track;
   if (!Number.isSafeInteger(offset) || offset < 0 || !positiveInteger(length) ||
       !positiveInteger(objectLength) || offset > objectLength - length ||
-      (inputFormat !== "mov" && inputFormat !== "matroska")) return null;
+      (track.wholeSegment === true && (offset !== 0 || length !== objectLength))) return null;
   try {
     const url = new URL(track.url);
     if (url.username || url.password || url.hash) return null;
     if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) return url;
   } catch { /* malformed provider URL */ }
   return null;
+}
+
+function safeTrackParts(track: TrackRange, allow?: (url: URL) => boolean) {
+  const physical = track.parts ?? [track];
+  if (!["mov", "matroska"].includes(track.inputFormat) || track.wholeSegment ||
+      (track.parts && (physical.length < 2 || physical.length > 24)) ||
+      physical.reduce((bytes, part) => bytes + part.length, 0) !== track.length) return null;
+  const parts: Array<{ part: MediaPart; url: URL }> = [];
+  for (const part of physical) {
+    const url = validatedUrl(part);
+    if (!url || (allow && !allow(url))) return null;
+    parts.push({ part, url });
+  }
+  return parts;
 }
 
 function withAbort<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -130,7 +152,7 @@ function withAbort<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 async function readRange(
-  track: TrackRange, url: URL, path: string, meter: Meter, maxInputBytes: number, signal: AbortSignal
+  track: MediaPart, url: URL, path: string, meter: Meter, maxInputBytes: number, signal: AbortSignal, append = false
 ) {
   const { offset, length, objectLength } = track;
   const end = offset + length - 1;
@@ -144,11 +166,14 @@ async function readRange(
       const open = url.protocol === "https:" ? httpsRequest : httpRequest;
       request = open(url, {
         signal, agent: false, maxHeaderSize: MAX_HEADER_BYTES,
-        headers: { Range: `bytes=${offset}-${end}`, "Accept-Encoding": "identity", Connection: "close" }
+        headers: { ...(track.wholeSegment ? {} : { Range: `bytes=${offset}-${end}` }), "Accept-Encoding": "identity", Connection: "close" }
       }, response => {
         const { headers } = response;
         // No redirects, compressed bodies, unknown lengths, 200 fallbacks or partial mismatches.
-        if (response.statusCode !== 206 || headers["content-range"] !== `bytes ${offset}-${end}/${objectLength}` ||
+        const correctRange = track.wholeSegment
+          ? response.statusCode === 200 && headers["content-range"] === undefined
+          : response.statusCode === 206 && headers["content-range"] === `bytes ${offset}-${end}/${objectLength}`;
+        if (!correctRange ||
             headers["content-length"] !== String(length) || headers["transfer-encoding"] ||
             (headers["content-encoding"] !== undefined && headers["content-encoding"] !== "identity")) {
           request?.destroy();
@@ -168,7 +193,7 @@ async function readRange(
             else done(null, chunk);
           }
         });
-        void pipeline(response, limit, createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal })
+        void pipeline(response, limit, createWriteStream(path, { flags: append ? "a" : "wx", mode: 0o600 }), { signal })
           .then(() => read === length ? resolve() : reject("transfer_failed"), reject);
       });
       request.once("socket", current => {
@@ -204,6 +229,7 @@ async function readRange(
 interface ProbeStream {
   index?: number;
   codec_type?: string;
+  codec_name?: string;
   width?: number;
   height?: number;
   start_time?: string;
@@ -253,7 +279,7 @@ async function muxAndProbe(window: IndexedWindow, directory: string, path: strin
   const length = window.endSec - window.startSec;
   const nearZero = (value: string | undefined) => typeof value === "string" && Math.abs(Number(value)) <= 0.075;
   const hasExpectedDuration = (value: string | undefined) => typeof value === "string" && Math.abs(Number(value) - length) <= 0.15;
-  const entries = "stream=index,codec_type,width,height,start_time:stream_side_data=rotation:format=duration";
+  const entries = "stream=index,codec_type,codec_name,width,height,start_time:stream_side_data=rotation:format=duration";
   const tracks = tracksFor(window);
   const maxOutputBytes = tracks.reduce((size, { track }) => size + track.length, OUTPUT_OVERHEAD_BYTES);
 
@@ -269,7 +295,10 @@ async function muxAndProbe(window: IndexedWindow, directory: string, path: strin
     const media = await probe([...local(track, kind), "-show_entries", entries]);
     const expected = kind === "combined" ? "audio,video" : kind;
     if (media.streams?.map(stream => stream.codec_type).sort().join(",") !== expected ||
-        !hasExpectedDuration(media.format?.duration)) throw new Error("Unexpected track duration or streams");
+        !hasExpectedDuration(media.format?.duration) ||
+        (track.expectedCodec && !media.streams?.some(stream => stream.codec_name === track.expectedCodec))) {
+      throw new Error("Unexpected track duration, streams, or codec");
+    }
     for (const stream of media.streams) {
       // Some valid low-frame-rate containers omit stream.start_time. Prove
       // the initial timestamp from the first packet instead of assuming zero.
@@ -348,10 +377,11 @@ export function createYouTubeSegmentFetcher(options: Options) {
         w.endSec >= endSec && w.endSec <= source.durationSec &&
         (w.startSec > 0 || w.endSec < source.durationSec) && w.endSec - w.startSec <= MAX_WINDOW_SECONDS);
       if (!window) throw error("window_unavailable", "No single verified window covers this selection; choose another window or upload the source.");
-      const tracks = tracksFor(window).map(({ kind, track }) => ({ kind, track, url: validatedUrl(track) }));
-      if (tracks.some(({ url }) => !url || (options.allowOrigin && !options.allowOrigin(url)))) {
-        throw error("window_unavailable", "The selected window does not have a verified origin. Use manual upload instead.");
-      }
+      const tracks = tracksFor(window).map(({ kind, track }) => {
+        const parts = safeTrackParts(track, options.allowOrigin);
+        if (!parts) throw error("window_unavailable", "The selected window does not have a verified origin or bounded index. Use manual upload instead.");
+        return { kind, track, parts };
+      });
       if (tracks.reduce((bytes, { track }) => bytes + track.length, 0) > maxInputBytes) {
         throw error("budget_exceeded", "Selected window exceeds the total transfer budget. Try a lower quality or upload the source.");
       }
@@ -359,8 +389,10 @@ export function createYouTubeSegmentFetcher(options: Options) {
       const work = directory = await mkdtemp(join(options.tempRoot, "youtube-segment-"));
       const path = join(work, "segment.mkv");
       try {
-        for (const { kind, track, url } of tracks) {
-          await readRange(track, url!, join(work, kind), meter, maxInputBytes, signal);
+        for (const { kind, parts } of tracks) {
+          for (const [index, { part, url }] of parts.entries()) {
+            await readRange(part, url, join(work, kind), meter, maxInputBytes, signal, index > 0);
+          }
         }
       } catch (failure) {
         if (failure === "range_unsupported") {
@@ -394,4 +426,29 @@ export function createYouTubeSegmentFetcher(options: Options) {
       if (directory && !complete) await rm(directory, { force: true, recursive: true });
     }
   };
+}
+
+/** Meter a normalized audio-only excerpt with the same strict ranged/segmented reader. */
+export async function openIndexedAudio(
+  track: TrackRange, maxBytes: number, signal: AbortSignal, allowOrigin: (url: URL) => boolean
+) {
+  const parts = safeTrackParts(track, allowOrigin);
+  if (!parts || !positiveInteger(maxBytes) || track.length > maxBytes) {
+    throw new SegmentError("budget_exceeded", "No verified audio window within the byte budget.");
+  }
+  const meter = { incomingBytes: 0, socketBytes: 0 };
+  const scratch = await createRenderScratch(defaultRenderScratchRoot);
+  const path = join(scratch.path, "audio");
+  try {
+    for (const [index, { part, url }] of parts.entries()) {
+      await readRange(part, url, path, meter, maxBytes, signal, index > 0);
+    }
+    signal.throwIfAborted();
+    const stream = createReadStream(path, { signal });
+    stream.once("close", () => { void scratch.dispose().catch(() => {}); });
+    return { body: Readable.toWeb(stream) as ReadableStream<Uint8Array>, ...meter };
+  } catch (failure) {
+    await scratch.dispose();
+    throw new SegmentError(failure === "budget_exceeded" ? failure : "transfer_failed", "Bounded audio acquisition failed.", meter);
+  }
 }

@@ -9,6 +9,7 @@ import { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "./nod
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
 import { NodeClipRenderAdapter } from "./node-clip-render.js";
 import { defaultRenderScratchRoot, reapRenderScratch } from "./native-render-files.js";
+import { SegmentError } from "./node-youtube-segment.js";
 import { makeNodeYouTubePreview } from "./node-youtube-preview.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 
@@ -51,6 +52,9 @@ interface NodeMediaOptions {
   allow8k?: boolean;
   allow4kExport?: boolean;
   maxConcurrent4k?: number;
+  recordYouTubeTransfer?: (measurement: {
+    resolution: number; intervalSec: number; elapsedMs: number; mediaBytes: number; socketBytes: number; outcome: string
+  }) => void;
   host4kRoot?: string;
   renderScratchRoot?: string;
   originalUploadMaxBytes?: number;
@@ -68,7 +72,7 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const resolveAuthorizedSource = options.stagedYouTube
     ? makeAuthorizedYouTubeSourceLookup(pg, options.stagedYouTube.permission, () => options.clock?.now() ?? new Date())
     : undefined;
-  const youtubeMoments = resolveAuthorizedSource && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
+  const acquisition = resolveAuthorizedSource && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
     ? createNodeYouTubeMomentSource({
       provider: options.youtubeMomentProvider, retryInterrupted: true,
       tempRoot: options.segmentTempRoot,
@@ -77,6 +81,23 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
       resolveAuthorizedSource
     })
     : undefined;
+  const youtubeMoments: typeof acquisition = acquisition && (async input => {
+    if (!options.recordYouTubeTransfer) return acquisition(input);
+    const started = performance.now();
+    const record = (outcome: string, mediaBytes: number, socketBytes: number) => {
+      try { options.recordYouTubeTransfer?.({ resolution: input.desiredResolution ?? 1080,
+        intervalSec: input.endSec - input.startSec, elapsedMs: Math.round(performance.now() - started),
+        mediaBytes, socketBytes, outcome }); } catch { /* Metrics must not decide job state. */ }
+    };
+    try {
+      const result = await acquisition(input);
+      record("verified", result.incomingBytes, result.socketBytes);
+      return result;
+    } catch (error) {
+      if (error instanceof SegmentError) record(error.code, error.incomingBytes, error.socketBytes);
+      throw error;
+    }
+  });
   const scratchRoot = options.renderScratchRoot ?? options.segmentTempRoot ?? defaultRenderScratchRoot;
   const renderer = new NodeClipRenderAdapter({
     scratchRoot, maxConcurrent4k: options.maxConcurrent4k, host4kRoot: options.host4kRoot,

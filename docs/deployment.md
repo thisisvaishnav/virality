@@ -197,3 +197,58 @@ original. Preview bytes are returned privately and are not retained or
 charged as processing minutes. A missing index or quality is shown in
 Review, with manual upload as the fallback. Standard and explicit 4K
 exports retain their existing worker and plan limits.
+
+### Authorized indexed acquisition (native staging only)
+
+The candidate provider has no built-in demo video. Its operator-managed
+catalog is the permission boundary, not a list submitted by the user.
+A signed-in workspace member can paste an eligible public link in
+Configure. The anonymous metadata endpoint remains off, and the public
+worker does not enable this path. Use only sources the service is
+authorized to access and transform.
+
+Use `VIRALITY_MEDIA_MODE=staging` with `NODE_ENV=staging` on a private
+worker, or `VIRALITY_MEDIA_MODE=node` with the loopback dev stack.
+The hosted staging mode still requires the existing verified HTTPS,
+PostgreSQL TLS and private media directory checks. Set these absolute
+paths:
+
+- `VIRALITY_AUTHORIZED_YOUTUBE_CATALOG`: a small trusted JSON file, not
+  group/world-writable. It is read at worker startup; restart this
+  isolated worker to apply catalog edits. Grants expire without restart.
+- `VIRALITY_YTDLP_BIN` and `VIRALITY_DENO_BIN`: separately verified,
+  pinned executables. FFmpeg and FFprobe must still be on PATH.
+- `VIRALITY_ENABLE_4K_EXPORTS=1` and
+  `VIRALITY_4K_MAX_CONCURRENT=1` for the low-memory host.
+
+The catalog declares exact HTTPS `origins`, and `sources` with
+`videoId`, `durationSec`, `permittedUntil`, and `tracks`. The tracks
+are independently normalized video (AV1, VP9, or H.264/AVC, with real
+width and height) or audio (AAC or Opus, with language). A track's
+`windows` contain `startSec`, `endSec`, and an exact `range` with
+`url`, `offset`, `length`, `objectLength`, and `inputFormat`
+(`mov` or `matroska`). Instead of one range, the trusted index may
+supply an ordered `parts` array with the initialization and media
+pieces needed to assemble that zero-based track. Each part has the
+same four transport fields. `wholeSegment: true` permits HTTP 200
+only for exactly pre-sized fragment objects; other parts require an
+exact HTTP 206. Whole logical video windows are prohibited.
+
+Declare verified caption `intervals` including known silence, or
+supply optional `audioExcerpts` with AAC/Opus codec, language,
+`bitrateKbps`, and independently normalized, exactly indexed audio
+windows. Media is never acquired for a cached, fully covered
+analysis. A missing precise audio index fails rather than reading
+the original. yt-dlp discovers current format IDs, types and
+languages without downloading. An index must be supplied by the
+authorized media publisher; the candidate does not demux arbitrary
+YouTube DASH/HLS manifests into normalized ranges.
+
+The existing stream validator checks assembled media codec,
+orientation and timeline, and FFmpeg only receives local paths.
+An authorized staging worker emits aggregate input and socket counts
+for previews and selected exports, including bounded retry traffic.
+No URL or account identifier is emitted. This is not a wire-byte
+meter; TCP/TLS framing and discovery metadata are outside those
+counts. Keep ordinary Pro/Agency output at 1080p. The staging 4K
+action is explicit and incompatible sources fail before export.

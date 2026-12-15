@@ -92,9 +92,16 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
         await signupAndVerifyOwner(page, server.baseUrl, email);
         const headers = await getBearerHeaders(page);
         if (pro) await server.pgCtx.sql`UPDATE accounts SET plan = 'pro' WHERE owner_email = ${email}`;
-        const result = await page.request.post(server.baseUrl + "/api/sources/youtube", {
-          headers, data: { url: `https://www.youtube.com/watch?v=${id}` }
-        });
+        const publicConfig = await page.request.get(server.baseUrl + "/api/public/config");
+        const availability = await publicConfig.json();
+        assert.equal(availability.youtubeGenerationAvailable, false, "Anonymous extraction stays disabled.");
+        assert.equal(availability.authorizedYouTubeGenerationAvailable, true);
+        await page.getByRole("link", { name: "Add video & configure" }).click();
+        await page.getByLabel("YouTube source URL").fill(`https://www.youtube.com/watch?v=${id}`);
+        const [result] = await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === "/api/sources/youtube" && response.request().method() === "POST"),
+          page.getByRole("button", { name: "Load YouTube video" }).click()
+        ]);
         assert.equal(result.status(), 201, await result.text());
         const { project } = await result.json();
         const analyze = await page.request.post(server.baseUrl + `/api/projects/${project.id}/analyze`, { headers, data: pro ? {} : { timeframeEndSec: 560 } });

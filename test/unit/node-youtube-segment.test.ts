@@ -25,6 +25,11 @@ const server = createServer((req, res) => {
   const track = req.url === "/video" ? video : req.url === "/audio" ? audio : assets.get(req.url ?? "");
   if (!track) { res.writeHead(404).end(); return; }
   requests.push(req.url ?? "");
+  if (req.url?.startsWith("/selected-part-") && !req.headers.range) {
+    served += track.length;
+    res.writeHead(200, { "Content-Length": track.length }).end(track);
+    return;
+  }
   const size = prefixBytes + track.length;
   const range = req.headers.range ?? "";
   ranges.push(range);
@@ -162,6 +167,41 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("offline bounded Y
       await result.dispose();
     }
     expect(await readdir(working)).toEqual([]);
+  });
+
+  it("fetches only the ordered segment objects for a late selected window under the shared meter", async () => {
+    await begin();
+    const fixture = source()!;
+    const late = fixture.windows[1]!;
+    if (!("video" in late)) throw new Error("Expected separate tracks.");
+    const pieces = [video.subarray(0, 1024), video.subarray(1024)];
+    const parts = pieces.map((bytes, index) => {
+      const url = new URL("/selected-part-" + index, late.video.url).href;
+      assets.set(new URL(url).pathname, bytes);
+      return { url, offset: 0, length: bytes.length, objectLength: bytes.length, wholeSegment: true as const };
+    });
+    const indexed = { ...fixture, windows: [{ ...late, video: { ...late.video, parts }, audio: late.audio }] };
+    const fetch = createYouTubeSegmentFetcher({ tempRoot: working, lookupAuthorizedSource: async () => indexed });
+    const fetched = await fetch(request());
+    try {
+      expect(requests).toEqual(["/selected-part-0", "/selected-part-1", "/audio"]);
+      expect(fetched).toMatchObject({ incomingBytes: video.length + audio.length, sourceTimeAtLocalZeroSec: 596 });
+      expect(fetched.socketBytes).toBeGreaterThan(fetched.incomingBytes);
+    } finally { await fetched.dispose(); }
+    expect(await readdir(working)).toEqual([]);
+  });
+
+  it("refuses a wrong segment allowlist before sending any requests", async () => {
+    await begin();
+    const fixture = source()!;
+    const late = fixture.windows[1]!;
+    if (!("video" in late)) throw new Error("Expected separate tracks.");
+    const parts = [late.video, { ...late.video, url: "https://outside.example.test/file" }]
+      .map((part, index) => ({ ...part, length: index === 0 ? Math.floor(part.length / 2) : Math.ceil(part.length / 2) }));
+    const fetch = createYouTubeSegmentFetcher({ tempRoot: working, allowOrigin: url => url.hostname === "127.0.0.1",
+      lookupAuthorizedSource: async () => ({...fixture, windows: [{ ...late, video: { ...late.video, parts } }] }) });
+    await expect(fetch(request())).rejects.toMatchObject({ code: "window_unavailable", incomingBytes: 0 });
+    expect(requests).toEqual([]);
   });
 
   it("ignored_range_stops_within_budget", async () => {
