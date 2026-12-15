@@ -655,6 +655,7 @@ export function createNodeYouTubeMomentSource(options: {
   allowOrigin: (url: URL) => boolean;
   shutdownSignal?: AbortSignal;
   retryInterrupted?: boolean;
+  maxConcurrentRequests?: 1 | 2;
 }) {
   return async (input: {
     sourceId: string;
@@ -674,6 +675,7 @@ export function createNodeYouTubeMomentSource(options: {
   }) => {
     const fetchSegment = createYouTubeSegmentFetcher({
       tempRoot: input.tempRoot ?? options.tempRoot ?? tmpdir(),
+      maxConcurrentRequests: options.maxConcurrentRequests,
       allowOrigin: options.allowOrigin,
       lookupAuthorizedSource: async (request, signal) => {
         const source = await options.resolveAuthorizedSource({

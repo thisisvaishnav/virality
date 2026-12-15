@@ -52,6 +52,7 @@ interface NodeMediaOptions {
   allow8k?: boolean;
   allow4kExport?: boolean;
   maxConcurrent4k?: number;
+  maxMediaRequests?: 1 | 2;
   ffmpegThreads?: number;
   recordYouTubeTransfer?: (measurement: {
     resolution: number; intervalSec: number; elapsedMs: number; mediaBytes: number; socketBytes: number; outcome: string
@@ -76,6 +77,7 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const acquisition = resolveAuthorizedSource && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
     ? createNodeYouTubeMomentSource({
       provider: options.youtubeMomentProvider, retryInterrupted: true,
+      maxConcurrentRequests: options.maxMediaRequests,
       tempRoot: options.segmentTempRoot,
       shutdownSignal: options.shutdownSignal,
       allowOrigin: options.allowYouTubeSegmentOrigin,

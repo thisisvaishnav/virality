@@ -35,7 +35,12 @@ const playlistInput = z.object({ url: z.url(), independentSegments: z.boolean().
 const byteCoordinates = z.object({ offset: nonnegative, length: positive.max(256 * 1024) });
 const mp4IndexInput = z.object({ url: z.url(), objectLength: positive, etag: z.string().max(256).regex(/^"[^"\r\n]+"$/u),
   initialization: byteCoordinates, index: byteCoordinates });
-const trackIndex = { windows: windows.optional(), playlist: playlistInput.optional(), mp4Index: mp4IndexInput.optional() };
+const dashTimeline = z.object({
+  initializationUrl: z.url(), durationSec: second,
+  segments: z.array(z.object({ url: z.url(), startSec: second, endSec: second })).min(2).max(4096)
+});
+const trackIndex = { windows: windows.optional(), playlist: playlistInput.optional(), mp4Index: mp4IndexInput.optional(),
+  dashTimeline: dashTimeline.optional() };
 const indexedTrack = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("video"), codec: z.enum(["av1", "vp9", "avc"]), width: dim, height: dim, ...trackIndex }),
   z.object({ kind: z.literal("audio"), codec: z.enum(["aac", "opus"]), language, isDefault: z.boolean().optional(), ...trackIndex })
@@ -86,7 +91,7 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
   const catalog = catalogSchema.parse(rawCatalog);
   const origins = new Set(catalog.origins.map(value => {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.origin !== value || url.port || url.username || url.password) {
+    if (url.protocol !== "https:" || url.origin !== value || url.username || url.password) {
       throw new Error("Acquisition catalog origins must be exact HTTPS origins.");
     }
     return url.origin;
@@ -97,7 +102,14 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
   if (grants.size !== catalog.sources.length) throw new Error("Duplicate acquisition grants.");
   for (const source of grants.values()) {
     for (const track of source.tracks) {
-      if ([track.windows, track.playlist, track.mp4Index].filter(Boolean).length !== 1 ||
+      if ([track.windows, track.playlist, track.mp4Index, track.dashTimeline].filter(Boolean).length !== 1 ||
+          (track.dashTimeline && (
+            Math.abs(track.dashTimeline.durationSec - source.durationSec) > 1 ||
+            !allowYouTubeSegmentOrigin(new URL(track.dashTimeline.initializationUrl)) ||
+            track.dashTimeline.segments.some((seg, i, list) => seg.endSec <= seg.startSec ||
+              Math.abs(seg.startSec - (list[i - 1]?.endSec ?? 0)) > 0.001 ||
+              !allowYouTubeSegmentOrigin(new URL(seg.url)))
+          )) ||
           (track.playlist && !allowYouTubeSegmentOrigin(new URL(track.playlist.url))) ||
           (track.mp4Index && !allowYouTubeSegmentOrigin(new URL(track.mp4Index.url)))) {
         throw new Error("A source track needs exactly one approved media index.");
@@ -275,6 +287,13 @@ export function createAuthorizedYouTubeProvider(rawCatalog: unknown, discover: D
             const index = await openPlaylist(new URL(track.playlist.url), track.playlist.independentSegments === true, signal);
             if (Math.abs(index.durationSec - allowed.durationSec) > 1) continue;
             covering = [await resolveHlsVideoWindow(index, { startSec, endSec }, url => partSize(url, signal))];
+          } catch { signal.throwIfAborted(); continue; }
+        }
+        if (track.dashTimeline) {
+          try {
+            const { initializationUrl, durationSec, segments } = track.dashTimeline;
+            covering = [await resolveHlsVideoWindow({ initialization: { url: initializationUrl }, durationSec, segments },
+              { startSec, endSec }, url => partSize(url, signal))];
           } catch { signal.throwIfAborted(); continue; }
         }
         if (track.mp4Index) {

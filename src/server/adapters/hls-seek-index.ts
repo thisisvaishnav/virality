@@ -2,7 +2,7 @@ import type { MediaPart, TrackRange } from "./node-youtube-segment.js";
 
 type ObjectSpan = { url: string; offset?: number; length?: number };
 type Segment = ObjectSpan & { startSec: number; endSec: number };
-type VodIndex = { initialization: ObjectSpan; segments: readonly Segment[]; durationSec: number };
+export type IndexedMediaTimeline = { initialization: ObjectSpan; segments: readonly Segment[]; durationSec: number };
 const maxManifestBytes = 1024 * 1024;
 const maxSegments = 7200;
 const maxSelectedParts = 24;
@@ -22,7 +22,7 @@ function byteRange(value: string, implicit?: number) {
 
 /** A deliberately narrow VOD fMP4 profile. No master playlists or key fetches. */
 export function parseVodHlsIndex(text: string, playlist: URL, allowOrigin: (url: URL) => boolean,
-  independentFromMaster = false): VodIndex {
+  independentFromMaster = false): IndexedMediaTimeline {
   if (Buffer.byteLength(text) > maxManifestBytes) return fail("manifest too large");
   const lines = text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
   if (lines[0] !== "#EXTM3U" || lines.at(-1) !== "#EXT-X-ENDLIST") return fail("expected a closed VOD media playlist");
@@ -79,7 +79,7 @@ export function parseVodHlsIndex(text: string, playlist: URL, allowOrigin: (url:
 }
 
 /** HEAD only selected objects, bounded three at a time; actual bodies go through the existing shared meter. */
-export async function resolveHlsVideoWindow(index: VodIndex, request: { startSec: number; endSec: number },
+export async function resolveHlsVideoWindow(index: IndexedMediaTimeline, request: { startSec: number; endSec: number },
   objectSize: (url: URL) => Promise<number>): Promise<{ startSec: number; endSec: number; range: TrackRange }> {
   const { startSec, endSec } = request;
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec ||

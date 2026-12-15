@@ -59,6 +59,8 @@ if ((catalog || publisherBase) && mode !== "staging" && mode !== "node") {
 const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
   catalog, process.env.VIRALITY_YTDLP_BIN ?? "", process.env.VIRALITY_DENO_BIN ?? "", lifetime.signal
 ) : publisherBase ? createTrustedPublisher({ descriptorBase: publisherBase, shutdownSignal: lifetime.signal }) : undefined;
+const mediaRequests = process.env.VIRALITY_MEDIA_FETCH_CONCURRENCY ?? "1";
+if (mediaRequests !== "1" && mediaRequests !== "2") throw new Error("VIRALITY_MEDIA_FETCH_CONCURRENCY must be 1 or 2.");
 const pg = createPgClient(databaseUrl);
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
@@ -67,6 +69,7 @@ const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
   allow4kExport: process.env.VIRALITY_ENABLE_4K_EXPORTS === "1",
   ffmpegThreads: nativeFfmpegThreads(process.env.VIRALITY_FFMPEG_THREADS),
+  maxMediaRequests: mediaRequests === "2" ? 2 : 1,
   maxConcurrent4k: native4kConcurrency(process.env.VIRALITY_4K_MAX_CONCURRENT),
   host4kRoot: hosted ? "/run/lock/virality-host-4k-v1" : undefined,
   originalUploadMaxBytes,
