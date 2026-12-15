@@ -229,7 +229,7 @@ export class SourceService {
     if (link.protocol !== "https:" || link.username || link.password ||
         (!publisher && link.port) || !videoId || !/^[a-zA-Z0-9_-]{11}$/u.test(videoId)) {
       return { ok: false, code: "invalid_url", reason: this.stagedYouTube.resolveSourceUrl
-        ? "Enter a supported publisher source URL." : "Enter a valid HTTPS YouTube link." };
+        ? "Enter a YouTube link or a supported publisher source URL." : "Enter a valid HTTPS YouTube link." };
     }
     if (!publisher && !(await this.stagedYouTube.permission.isVideoPermitted(videoId))) {
       return { ok: false, code: "not_permitted", reason: "This video isn’t approved for import. Upload the original to continue." };

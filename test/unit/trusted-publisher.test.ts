@@ -26,6 +26,36 @@ describe("authenticated publisher URL ingestion", () => {
     expect(read.mock.calls[0]?.[0]).toEqual(new URL(canonical));
   });
 
+  it("resolves pasted YouTube watch and share links through the trusted publisher only", async () => {
+    const read = vi.fn(async (_url: URL) => index);
+    const p = createTrustedPublisher({ descriptorBase: prefix }, read);
+    for (const url of [`https://www.youtube.com/watch?v=${id}&t=90`, `https://youtu.be/${id}?si=tracking`]) {
+      expect(p.stagedYouTube.resolveSourceUrl!(new URL(url))).toEqual({ videoId: id, canonicalUrl: canonical });
+      await expect(p.stagedYouTube.metadata.inspectUrl(url)).resolves.toMatchObject({ ok: true, videoId: id });
+    }
+    expect(read).toHaveBeenCalledExactlyOnceWith(new URL(canonical), expect.any(AbortSignal));
+
+  });
+
+  it("does not accept spoofed, non-HTTPS or ambiguous YouTube links", async () => {
+    const read = vi.fn(async (_url: URL) => index);
+    const p = createTrustedPublisher({ descriptorBase: prefix }, read);
+    for (const url of [
+      `http://youtube.com/watch?v=${id}`, `https://youtube.com:444/watch?v=${id}`,
+      `https://youtube.com.evil.test/watch?v=${id}`, `https://example.test@youtube.com/watch?v=${id}`,
+      `https://youtube.com/watch?v=${id}&v=other000001`, `https://youtu.be/${id}/extra`
+    ]) {
+      await expect(p.stagedYouTube.metadata.inspectUrl(url)).resolves.toMatchObject({ ok: false, code: "invalid_url" });
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("rejects a watch link without a matching publisher grant", async () => {
+    const p = createTrustedPublisher({ descriptorBase: prefix }, async () => ({ ...index, commercialClipRights: false }));
+    await expect(p.stagedYouTube.metadata.inspectUrl(`https://youtube.com/watch?v=${id}`))
+      .resolves.toMatchObject({ ok: false, code: "not_permitted" });
+  });
+
   it("rejects untrusted, ambiguous and credential-bearing URLs without contacting them", async () => {
     const read = vi.fn(async (_url: URL) => index);
     const p = createTrustedPublisher({ descriptorBase: prefix }, read);

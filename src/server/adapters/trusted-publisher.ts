@@ -95,6 +95,19 @@ async function derivePublisherDash(body: Descriptor, base: URL, signal: AbortSig
   return result;
 }
 
+function youtubeLinkId(url: URL): string {
+  if (url.port) return "";
+  if (url.hostname === "youtu.be") {
+    return /^\/([\w-]{11})\/?$/u.exec(url.pathname)?.[1] ?? "";
+  }
+  if (!["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)) return "";
+  if (url.pathname === "/watch") {
+    const ids = url.searchParams.getAll("v");
+    return ids.length === 1 ? (ids[0] ?? "") : "";
+  }
+  return /^\/(?:shorts|live)\/([\w-]{11})\/?$/u.exec(url.pathname)?.[1] ?? "";
+}
+
 /** An operator trusts a publisher namespace, not a list of individual video identifiers. */
 export function createTrustedPublisher(options: { descriptorBase: string; shutdownSignal?: AbortSignal },
   read = readPublisherJson, now = () => new Date()) {
@@ -105,10 +118,13 @@ export function createTrustedPublisher(options: { descriptorBase: string; shutdo
   }
   const sourceUrl = (id: string) => new URL(`${id}.json`, base);
   const resolveSourceUrl = (url: URL) => {
-    if (url.origin !== base.origin || url.username || url.password || url.search || url.hash ||
-        !url.pathname.startsWith(base.pathname)) return null;
-    const file = url.pathname.slice(base.pathname.length);
-    const id = file.endsWith(".json") ? file.slice(0, -5) : "";
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    if (url.origin === base.origin && !url.search && !url.hash && url.pathname.startsWith(base.pathname)) {
+      const file = url.pathname.slice(base.pathname.length);
+      const id = file.endsWith(".json") ? file.slice(0, -5) : "";
+      if (keyPattern.test(id)) return { videoId: id, canonicalUrl: sourceUrl(id).href };
+    }
+    const id = youtubeLinkId(url);
     return keyPattern.test(id) ? { videoId: id, canonicalUrl: sourceUrl(id).href } : null;
   };
   type Entry = { provider: ReturnType<typeof createAuthorizedYouTubeProvider>; expires: number };
@@ -158,11 +174,11 @@ export function createTrustedPublisher(options: { descriptorBase: string; shutdo
     permission: { isVideoPermitted: async id => Boolean(await load(id)) },
     metadata: { inspectUrl: async url => {
       const ref = URL.canParse(url) ? resolveSourceUrl(new URL(url)) : null;
-      if (!ref) return { ok: false, code: "invalid_url", reason: "Enter a supported publisher source URL." } satisfies YouTubeMetadataResult;
+      if (!ref) return { ok: false, code: "invalid_url", reason: "Enter a YouTube link or a supported publisher source URL." } satisfies YouTubeMetadataResult;
       const provider = await load(ref.videoId);
       return provider
         ? provider.stagedYouTube.metadata.inspectUrl(`https://www.youtube.com/watch?v=${ref.videoId}`)
-        : { ok: false, code: "not_permitted", reason: "The publisher could not verify clipping permission for this source." };
+        : { ok: false, code: "not_permitted", reason: "No authorized publisher original was found for this video. Upload the original to continue." };
     } },
     captions: { getCaptions: async input =>
       (await load(input.videoId))?.stagedYouTube.captions?.getCaptions(input) ?? null }
