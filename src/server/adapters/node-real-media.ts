@@ -40,6 +40,7 @@ export function assertLocalNodeMediaEnvironment(
 }
 
 interface NodeMediaOptions {
+  publisherCanary?: import("./hosted-publisher-canary.js").PublisherCanaryScope;
   rootDir: string;
   clock?: Clock;
   speechToText?: SpeechToTextPort;
@@ -72,7 +73,7 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const analysis = new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText });
   const lowConcurrency = Boolean(options.allow8k || options.allow4kExport);
   const resolveAuthorizedSource = options.stagedYouTube
-    ? makeAuthorizedYouTubeSourceLookup(pg, options.stagedYouTube.permission, () => options.clock?.now() ?? new Date())
+    ? makeAuthorizedYouTubeSourceLookup(pg, options.stagedYouTube.permission, () => options.clock?.now() ?? new Date(), options.publisherCanary?.allowsAccount)
     : undefined;
   const acquisition = resolveAuthorizedSource && options.youtubeMomentProvider && options.allowYouTubeSegmentOrigin
     ? createNodeYouTubeMomentSource({

@@ -109,6 +109,7 @@ export function createClipRoutes(
       status: 200,
       headers: {
         "content-type": "video/mp4",
+        "cache-control": "private, no-store",
         "content-length": String(mediaBytes.byteLength),
         "content-disposition": `${inline ? "inline" : "attachment"}; filename="${filename}"`,
         "x-virality-clip-id": clip.id,
@@ -126,7 +127,8 @@ export function createClipRoutes(
     return new Response(vtt, {
       status: 200,
       headers: {
-        "content-type": "text/vtt; charset=utf-8"
+        "content-type": "text/vtt; charset=utf-8",
+        "cache-control": "private, no-store"
       }
     });
   });

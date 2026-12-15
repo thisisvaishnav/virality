@@ -605,6 +605,7 @@ export interface PublicConfigDto {
   youtubeGenerationAvailable: boolean;
   authorizedYouTubeGenerationAvailable?: boolean;
   publisherSourceAvailable?: boolean;
+  publisherCanaryAvailable?: boolean;
   originalUploadMaxBytes?: number;
   export4kAvailable?: boolean;
 }

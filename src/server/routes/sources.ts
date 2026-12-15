@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import type { PublisherCanaryScope } from "../adapters/hosted-publisher-canary.js";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { AppError } from "../services/errors.js";
@@ -30,7 +31,8 @@ const jsonUploadSchema = z.object({
 
 export function createSourceRoutes(
   authDeps: AuthMiddlewareDeps,
-  sourceService: SourceService
+  sourceService: SourceService,
+  publisherCanary?: PublisherCanaryScope
 ): Hono<{ Variables: AppVariables }> {
   const router = new Hono<{ Variables: AppVariables }>();
   const requireAuth = createAuthMiddleware(authDeps);
@@ -44,7 +46,21 @@ export function createSourceRoutes(
     }));
   }
 
+  async function allowsPublisher(c: Context<{ Variables: AppVariables }>): Promise<boolean> {
+    return publisherCanary?.allowsActor(c.get("auth").actor, c.get("authClaims").authUserId) ?? false;
+  }
+  async function requirePublisherIfScoped(c: Context<{ Variables: AppVariables }>): Promise<void> {
+    if (publisherCanary && !(await allowsPublisher(c))) {
+      throw new AppError(403, "PUBLISHER_SOURCE_UNAVAILABLE", "Publisher sources are not available for this account.");
+    }
+  }
+  router.get("/publisher-capability", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ publisherSourceAvailable: await allowsPublisher(c) });
+  });
+
   router.post("/youtube/inspect", async (c) => {
+    await requirePublisherIfScoped(c);
     const rawBody = await c.req.json().catch(() => null);
     const parsed = youtubeInspectSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -55,6 +71,7 @@ export function createSourceRoutes(
   });
 
   router.post("/youtube", async (c) => {
+    await requirePublisherIfScoped(c);
     const auth = c.get("auth");
     const rawBody = await c.req.json().catch(() => null);
     const parsed = youtubeIngestSchema.safeParse(rawBody);

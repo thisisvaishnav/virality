@@ -30,6 +30,7 @@ const ROUTES = [
   "GET /api/projects/configure-context",
   "GET /api/public/config",
   "GET /api/sources/:id",
+  "GET /api/sources/publisher-capability",
   "GET /api/workspaces",
   "GET /api/workspaces/:id",
   "GET /api/workspaces/:id/connections",

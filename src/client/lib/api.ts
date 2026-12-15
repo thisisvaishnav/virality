@@ -411,6 +411,10 @@ export const api = {
     );
   },
 
+  getPublisherCapability(): Promise<{ publisherSourceAvailable: boolean }> {
+    return requestJson("/api/sources/publisher-capability");
+  },
+
   inspectYouTube(url: string): Promise<YouTubeInspectResultDto> {
     return requestJson<YouTubeInspectResultDto>("/api/sources/youtube/inspect", {
       method: "POST",
