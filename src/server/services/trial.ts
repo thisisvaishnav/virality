@@ -128,6 +128,12 @@ function isNearDuplicateCandidate(a: ScoredCandidate, b: ScoredCandidate): boole
  * Owns free-trial eligibility, email + device/IP abuse guards, 10-minute source cap,
  * 3-clip diversity selection, locked capability checks, and 24-hour expiry transitions.
  */
+function trialAttemptUsed(): AppError {
+  return new AppError(403, "TRIAL_ATTEMPT_USED",
+    "Free trial allows one clip-discovery attempt per account. Upgrade to Pro or Agency for monthly processing minutes.",
+    { feature: "trial_used" });
+}
+
 export class TrialService {
   private readonly pg: PgSql | null;
   private readonly clock: Clock;
@@ -525,6 +531,7 @@ export class TrialService {
     userId: string;
     selectedDurationSec: number;
     fingerprint?: RequestFingerprint;
+    allowUsedAttempt?: boolean;
   }): Promise<void> {
     const account = await this.getAccountPlanRow(input.userId);
     if (!account || account.plan !== "free_trial") {
@@ -560,14 +567,7 @@ export class TrialService {
       );
     }
 
-    if (guard.attempt_used_at !== null) {
-      throw new AppError(
-        403,
-        "TRIAL_ATTEMPT_USED",
-        "Free trial allows one clip-discovery attempt per account. Upgrade to Pro or Agency for monthly processing minutes.",
-        { feature: "trial_used" }
-      );
-    }
+    if (!input.allowUsedAttempt && guard.attempt_used_at !== null) throw trialAttemptUsed();
 
     const conflict = await this.findConflictingConsumedGuard({
       emailNormalized: guard.email_normalized,
@@ -607,6 +607,7 @@ export class TrialService {
       projectId: string;
       sourceId: string;
       fingerprint?: RequestFingerprint;
+      requireUnused?: boolean;
     },
     queryable?: PgQueryable
   ): Promise<void> {
@@ -623,6 +624,7 @@ export class TrialService {
         account.owner_email,
         input.fingerprint
       );
+      if (input.requireUnused && guard.attempt_used_at !== null) throw trialAttemptUsed();
       const now = this.clock.now();
       const nowIso = now.toISOString();
       const expiresAt = new Date(

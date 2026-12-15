@@ -136,6 +136,28 @@ describe("local Whisper", () => {
     }
   });
 
+  it.runIf(media)("audio_excerpt_restores_source_time", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-excerpt-whisper-"));
+    try {
+      const path = join(dir, "excerpt.m4a");
+      const binary = join(dir, "fake-whisper");
+      const tempRoot = join(dir, "scratch");
+      await mkdir(tempRoot);
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=sample_rate=16000:d=10", "-c:a", "aac", path]);
+      await writeFile(binary, [
+        "#!/bin/sh", "set -eu",
+        'while [ "$#" -gt 0 ]; do case "$1" in -f) wav="$2"; shift;; --output-file) out="$2"; shift;; esac; shift; done',
+        'test "$(ffprobe -v error -show_entries stream=sample_rate,channels -of csv=p=0 "$wav")" = "16000,1"',
+        `echo '{"transcription":[{"offsets":{"from":5000,"to":6000},"text":"Verified excerpt speech."}]}' > "$out.json"`
+      ].join("\n"), { mode: 0o700 });
+      const adapter = new LocalWhisperAdapter({ binary, model: "/unused", tempRoot, threads: 1 });
+      expect(await adapter.transcribeExcerpt({
+        sourceId: "fixture", language: "en", path, inputFormat: "mov", sourceStartSec: 600, sourceEndSec: 610
+      })).toEqual([{ startSec: 605, endSec: 606, text: "Verified excerpt speech." }]);
+      expect(await readdir(tempRoot)).toEqual([]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it.runIf(real)("recognizes actual timed speech offline on a supplied local video", async () => {
     const path = process.env.VIRALITY_STT_SAMPLE;
     if (!path) throw new Error("Set VIRALITY_STT_SAMPLE to a local MP4.");
@@ -153,4 +175,24 @@ describe("local Whisper", () => {
       expect(cue.endSec).toBeLessThanOrEqual(duration);
     }
   }, 180_000);
+  it.runIf(real)("recognizes actual speech from an audio-only excerpt on the original timeline", async () => {
+    const source = process.env.VIRALITY_STT_SAMPLE;
+    if (!source) throw new Error("Set VIRALITY_STT_SAMPLE to an authorized local speech fixture.");
+    const dir = await mkdtemp(join(tmpdir(), "virality-real-speech-excerpt-"));
+    try {
+      const path = join(dir, "audio.m4a");
+      await exec("ffmpeg", ["-v", "error", "-ss", "12", "-i", source, "-t", "18", "-vn", "-c:a", "aac", "-b:a", "64k", path]);
+      const adapter = await createLocalSpeechToText(process.env, vi.fn());
+      expect(adapter.transcribeExcerpt).toBeTypeOf("function");
+      const cues = await adapter.transcribeExcerpt!({
+        sourceId: "real-fixture", language: "en", path, inputFormat: "mov",
+        sourceStartSec: 600, sourceEndSec: 618
+      });
+      expect(cues.length).toBeGreaterThan(0);
+      expect(cues.every((cue, index) =>
+        cue.startSec >= (cues[index - 1]?.endSec ?? 600) && cue.endSec > cue.startSec && cue.endSec <= 618
+      )).toBe(true);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 60_000);
+
 });

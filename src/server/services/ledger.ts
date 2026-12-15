@@ -926,14 +926,15 @@ export class LedgerService {
     sourceId: string,
     language: string,
     timeframeStartSec: number,
-    timeframeEndSec: number
+    timeframeEndSec: number,
+    tx?: PgQueryable
   ): Promise<number> {
     const startSec = Math.max(0, Math.floor(timeframeStartSec));
     const endSec = Math.max(startSec, Math.floor(timeframeEndSec));
     if (!isUuid(sourceId)) {
       return computeUncoveredSeconds(startSec, endSec, []);
     }
-    const sql = requirePg(this.pg);
+    const sql = tx ?? requirePg(this.pg);
     const rows = await sql`
       SELECT covered_start_sec, covered_end_sec
       FROM cached_transcripts
@@ -1058,8 +1059,8 @@ export class LedgerService {
     language?: string;
     timeframeStartSec: number;
     timeframeEndSec: number;
-  }): Promise<CostPreviewDto> {
-    const balance = await this.getBalanceSummary(input.userId);
+  }, tx?: PgQueryable): Promise<CostPreviewDto> {
+    const balance = await this.getBalanceSummary(input.userId, tx);
     const startSec = Math.max(0, Math.floor(input.timeframeStartSec));
     const endSec = Math.max(startSec, Math.floor(input.timeframeEndSec));
     const selectedDurationSec = endSec - startSec;
@@ -1072,7 +1073,8 @@ export class LedgerService {
             input.sourceId,
             input.language ?? "en",
             startSec,
-            endSec
+            endSec,
+            tx
           )
         : selectedDurationSec;
 

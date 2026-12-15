@@ -42,6 +42,7 @@ export async function loadYouTubeTranscript(input: {
   language: string;
   cachedIntervals: readonly unknown[];
   captions: YouTubeCaptionsPort;
+  transcribeMissing?: (windows: Window[]) => Promise<TranscriptInterval[]>;
   signal?: AbortSignal;
 }) {
   const { source, window, language, cachedIntervals, captions, signal } = input;
@@ -74,6 +75,35 @@ export async function loadYouTubeTranscript(input: {
         }
         missingIntervals = missingWindows(window, [...coverage, ...additions]);
       }
+    }
+  }
+
+  if (missingIntervals.length && input.transcribeMissing) {
+    let audio: TranscriptInterval[] = [];
+    try {
+      audio = await input.transcribeMissing(missingIntervals);
+    } catch {
+      signal?.throwIfAborted();
+    }
+    signal?.throwIfAborted();
+    const verified = z.array(intervalSchema).safeParse(audio);
+    if (verified.success && verified.data.length === missingIntervals.length &&
+        verified.data.every((interval, index) => inSource(interval) &&
+          interval.startSec === missingIntervals[index]?.startSec &&
+          interval.endSec === missingIntervals[index]?.endSec)) {
+      // A provider cue may straddle an interval edge. Prefer that known
+      // speech over duplicate Whisper words from the neighboring excerpt.
+      const knownCues = [...coverage, ...additions].flatMap(interval => interval.cues);
+      for (const interval of verified.data) {
+        additions.push({ ...interval, cues: interval.cues.flatMap(cue => {
+          const windows = missingWindows(cue, knownCues);
+          const longest = windows.reduce<Window | undefined>((best, window) =>
+            !best || window.endSec - window.startSec > best.endSec - best.startSec ? window : best, undefined
+          );
+          return longest ? [{ ...longest, text: cue.text }] : [];
+        }) });
+      }
+      missingIntervals = [];
     }
   }
 

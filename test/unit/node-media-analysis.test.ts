@@ -1,10 +1,11 @@
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NodeMediaAnalysisAdapter, NoopSpeechToTextAdapter } from "../../src/server/adapters/node-media-analysis.js";
+import * as sourceMedia from "../../src/server/adapters/node-source-media.js";
 import { loadYouTubeTranscript } from "../../src/server/services/youtube-transcript.js";
 import type { TranscriptionScoringInput } from "../../src/server/adapters/ports.js";
 
@@ -127,4 +128,113 @@ describe("authorized YouTube transcript scoring", () => {
     expect(transcript.missingIntervals).toEqual([{ startSec: 610, endSec: 620 }, { startSec: 630, endSec: 645 }]);
     expect(transcript.cues).toEqual([]);
   });
+});
+
+it("trims Whisper overlap against captions without offsetting a source-time cue twice", async () => {
+  const transcribeMissing = vi.fn(async () => [{
+    startSec: 600, endSec: 610,
+    cues: [{ startSec: 607, endSec: 610, text: "Whisper before the seam." }]
+  }]);
+  const transcript = await loadYouTubeTranscript({
+    window: { startSec: 600, endSec: 630 }, language: "en",
+    source: { kind: "youtube", videoId: "dQw4w9WgXcQ", durationSec: 1200 },
+    cachedIntervals: [{
+      startSec: 610, endSec: 630, cues: [{ startSec: 609, endSec: 615, text: "Preserved provider caption." }]
+    }],
+    captions: { getCaptions: async () => null }, transcribeMissing
+  });
+  expect(transcribeMissing).toHaveBeenCalledExactlyOnceWith([{ startSec: 600, endSec: 610 }]);
+  expect(transcript.missingIntervals).toEqual([]);
+  expect(transcript.cues).toEqual([
+    { startSec: 607, endSec: 609, text: "Whisper before the seam." },
+    { startSec: 609, endSec: 615, text: "Preserved provider caption." }
+  ]);
+});
+
+describe("bounded speech-only YouTube excerpts", () => {
+  it.runIf(hasMediaBinaries)("audio_excerpt_restores_source_time", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-youtube-audio-test-"));
+    try {
+      const path = join(dir, "track.m4a");
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=d=10", "-c:a", "aac", path]);
+      const bytes = await readFile(path);
+      const openAudio = vi.fn(async () => ({
+        body: new Blob([new Uint8Array(bytes)]).stream(), startSec: 600, endSec: 610
+      }));
+      const provider = {
+        listAudio: vi.fn(async () => [
+          { id: "combined", kind: "video", container: "m4a", bitrateKbps: 64, seekable: true },
+          { id: "high", kind: "audio", container: "m4a", bitrateKbps: 128, seekable: true },
+          { id: "speech", kind: "audio", container: "m4a", bitrateKbps: 64, seekable: true }
+        ]),
+        openAudio
+      };
+      const transcribeExcerpt = vi.fn(async ({ sourceStartSec }: { sourceStartSec: number }) =>
+        [{ startSec: sourceStartSec + 5, endSec: sourceStartSec + 6, text: "Five seconds in." }]);
+      const adapter = new sourceMedia.NodeYouTubeAudioAdapter(provider, { transcribeExcerpt }, { tempRoot: dir });
+      const result = await adapter.transcribe({
+        source: { kind: "youtube", videoId: "dQw4w9WgXcQ", durationSec: 2000 }, sourceId: "fixture",
+        language: "en", windows: [{ startSec: 600, endSec: 610 }]
+      });
+      expect(result).toEqual([{ startSec: 600, endSec: 610, cues: [{ startSec: 605, endSec: 606, text: "Five seconds in." }] }]);
+      expect(openAudio).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ representationId: "speech", startSec: 600, endSec: 610 }));
+      expect(await readdir(dir)).toEqual(["track.m4a"]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it.runIf(hasMediaBinaries)("aborts a partial stream and deletes the unfinished audio file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-audio-abort-"));
+    const controller = new AbortController();
+    let streamStarted!: () => void;
+    const begun = new Promise<void>(resolve => { streamStarted = resolve; });
+    const cancel = vi.fn();
+    const transcribeExcerpt = vi.fn(async () => []);
+    try {
+      const adapter = new sourceMedia.NodeYouTubeAudioAdapter({
+        listAudio: async () => [{ id: "speech", kind: "audio", container: "m4a", bitrateKbps: 64, seekable: true }],
+        openAudio: async () => ({
+          startSec: 600, endSec: 610,
+          body: new ReadableStream<Uint8Array>({
+            pull(stream) {
+              stream.enqueue(new Uint8Array([1, 2, 3]));
+              streamStarted();
+              return new Promise(() => {});
+            },
+            cancel
+          })
+        })
+      }, { transcribeExcerpt }, { tempRoot: dir });
+      const work = adapter.transcribe({
+        source: { kind: "youtube", videoId: "dQw4w9WgXcQ", durationSec: 1200 },
+        sourceId: "fixture", language: "en", windows: [{ startSec: 600, endSec: 610 }], signal: controller.signal
+      });
+      const rejects = expect(work).rejects.toThrow(/aborted/i);
+      await begun;
+      controller.abort();
+      await rejects;
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(transcribeExcerpt).not.toHaveBeenCalled();
+      expect(await readdir(dir)).toEqual([]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it.runIf(hasMediaBinaries)("rejects video hidden behind an audio label before transcription and cleans up", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-audio-video-test-"));
+    const transcribeExcerpt = vi.fn(async () => []);
+    try {
+      const path = join(dir, "video.mp4");
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:d=2", "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libx264", "-c:a", "aac", path]);
+      const bytes = await readFile(path);
+      const adapter = new sourceMedia.NodeYouTubeAudioAdapter({
+        listAudio: async () => [{ id: "bad", kind: "audio", container: "m4a", bitrateKbps: 64, seekable: true }],
+        openAudio: async () => ({ body: new Blob([new Uint8Array(bytes)]).stream(), startSec: 3, endSec: 5 })
+      }, { transcribeExcerpt }, { tempRoot: dir });
+      await expect(adapter.transcribe({
+        source: { kind: "youtube", videoId: "dQw4w9WgXcQ", durationSec: 10 },
+        sourceId: "fixture", language: "en", windows: [{ startSec: 3, endSec: 5 }]
+      })).rejects.toThrow("audio-only excerpt");
+      expect(transcribeExcerpt).not.toHaveBeenCalled();
+      expect(await readdir(dir)).toEqual(["video.mp4"]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
 });

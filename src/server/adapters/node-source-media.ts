@@ -1,16 +1,22 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, openAsBlob } from "node:fs";
-import { lstat, mkdir, opendir, rm, stat, statfs } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, opendir, rm, stat, statfs } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
+import type { SpeechToTextPort } from "./node-media-analysis.js";
 import type {
   MediaUploadInput,
   MediaUploadPort,
-  MediaUploadResult
+  MediaUploadResult,
+  TranscriptInterval,
+  TranscriptCue,
+  YouTubeAudioTranscriptionPort
 } from "./ports.js";
 
 const MEDIA_KEY = /^media:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
@@ -398,5 +404,140 @@ export class NodeMediaUploadAdapter implements MediaUploadPort {
 
   remove(filePath: string): Promise<void> {
     return this.storage.remove(filePath);
+  }
+}
+
+export interface YouTubeAudioRepresentation {
+  id: string;
+  kind: string;
+  container: string;
+  bitrateKbps: number;
+  seekable: boolean;
+  language?: string;
+}
+
+/** Internal authorized provider, not a client-supplied URL or executable. */
+export interface YouTubeAudioProvider {
+  listAudio(input: { videoId: string; language: string; signal: AbortSignal }): Promise<YouTubeAudioRepresentation[]>;
+  /** Return an audio-only stream rebased to local zero; stop reading at maxBytes or abort. */
+  openAudio(input: {
+    videoId: string;
+    representationId: string;
+    startSec: number;
+    endSec: number;
+    maxBytes: number;
+    signal: AbortSignal;
+  }): Promise<{ body: ReadableStream<Uint8Array>; startSec: number; endSec: number }>;
+}
+
+const audioExec = promisify(execFile);
+const maxAudioBytes = 64 * 1024 * 1024;
+const maxAudioSeconds = 4 * 60 * 60;
+const maxAudioWindows = 64;
+
+export class NodeYouTubeAudioAdapter implements YouTubeAudioTranscriptionPort {
+  constructor(
+    private readonly provider: YouTubeAudioProvider,
+    private readonly speech: Required<Pick<SpeechToTextPort, "transcribeExcerpt">>,
+    private readonly options: { tempRoot?: string; shutdownSignal?: AbortSignal } = {}
+  ) {}
+
+  async transcribe(input: Parameters<YouTubeAudioTranscriptionPort["transcribe"]>[0]) {
+    const { source, sourceId, language, windows } = input;
+    const seconds = windows.reduce((sum, win) => sum + win.endSec - win.startSec, 0);
+    if (windows.length === 0) return [];
+    if (windows.length > maxAudioWindows || seconds > maxAudioSeconds ||
+        windows.some(({ startSec, endSec }, i) =>
+          !Number.isSafeInteger(startSec) || !Number.isSafeInteger(endSec) ||
+          startSec < (windows[i - 1]?.endSec ?? 0) || endSec <= startSec || endSec > source.durationSec)) {
+      throw new Error("Invalid audio-only analysis window.");
+    }
+
+    const signals = [AbortSignal.timeout(30 * 60_000), input.signal, this.options.shutdownSignal];
+    const signal = AbortSignal.any(signals.filter((value): value is AbortSignal => value !== undefined));
+    signal.throwIfAborted();
+    const wholeSource = windows.length === 1 && seconds === source.durationSec;
+    const representations = await this.provider.listAudio({ videoId: source.videoId, language, signal });
+    signal.throwIfAborted();
+    const representation = representations.filter(rep =>
+      rep.kind === "audio" && (rep.container === "m4a" || rep.container === "webm") &&
+      Number.isFinite(rep.bitrateKbps) && rep.bitrateKbps >= 16 && rep.bitrateKbps <= 128 &&
+      seconds * rep.bitrateKbps * 125 <= maxAudioBytes &&
+      (rep.seekable === true || wholeSource) &&
+      (!rep.language || language === "auto" || rep.language === language)
+    ).sort((a, b) => Number(b.language === language) - Number(a.language === language) ||
+      Math.abs(a.bitrateKbps - 64) - Math.abs(b.bitrateKbps - 64) ||
+      Number(b.container === "m4a") - Number(a.container === "m4a"))[0];
+    if (!representation) throw new Error("No compatible audio-only representation is available.");
+
+    const format = representation.container === "m4a" ? "mov" : "matroska";
+    const results: TranscriptInterval[] = [];
+    let remaining = maxAudioBytes;
+    let elapsed = 0;
+    for (const window of windows) {
+      signal.throwIfAborted();
+      const { startSec, endSec } = window;
+      const duration = endSec - startSec;
+      const budget = Math.min(remaining, Math.ceil(duration * representation.bitrateKbps * 125 * 1.5) + 256 * 1024);
+      if (budget <= 0) throw new Error("Audio download exceeds its total byte budget.");
+      const directory = await mkdtemp(join(this.options.tempRoot ?? tmpdir(), "virality-youtube-audio-"));
+      const path = join(directory, "excerpt");
+      try {
+        const excerpt = await this.provider.openAudio({
+          videoId: source.videoId, representationId: representation.id, startSec, endSec, maxBytes: budget, signal
+        });
+        if (excerpt.startSec !== startSec || excerpt.endSec !== endSec || signal.aborted) {
+          await excerpt.body.cancel().catch(() => {});
+          signal.throwIfAborted();
+          throw new Error("Audio provider did not honor the requested time interval.");
+        }
+        await pipeline(
+          Readable.fromWeb(excerpt.body as NodeReadableStream<Uint8Array>), capBytes(budget),
+          createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal }
+        );
+        remaining -= (await stat(path)).size;
+        await verifyAudioExcerpt(path, format, duration, signal);
+        const raw = await this.speech.transcribeExcerpt({
+          sourceId, path, inputFormat: format, language, sourceStartSec: startSec, sourceEndSec: endSec, signal,
+          onProgress: input.onProgress ? (fraction) => input.onProgress!((elapsed + duration * fraction) / seconds) : undefined
+        });
+        signal.throwIfAborted();
+        const sorted = raw.map(cue => {
+          if (!Number.isFinite(cue.startSec) || !Number.isFinite(cue.endSec) || cue.endSec <= cue.startSec || !cue.text.trim() ||
+              cue.startSec < startSec - 1 || cue.endSec > endSec + 1) throw new Error("Invalid timed speech from audio excerpt.");
+          return { startSec: Math.max(startSec, cue.startSec), endSec: Math.min(endSec, cue.endSec), text: cue.text.trim() };
+        }).filter(cue => cue.endSec > cue.startSec)
+          .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+        const cues: TranscriptCue[] = [];
+        for (const cue of sorted) {
+          if (cue.startSec >= (cues.at(-1)?.endSec ?? startSec)) cues.push(cue);
+        }
+        results.push({ ...window, cues });
+        elapsed += duration;
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+    return results;
+  }
+}
+
+async function verifyAudioExcerpt(path: string, format: SourceContainer, duration: number, signal: AbortSignal) {
+  const { stdout } = await audioExec("ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-f", format,
+    ...(format === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
+    "-show_entries", "format=start_time,duration:stream=codec_type,codec_name", "-of", "json", "-i", path
+  ], { signal, timeout: DEFAULT_PROBE_TIMEOUT_MS, maxBuffer: MAX_PROBE_STDOUT_BYTES });
+  const info = JSON.parse(stdout) as {
+    format?: { start_time?: string; duration?: string }; streams?: Array<{ codec_type?: string; codec_name?: string }>
+  };
+  const start = Number(info.format?.start_time);
+  const seconds = Number(info.format?.duration);
+  const codec = info.streams?.[0]?.codec_name;
+  if (info.streams?.length !== 1 || info.streams[0]?.codec_type !== "audio" ||
+      (format === "mov" ? codec !== "aac" : codec !== "opus" && codec !== "vorbis") ||
+      !Number.isFinite(start) || Math.abs(start) > 0.1 ||
+      !Number.isFinite(seconds) || Math.abs(seconds - duration) > 0.25) {
+    throw new Error("Expected a seekable, correctly timed audio-only excerpt.");
   }
 }

@@ -22,6 +22,7 @@ import type {
   TranscriptionScoringPort,
   TranscriptionScoringResult,
   TranscriptInterval,
+  YouTubeAudioTranscriptionPort,
   YouTubeCaptionsPort
 } from "../adapters/ports.js";
 import {
@@ -275,6 +276,7 @@ export interface PreparedAnalysisContext {
 interface StagedYouTubeAnalysis {
   resolve: ReturnType<typeof makeAuthorizedYouTubeSourceLookup>;
   captions: YouTubeCaptionsPort;
+  audio?: YouTubeAudioTranscriptionPort;
 }
 
 export type AnalysisOutput = TranscriptionScoringResult & { newCoverage?: TranscriptInterval[] };
@@ -359,6 +361,21 @@ export class AnalysisService {
     return sourceKind === "youtube" && this.stagedYouTube !== undefined;
   }
 
+  usesStagedYouTubeAudio(sourceKind: PreparedAnalysisContext["source"]["kind"]): boolean {
+    return sourceKind === "youtube" && this.stagedYouTube?.audio !== undefined;
+  }
+
+  get hasStagedYouTubeAudio(): boolean {
+    return this.stagedYouTube?.audio !== undefined;
+  }
+
+  refreshAnalysisCost(context: PreparedAnalysisContext, tx: PgQueryable) {
+    const { language, timeframeStartSec, timeframeEndSec } = context.config;
+    return this.ledger.estimateCost({
+      userId: context.project.userId, sourceId: context.source.id, language, timeframeStartSec, timeframeEndSec
+    }, tx);
+  }
+
   private async requireAuthorizedYouTube(
     details: Pick<PreparedAnalysisContext, "project" | "source">,
     staged: StagedYouTubeAnalysis
@@ -382,6 +399,7 @@ export class AnalysisService {
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
     validateTrial?: boolean;
+    reuseActiveTrialAttempt?: boolean;
   }): Promise<PreparedAnalysisContext> {
     if (input.validateTrial !== false) {
       await this.trial.assertProjectNotExpired(input.projectId, input.userId);
@@ -411,7 +429,8 @@ export class AnalysisService {
         await this.trial.assertTrialAnalysisEligible({
           userId: input.userId,
           selectedDurationSec: effectiveDurationSec,
-          fingerprint: input.fingerprint
+          fingerprint: input.fingerprint,
+          allowUsedAttempt: input.reuseActiveTrialAttempt && this.usesStagedYouTubeAudio(details.source.kind)
         });
       } catch (err) {
         if (err instanceof AppError && err.code === "TRIAL_SOURCE_CAP_EXCEEDED") {
@@ -581,12 +600,19 @@ export class AnalysisService {
           AND covered_start_sec < ${endSec} AND covered_end_sec > ${startSec}
         ORDER BY covered_start_sec, covered_end_sec, created_at, id
       `;
+      const audio = staged.audio;
       const transcript = await loadYouTubeTranscript({
         source, language, window: { startSec, endSec }, signal, captions: staged.captions,
+        transcribeMissing: audio ? async (windows) => {
+          await this.requireAuthorizedYouTube(context, staged);
+          return audio.transcribe({ source, sourceId: context.source.id, language, windows, signal, onProgress });
+        } : undefined,
         cachedIntervals: rows.map(row => ({ startSec: row.start_sec, endSec: row.end_sec, cues: unwrapJson(row.cues) }))
       });
       if (transcript.missingIntervals.length) {
-        throw new AppError(422, "YOUTUBE_TRANSCRIPT_INCOMPLETE", "Captions do not cover the selected time range. Upload the original file to continue.", {
+        throw new AppError(422, "YOUTUBE_TRANSCRIPT_INCOMPLETE", audio
+          ? "No usable audio-only track is available for the missing captions. Upload the original file to continue."
+          : "Captions do not cover the selected time range. Upload the original file to continue.", {
           missingIntervals: transcript.missingIntervals,
           fallbackAction: "manual_upload"
         });
@@ -620,13 +646,14 @@ export class AnalysisService {
   async consumeTrialAttemptForContext(
     context: PreparedAnalysisContext,
     fingerprint?: RequestFingerprint,
-    tx?: PgQueryable
+    tx?: PgQueryable,
+    requireUnused = false
   ): Promise<void> {
     await this.trial.consumeTrialAttempt({
       userId: context.project.userId,
       projectId: context.project.id,
       sourceId: context.source.id,
-      fingerprint
+      fingerprint, requireUnused
     }, tx);
   }
 
@@ -1039,7 +1066,8 @@ export class AnalysisService {
 
   async getProjectMoments(
     projectId: string,
-    userId: string
+    userId: string,
+    selectedJobId?: string
   ): Promise<ProjectMomentsResultDto> {
     const details = await this.sourceService.getProjectDetails(projectId, userId);
     if (details.source.kind === "youtube" && this.stagedYouTube) {
@@ -1050,6 +1078,7 @@ export class AnalysisService {
     const jobRows = await sql`
       SELECT * FROM analysis_jobs
       WHERE project_id = ${projectId} AND account_id = ${userId}
+        AND (${selectedJobId ?? null}::uuid IS NULL OR id = ${selectedJobId ?? null}::uuid)
       ORDER BY created_at DESC, seq DESC
       LIMIT 1
     `;

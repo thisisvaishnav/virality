@@ -48,6 +48,7 @@ export interface StagedYouTubeIngest {
   metadata: Pick<YouTubeMetadataPort, "inspectUrl">;
   permission: YouTubeSourcePermission;
   captions?: YouTubeCaptionsPort;
+  audio?: YouTubeAudioTranscriptionPort;
 }
 
 export interface AuthorizedYouTubeSource {
@@ -104,6 +105,19 @@ export interface YouTubeCaptionsPort {
     language: string;
     intervals: TranscriptInterval[];
   } | null>;
+}
+
+export type TranscriptWindow = Pick<TranscriptInterval, "startSec" | "endSec">;
+
+export interface YouTubeAudioTranscriptionPort {
+  transcribe(input: {
+    source: AuthorizedYouTubeSource;
+    sourceId: string;
+    language: string;
+    windows: TranscriptWindow[];
+    signal?: AbortSignal;
+    onProgress?: (fraction: number) => Promise<void>;
+  }): Promise<TranscriptInterval[]>;
 }
 
 export interface ScoredCandidate {

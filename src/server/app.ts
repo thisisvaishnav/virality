@@ -248,6 +248,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     email,
     pg && stagedYouTube?.captions && transcriptionScoring.supportsYouTubeTranscripts ? {
       captions: stagedYouTube.captions,
+      audio: stagedYouTube.audio,
       resolve: makeAuthorizedYouTubeSourceLookup(pg, stagedYouTube.permission, () => clock.now())
     } : undefined
   );

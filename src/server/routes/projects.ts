@@ -206,6 +206,23 @@ export function createProjectRoutes(
       return c.json(queued, 202);
     }
 
+    if (queueService && analysisService.hasStagedYouTubeAudio) {
+      const { source } = await sourceService.getProjectAndSource(projectId, auth.user.id);
+      if (analysisService.usesStagedYouTubeAudio(source.kind)) {
+        // Synchronous callers share the same durable job and ledger as the dashboard.
+        const accepted = await queueService.enqueueJob({ projectId, userId: auth.user.id, overrides, fingerprint });
+        const job = await queueService.waitForStagedAnalysis(accepted.job, c.req.raw.signal);
+        if (job.status === "failed") {
+          const failure = job.failureReason ?? "Processing failed unexpectedly.";
+          throw new AppError(500, "ANALYSIS_FAILED", failure, {
+            jobId: job.id, refundedMinutes: job.billedMinutes,
+            ...(failure.includes("Upload the original file") ? { fallbackAction: "manual_upload" } : {})
+          });
+        }
+        return c.json(await analysisService.getProjectMoments(projectId, auth.user.id, job.id), 201);
+      }
+    }
+
     const result = await analysisService.analyzeProject({
       projectId,
       userId: auth.user.id,

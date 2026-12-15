@@ -19,7 +19,19 @@ export interface SpeechToTextPort {
     timeframeStartSec: number;
     timeframeEndSec: number;
   }): Promise<TranscriptCue[]>;
+  /** The file's local zero is sourceStartSec. Returned cues use source time. */
+  transcribeExcerpt?(input: AudioSpeechExcerpt): Promise<TranscriptCue[]>;
 }
+
+export type AudioSpeechExcerpt = SourceLookup & {
+  path: string;
+  inputFormat: "mov" | "matroska";
+  language: string;
+  sourceStartSec: number;
+  sourceEndSec: number;
+  signal?: AbortSignal;
+  onProgress?: TranscriptionScoringInput["onProgress"];
+};
 interface NodeMediaAnalysisOptions {
   resolveSource(input: SourceLookup): Promise<ResolvedSource>;
   speechToText?: SpeechToTextPort;

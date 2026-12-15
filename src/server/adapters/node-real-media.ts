@@ -1,7 +1,7 @@
 import type { AppInstance, AppOverrides } from "../app.js";
 import type { PgSql } from "../db/pg-client.js";
 import type { Clock, StagedYouTubeIngest } from "./ports.js";
-import { FileSourceMediaStorage, NodeMediaUploadAdapter } from "./node-source-media.js";
+import { FileSourceMediaStorage, NodeMediaUploadAdapter, NodeYouTubeAudioAdapter, type YouTubeAudioProvider } from "./node-source-media.js";
 import { makeNodeSourceResolver } from "./node-source-resolver.js";
 import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
 import { NodeClipRenderAdapter } from "./node-clip-render.js";
@@ -38,6 +38,8 @@ interface NodeMediaOptions {
   clock?: Clock;
   speechToText?: SpeechToTextPort;
   stagedYouTube?: StagedYouTubeIngest;
+  youtubeAudioProvider?: YouTubeAudioProvider;
+  audioTempRoot?: string;
   allow8k?: boolean;
   allow4kExport?: boolean;
   originalUploadMaxBytes?: number;
@@ -57,10 +59,21 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     maxConcurrent: lowConcurrency ? 1 : 2
   });
   const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
+  const transcribeExcerpt = options.speechToText?.transcribeExcerpt?.bind(options.speechToText);
+  const audio = options.stagedYouTube && options.youtubeAudioProvider && transcribeExcerpt
+    ? new NodeYouTubeAudioAdapter(options.youtubeAudioProvider, { transcribeExcerpt }, {
+      tempRoot: options.audioTempRoot, shutdownSignal: options.shutdownSignal
+    })
+    : undefined;
   const overrides = {
     mediaGenerationAvailable: true,
     youtubeGenerationAvailable: false,
-    stagedYouTube: options.stagedYouTube,
+    stagedYouTube: options.stagedYouTube ? {
+      ...options.stagedYouTube,
+      audio: audio && nativeBudget ? {
+        transcribe: (input) => nativeBudget.run(() => audio.transcribe(input), input.signal)
+      } : audio
+    } : undefined,
     allowFixtureIntegrations: false,
     mediaUpload,
     transcriptionScoring: nativeBudget ? {

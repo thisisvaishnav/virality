@@ -5,7 +5,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { NoopSpeechToTextAdapter, type SpeechToTextPort } from "./node-media-analysis.js";
+import { NoopSpeechToTextAdapter, type SpeechToTextPort, type AudioSpeechExcerpt } from "./node-media-analysis.js";
 import type { TranscriptCue } from "./ports.js";
 
 const exec = promisify(execFile);
@@ -94,7 +94,7 @@ export function parseWhisperCues(json: string, start: number, end: number, langu
   return cues.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
 }
 
-function hasAudiblePcm(wav: Buffer): boolean {
+function inspectPcm(wav: Buffer): { bytes: number; audible: boolean } {
   // This WAV is written by our own PCM FFmpeg command. Skip its optional metadata chunks.
   if (wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") {
     throw new Error("Invalid extracted WAV.");
@@ -105,13 +105,13 @@ function hasAudiblePcm(wav: Buffer): boolean {
     if (start + size > wav.length) throw new Error("Truncated extracted WAV.");
     if (wav.toString("ascii", offset, offset + 4) === "data") {
       for (let i = start; i + 1 < start + size; i += 2) {
-        if (Math.abs(wav.readInt16LE(i)) > 16) return true;
+        if (Math.abs(wav.readInt16LE(i)) > 16) return { bytes: size, audible: true };
       }
-      return false;
+      return { bytes: size, audible: false };
     }
     offset = start + size + (size % 2);
   }
-  return false;
+  return { bytes: 0, audible: false };
 }
 
 export class LocalWhisperAdapter implements SpeechToTextPort {
@@ -123,7 +123,25 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
     this.threads = localWhisperThreads(options.threads?.toString());
   }
 
+  async transcribeExcerpt(input: AudioSpeechExcerpt): Promise<TranscriptCue[]> {
+    const { sourceStartSec, sourceEndSec } = input;
+    if (!Number.isSafeInteger(sourceStartSec) || !Number.isSafeInteger(sourceEndSec) ||
+        sourceStartSec < 0 || sourceEndSec <= sourceStartSec) {
+      throw new Error("Invalid source bounds for the audio excerpt.");
+    }
+    const cues = await this.transcribePath({
+      ...input, timeframeStartSec: 0, timeframeEndSec: sourceEndSec - sourceStartSec
+    }, true);
+    return cues.map(cue => ({
+      ...cue, startSec: sourceStartSec + cue.startSec, endSec: sourceStartSec + cue.endSec
+    }));
+  }
+
   async transcribe(input: Request): Promise<TranscriptCue[]> {
+    return this.transcribePath(input, false);
+  }
+
+  private async transcribePath(input: Request, audioExcerpt: boolean): Promise<TranscriptCue[]> {
     const { path, inputFormat, timeframeStartSec: start, timeframeEndSec: end } = input;
     if (!isAbsolute(path) || (inputFormat !== "mov" && inputFormat !== "matroska")) {
       throw new Error("Local speech-to-text requires an available source video.");
@@ -142,7 +160,7 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
         signal.throwIfAborted();
         const next = Math.min(end, cursor + chunkSec);
         const batch = await this.transcribeChunk(
-          input, Math.max(start, cursor - haloSec), Math.min(end, next + haloSec), signal
+          input, Math.max(start, cursor - haloSec), Math.min(end, next + haloSec), signal, audioExcerpt
         );
         for (const cue of batch) {
           const center = (cue.startSec + cue.endSec) / 2;
@@ -163,7 +181,7 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
     }
   }
 
-  private async transcribeChunk(input: Request, start: number, end: number, signal: AbortSignal): Promise<TranscriptCue[]> {
+  private async transcribeChunk(input: Request, start: number, end: number, signal: AbortSignal, audioExcerpt: boolean): Promise<TranscriptCue[]> {
     const { path, inputFormat } = input;
     if (!inputFormat) throw new Error("Source input format is missing.");
     const directory = await mkdtemp(join(this.options.tempRoot ?? tmpdir(), "virality-whisper-"));
@@ -182,9 +200,13 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
         "-fs", String(byteLimit), "-f", "wav", wav
       ], opts);
       const wavSize = (await stat(wav)).size;
-      if (wavSize <= 100) return [];
+      if (wavSize <= 100 && !audioExcerpt) return [];
       if (wavSize > byteLimit) throw new Error("Audio exceeded the local processing limit.");
-      if (!hasAudiblePcm(await readFile(wav))) return [];
+      const pcm = inspectPcm(await readFile(wav));
+      if (audioExcerpt && (pcm.bytes === 0 || pcm.bytes / sampleBytesPerSecond < end - start - 0.25)) {
+        throw new Error("Decoded audio does not cover the requested interval.");
+      }
+      if (!pcm.audible) return [];
       const requested = input.language.toLowerCase().split("-")[0] ?? "auto";
       const language = /^[a-z]{2,3}$/u.test(requested) && requested !== "all" ? requested : "auto";
       await exec(this.options.binary, [
@@ -193,7 +215,12 @@ export class LocalWhisperAdapter implements SpeechToTextPort {
       ], opts);
       const jsonPath = output + ".json";
       if ((await stat(jsonPath)).size > maxJsonBytes) throw new Error("Transcript exceeded the local processing limit.");
-      return parseWhisperCues(await readFile(jsonPath, "utf8"), start, end, language);
+      const json = await readFile(jsonPath, "utf8");
+      if (audioExcerpt && language !== "en" && language !== "auto" &&
+          whisperJson.parse(JSON.parse(json)).model?.multilingual === false) {
+        throw new Error("Local model does not support the requested language.");
+      }
+      return parseWhisperCues(json, start, end, language);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

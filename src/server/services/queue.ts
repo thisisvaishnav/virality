@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type {
   AnalysisJobDto,
   EnqueueAnalysisResultDto,
@@ -293,8 +294,10 @@ export class QueueService {
     const replay = () => input.requestId ? this.getAcceptedJob(input.requestId, input.projectId, input.userId) : null;
     const prior = await replay();
     if (prior) return prior;
-    const context = await this.analysisService.prepareAnalysisContext(input).then((value) => {
-      this.analysisService.assertWithinBalance(value.costPreview);
+    const context = await this.analysisService.prepareAnalysisContext({ ...input, reuseActiveTrialAttempt: true }).then((value) => {
+      if (!this.analysisService.usesStagedYouTubeAudio(value.source.kind)) {
+        this.analysisService.assertWithinBalance(value.costPreview);
+      }
       return value;
     }).catch(async (error: unknown) => {
       const committed = await replay();
@@ -302,7 +305,8 @@ export class QueueService {
       throw error;
     });
     if ("job" in context) return context;
-    const { project, config, costPreview, queueTier } = context;
+    const { project, config, queueTier } = context;
+    const coalesce = this.analysisService.usesStagedYouTubeAudio(context.source.kind);
     const jobId = input.requestId ?? randomUUID();
     const nowIso = this.clock.now().toISOString();
     const initialEta = computeBaseEtaSeconds(
@@ -312,11 +316,30 @@ export class QueueService {
     const sql = requirePg(this.pg);
 
     const accepted = await runPgTransaction(sql, async (tx) => {
-      if (input.requestId) {
+      if (input.requestId || coalesce) {
         await tx`SELECT id FROM projects WHERE id = ${project.id} AND account_id = ${input.userId} FOR UPDATE`;
+      }
+      if (input.requestId) {
         const [existing] = await tx`SELECT id FROM analysis_jobs WHERE id = ${jobId} AND project_id = ${project.id} AND account_id = ${input.userId}`;
         if (existing) return null;
       }
+      if (coalesce) {
+        const [active] = await tx`
+          SELECT * FROM analysis_jobs
+          WHERE project_id = ${project.id} AND account_id = ${input.userId}
+            AND workspace_id = ${project.workspaceId} AND config = ${tx.json(toPgJsonValue(config))}::jsonb
+            AND status = ANY(${['queued', ...ACTIVE_STATUSES]}::text[])
+          ORDER BY seq LIMIT 1
+        `;
+        if (active) {
+          const job = toAnalysisJobDto(active);
+          return { result: { job, project, source: context.source, congestionNotice: buildCongestionNotice(job) },
+            costPreview: null };
+        }
+      }
+      // A previous worker may have completed and persisted coverage while we waited.
+      const costPreview = coalesce ? await this.analysisService.refreshAnalysisCost(context, tx) : context.costPreview;
+      if (coalesce) this.analysisService.assertWithinBalance(costPreview);
       const billingMeta = await this.analysisService.reserveMinutesForJob(
         input.userId,
         jobId,
@@ -359,7 +382,7 @@ export class QueueService {
         ) RETURNING *
       `;
 
-      await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint, tx);
+      await this.analysisService.consumeTrialAttemptForContext(context, input.fingerprint, tx, coalesce);
       const [projectRow] = await tx`
         UPDATE projects
         SET status = 'queued'
@@ -372,10 +395,13 @@ export class QueueService {
       const now = this.clock.now().getTime();
       const job = toAnalysisJobDto(jobRow);
       return {
-        job,
-        project: toProjectDto(projectRow, now),
-        source: toSourceDto(sourceRow, now),
-        congestionNotice: buildCongestionNotice(job)
+        result: {
+          job,
+          project: toProjectDto(projectRow, now),
+          source: toSourceDto(sourceRow, now),
+          congestionNotice: buildCongestionNotice(job)
+        },
+        costPreview
       };
     });
 
@@ -387,6 +413,8 @@ export class QueueService {
     if (this.autoStart) {
       this.startBackgroundProcessing();
     }
+    const { costPreview } = accepted;
+    if (!costPreview) return accepted.result;
     this.trackPostEnqueue("analytics", () => this.analytics.track({
       userId: input.userId,
       workspaceId: project.workspaceId,
@@ -402,7 +430,22 @@ export class QueueService {
     }));
     this.trackPostEnqueue("metrics", () => this.recalculateQueueMetrics());
 
-    return accepted;
+    return accepted.result;
+  }
+
+  async waitForStagedAnalysis(job: AnalysisJobDto, signal?: AbortSignal): Promise<AnalysisJobDto> {
+    const timeout = AbortSignal.timeout(31 * 60_000);
+    const wait = AbortSignal.any([timeout, this.processingAbort.signal, ...(signal ? [signal] : [])]);
+    if (!this.autoStart) await this.drain();
+    const sql = requirePg(this.pg);
+    while (true) {
+      wait.throwIfAborted();
+      const [row] = await sql`SELECT * FROM analysis_jobs WHERE id = ${job.id} AND account_id = ${job.userId}`;
+      if (!row) throw new AppError(404, "JOB_NOT_FOUND", "Processing job not found.");
+      const current = toAnalysisJobDto(row);
+      if (current.status === "completed" || current.status === "failed") return current;
+      await sleep(100, undefined, { signal: wait });
+    }
   }
 
   private trackPostEnqueue(name: string, work: () => Promise<unknown>): void {
@@ -611,6 +654,12 @@ export class QueueService {
       const context = await this.analysisService.prepareAnalysisContext({
         projectId: job.projectId, userId: job.userId, validateTrial: false
       });
+      if (this.analysisService.usesStagedYouTubeAudio(context.source.kind)) {
+        const snapshot = unwrapJson(raw.config) as Record<string, unknown> | null;
+        if (!snapshot || Object.entries(context.config).some(([key, value]) => snapshot[key] !== value)) {
+          throw new Error("The clip settings changed before analysis started. Start a new analysis with the current settings.");
+        }
+      }
       this.processingAbort.signal.throwIfAborted();
       await sql`
         UPDATE projects SET status = 'processing'
@@ -632,10 +681,13 @@ export class QueueService {
           qualifying.length
         );
 
+        const stagedTranscript = this.analysisService.usesStagedYouTubeTranscript(context.source.kind);
+        const friendlyStage = stagedTranscript && stage.status === "fetching" ? "Checking captions"
+          : stagedTranscript && stage.status === "rendering" ? "Saving moments" : stage.friendlyStage;
         await sql`
           UPDATE analysis_jobs
           SET status = ${stage.status},
-              friendly_stage = ${stage.friendlyStage},
+              friendly_stage = ${friendlyStage},
               technical_detail = ${detail},
               progress_pct = ${stage.progressPct}
           WHERE id = ${job.id}
