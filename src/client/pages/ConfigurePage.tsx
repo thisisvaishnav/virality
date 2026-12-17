@@ -95,6 +95,10 @@ export function ConfigurePage({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedUpload, setSelectedUpload] = useState<File | null>(null);
   const [uploadHandoff, setUploadHandoff] = useState(false);
+  const [windowFile, setWindowFile] = useState<File | null>(null);
+  const [windowStart, setWindowStart] = useState("0");
+  const [windowEnd, setWindowEnd] = useState("30");
+  const [preparingWindow, setPreparingWindow] = useState(false);
   useEffect(() => {
     if (new URLSearchParams(search).get("source") !== "upload" && readPendingAuthIntent() !== "upload") {
       return;
@@ -376,7 +380,7 @@ export function ConfigurePage({
     }
   };
 
-  const uploadFile = async (file: File) => {
+  const uploadFile = async (file: File, window?: { start: string; end: string }) => {
     if (mediaUnavailable || uploadingFile) return;
     setUploadingFile(true);
     setUploadError(null);
@@ -384,13 +388,27 @@ export function ConfigurePage({
     setSavedNotice(null);
 
     try {
+      let upload = file;
+      if (window) {
+        setPreparingWindow(true);
+        const { prepareVideoWindow } = await import("../lib/local-video-window.js");
+        try {
+          upload = await prepareVideoWindow(file, window.start, window.end);
+        } catch (err) {
+          setUploadError(err instanceof Error ? err.message : "This browser could not prepare the selected range.");
+          return;
+        } finally {
+          setPreparingWindow(false);
+        }
+      }
       const result = await api.uploadSource({
-        file,
+        file: upload,
         workspaceId: ws.id,
         resumePending: Boolean(session.pendingSource)
       });
       applyIngestResult(result);
       setSelectedUpload(null);
+      if (window) setWindowFile(null);
       setUploadHandoff(false);
       if (session.pendingSource) {
         clearStoredPendingSource();
@@ -880,9 +898,35 @@ export function ConfigurePage({
                 ) : uploadHandoff && !loadedSource && !mediaUnavailable ? (
                   <p role="status">Choose your video file here to continue.</p>
                 ) : null}
+                <details className="sv-stack-xs">
+                  <summary>Upload only a time range</summary>
+                  <p>Choose an original you can edit. Only the selected 15–60 seconds will be uploaded.</p>
+                  <label htmlFor="configure-window-file">Original video for time range</label>
+                  <input id="configure-window-file" type="file" accept="video/*,.mp4,.mov,.webm"
+                    disabled={uploadingFile || mediaUnavailable}
+                    onChange={event => {
+                      setWindowFile(event.target.files?.[0] ?? null);
+                      setUploadError(null);
+                      event.currentTarget.value = "";
+                    }} />
+                  {windowFile && <p className="sv-wrap-anywhere">Selected: {windowFile.name}</p>}
+                  <label htmlFor="configure-window-start">Range start (seconds)</label>
+                  <Input id="configure-window-start" type="number" min={0} step="any" value={windowStart}
+                    disabled={uploadingFile} onChange={event => setWindowStart(event.target.value)} />
+                  <label htmlFor="configure-window-end">Range end (seconds)</label>
+                  <Input id="configure-window-end" type="number" min={0} step="any" value={windowEnd}
+                    disabled={uploadingFile} onChange={event => setWindowEnd(event.target.value)} />
+                  <SkeuoButton type="button" variant="tab" size="sm"
+                    disabled={!windowFile || uploadingFile || mediaUnavailable}
+                    onClick={() => {
+                      if (windowFile) void uploadFile(windowFile, { start: windowStart, end: windowEnd });
+                    }}>
+                    Upload selected range
+                  </SkeuoButton>
+                </details>
                 {uploadingFile ? (
                   <Typography variant="label-sm" tone="lime">
-                    Probing video metadata...
+                    {preparingWindow ? "Preparing the range on this device…" : "Uploading and checking video…"}
                   </Typography>
                 ) : null}
                 {uploadError ? (

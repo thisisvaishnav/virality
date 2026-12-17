@@ -25,6 +25,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "hono": "^4.13.23",
     "jose": "^6.3.0",
+    "mediabunny": "1.66.8",
     "postgres": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
