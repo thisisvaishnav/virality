@@ -125,17 +125,13 @@ export function ProjectReviewHeader({
         </div>
 
         <PageHeader
-          title={`Moment Review — ${project.title}`}
+          title={`Clips — ${project.title}`}
           description={
             momentCount > 0
               ? isFreeTrialPlan
-                ? `Showing ${momentCount} diverse trial moment${
-                    momentCount === 1 ? "" : "s"
-                  } (up to 3 clips, never padded · 720p watermarked · 24h retention).`
-                : `Showing ${momentCount} quality moment${
-                    momentCount === 1 ? "" : "s"
-                  } (up to 20 quality clips, never padded · 30d source / 90d clip retention).`
-              : "Zero moments met the active quality bar for this run."
+                ? `Your top stream clips are ready below (up to 3 clips · 720p watermarked · 24h retention).`
+                : `Your stream clips are ready below (up to 20 clips · 30d source / 90d clip retention).`
+              : "Zero moments met the active quality bar for this stream."
           }
           actions={
             <>
@@ -232,7 +228,7 @@ export function ProjectReviewHeader({
           testId="source-deleted-banner"
           title="Source asset deleted"
         >
-          The source video and cached transcripts were removed from Virality. New analysis
+          The source stream and cached transcripts were removed from Virality. New analysis
           and reruns are disabled; any existing clips remain accessible until their
           retention ends.
         </Banner>

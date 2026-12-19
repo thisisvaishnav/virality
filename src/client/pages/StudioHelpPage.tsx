@@ -19,7 +19,7 @@ const PAGE_COPY = {
   },
   help: {
     title: "Get Help",
-    description: "Find your way from a source video to a clip you can export."
+    description: "Find your way from a stream or VOD to clips you can play and export."
   },
   report: {
     title: "Report Issue",
@@ -104,9 +104,9 @@ export function StudioHelpPage({ mode }: { mode: StudioHelpMode }) {
         {mode === "help" && (
           <Card className="sv-studio-support-panel sv-studio-help">
             <ol>
-              <li>Add a video from the dashboard and configure the clips you want.</li>
-              <li>Select Get Clips, then open the suggested moments when they’re ready.</li>
-              <li>Review a moment, adjust the crop or captions, and export an MP4.</li>
+              <li>Add a stream VOD link or upload a recording from the dashboard.</li>
+              <li>Select Get Clips—you’ll be redirected straight to your clips when they’re ready.</li>
+              <li>Play, download, or publish your MP4 clips directly, or open Edit clip to tweak captions.</li>
             </ol>
             <Link to="/faq">Read the FAQ</Link>
           </Card>

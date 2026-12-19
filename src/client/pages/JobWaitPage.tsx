@@ -15,11 +15,12 @@ import {
   Typography
 } from "../components/ui/index.js";
 import { ApiClientError, api } from "../lib/api.js";
+import { navigate } from "../lib/router.js";
 import "./configure-wait.css";
 
 
 const PIPELINE_STEPS = [
-  { key: "fetching", label: "Fetching video", minPct: 15 },
+  { key: "fetching", label: "Fetching stream", minPct: 15 },
   { key: "preparing", label: "Preparing", minPct: 35 },
   { key: "transcribing", label: "Listening to the audio", minPct: 60 },
   { key: "scoring", label: "Finding the best moments", minPct: 82 },
@@ -77,7 +78,7 @@ export function StartingClipPreview({ preview, awaitingStatus = false }: {
         </div>
         <p className="sv-job-next-copy">{awaitingStatus
           ? "Your request was accepted. Waiting for the first progress update."
-          : "Sending your video and clip settings. Progress will appear once the job starts."}</p>
+          : "Sending your stream and clip settings. Progress will appear once the job starts."}</p>
         <ol className="sv-job-planned-stages" aria-label="Upcoming processing stages">
           {PIPELINE_STEPS.map(({key, label}) => <li key={key}>{label}</li>)}
         </ol>
@@ -106,6 +107,7 @@ export function JobWaitPage({
   );
 
   const notifiedCompleteRef = useRef(false);
+  const redirectedCompleteRef = useRef(false);
   const previousTitleRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -175,14 +177,18 @@ export function JobWaitPage({
         notifiedCompleteRef.current = true;
         try {
           new Notification("Your clips are ready", {
-            body: `${data.project.title} finished analysis and is ready for Moment Review.`
+            body: `${data.project.title} finished processing. Opening your clips now.`
           });
         } catch {
           // Ignore browser notification exceptions in headless/restricted contexts
         }
       }
+      if (!redirectedCompleteRef.current) {
+        redirectedCompleteRef.current = true;
+        navigate(`/dashboard/projects/${data.job.projectId}`, { replace: true });
+      }
     }
-  }, [data?.job.status, data?.project.title]);
+  }, [data?.job.status, data?.job.projectId, data?.project.title]);
 
   useEffect(() => {
     return () => {

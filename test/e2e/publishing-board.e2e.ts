@@ -60,7 +60,7 @@ async function ingestAnalyzeAndRenderTopN(
         document.querySelectorAll('[data-testid^="clip-card-"]')
       );
       return (
-        cards.length === expectedCount &&
+        cards.length >= expectedCount &&
         cards.every((c) => c.getAttribute("data-clip-status") === "ready")
       );
     },

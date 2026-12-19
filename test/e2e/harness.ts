@@ -119,7 +119,6 @@ export async function openCompletedClips(
   page: Page,
   projectUrl = "**/dashboard/projects/**"
 ): Promise<void> {
-  await page.getByTestId("view-clips-btn").click();
   await page.waitForURL(projectUrl);
 }
 

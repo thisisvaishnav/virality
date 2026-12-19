@@ -130,7 +130,7 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
       const ready = page.locator('[data-clip-status="ready"]');
       await ready.first().waitFor({ timeout: 90_000 });
       assert.match(await ready.first().innerText(), /1080p/);
-      const export4k = page.getByRole("button", { name: "Export current moment in 4K" });
+      const export4k = page.getByRole("button", { name: "Export top moment in 4K" });
       await page.getByTestId("moment-card-2").getByRole("button", { name: "Candidate 1", exact: true }).click();
       await export4k.click();
       await ready.nth(1).waitFor({ timeout: 90_000 });
@@ -168,7 +168,7 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
       const trial = await owner("preview-trial@example.com", false);
       await page.goto(server.baseUrl + `/dashboard/projects/${trial.projectId}`);
       await page.getByTestId("moment-card-1").waitFor();
-      assert.equal(await page.getByRole("button", { name: "Export current moment in 4K" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Export top moment in 4K" }).count(), 0);
       const denied = await page.request.post(server.baseUrl + `/api/projects/${trial.projectId}/render`, {
         headers: trial.headers, data: { momentIds: [trial.moments[0].id], resolution: "2160p" }
       });

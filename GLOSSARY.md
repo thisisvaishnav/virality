@@ -1,6 +1,6 @@
 # Virality
 
-Virality turns long-form videos into ready-to-approve short clips across isolated client workflows and multi-seat agency collaboration. For what each deployment allows, see [Business rules](docs/business-rules.md).
+Virality turns long livestreams and VODs into ready-to-post short clips across isolated client workflows and multi-seat agency collaboration. For what each deployment allows, see [Business rules](docs/business-rules.md).
 
 ## Language
 

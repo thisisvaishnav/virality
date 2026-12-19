@@ -14,7 +14,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       const targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
 
-      await page.getByPlaceholder("Paste a YouTube link").first().fill(targetUrl);
+      await page.getByPlaceholder(/Paste a YouTube/i).first().fill(targetUrl);
       await page.getByRole("button", { name: "Continue", exact: true }).first().click();
 
       await page.waitForURL("**/signup**");
@@ -190,20 +190,20 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       const intakePanel = page.getByTestId("dashboard-intake-panel");
       await intakePanel.waitFor({ state: "visible" });
       assert.equal(await intakePanel.getAttribute("data-slot"), "card");
-      assert.equal(await intakePanel.getByPlaceholder("Paste a YouTube link...").getAttribute("data-slot"), "input");
+      assert.equal(await intakePanel.getByPlaceholder("Paste a YouTube stream or VOD link...").getAttribute("data-slot"), "input");
       await page.setViewportSize({ width: 320, height: 820 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       const continueButton = intakePanel.getByRole("button", { name: "Continue" });
       assert.equal(await continueButton.getAttribute("data-slot"), "button");
-      await intakePanel.getByPlaceholder("Paste a YouTube link...").focus();
+      await intakePanel.getByPlaceholder("Paste a YouTube stream or VOD link...").focus();
       await page.keyboard.press("Tab");
       assert.ok(await continueButton.evaluate((button) => button === document.activeElement && button.matches(":focus-visible")));
-      await intakePanel.getByPlaceholder("Paste a YouTube link...").fill("not-a-valid-url");
+      await intakePanel.getByPlaceholder("Paste a YouTube stream or VOD link...").fill("not-a-valid-url");
       await intakePanel.getByRole("button", { name: "Continue" }).click();
       await intakePanel.getByRole("alert").waitFor({ state: "visible" });
 
       const dashIntakeUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-      await intakePanel.getByPlaceholder("Paste a YouTube link...").fill(dashIntakeUrl);
+      await intakePanel.getByPlaceholder("Paste a YouTube stream or VOD link...").fill(dashIntakeUrl);
       await intakePanel.getByRole("button", { name: "Continue" }).click();
       await page.waitForURL("**/dashboard/configure");
       assert.equal(await page.getByLabel("YouTube source URL").inputValue(), dashIntakeUrl);
@@ -275,7 +275,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
       // /signup with pending YouTube source on 375px mobile (including rich thumbnail + metadata card)
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       await page
-        .getByPlaceholder("Paste a YouTube link")
+        .getByPlaceholder(/Paste a YouTube/i)
         .first()
         .fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
       await page.getByRole("button", { name: "Continue", exact: true }).first().click();

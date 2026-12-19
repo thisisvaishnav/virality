@@ -460,11 +460,9 @@ describe("Skeuomorphic UI Kit — CSS contracts, icons, badges, LEDs, and button
           suggestedEndSec: null,
           weakTraitWarning: null
         },
-        isActive: true,
         isBreakdownOpen: true,
         scoringNote: "Weighted toward hook and retention.",
         onToggleSelect: () => {},
-        onSelectActive: () => {},
         onToggleBreakdown: () => {},
         onAcceptSuggestedFix: () => {}
       })

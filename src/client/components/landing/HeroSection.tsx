@@ -31,8 +31,8 @@ export function HeroSection() {
               tone="default"
               data-component-id="typography-display"
             >
-              <span className="sv-hero-desktop-copy">Turn long videos into short clips</span>
-              <span className="sv-hero-mobile-copy">Shorts worth stopping for.</span>
+              <span className="sv-hero-desktop-copy">Turn long streams into short clips</span>
+              <span className="sv-hero-mobile-copy">Stream clips worth stopping for.</span>
             </Typography>
 
             <Typography
@@ -42,10 +42,10 @@ export function HeroSection() {
               data-component-id="typography-body"
             >
               <span className="sv-hero-desktop-copy">
-                Pick a highlight, edit the captions, and export a vertical MP4 for Shorts or Reels.
+                Drop in a stream VOD link or upload a recording, and jump straight to your vertical MP4 clips.
               </span>
               <span className="sv-hero-mobile-copy">
-                See how long-form podcasts can look as vertical clips.
+                See how long livestreams and VODs become vertical clips.
               </span>
             </Typography>
 
@@ -53,7 +53,7 @@ export function HeroSection() {
 
             <YouTubeLinkForm
               inputId="hero-youtube-url"
-              placeholder="Paste a YouTube link..."
+              placeholder="Paste a YouTube stream or VOD link..."
             />
             <a href="#multiply-clips" className="sv-hero-mobile-samples">
               <Icon name="movie" size={16} />

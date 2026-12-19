@@ -822,6 +822,27 @@ export const api = {
     });
   },
 
+  async fetchClipMediaBlob(mediaUrl: string, signal?: AbortSignal): Promise<Blob> {
+    const accessToken = await getCurrentAccessToken();
+    const deviceId = getClientDeviceId();
+    const headers = buildRequestHeaders(undefined, {
+      accessToken,
+      deviceId,
+      hasBody: false,
+      isFormData: false
+    });
+    const url = mediaUrl.includes("?") ? `${mediaUrl}&inline=1` : `${mediaUrl}?inline=1`;
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      headers,
+      signal
+    });
+    if (!res.ok) {
+      throw new ApiClientError(res.status, "PLAYBACK_FAILED", `Clip playback failed (${res.status})`);
+    }
+    return res.blob();
+  },
+
   async downloadClipMedia(mediaUrl: string, filename: string): Promise<void> {
     const accessToken = await getCurrentAccessToken();
     const deviceId = getClientDeviceId();

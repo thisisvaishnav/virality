@@ -1,6 +1,6 @@
 # Virality
 
-Virality turns long videos into short, captioned clips. Upload an original, review suggested moments, adjust the cut and captions, then render and download an MP4 when the media engine is enabled.
+Virality turns long livestreams and VODs into short, captioned clips. Drop in a stream link or upload a recording, let Virality find the best moments, and go straight to your playable MP4 clips when the media engine is enabled.
 
 ## What works where
 

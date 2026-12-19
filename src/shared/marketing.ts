@@ -57,7 +57,7 @@ export const SCORING_SIGNALS: readonly ScoringSignalDef[] = [
   {
     id: "clarity",
     label: "Clarity",
-    description: "Verifies the moment stands on its own without requiring the viewer to watch the full episode."
+    description: "Verifies the moment stands on its own without requiring the viewer to watch the full stream."
   },
   {
     id: "trend",
@@ -175,19 +175,6 @@ export interface WorkspaceStoryProfile {
 
 export const WORKSPACE_STORY_PROFILES: readonly WorkspaceStoryProfile[] = [
   {
-    id: "alex",
-    workspaceName: "Alex Rivera — Podcast",
-    creatorName: "Alex Rivera",
-    presetName: "Founder Deep Dive · 9:16",
-    captionStyleLabel: "Bold Lime Highlight",
-    captionText: "\"Most clips fail in the first three seconds of context.\"",
-    accentColor: "#c5fa52",
-    badgeText: "Viral Clips · 9:16 · Auto Hook On",
-    youtubeLabel: "YT Shorts · @alexrivera.shorts",
-    instagramLabel: "IG Reels · @alexrivera.pod",
-    defaultsSummary: "Clip Type: Viral Clips · 20–60s · Smart Reframing On"
-  },
-  {
     id: "maya",
     workspaceName: "Maya Chen — Tech Stream",
     creatorName: "Maya Chen",
@@ -199,5 +186,18 @@ export const WORKSPACE_STORY_PROFILES: readonly WorkspaceStoryProfile[] = [
     youtubeLabel: "YT Shorts · @mayachen.tech",
     instagramLabel: "IG Reels · @mayachen.clips",
     defaultsSummary: "Clip Type: Topic Clips · 30–60s · AI Music Off"
+  },
+  {
+    id: "alex",
+    workspaceName: "Alex Rivera — Live Stream",
+    creatorName: "Alex Rivera",
+    presetName: "Founder Deep Dive · 9:16",
+    captionStyleLabel: "Bold Lime Highlight",
+    captionText: "\"Most stream clips fail in the first three seconds of context.\"",
+    accentColor: "#c5fa52",
+    badgeText: "Viral Clips · 9:16 · Auto Hook On",
+    youtubeLabel: "YT Shorts · @alexrivera.shorts",
+    instagramLabel: "IG Reels · @alexrivera.live",
+    defaultsSummary: "Clip Type: Viral Clips · 20–60s · Smart Reframing On"
   }
 ] as const;

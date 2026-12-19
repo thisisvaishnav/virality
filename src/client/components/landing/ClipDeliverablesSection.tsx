@@ -3,20 +3,20 @@ import "./clip-deliverables.css";
 
 const DELIVERABLES = [
   {
-    title: "Suggested moments",
-    description: "A shortlist with timestamps so you can jump to the good parts.",
-    label: "TIMECODES",
+    title: "Stream highlights",
+    description: "Virality surfaces the sharpest moments from your livestream or VOD automatically.",
+    label: "HIGHLIGHTS",
     icon: "M3 6h18M3 12h18M3 18h18M8 4v4m8 2v4M6 16v4"
   },
   {
-    title: "Editable captions",
-    description: "Change the words and style before you export.",
+    title: "Burned-in captions",
+    description: "Clean, readable captions ready for muted autoplay—edit only when you want to.",
     label: "CAPTIONS",
     icon: "M2.5 5h19v14h-19zM10 10a2 2 0 1 0 0 4m7-4a2 2 0 1 0 0 4"
   },
   {
     title: "Vertical MP4",
-    description: "Download your clip as a 9:16 file for Shorts or Reels.",
+    description: "Land straight on your 9:16 clips, ready to play, download, or publish.",
     label: "9:16 MP4",
     icon: "M6.5 2.5h11v19h-11zM12 7.5v8m-3-3 3 3 3-3"
   }

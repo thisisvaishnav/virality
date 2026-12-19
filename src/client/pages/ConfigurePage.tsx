@@ -708,11 +708,11 @@ export function ConfigurePage({
     <>
       <div className="sv-stack-lg sv-configure-layout sv-configure-studio">
         <PageHeader
-          eyebrow="CLIP STUDIO"
-          title="Set up your clips"
+          eyebrow="STREAM CLIP STUDIO"
+          title="Set up your stream clips"
           description={
             <>
-              Add a video and choose how you want your clips to look.
+              Add a stream VOD or recording and choose how you want your clips to look.
             </>
           }
         />
@@ -737,7 +737,7 @@ export function ConfigurePage({
                 <div className="sv-cluster sv-gap-sm">
                   <Icon name="movie" size={18} className="sv-tone-lime" />
                   <Typography as="h2" variant="title-lg" tone="default">
-                    Source video
+                    Source stream
                   </Typography>
                 </div>
                 <SkeuoBadge variant="neutral" size="sm">
@@ -761,7 +761,7 @@ export function ConfigurePage({
                     id="configure-source-url"
                     type="url"
                     leadingIcon={<Icon name="link" size={16} />}
-                    placeholder={publisherSourceAvailable ? "Paste an eligible YouTube or publisher link" : "Paste a YouTube link"}
+                    placeholder={publisherSourceAvailable ? "Paste an eligible YouTube stream or publisher link" : "Paste a YouTube stream or VOD link"}
                     value={sourceUrl}
                     disabled={youtubeUnavailable}
                     onChange={(event) => setSourceUrl(event.target.value)}

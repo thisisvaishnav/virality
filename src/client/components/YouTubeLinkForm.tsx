@@ -27,7 +27,7 @@ export function YouTubeLinkForm({ inputId, placeholder }: {
     if (loading) return;
     const url = sourceUrl.trim();
     if (!/^https?:\/\//i.test(url) || !extractYouTubeVideoId(url)) {
-      setError("Paste a valid YouTube video link.");
+      setError("Paste a valid YouTube stream or VOD link.");
       return;
     }
     const pendingSource = { url, meta: null };
@@ -63,7 +63,7 @@ export function YouTubeLinkForm({ inputId, placeholder }: {
         inputProps={{
           id: inputId,
           type: "url",
-          "aria-label": "Paste a YouTube link",
+          "aria-label": "Paste a YouTube stream or VOD link",
           "aria-invalid": Boolean(error),
           "aria-describedby": error ? inputId + "-error" : undefined,
           placeholder,

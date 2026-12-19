@@ -8,16 +8,16 @@ import {
 const LANDING_FAQ_ITEMS: readonly AccordionItemData[] = [
   {
     id: "moments",
-    question: "How does Virality pick the best moments?",
+    question: "How does Virality pick the best stream moments?",
     answer:
-      "Virality scans your YouTube transcript for strong hooks, pacing shifts, and self-contained stories so you can pick a clip in seconds.",
+      "Virality scans your stream transcript for strong hooks, pacing shifts, and self-contained highlights, then redirects you directly to your ready clips.",
     defaultOpen: true
   },
   {
     id: "captions",
-    question: "Can I edit the captions and subtitle highlight style?",
+    question: "Can I still edit captions or trim a clip later?",
     answer:
-      "Yes. You can rewrite any word in the transcript, toggle highlight blocks, and preview the exact timing before exporting."
+      "Yes. Clips arrive ready to play and download without clutter, and you can open Edit clip anytime to tweak captions, trim, or reframing."
   },
   {
     id: "export-format",
@@ -37,7 +37,7 @@ export function FaqSection() {
               Questions, answered.
             </Typography>
             <Typography as="p" variant="body-md" tone="muted">
-              Everything you need to know about turning long YouTube uploads into vertical
+              Everything you need to know about turning long streams and VODs into vertical
               clips.
             </Typography>
           </div>

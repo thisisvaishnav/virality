@@ -1,5 +1,5 @@
 const pageTitles: Readonly<Record<string, string>> = {
-  "/": "Virality — One long video in. Ready-to-approve clips out.",
+  "/": "Virality — One stream in. Ready-to-post clips out.",
   "/pricing": "Pricing",
   "/faq": "FAQ",
   "/privacy": "Privacy",
@@ -39,6 +39,6 @@ export function browserRouteTitle(pathname: string): string | undefined {
   const title = Object.hasOwn(pageTitles, pathname) ? pageTitles[pathname] : undefined;
   if (title) return pathname === "/" ? title : `${title} | Virality`;
   if (browserRouteId(pathname, "jobs")) return "Processing clips | Virality";
-  if (browserRouteId(pathname, "projects")) return "Moment Review | Virality";
+  if (browserRouteId(pathname, "projects")) return "Clips | Virality";
   return undefined;
 }

@@ -126,11 +126,11 @@ export function DistributionSection() {
       <div className="sv-container">
         <div className="sv-dist-header">
           <Typography as="h2" variant="headline-lg" tone="default">
-            One long video. Four ready-to-post clips.
+            One long stream. Ready-to-post clips.
           </Typography>
           <Typography as="p" variant="body-lg" tone="muted">
-            Drop in a YouTube link or upload an MP4. Virality detects the best moments, adds
-            captions, and prepares vertical clips for Shorts and Reels.
+            Drop in a stream link or upload a VOD recording. Virality finds the best moments,
+            renders vertical clips, and takes you straight to them.
           </Typography>
         </div>
 
@@ -245,7 +245,7 @@ export function DistributionSection() {
 
                 <div style={{ paddingInline: 2 }}>
                   <Typography as="p" variant="title-md" tone="default">
-                    Winter Swell — Full Session
+                    Winter Swell — Full Live Stream
                   </Typography>
                   <Typography
                     as="p"
@@ -253,7 +253,7 @@ export function DistributionSection() {
                     tone="muted"
                     style={{ marginTop: 2 }}
                   >
-                    Source · 16:9 YouTube
+                    Source · 16:9 Stream VOD
                   </Typography>
                 </div>
               </div>

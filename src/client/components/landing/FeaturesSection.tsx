@@ -15,10 +15,10 @@ export function FeaturesSection() {
             STUDIO CAPABILITIES
           </Typography>
           <h2 id="features-heading" className="sv-type-headline-lg sv-tone-default" data-design-text-token="headline-lg">
-            Turn a long video into a short clip.
+            Turn a long stream into ready clips.
           </h2>
           <Typography as="p" variant="body-lg" tone="muted">
-            Find the good part, add captions, and export a vertical clip.
+            Paste a stream VOD, let Virality find the best moments, and go straight to your clips.
           </Typography>
         </header>
 
@@ -34,9 +34,9 @@ export function FeaturesSection() {
             </div>
             <div className="sv-feature-flow-copy">
               <span className="sv-feature-flow-number" aria-hidden="true">01</span>
-              <Typography as="h3" variant="title-lg" tone="default">Find a moment</Typography>
+              <Typography as="h3" variant="title-lg" tone="default">Add your stream</Typography>
               <Typography as="p" variant="body-md" tone="muted">
-                Pick a suggested highlight and trim it on the timeline.
+                Paste a YouTube stream or VOD link, or upload a recording.
               </Typography>
             </div>
           </li>
@@ -51,9 +51,9 @@ export function FeaturesSection() {
             </div>
             <div className="sv-feature-flow-copy">
               <span className="sv-feature-flow-number" aria-hidden="true">02</span>
-              <Typography as="h3" variant="title-lg" tone="default">Crop and caption</Typography>
+              <Typography as="h3" variant="title-lg" tone="default">Auto-clip highlights</Typography>
               <Typography as="p" variant="body-md" tone="muted">
-                Frame the shot for phones and style the captions.
+                Virality frames the shot for phones and burns in clean captions.
               </Typography>
             </div>
           </li>
@@ -73,9 +73,9 @@ export function FeaturesSection() {
             </div>
             <div className="sv-feature-flow-copy">
               <span className="sv-feature-flow-number" aria-hidden="true">03</span>
-              <Typography as="h3" variant="title-lg" tone="default">Export your clip</Typography>
+              <Typography as="h3" variant="title-lg" tone="default">Play and export</Typography>
               <Typography as="p" variant="body-md" tone="muted">
-                Download an MP4 for YouTube Shorts or Instagram Reels.
+                Land directly on your finished MP4 clips for Shorts or Reels.
               </Typography>
             </div>
           </li>

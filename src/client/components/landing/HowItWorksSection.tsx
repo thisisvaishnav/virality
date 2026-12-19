@@ -9,24 +9,24 @@ const HOW_IT_WORKS_STEPS: ReadonlyArray<{
 }> = [
   {
     kicker: "SOURCE",
-    title: "Add your video",
+    title: "Add your stream",
     description:
-      "Paste a YouTube link in the dashboard and let Virality index the transcript.",
+      "Paste a YouTube stream or VOD link, or upload your recording.",
     icon: "link",
     active: true
   },
   {
-    kicker: "SELECT",
-    title: "Pick your clip",
+    kicker: "PROCESS",
+    title: "Find the best moments",
     description:
-      "Review the available moments and choose the exact part you want to share.",
+      "Virality detects the strongest highlights and renders your top vertical clips automatically.",
     icon: "content_cut"
   },
   {
-    kicker: "EXPORT",
-    title: "Make the final cut",
+    kicker: "CLIPS",
+    title: "Go straight to your clips",
     description:
-      "Edit captions, set the 9:16 frame, and download your finished MP4 clip.",
+      "Land directly on playable 9:16 MP4 clips—download or publish right away.",
     icon: "download"
   }
 ];
@@ -38,10 +38,10 @@ export function HowItWorksSection() {
         <div className="sv-split-grid">
           <div className="sv-col-4" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <Typography as="h2" variant="headline-lg" tone="default">
-              From YouTube link to ready clip.
+              From stream link to ready clips.
             </Typography>
             <Typography as="p" variant="body-md" tone="muted">
-              Three focused steps from raw upload to a vertical clip ready for the feed.
+              Three focused steps from raw stream VOD to vertical clips ready for the feed.
             </Typography>
           </div>
 

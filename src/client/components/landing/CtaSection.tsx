@@ -40,10 +40,10 @@ export function CtaSection() {
             }}
           >
             <Typography as="h2" id="landing-cta-heading" variant="headline-lg" tone="default">
-              Turn your next upload into ready-to-post shorts.
+              Turn your next stream into ready-to-post shorts.
             </Typography>
             <Typography as="p" variant="body-lg" tone="muted">
-              Paste a YouTube link, pick the moment, and export a 9:16 MP4 for Shorts or
+              Paste a stream or VOD link and go straight to 9:16 MP4 clips for Shorts or
               Reels.
             </Typography>
             <SkeuoButton
@@ -55,7 +55,7 @@ export function CtaSection() {
               data-component-variant="with-icon"
             >
               <Typography variant="label-lg" tone="inverse">
-                Generate video
+                Clip a stream
               </Typography>
               <Icon name="arrow_forward" size={18} />
             </SkeuoButton>

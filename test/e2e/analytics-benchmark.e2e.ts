@@ -24,7 +24,7 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
 
     // 1. Landing page -> paste YouTube URL -> landing_video_pasted
     await page.goto(server.baseUrl, { waitUntil: "networkidle" });
-    await page.getByPlaceholder("Paste a YouTube link").first().fill(targetUrl);
+    await page.getByPlaceholder(/Paste a YouTube/i).first().fill(targetUrl);
     await page.getByRole("button", { name: "Continue", exact: true }).first().click();
     await page.waitForURL("**/signup**");
 
@@ -153,8 +153,8 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
         document.querySelectorAll('[data-testid^="clip-card-"]')
       );
       return (
-        cards.length === 1 &&
-        cards[0]?.getAttribute("data-clip-status") === "ready"
+        cards.length >= 1 &&
+        cards.every((c) => c.getAttribute("data-clip-status") === "ready")
       );
     });
 
@@ -176,7 +176,18 @@ export async function runAnalyticsBenchmarkE2e(browser: Browser): Promise<void> 
     const momentsApiBody = (await momentsApiRes.json()) as {
       moments: Array<{ id: string }>;
     };
-    const failingMomentId = momentsApiBody.moments[1]!.id;
+    const clipsApiRes = await page.request.get(
+      `${server.baseUrl}/api/projects/${proProjectId}/clips`,
+      { headers }
+    );
+    const clipsApiBody = (await clipsApiRes.json()) as {
+      clips: Array<{ momentId: string }>;
+    };
+    const renderedMomentIds = new Set(clipsApiBody.clips.map((c) => c.momentId));
+    const failingMomentId = (
+      momentsApiBody.moments.find((m) => !renderedMomentIds.has(m.id)) ??
+      momentsApiBody.moments.at(-1)!
+    ).id;
     render.failAlwaysForClip(failingMomentId);
 
     const failRenderRes = await page.request.post(

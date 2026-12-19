@@ -181,7 +181,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
     if (youtubeUnavailable || intakeInFlight.current) return;
     const trimmed = intakeUrl.trim();
     if (!extractYouTubeVideoId(trimmed)) {
-      setIntakeError("Paste a valid YouTube video link to continue.");
+      setIntakeError("Paste a valid YouTube stream or VOD link to continue.");
       return;
     }
 
@@ -231,7 +231,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
         <div className="sv-dashboard-entry">
           <header className="sv-dashboard-greeting">
             <div>
-              <p className="sv-dashboard-kicker">CLIP STUDIO</p>
+              <p className="sv-dashboard-kicker">STREAM CLIP STUDIO</p>
               <h1>{firstName ? `Hey, ${firstName}` : "Your dashboard"}</h1>
             </div>
             <Badge className="sv-dashboard-minutes" title={`${PLANS[session.user.plan].name}: remaining processing minutes`}>
@@ -243,11 +243,11 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
           <Card as="section" className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
-              <h2 id="dashboard-intake-title">Start with YouTube</h2>
+              <h2 id="dashboard-intake-title">Start with a stream</h2>
               <p role={youtubeUnavailable ? "status" : undefined}>
                 {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : youtubeUnavailable
                   ? YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE
-                  : "Paste a video link to preview it and choose your clip settings."}
+                  : "Paste a YouTube stream or VOD link to jump straight to your clips."}
               </p>
             </div>
 
@@ -256,7 +256,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
                 onSubmit={(event) => void handleIntakeSubmit(event)}>
                 <YouTubeBadgeIcon width={24} height={17} />
                 <label className="sr-only" htmlFor="dashboard-youtube-url">Paste a YouTube link to analyze</label>
-                <Input className="sv-dashboard-input" id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube link..."
+                <Input className="sv-dashboard-input" id="dashboard-youtube-url" type="url" placeholder="Paste a YouTube stream or VOD link..."
                   value={intakeUrl} disabled={youtubeUnavailable} aria-invalid={Boolean(intakeError)}
                   aria-describedby={intakeError ? "dashboard-intake-error" : undefined}
                   onChange={(event) => {
@@ -294,7 +294,7 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
           <Banner
             tone="lime"
             testId="dashboard-pending-source"
-            title="Pending video ready to configure"
+            title="Pending stream ready to configure"
             actions={
               <SkeuoButton to="/dashboard/configure" variant="lime" size="sm">
                 Resume in Configure

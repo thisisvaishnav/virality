@@ -91,19 +91,19 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.waitForFunction(() => document.title === "Pricing | Virality");
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       const rootText = (await page.locator(".sv-root").textContent()) ?? "";
-      assert.match(rootText, /Turn long videos into short clips/);
+      assert.match(rootText, /Turn long streams into short clips/);
       assert.match(
         rootText,
-        /Pick a highlight, edit the captions, and export a vertical MP4 for Shorts or Reels\./
+        /Drop in a stream VOD link or upload a recording, and jump straight to your vertical MP4 clips\./
       );
-      const studio = page.getByRole("region", { name: "Turn a long video into a short clip." });
+      const studio = page.getByRole("region", { name: "Turn a long stream into ready clips." });
       const steps = studio.getByRole("listitem");
       assert.deepEqual(await steps.getByRole("heading", { level: 3 }).allTextContents(), [
-        "Find a moment",
-        "Crop and caption",
-        "Export your clip"
+        "Add your stream",
+        "Auto-clip highlights",
+        "Play and export"
       ]);
-      assert.match(await steps.nth(2).innerText(), /Download an MP4 for YouTube Shorts or Instagram Reels/);
+      assert.match(await steps.nth(2).innerText(), /Land directly on your finished MP4 clips for Shorts or Reels/);
       assert.equal(await studio.getByRole("button").count(), 0, "Workflow illustrations are not controls");
 
       const stepPositions = () => steps.evaluateAll((items) =>
@@ -124,8 +124,8 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const outputs = page.getByRole("region", { name: "What you get" });
       assert.equal(await outputs.evaluate((section) => section.previousElementSibling?.id), "features");
       assert.deepEqual(await outputs.getByRole("heading", { level: 3 }).allTextContents(), [
-        "Suggested moments",
-        "Editable captions",
+        "Stream highlights",
+        "Burned-in captions",
         "Vertical MP4"
       ]);
       assert.equal(await outputs.getByRole("listitem").count(), 3);
@@ -160,12 +160,12 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
 
       await page.setViewportSize({ width: 1280, height: 900 });
 
-      assert.match(rootText, /One long video\. Four ready-to-post clips\./);
+      assert.match(rootText, /One long stream\. Ready-to-post clips\./);
       assert.match(rootText, /YouTube Shorts/);
       assert.match(rootText, /Instagram Reels/);
-      assert.match(rootText, /From YouTube link to ready clip\./);
+      assert.match(rootText, /From stream link to ready clips\./);
       assert.match(rootText, /Questions, answered\./);
-      assert.match(rootText, /Turn your next upload into ready-to-post shorts\./);
+      assert.match(rootText, /Turn your next stream into ready-to-post shorts\./);
       assertNoBannedMarketingCopy(rootText, "LandingPage");
 
       // Header & footer navigation routes
@@ -195,7 +195,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
 
       const hero = page.getByTestId("hero-section");
-      const heading = await hero.getByRole("heading", { name: "Turn long videos into short clips" }).boundingBox();
+      const heading = await hero.getByRole("heading", { name: "Turn long streams into short clips" }).boundingBox();
       const upload = await hero.getByRole("button", { name: "Upload a video" }).boundingBox();
       const sampleLink = await hero.getByRole("link", { name: "Explore sample clips" }).boundingBox();
       const monitor = await studioPreview.locator(".sv-hero-monitor").boundingBox();
@@ -241,10 +241,10 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(palette.primaryRadius, palette.uploadRadius);
       assert.equal(linkAction.height, uploadAction.height);
 
-      const input = heroSection.getByPlaceholder("Paste a YouTube link...");
+      const input = heroSection.getByPlaceholder("Paste a YouTube stream or VOD link...");
       await input.fill("https://example.com/video");
       await heroSection.getByRole("button", { name: "Continue", exact: true }).click();
-      await heroSection.getByRole("alert").getByText("Paste a valid YouTube video link.").waitFor();
+      await heroSection.getByRole("alert").getByText("Paste a valid YouTube stream or VOD link.").waitFor();
 
       const targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       await input.fill(targetUrl);
@@ -340,7 +340,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       const signedInFooter = page.locator("footer");
       assert.equal(await signedInFooter.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
       const finalCta = page.getByTestId("final-cta-section");
-      const finalCtaLink = finalCta.getByRole("link", { name: /Generate video/i });
+      const finalCtaLink = finalCta.getByRole("link", { name: /Clip a stream/i });
       assert.equal(await finalCtaLink.getAttribute("href"), "/signup");
       await finalCtaLink.click();
       await page.waitForURL("**/signup");
@@ -548,7 +548,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       // Keyboard accessibility: Tab reaches hero input & FAQ summary toggles on Enter
       const heroInput = page
         .getByTestId("hero-section")
-        .getByPlaceholder("Paste a YouTube link...");
+        .getByPlaceholder("Paste a YouTube stream or VOD link...");
       await page.locator("#hero-pixel-gradient").waitFor({ state: "visible" });
       const mobileHero = page.getByTestId("hero-section");
       const mobileSubmit = mobileHero.getByRole("button", { name: "Continue", exact: true });
@@ -571,7 +571,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.match(mobilePreview.url, /\/hero-surfer-960-[^/]+\.webp$/);
       assert.ok(mobilePreview.bytes > 0 && mobilePreview.bytes <= 50_000, "The mobile workflow image must stay under 50 KB");
 
-      assert.equal(await mobileHero.getByRole("heading", { name: "Shorts worth stopping for." }).isVisible(), true);
+      assert.equal(await mobileHero.getByRole("heading", { name: "Stream clips worth stopping for." }).isVisible(), true);
       for (const width of [320, 375, 390, 430]) {
         await page.setViewportSize({ width, height: 812 });
         for (const cover of await covers.all()) {

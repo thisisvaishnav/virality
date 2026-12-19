@@ -51,8 +51,8 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await page.getByTestId("generate-clips-btn").click();
 
       await openCompletedClips(page);
-      await page.getByTestId("moment-visual-timeline").waitFor({ state: "visible" });
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
+      await page.getByTestId("rendered-clips-section").waitFor({ state: "visible" });
 
       // Old export metadata must not block newly scored moments.
       const clipList = "**/api/projects/*/clips";
@@ -97,46 +97,20 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       );
       await page.setViewportSize({ width: 1280, height: 800 });
 
-      const transcript = page.getByRole("region", { name: "Transcript around moment" });
-      await page.getByRole("button", { name: "Preview moment" }).press("Tab");
-      assert.equal(
-        await transcript.evaluate((element) => document.activeElement === element &&
-          element.matches(":focus-visible") &&
-          getComputedStyle(element).outlineStyle !== "none"),
-        true,
-        "Moment transcript is reachable by keyboard with a visible focus ring"
-      );
-      await page.keyboard.press("Tab");
-      assert.equal(await transcript.evaluate((element) => document.activeElement === element), false);
+      // Verify the subtitle/transcript & timeframe inspection panel and source timeline are removed
+      assert.equal(await page.getByTestId("moment-detail-panel").count(), 0);
+      assert.equal(await page.getByTestId("moment-transcript-excerpt").count(), 0);
+      assert.equal(await page.getByTestId("moment-visual-timeline").count(), 0);
+      assert.equal(await page.getByRole("region", { name: "Transcript around moment" }).count(), 0);
+      assert.equal(await page.getByLabel("In boundary (sec)").count(), 0);
+      assert.equal(await page.getByLabel("Out boundary (sec)").count(), 0);
 
-      const inBoundaryInput = page.getByLabel("In boundary (sec)");
-      await inBoundaryInput.focus();
-      const inputFocus = await inBoundaryInput.evaluate((el) => ({
-        matchesFocusVisible: el.matches(":focus-visible"),
-        boxShadow: window.getComputedStyle(el).boxShadow
-      }));
-      assert.equal(inputFocus.matchesFocusVisible, true);
-      assert.notEqual(
-        inputFocus.boxShadow,
-        "none",
-        "Expected explicit :focus-visible box-shadow on In boundary input"
-      );
-
-      await page.keyboard.press("Tab");
-      await page.keyboard.press("Tab");
-      const saveBoundariesBtn = page.getByRole("button", { name: "Save boundaries" });
-      const saveFocus = await saveBoundariesBtn.evaluate((el) => ({
-        isActiveElement: document.activeElement === el,
-        matchesFocusVisible: el.matches(":focus-visible"),
-        boxShadow: window.getComputedStyle(el).boxShadow
-      }));
-      assert.equal(saveFocus.isActiveElement, true);
-      assert.equal(saveFocus.matchesFocusVisible, true);
-      assert.notEqual(
-        saveFocus.boxShadow,
-        "none",
-        "Expected explicit :focus-visible box-shadow on Save boundaries button"
-      );
+      // Verify inline clip playback control is available directly on ready clips
+      await page.waitForFunction(() => {
+        const cards = Array.from(document.querySelectorAll('[data-testid^="clip-card-"]'));
+        return cards.length > 0 && cards.every((c) => c.getAttribute("data-clip-status") === "ready");
+      });
+      await page.locator('[data-testid^="play-clip-btn-"]').first().waitFor({ state: "visible" });
 
       // Top ranked moment under Jokes / Funny Moments is the comedic punchline
       const firstCardText =
@@ -184,15 +158,6 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await acceptSuggestionBtn.waitFor({ state: "visible" });
       await acceptSuggestionBtn.click();
       await page.getByTestId("render-handoff-banner").waitFor({ state: "visible" });
-
-      // Edit boundaries on active moment
-      await page.getByLabel("In boundary (sec)").fill("12");
-      await page.getByLabel("Out boundary (sec)").fill("47");
-      await page.getByRole("button", { name: "Save boundaries" }).click();
-      await page.waitForFunction(() => {
-        const panel = document.querySelector('[data-testid="moment-detail-panel"]');
-        return panel?.textContent?.includes("(35s)") ?? false;
-      });
 
       // Bulk Generate top 2
       await page.getByLabel("Top N:").fill("2");

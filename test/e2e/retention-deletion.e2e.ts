@@ -77,7 +77,7 @@ export async function runRetentionDeletionE2e(browser: Browser): Promise<void> {
       await page.waitForFunction(() => {
         const cards = Array.from(document.querySelectorAll('[data-testid^="clip-card-"]'));
         return (
-          cards.length === 2 &&
+          cards.length >= 2 &&
           cards.every((c) => c.getAttribute("data-clip-status") === "ready")
         );
       });

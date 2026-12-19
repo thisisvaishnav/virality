@@ -10,19 +10,19 @@ import "./dashboard-sample-clips.css";
 
 const SAMPLES = [
   {
-    id: "podcast", label: "Podcast", title: "The cold open",
-    video: podcastVideo, poster: podcastPoster,
-    description: "Drop the preamble. Lead with the sharpest line in the episode."
-  },
-  {
-    id: "interview", label: "Interview", title: "The turning point",
-    video: interviewVideo, poster: interviewPoster,
-    description: "Keep the key answer. One concrete choice makes a better hook."
-  },
-  {
     id: "stream", label: "Livestream", title: "The live fix",
     video: streamVideo, poster: streamPoster,
-    description: "Show the change. Start with the bug and end on the working UI."
+    description: "Start with the key live moment and end on the payoff."
+  },
+  {
+    id: "interview", label: "Stream Q&A", title: "The turning point",
+    video: interviewVideo, poster: interviewPoster,
+    description: "Keep the sharp answer. One concrete choice makes a better hook."
+  },
+  {
+    id: "podcast", label: "VOD Talk", title: "The cold open",
+    video: podcastVideo, poster: podcastPoster,
+    description: "Drop the preamble. Lead with the sharpest line in the broadcast."
   }
 ] as const;
 

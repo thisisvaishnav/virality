@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { useProviderAvailability } from "../../lib/provider-availability.js";
 import { formatRetentionRemaining } from "../../../shared/retention.js";
 import type {
@@ -8,7 +9,6 @@ import type {
   RenderStatus
 } from "../../../shared/types.js";
 import { api } from "../../lib/api.js";
-import { formatDuration } from "../../lib/format.js";
 import { ClipEditorPanel } from "../ClipEditorPanel.js";
 import type { DeleteTarget } from "../DeleteConfirmationModal.js";
 import {
@@ -90,6 +90,52 @@ function RenderedClipCard({
   onRequestPaywall
 }: RenderedClipCardProps) {
   const statusMeta = RENDER_STATUS_META[clip.renderStatus];
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+    };
+  }, []);
+
+  const handleTogglePlay = async () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      objectUrlRef.current = null;
+      setPreviewUrl(null);
+      setPreviewError(null);
+      return;
+    }
+    if (!clip.mediaUrl || loadingPreview) return;
+    if (isExpired) {
+      onRequestPaywall("expired");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoadingPreview(true);
+    setPreviewError(null);
+    try {
+      const blob = await api.fetchClipMediaBlob(clip.mediaUrl, controller.signal);
+      if (controller.signal.aborted) return;
+      const nextUrl = URL.createObjectURL(blob);
+      objectUrlRef.current = nextUrl;
+      setPreviewUrl(nextUrl);
+    } catch {
+      if (!controller.signal.aborted) {
+        setPreviewError("Could not play this clip right now. Try downloading it instead.");
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoadingPreview(false);
+    }
+  };
 
   return (
     <article
@@ -138,18 +184,42 @@ function RenderedClipCard({
           {clip.title}
         </Typography>
         <Typography variant="label-sm" tone="muted" tabularNums>
-          {formatDuration(clip.startSec)} – {formatDuration(clip.endSec)} (
-          {clip.durationSec}s) · Crop{" "}
-          {clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}
+          {Math.round(clip.durationSec)}s · {clip.resolution}
         </Typography>
 
-        <ProgressBar
-          value={statusMeta.progressPct}
-          max={100}
-          size="sm"
-          tone={clip.renderStatus === "failed" ? "danger" : "lime"}
-          ariaLabel={`Render progress for ${clip.title}`}
-        />
+        {clip.renderStatus !== "ready" ? (
+          <ProgressBar
+            value={statusMeta.progressPct}
+            max={100}
+            size="sm"
+            tone={clip.renderStatus === "failed" ? "danger" : "lime"}
+            ariaLabel={`Render progress for ${clip.title}`}
+          />
+        ) : null}
+
+        {previewUrl ? (
+          <video
+            className="sv-moment-preview-video"
+            data-testid={`clip-video-${clip.id}`}
+            src={previewUrl}
+            controls
+            autoPlay
+            playsInline
+            aria-label={`Play clip ${clip.title}`}
+            onError={() => {
+              URL.revokeObjectURL(previewUrl);
+              objectUrlRef.current = null;
+              setPreviewUrl(null);
+              setPreviewError("This clip couldn’t play in your browser. Try downloading it.");
+            }}
+          />
+        ) : null}
+
+        {previewError ? (
+          <Banner tone="danger" role="status">
+            {previewError}
+          </Banner>
+        ) : null}
       </div>
 
       {clip.renderStatus === "ready" ? (
@@ -160,6 +230,24 @@ function RenderedClipCard({
             </SkeuoBadge>
           ) : (
             <>
+              {clip.mediaUrl ? (
+                <SkeuoButton
+                  variant={previewUrl ? "tab-active" : "lime"}
+                  size="sm"
+                  disabled={loadingPreview}
+                  data-testid={`play-clip-btn-${clip.id}`}
+                  onClick={() => void handleTogglePlay()}
+                >
+                  <Icon name={previewUrl ? "close" : "play_arrow"} size={14} />
+                  <span>
+                    {loadingPreview
+                      ? "Loading..."
+                      : previewUrl
+                        ? "Close player"
+                        : "Play clip"}
+                  </span>
+                </SkeuoButton>
+              ) : null}
               <SkeuoButton
                 variant="tab"
                 size="sm"
@@ -186,7 +274,7 @@ function RenderedClipCard({
                   <SkeuoButton
                     href={clip.mediaUrl}
                     download={`virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`}
-                    variant="lime"
+                    variant="tab"
                     size="sm"
                     data-testid={`download-clip-btn-${clip.id}`}
                     onClick={(event) => {
@@ -338,10 +426,10 @@ export function RenderedClipsSection({
       <div className="sv-row-between sv-row-wrap sv-gap-md">
         <div className="sv-stack-xs sv-min-0">
           <Typography as="h2" variant="title-lg" tone="default">
-            Rendered clips
+            Your clips
           </Typography>
           <Typography as="p" variant="body-md" tone="muted" className="sv-text-md">
-            Completed clips appear immediately while remaining clips render.
+            Play, download, or publish completed clips as they finish rendering.
           </Typography>
         </div>
         <div className="sv-cluster sv-gap-sm" data-testid="render-progress-summary">

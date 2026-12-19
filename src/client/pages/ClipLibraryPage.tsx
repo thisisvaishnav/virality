@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ApprovalStatus, BoardClipDto } from "../../shared/types.js";
 import { AppShell } from "../components/AppShell.js";
 import { Button, Card } from "../components/shadcn/primitives.js";
@@ -34,6 +34,122 @@ function favoritesFromStorage(key: string): { clips: Set<string>; works: boolean
   } catch {
     return { clips: new Set(), works: false };
   }
+}
+
+function LibraryClipCard({
+  clip,
+  starred,
+  onToggleFavorite
+}: {
+  clip: BoardClipDto;
+  starred: boolean;
+  onToggleFavorite: (id: string) => void;
+}) {
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [playError, setPlayError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+    };
+  }, []);
+
+  const togglePlay = async () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      objectUrlRef.current = null;
+      setPreviewUrl(null);
+      setPlayError(null);
+      return;
+    }
+    if (!clip.mediaUrl || loading) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setPlayError(null);
+    try {
+      const blob = await api.fetchClipMediaBlob(clip.mediaUrl, controller.signal);
+      if (controller.signal.aborted) return;
+      const nextUrl = URL.createObjectURL(blob);
+      objectUrlRef.current = nextUrl;
+      setPreviewUrl(nextUrl);
+    } catch {
+      if (!controller.signal.aborted) setPlayError("Could not play clip right now.");
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  };
+
+  return (
+    <Card as="li" className="sv-clip-library-card" data-testid={`library-clip-${clip.id}`}>
+      <div className="sv-clip-library-card-header">
+        <span className="sv-clip-library-icon" aria-hidden="true"><Icon name="movie" size={21} /></span>
+        <Button
+          type="button"
+          className="sv-clip-library-star"
+          aria-label={`Favorite ${clip.title}`}
+          aria-pressed={starred}
+          title={starred ? "Remove from favorites" : "Add to favorites"}
+          onClick={() => onToggleFavorite(clip.id)}
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.3-5.6-3-5.6 3 1-6.3-4.5-4.4 6.3-.9L12 2.8Z"
+              fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          </svg>
+        </Button>
+      </div>
+      <h2>{clip.title}</h2>
+      <p className="sv-clip-library-project">{clip.projectTitle}</p>
+      {previewUrl ? (
+        <video
+          className="sv-clip-library-video"
+          data-testid={`library-clip-video-${clip.id}`}
+          src={previewUrl}
+          controls
+          autoPlay
+          playsInline
+          aria-label={`Play clip ${clip.title}`}
+        />
+      ) : null}
+      {playError ? <p role="status">{playError}</p> : null}
+      <div className="sv-clip-library-card-footer">
+        <p>
+          {formatDuration(clip.durationSec)} · {clip.resolution}
+          {" · "}{clip.isExpired ? "Expired" : STATUS_LABELS[clip.approvalStatus]}
+        </p>
+        <div className="sv-clip-library-actions">
+          {clip.mediaUrl && !clip.isExpired ? (
+            <>
+              <Button
+                type="button"
+                disabled={loading}
+                aria-label={`${previewUrl ? "Close" : "Play"} ${clip.title}`}
+                onClick={() => void togglePlay()}
+              >
+                {loading ? "Loading…" : previewUrl ? "Close" : "Play"}
+              </Button>
+              <Button
+                type="button"
+                aria-label={`Download ${clip.title}`}
+                onClick={() => void api.downloadClipMedia(
+                  clip.mediaUrl!,
+                  `virality-clip-${clip.id.slice(0, 8)}-${clip.resolution}.mp4`
+                )}
+              >
+                Download
+              </Button>
+            </>
+          ) : null}
+          <Link to={`/dashboard/projects/${encodeURIComponent(clip.projectId)}`}
+            aria-label={`Open clips for ${clip.title}`}>Open clips</Link>
+        </div>
+      </div>
+    </Card>
+  );
 }
 
 function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
@@ -123,39 +239,14 @@ function ClipLibraryContent({ mode, workspaceId, scopeKey }: {
         </Card>
       ) : visibleClips.length ? (
         <ul className="sv-clip-library-grid" aria-label={title}>
-          {visibleClips.map((clip) => {
-            const starred = favorites.clips.has(clip.id);
-            return (
-              <Card as="li" key={clip.id} className="sv-clip-library-card" data-testid={`library-clip-${clip.id}`}>
-                <div className="sv-clip-library-card-header">
-                  <span className="sv-clip-library-icon" aria-hidden="true"><Icon name="movie" size={21} /></span>
-                  <Button
-                    type="button"
-                    className="sv-clip-library-star"
-                    aria-label={`Favorite ${clip.title}`}
-                    aria-pressed={starred}
-                    title={starred ? "Remove from favorites" : "Add to favorites"}
-                    onClick={() => toggleFavorite(clip.id)}
-                  >
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                      <path d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.3-5.6-3-5.6 3 1-6.3-4.5-4.4 6.3-.9L12 2.8Z"
-                        fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                    </svg>
-                  </Button>
-                </div>
-                <h2>{clip.title}</h2>
-                <p className="sv-clip-library-project">{clip.projectTitle}</p>
-                <div className="sv-clip-library-card-footer">
-                  <p>
-                    {formatDuration(clip.durationSec)} · {clip.resolution}
-                    {" · "}{clip.isExpired ? "Expired" : STATUS_LABELS[clip.approvalStatus]}
-                  </p>
-                  <Link to={`/dashboard/projects/${encodeURIComponent(clip.projectId)}`}
-                    aria-label={`Review project for ${clip.title}`}>Review project</Link>
-                </div>
-              </Card>
-            );
-          })}
+          {visibleClips.map((clip) => (
+            <LibraryClipCard
+              key={clip.id}
+              clip={clip}
+              starred={favorites.clips.has(clip.id)}
+              onToggleFavorite={toggleFavorite}
+            />
+          ))}
         </ul>
       ) : (
         <Card className="sv-clip-library-empty">

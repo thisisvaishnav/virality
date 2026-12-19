@@ -41,16 +41,22 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
   {
     const baseRender = new StubRenderAdapter();
     const slowGate = createDeferred<void>();
-    let gatedTitle = "";
-    let failingTitle = "";
+    const seenClipIds: string[] = [];
+    let gatedClipId = "";
+    let failingClipId = "";
     let shouldFailPersistent = true;
 
     const controlledRender: RenderPort = {
       async renderClip(input: RenderClipInput): Promise<RenderClipOutput> {
-        if (gatedTitle && input.title === gatedTitle) {
+        if (!seenClipIds.includes(input.clipId)) {
+          seenClipIds.push(input.clipId);
+          if (seenClipIds.length === 2) gatedClipId = input.clipId;
+          if (seenClipIds.length === 3) failingClipId = input.clipId;
+        }
+        if (gatedClipId && input.clipId === gatedClipId) {
           await slowGate.promise;
         }
-        if (failingTitle && input.title === failingTitle && shouldFailPersistent) {
+        if (failingClipId && input.clipId === failingClipId && shouldFailPersistent) {
           return { ok: false, reason: "Simulated persistent render error." };
         }
         return baseRender.renderClip(input);
@@ -65,18 +71,7 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       await signupAndVerifyOwner(page, server.baseUrl, "render.trial@example.com");
       await analyzeDefaultVideo(page);
 
-      // Read titles of moments #2 and #3 so we can gate #2 and fail #3 deterministically
-      const moment2Text =
-        (await page.getByTestId("moment-card-2").locator("strong").first().textContent()) ?? "";
-      const moment3Text =
-        (await page.getByTestId("moment-card-3").locator("strong").first().textContent()) ?? "";
-      gatedTitle = moment2Text.trim();
-      failingTitle = moment3Text.trim();
-
-      // Trigger progressive rendering of top 3 moments
-      await page.getByLabel("Top N:").fill("3");
-      await page.getByTestId("generate-top-n-btn").click();
-
+      // Top 3 clips auto-render as soon as analysis completes and redirects directly to the clips page
       await page.getByTestId("rendered-clips-section").waitFor({ state: "visible" });
 
       // Wait until clip #1 is Ready and clip #3 is Failed while clip #2 is still gated (Rendering/Queued)
@@ -232,13 +227,10 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       await upgradeToProViaApi(page, server.baseUrl);
 
       await analyzeDefaultVideo(page);
-      await page.getByLabel("Top N:").fill("1");
-      await page.getByTestId("generate-top-n-btn").click();
-
       await page.getByTestId("rendered-clips-section").waitFor({ state: "visible" });
       await page.waitForFunction(() => {
-        const summary = document.querySelector('[data-testid="render-progress-summary"]');
-        return summary?.textContent?.includes("1 of 1 ready") ?? false;
+        const cards = Array.from(document.querySelectorAll('[data-testid^="clip-card-"]'));
+        return cards.length > 0 && cards.every((c) => c.getAttribute("data-clip-status") === "ready");
       });
 
       const clipCardText =

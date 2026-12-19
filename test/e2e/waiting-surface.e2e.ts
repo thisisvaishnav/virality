@@ -391,43 +391,14 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await page.getByTestId("job-status-reconnecting").waitFor({ state: "visible" });
       assert.equal(interrupted, true);
 
-      // Complete job while playing: freeze the last frame until View clips is clicked.
+      // Complete job while playing: automatically redirect directly to the clips page.
       gate.releaseTranscribe();
-      await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
-      const interruptionText =
-        (await page.getByTestId("waiting-game-ready-interruption").textContent()) ?? "";
-      assert.match(interruptionText, /Your clips are ready/);
-      assert.equal(await page.getByTestId("job-status-reconnecting").count(), 0);
-      const canvas = page.getByTestId("waiting-game-canvas");
-      const getFrame = () => canvas.evaluate((el) => {
-        const frame = el as HTMLCanvasElement;
-        return {
-          image: frame.toDataURL(),
-          alpha: frame.getContext("2d")?.getImageData(2, 2, 1, 1).data[3]
-        };
-      });
-      const frozen = await getFrame();
-      assert.equal(frozen.alpha, 255, "Completion must keep the rendered game frame");
-      await page.keyboard.press("Space");
-      assert.deepEqual(await getFrame(), frozen, "A flap must not alter the completed frame");
-      assert.match(await page.title(), /Your clips are ready/);
-      await page.waitForTimeout(350);
-      assert.match(page.url(), /\/dashboard\/jobs\//);
-
-      const previousViewport = page.viewportSize();
-      await page.setViewportSize({ width: 320, height: 740 });
-      const readyLink = page.getByTestId("waiting-game-view-clips-btn");
-      const readyPanel = page.getByTestId("waiting-game-ready-interruption");
-      const [linkBounds, panelBounds] = await Promise.all([
-        readyLink.boundingBox(),
-        readyPanel.boundingBox()
-      ]);
-      assert.ok(linkBounds && panelBounds, "Expected a visible clips link and completion panel");
-      assert.ok(linkBounds.y + linkBounds.height <= panelBounds.y + panelBounds.height);
-      await readyLink.click();
       await page.waitForURL("**/dashboard/projects/**");
-      if (previousViewport) await page.setViewportSize(previousViewport);
+      assert.equal(await page.getByTestId("job-status-reconnecting").count(), 0);
+      await page.getByTestId("rendered-clips-section").waitFor({ state: "visible" });
       await page.getByTestId("moment-ranked-list").waitFor({ state: "visible" });
+      assert.equal(await page.getByTestId("moment-detail-panel").count(), 0);
+      assert.equal(await page.getByTestId("moment-transcript-excerpt").count(), 0);
 
       // Second >1m run: permanently hide waiting game and verify it stays hidden across reloads
       gate.resetGate();
@@ -638,11 +609,8 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         assert.equal(await page.getByTestId("processing-source-thumbnail").getAttribute("src"), "https://i.ytimg.com/vi/long_vid001/hqdefault.jpg");
         gate.releaseTranscribe();
         await server.instance.services.queue.waitForIdle();
-        await page.getByTestId("waiting-game-view-clips-btn").waitFor({ state: "visible" });
-        assert.equal(enqueueCount, 1);
-        assert.match(page.url(), /\/dashboard\/jobs\//);
-        await page.getByTestId("waiting-game-view-clips-btn").click();
         await page.waitForURL("**/dashboard/projects/**");
+        assert.equal(enqueueCount, 1);
       } finally {
         releaseEnqueue();
         gate.releaseTranscribe();
@@ -698,9 +666,6 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
 
         gate.releaseTranscribe();
         await server.instance.services.queue.waitForIdle();
-        await page.getByTestId("view-clips-btn").waitFor({ state: "visible" });
-        assert.match(page.url(), /\/dashboard\/jobs\//);
-        await page.getByTestId("view-clips-btn").click();
         await page.waitForURL("**/dashboard/projects/**");
       } finally {
         await context.close();
@@ -1007,18 +972,9 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
       await page.getByTestId("waiting-game-play-again").click();
       await page.keyboard.press("Space");
       gate.releaseTranscribe();
-      await page.getByTestId("waiting-game-ready-interruption").waitFor({ state: "visible" });
+      await page.waitForURL("**/dashboard/projects/**");
 
       await assertTeardownStatsClean(1);
-      assert.equal(await soundBtn.getAttribute("aria-pressed"), "false");
-      assert.equal(await soundBtn.isDisabled(), true);
-
-      const completedCanvas = page.getByTestId("waiting-game-canvas");
-      assert.equal(await completedCanvas.getAttribute("tabindex"), "-1");
-      assert.equal(await completedCanvas.evaluate((el) => {
-        const canvas = el as HTMLCanvasElement;
-        return canvas.getContext("2d")?.getImageData(2, 2, 1, 1).data[3];
-      }), 255, "Tearing down listeners and audio must retain the paused frame");
 
       // Run 4b: Teardown on navigation unmount (leave wait page safely)
       await server.instance.services.queue.waitForIdle();

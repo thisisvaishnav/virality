@@ -1,5 +1,6 @@
 import type { CandidateMomentDto } from "../../../shared/types.js";
 import { formatDuration } from "../../lib/format.js";
+import { YouTubeMomentPreview } from "./YouTubeMomentPreview.js";
 import {
   HardwareChassis,
   ProgressBar,
@@ -71,26 +72,25 @@ function ScoreBreakdownDrawer({
 
 export interface MomentReviewCardProps {
   moment: CandidateMomentDto;
-  isActive: boolean;
   isBreakdownOpen: boolean;
   scoringNote: string;
+  youtubePreviewProjectId?: string;
   onToggleSelect: (moment: CandidateMomentDto) => void;
-  onSelectActive: (momentId: string) => void;
   onToggleBreakdown: (momentId: string) => void;
   onAcceptSuggestedFix: (moment: CandidateMomentDto) => void;
 }
 
 /**
- * Candidate moment card displaying rank, viral potential score, trim status, and
+ * Candidate moment card displaying rank, viral potential score, trim status,
+ * optional direct video preview (no transcript/timeframe inspector), and
  * expandable sub-score breakdown drawer.
  */
 export function MomentReviewCard({
   moment,
-  isActive,
   isBreakdownOpen,
   scoringNote,
+  youtubePreviewProjectId,
   onToggleSelect,
-  onSelectActive,
   onToggleBreakdown,
   onAcceptSuggestedFix
 }: MomentReviewCardProps) {
@@ -103,7 +103,7 @@ export function MomentReviewCard({
   return (
     <HardwareChassis
       as="article"
-      className={`sv-review-moment-card ${isActive ? "sv-review-moment-card-active" : ""}`}
+      className="sv-review-moment-card"
       data-testid={`moment-card-${moment.rankOrder}`}
     >
       <div className="sv-review-moment-top">
@@ -120,13 +120,9 @@ export function MomentReviewCard({
               #{moment.rankOrder}
             </SkeuoBadge>
           </label>
-          <button
-            type="button"
-            className="sv-review-title-btn"
-            onClick={() => onSelectActive(moment.id)}
-          >
-            <strong>{moment.summary}</strong>
-          </button>
+          <Typography as="strong" variant="title-md" tone="default">
+            {moment.summary}
+          </Typography>
         </div>
 
         <div className="sv-cluster sv-gap-sm">
@@ -150,8 +146,7 @@ export function MomentReviewCard({
 
       <div className="sv-cluster sv-gap-sm">
         <Typography variant="label-sm" tone="muted" tabularNums>
-          {formatDuration(moment.startSec)} – {formatDuration(moment.endSec)} ·{" "}
-          {moment.predictedLengthSec}s predicted
+          {moment.predictedLengthSec}s clip
         </Typography>
         {moment.autoFixed && moment.fixConfidence === "high" ? (
           <SkeuoBadge
@@ -192,6 +187,15 @@ export function MomentReviewCard({
         </Typography>
       ) : null}
 
+      {youtubePreviewProjectId ? (
+        <YouTubeMomentPreview
+          key={`${youtubePreviewProjectId}:${moment.id}:${moment.startSec}:${moment.endSec}`}
+          projectId={youtubePreviewProjectId}
+          momentId={moment.id}
+          partial={moment.endSec - moment.startSec > 60}
+        />
+      ) : null}
+
       <div className="sv-cluster sv-gap-sm">
         <SkeuoButton
           variant={isBreakdownOpen ? "tab-active" : "tab"}
@@ -200,14 +204,6 @@ export function MomentReviewCard({
           onClick={() => onToggleBreakdown(moment.id)}
         >
           Why this clip works
-        </SkeuoButton>
-
-        <SkeuoButton
-          variant={isActive ? "tab-active" : "tab"}
-          size="sm"
-          onClick={() => onSelectActive(moment.id)}
-        >
-          Preview &amp; trim
         </SkeuoButton>
 
         {hasSuggestedTrim ? (

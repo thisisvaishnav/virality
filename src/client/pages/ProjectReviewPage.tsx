@@ -14,11 +14,9 @@ import {
 } from "../components/DeleteConfirmationModal.js";
 import { PublishClipModal } from "../components/PublishClipModal.js";
 import { MomentBulkToolbar } from "../components/project-review/MomentBulkToolbar.js";
-import { MomentDetailPanel } from "../components/project-review/MomentDetailPanel.js";
 import { MomentReviewCard } from "../components/project-review/MomentReviewCard.js";
 import { ProjectReviewHeader } from "../components/project-review/ProjectReviewHeader.js";
 import { RenderedClipsSection } from "../components/project-review/RenderedClipsSection.js";
-import { SourceMomentTimeline } from "../components/project-review/SourceMomentTimeline.js";
 import {
   Banner,
   HardwareChassis,
@@ -44,10 +42,8 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [paywallFeature, setPaywallFeature] = useState<PaywallFeature | null>(null);
 
-  const [activeMomentId, setActiveMomentId] = useState<string | null>(null);
   const [expandedScores, setExpandedScores] = useState<Record<string, boolean>>({});
   const [showWeaker, setShowWeaker] = useState(false);
-  const [savingBoundaries, setSavingBoundaries] = useState(false);
 
   const loadVersion = useRef(0);
   const [clipLoadError, setClipLoadError] = useState(false);
@@ -75,8 +71,6 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       if (loadVersion.current !== version) return;
       void refreshSession();
       setData(result);
-      const firstMoment = result.moments[0] ?? result.weakerMoments[0] ?? null;
-      setActiveMomentId(firstMoment?.id ?? null);
       if (result.moments.length > 0) {
         setTopNInput((prev) =>
           Math.max(1, Math.min(result.moments.length, prev || 3))
@@ -107,30 +101,44 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     clipsData && (clipsData.summary.queued > 0 || clipsData.summary.rendering > 0)
   );
 
+  const awaitingAutoClips = Boolean(
+    data &&
+      data.moments.length > 0 &&
+      !data.project.isExpired &&
+      data.project.status !== "expired" &&
+      clipsData !== null &&
+      clipsData.clips.length === 0 &&
+      !clipLoadError
+  );
+  const autoPollCountRef = useRef(0);
+
   useEffect(() => {
-    if (!hasPendingRenders) {
+    autoPollCountRef.current = 0;
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!hasPendingRenders && !awaitingAutoClips) {
       return;
     }
     const timer = window.setInterval(() => {
+      if (!hasPendingRenders) {
+        autoPollCountRef.current += 1;
+        if (autoPollCountRef.current > 10) {
+          window.clearInterval(timer);
+          return;
+        }
+      }
       void api
         .getProjectClips(projectId)
         .then((res) => setClipsData(res))
         .catch(() => {
           // Ignore transient polling errors
         });
-    }, 200);
+    }, hasPendingRenders ? 200 : 250);
     return () => window.clearInterval(timer);
-  }, [hasPendingRenders, projectId]);
+  }, [hasPendingRenders, awaitingAutoClips, projectId]);
 
-  const allDisplayMoments = [
-    ...(data?.moments ?? []),
-    ...(showWeaker ? (data?.weakerMoments ?? []) : [])
-  ];
-  const activeMoment =
-    allDisplayMoments.find((m) => m.id === activeMomentId) ??
-    data?.moments[0] ??
-    (showWeaker ? data?.weakerMoments[0] : undefined) ??
-    null;
+  const primaryMoment = data?.moments[0] ?? (showWeaker ? data?.weakerMoments[0] : undefined) ?? null;
 
   const replaceMoment = (updated: CandidateMomentDto) => {
     setData((prev) => {
@@ -197,34 +205,6 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     }
   };
 
-  const handleSaveBoundaries = async (
-    momentId: string,
-    startSec: number,
-    endSec: number
-  ) => {
-    if (!guardUnexpired()) return;
-    setSavingBoundaries(true);
-    setActionError(null);
-    setActionNotice(null);
-
-    try {
-      const res = await api.updateMoment(projectId, momentId, {
-        startSec,
-        endSec
-      });
-      replaceMoment(res.moment);
-      setActionNotice(
-        `Updated boundaries for "${res.moment.summary}" to ${formatDuration(
-          res.moment.startSec
-        )} – ${formatDuration(res.moment.endSec)}.`
-      );
-    } catch (err: unknown) {
-      reportActionError(err, "Invalid clip boundaries.");
-    } finally {
-      setSavingBoundaries(false);
-    }
-  };
-
   const handleBulkSelect = async (action: "select" | "reject", ids: string[]) => {
     if (ids.length === 0 || !guardUnexpired()) return;
     setActionError(null);
@@ -275,16 +255,16 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   };
 
   const handleExport4k = async () => {
-    if (!activeMoment || !guardUnexpired()) return;
+    if (!primaryMoment || !guardUnexpired()) return;
     setActionError(null);
     setActionNotice(null);
     setStartingRender(true);
     try {
       const result = await api.renderProjectClips(projectId, {
-        momentIds: [activeMoment.id], resolution: "2160p"
+        momentIds: [primaryMoment.id], resolution: "2160p"
       });
       setClipsData(result);
-      setActionNotice("Check Rendered clips for the 4K version. Existing clips are unchanged.");
+      setActionNotice("Check Your clips for the 4K version. Existing clips are unchanged.");
     } catch (err: unknown) {
       reportActionError(err, "Could not export this moment in 4K.");
     } finally {
@@ -371,7 +351,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     );
   }
 
-  const { project, source, config, moments, weakerMoments, qualityFraming, transcriptCues } =
+  const { project, source, config, moments, weakerMoments, qualityFraming } =
     data;
   const totalDuration = Math.max(1, source.durationSec || config.timeframeEndSec || 1);
   const selectedMoments = moments.filter((m) => m.selected);
@@ -390,11 +370,12 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     <MomentReviewCard
       key={moment.id}
       moment={moment}
-      isActive={activeMoment?.id === moment.id}
       isBreakdownOpen={Boolean(expandedScores[moment.id])}
       scoringNote={qualityFraming.scoringNote}
+      youtubePreviewProjectId={
+        data.youtubeMomentPreviewAvailable && !isExpired ? projectId : undefined
+      }
       onToggleSelect={(target) => void handleToggleSelect(target)}
-      onSelectActive={setActiveMomentId}
       onToggleBreakdown={toggleBreakdown}
       onAcceptSuggestedFix={(target) => void handleAcceptSuggestedFix(target)}
     />
@@ -416,13 +397,6 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           onRequestDelete={setDeleteTarget}
         />
 
-        <SourceMomentTimeline
-          moments={moments}
-          totalDuration={totalDuration}
-          activeMomentId={activeMoment?.id ?? null}
-          onSelectMoment={setActiveMomentId}
-        />
-
         {actionError ? (
           <Banner tone="danger" role="alert">
             {actionError}
@@ -435,13 +409,40 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </Banner>
         ) : null}
 
-        {export4kAvailable && (session?.user.plan === "pro" || session?.user.plan === "agency") && activeMoment ? (
+        {clipLoadError && !clipsData ? (
+          <Banner tone="danger" role="status">
+            Couldn’t load previous exports. Reload this page to try again.
+          </Banner>
+        ) : null}
+
+        {clipsData && clipsData.clips.length > 0 ? (
+          <RenderedClipsSection
+            clipsData={clipsData}
+            youtubeSource={source.kind === "youtube"}
+            aspectRatio={config.aspectRatio}
+            totalDuration={totalDuration}
+            isFreeTrialPlan={isFreeTrialPlan}
+            isExpired={isExpired}
+            editingClipId={editingClipId}
+            onEditClip={setEditingClipId}
+            onCloseEditor={() => setEditingClipId(null)}
+            onClipUpdated={handleClipUpdated}
+            onPublishClip={setPublishingClipId}
+            onRetryClip={(clipId) => void handleRetryClip(clipId)}
+            onDeleteClip={setDeleteTarget}
+            onRequestPaywall={setPaywallFeature}
+          />
+        ) : awaitingAutoClips ? (
+          <LoadingChassis label="Preparing your clips..." />
+        ) : null}
+
+        {export4kAvailable && (session?.user.plan === "pro" || session?.user.plan === "agency") && primaryMoment ? (
           <div className="sv-stack-xs">
             <div>
               <SkeuoButton variant="ghost" size="sm"
-                disabled={startingRender || isExpired || activeMoment.endSec - activeMoment.startSec > 60}
+                disabled={startingRender || isExpired || primaryMoment.endSec - primaryMoment.startSec > 60}
                 onClick={() => void handleExport4k()}>
-                Export current moment in 4K
+                Export top moment in 4K
               </SkeuoButton>
             </div>
             <Typography as="p" variant="label-sm" tone="muted">
@@ -477,31 +478,6 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           />
         ) : null}
 
-        {clipLoadError && !clipsData ? (
-          <Banner tone="danger" role="status">
-            Couldn’t load previous exports. Reload this page to try again.
-          </Banner>
-        ) : null}
-
-        {clipsData && clipsData.clips.length > 0 ? (
-          <RenderedClipsSection
-            clipsData={clipsData}
-            youtubeSource={source.kind === "youtube"}
-            aspectRatio={config.aspectRatio}
-            totalDuration={totalDuration}
-            isFreeTrialPlan={isFreeTrialPlan}
-            isExpired={isExpired}
-            editingClipId={editingClipId}
-            onEditClip={setEditingClipId}
-            onCloseEditor={() => setEditingClipId(null)}
-            onClipUpdated={handleClipUpdated}
-            onPublishClip={setPublishingClipId}
-            onRetryClip={(clipId) => void handleRetryClip(clipId)}
-            onDeleteClip={setDeleteTarget}
-            onRequestPaywall={setPaywallFeature}
-          />
-        ) : null}
-
         {moments.length === 0 ? (
           <HardwareChassis
             as="section"
@@ -524,13 +500,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
                   size="md"
                   data-testid="toggle-weaker-candidates"
                   aria-expanded={showWeaker}
-                  onClick={() => {
-                    const next = !showWeaker;
-                    setShowWeaker(next);
-                    if (next && weakerMoments[0]) {
-                      setActiveMomentId(weakerMoments[0].id);
-                    }
-                  }}
+                  onClick={() => setShowWeaker((prev) => !prev)}
                 >
                   {showWeaker
                     ? "Hide weaker candidates"
@@ -550,23 +520,9 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </HardwareChassis>
         ) : null}
 
-        {(moments.length > 0 || (showWeaker && weakerMoments.length > 0)) && (
-          <div className="sv-review-layout">
-            <div className="sv-stack-md" data-testid="moment-ranked-list">
-              {moments.map(renderMomentCard)}
-            </div>
-
-            {activeMoment ? (
-              <MomentDetailPanel
-                activeMoment={activeMoment}
-                aspectRatio={config.aspectRatio}
-                totalDuration={totalDuration}
-                transcriptCues={transcriptCues}
-                youtubePreviewProjectId={data.youtubeMomentPreviewAvailable && !isExpired ? projectId : undefined}
-                savingBoundaries={savingBoundaries}
-                onSaveBoundaries={handleSaveBoundaries}
-              />
-            ) : null}
+        {moments.length > 0 && (
+          <div className="sv-stack-md" data-testid="moment-ranked-list">
+            {moments.map(renderMomentCard)}
           </div>
         )}
       </div>

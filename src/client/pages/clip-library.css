@@ -163,3 +163,18 @@
   margin: 8px 0 15px;
   color: var(--library-muted);
 }
+
+.sv-clip-library-video {
+  display: block;
+  width: 100%;
+  max-height: min(46vh, 380px);
+  border-radius: 8px;
+  background: #000;
+}
+
+.sv-clip-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

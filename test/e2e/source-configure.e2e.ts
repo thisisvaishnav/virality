@@ -12,7 +12,7 @@ async function signupAndVerify(
 ): Promise<void> {
   if (pendingUrl) {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.getByPlaceholder("Paste a YouTube link").first().fill(pendingUrl);
+    await page.getByPlaceholder(/Paste a YouTube/i).first().fill(pendingUrl);
     await page.getByRole("button", { name: "Continue", exact: true }).first().click();
     await page.waitForURL("**/signup**");
   } else {
@@ -394,7 +394,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.goto(server.baseUrl);
       const newLink = "https://www.youtube.com/watch?v=good_vid_003";
       const directEntry = page.getByTestId("hero-section");
-      await directEntry.getByLabel("Paste a YouTube link").fill(newLink);
+      await directEntry.getByLabel("Paste a YouTube stream or VOD link").fill(newLink);
       await directEntry.getByRole("button", { name: "Continue", exact: true }).click();
       await page.waitForURL("**/dashboard/configure");
       assert.equal(await page.getByLabel("YouTube source URL").inputValue(), newLink);

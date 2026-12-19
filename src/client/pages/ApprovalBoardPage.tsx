@@ -192,7 +192,7 @@ export function ApprovalBoardPage() {
               </SkeuoButton>
               <SkeuoButton to="/dashboard/configure" variant="lime" size="sm">
                 <Icon name="add" size={15} />
-                <span>Add video &amp; configure</span>
+                <span>Add stream &amp; configure</span>
               </SkeuoButton>
             </>
           }
@@ -311,10 +311,10 @@ export function ApprovalBoardPage() {
                 testId="board-empty-state"
                 headingLevel="h2"
                 title={`No clips in ${ws.name} yet`}
-                description="Add a video, run moment discovery, and render clips to track approvals and publish to YouTube Shorts & Instagram Reels."
+                description="Add a stream VOD or recording to render clips, track approvals, and publish to YouTube Shorts & Instagram Reels."
                 action={
                   <SkeuoButton to="/dashboard/configure" variant="lime" size="sm">
-                    Add video &amp; configure
+                    Add stream &amp; configure
                   </SkeuoButton>
                 }
               />

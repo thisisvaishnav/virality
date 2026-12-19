@@ -276,18 +276,18 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     Boolean(stagedYouTube && render.authorizeYouTubeSource)
   );
   queue.setOnAnalysisCompleted(
-    async ({ projectId, userId, workspaceId, isTrial, qualifyingCount }) => {
-      if (isTrial || qualifyingCount === 0) {
+    async ({ projectId, userId, isTrial, qualifyingCount }) => {
+      if (!mediaGenerationAvailable || qualifyingCount === 0) {
         return;
       }
-      const ws = await workspaces.findByIdForUser(workspaceId, userId);
-      if (ws?.autoGenerateEnabled) {
-        await renderService.startRenderBatch({
-          projectId,
-          userId,
-          topN: Math.min(3, qualifyingCount)
-        });
-      }
+      // Always kick off top clips (capped at 3) after async analysis completes
+      // so the direct redirect to the clips page surfaces playable clips right away.
+      const topN = Math.min(3, qualifyingCount);
+      await renderService.startRenderBatch({
+        projectId,
+        userId,
+        topN
+      });
     }
   );
   const publishingService = new PublishingService({
