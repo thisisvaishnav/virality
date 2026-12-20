@@ -25,6 +25,14 @@ describe("Framing contract and tracking helpers", () => {
     expect(stacked.layout).toBe("stacked");
     expect(stacked.regions.map((r) => r.id)).toEqual(["cam1", "cam2"]);
     expect(validateFramingTemplate(stacked).ok).toBe(true);
+
+    // Keep default Cam 1 and Cam 2 boxes cleanly separated on 16:9, 4:3, and 1:1 sources.
+    for (const sourceAspect of [16 / 9, 4 / 3, 1]) {
+      const tpl = defaultFramingTemplate("stacked", "9:16", "off", sourceAspect);
+      const cam1 = tpl.regions.find((r) => r.id === "cam1")!;
+      const cam2 = tpl.regions.find((r) => r.id === "cam2")!;
+      expect(cam1.x + cam1.width).toBeLessThanOrEqual(cam2.x);
+    }
   });
 
   it("rejects out-of-bounds, missing-region, and wrong-count framing templates", () => {

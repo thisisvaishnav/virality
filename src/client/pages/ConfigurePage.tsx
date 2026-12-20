@@ -28,10 +28,9 @@ import {
 import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
 import { DEFAULT_WORKSPACE_CONFIG, FREE_TRIAL_LIMITS } from "../../shared/plans.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
-import { FramingSetupPanel } from "../components/framing/FramingSetupPanel.js";
+import { FramingBoundsControls, FramingSetupPanel } from "../components/framing/FramingSetupPanel.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
-import { PageHeader } from "../components/layout/index.js";
 import {
   Banner,
   Field,
@@ -44,7 +43,6 @@ import {
   Select,
   SkeuoBadge,
   SkeuoButton,
-  StatusLed,
   Switch,
   Typography
 } from "../components/ui/index.js";
@@ -119,6 +117,7 @@ export function ConfigurePage({
   const trackedInitialViewRef = useRef(false);
   const lastPendingInspectedRef = useRef<string | null>(null);
 
+  const [showSourceIntake, setShowSourceIntake] = useState(false);
   const [sourceUrl, setSourceUrl] = useState(session?.pendingSource?.url ?? "");
   const [loadedSource, setLoadedSource] = useState<SourceDto | null>(null);
   const [loadedProject, setLoadedProject] = useState<ProjectDto | null>(null);
@@ -254,6 +253,7 @@ export function ConfigurePage({
     setYoutubeFailure(null);
     setUploadError(null);
     setSavedNotice(null);
+    setShowSourceIntake(false);
   };
 
   // Load existing project when navigated with ?projectId=...
@@ -746,242 +746,525 @@ export function ConfigurePage({
   };
 
   const activePreset = presets.find((p) => p.id === selectedPresetId) ?? null;
+  const isTrial = session.trial.isTrialUser;
+  const selectedRangeSec = Math.max(0, timeframeEndSec - timeframeStartSec);
+  const sliderPct =
+    maxClipCap > 1 ? ((clampedClipCount - 1) / (maxClipCap - 1)) * 100 : 100;
+  const quickPickOptions = isTrial ? [1, 2, 3, 5] : [1, 2, 5, 10];
+  const needsIntakeOpen = !loadedSource || showSourceIntake;
+  const sourceDisplayLabel =
+    loadedSource?.title ||
+    pendingInspectionTitle ||
+    (session.pendingSource?.url ? "Pending YouTube video" : "No video loaded");
+  const sourceDurationLabel =
+    loadedSource?.durationSec || pendingInspectionDurationSec
+      ? formatDuration(loadedSource?.durationSec ?? pendingInspectionDurationSec ?? 0)
+      : null;
+  const ctaLabel = generatingClips
+    ? "Making shorts…"
+    : isTrial
+      ? `Make ${clampedClipCount} free ${clampedClipCount === 1 ? "short" : "shorts"}`
+      : `Make ${clampedClipCount} ${clampedClipCount === 1 ? "short" : "shorts"}`;
+  const hasCapWarning = Boolean(costPreview?.exceedsBalance || costPreview?.exceedsTrialCap);
+
+  const howManyShortsCard = (
+    <HardwareChassis
+      as="section"
+      className="sv-cfg-shorts-card"
+      data-testid="configure-shorts-card"
+      aria-label="How many shorts"
+    >
+      <div className="sv-cfg-shorts-head">
+        <label htmlFor="configure-clip-count" className="sv-cfg-shorts-label">
+          How many shorts
+        </label>
+        <span className="sv-cfg-shorts-count" data-testid="configure-clip-count-display">
+          {clampedClipCount}
+        </span>
+      </div>
+
+      <input
+        id="configure-clip-count"
+        data-testid="configure-clip-count-input"
+        type="range"
+        className="sv-cfg-range"
+        min={1}
+        max={maxClipCap}
+        value={clampedClipCount}
+        style={{
+          background: `linear-gradient(to right, #ff6b2b 0%, #ff6b2b ${sliderPct}%, #3a2d26 ${sliderPct}%, #3a2d26 100%)`
+        }}
+        onChange={(event) =>
+          setRequestedClipCount(
+            Math.max(1, Math.min(maxClipCap, Number(event.target.value) || 1))
+          )
+        }
+      />
+
+      <div className="sv-cfg-quick-row" role="group" aria-label="Quick short count">
+        {quickPickOptions.map((value) => {
+          const locked = value > maxClipCap;
+          const active = !locked && clampedClipCount === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              className="sv-cfg-quick-pill"
+              aria-pressed={active}
+              data-locked={locked ? "true" : "false"}
+              data-testid={`configure-quick-count-${value}`}
+              aria-label={
+                locked
+                  ? `${value} shorts (upgrade required)`
+                  : `Make ${value} ${value === 1 ? "short" : "shorts"}`
+              }
+              onClick={() => {
+                if (locked) {
+                  setPaywallFeature("source_cap");
+                  return;
+                }
+                setRequestedClipCount(value);
+              }}
+            >
+              {value}
+              {locked ? (
+                <span className="sv-cfg-lock-dot" aria-hidden="true">
+                  <Icon name="lock" size={9} />
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+        <span className="sv-cfg-allowance-text">
+          {isTrial
+            ? `${maxClipCap} free max`
+            : balance
+              ? `${balance.remainingMinutes} min left`
+              : "Loading…"}
+        </span>
+      </div>
+
+      <p className="sv-cfg-plan-note">
+        {isTrial ? (
+          <>
+            Free Trial includes up to {FREE_TRIAL_LIMITS.maxClipsPerRun} clips (
+            {FREE_TRIAL_LIMITS.maxSourceMinutes} min max).{" "}
+            <button
+              type="button"
+              className="sv-cfg-upgrade-link"
+              onClick={() => setPaywallFeature("source_cap")}
+            >
+              Upgrade to Pro ($39/mo)
+            </button>{" "}
+            to make up to 20.
+          </>
+        ) : (
+          <>
+            Up to {maxClipCap} strong moments per run. Only distinct moments above threshold are
+            returned.
+          </>
+        )}
+      </p>
+
+      <div className="sv-cfg-status-pill" data-testid="configure-status-pill">
+        <span
+          className="sv-cfg-status-dot"
+          data-tone={hasCapWarning ? "warning" : "ready"}
+          aria-hidden="true"
+        />
+        <span>
+          {hasCapWarning
+            ? costPreview?.exceedsTrialCap
+              ? "Exceeds 10 min trial cap"
+              : "Exceeds remaining minutes"
+            : loadedSource
+              ? `Ready to scan ${formatDuration(selectedRangeSec || loadedSource.durationSec)} · est. ${costPreview?.billedMinutes ?? 0} min`
+              : "Load a video to estimate minutes"}
+        </span>
+      </div>
+
+      {hasCapWarning ? (
+        <Banner
+          tone="warning"
+          role="status"
+          testId={costPreview?.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
+          actions={
+            <>
+              {costPreview?.exceedsTrialCap ? (
+                <>
+                  <SkeuoButton
+                    type="button"
+                    variant="tab"
+                    size="sm"
+                    data-testid="trim-to-10m-btn"
+                    onClick={() => {
+                      setTimeframeStartSec(0);
+                      setTimeframeEndSec(
+                        maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
+                      );
+                    }}
+                  >
+                    Trim to first 10:00
+                  </SkeuoButton>
+                  <SkeuoButton
+                    type="button"
+                    variant="lime"
+                    size="sm"
+                    data-testid="trial-cap-upgrade-btn"
+                    onClick={() => setPaywallFeature("source_cap")}
+                  >
+                    Upgrade for longer videos
+                  </SkeuoButton>
+                </>
+              ) : null}
+              {costPreview?.outOfMinutes ? (
+                <SkeuoButton
+                  type="button"
+                  variant="tab"
+                  size="sm"
+                  data-testid="open-oom-modal-btn"
+                  onClick={() => setOomOptions(costPreview.outOfMinutes)}
+                >
+                  Review trim, top-up &amp; upgrade options
+                </SkeuoButton>
+              ) : null}
+            </>
+          }
+        >
+          {costPreview?.exceedsTrialCap
+            ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe or upgrade for longer sources."
+            : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply."}
+        </Banner>
+      ) : null}
+
+      {saveError ? (
+        <Banner tone="danger" role="alert">
+          {saveError}
+        </Banner>
+      ) : null}
+
+      {savedNotice ? (
+        <Banner tone="lime" testId="configure-saved-banner" title={savedNotice}>
+          <span className="sv-tabular">
+            Clip Type: {CLIP_TYPE_LABELS[clipType]} · Duration: {resolvedMinSec}s–
+            {resolvedMaxSec}s · Aspect Ratio: {aspectRatio} · Timeframe:{" "}
+            {formatDuration(timeframeStartSec)}–{formatDuration(timeframeEndSec)} (
+            {costPreview?.billedMinutes ?? 0} min)
+          </span>
+        </Banner>
+      ) : null}
+
+      <button
+        type="button"
+        className="sv-cfg-cta skeuo-btn-lime"
+        data-testid="generate-clips-btn"
+        disabled={savingConfig || generatingClips || !canGenerateMedia}
+        onClick={() => void handleGenerateClips()}
+      >
+        {ctaLabel}
+      </button>
+
+      <p className="sv-cfg-timing-note">
+        About 15 to 30s per short. They appear as they finish.
+      </p>
+    </HardwareChassis>
+  );
 
   return (
     <>
-      <div className="sv-stack-lg sv-configure-layout sv-configure-studio">
-        <PageHeader
-          eyebrow="PODCAST & STREAM CLIPPING STUDIO"
-          title="Set up your shorts"
-          description={
+      <div
+        className="sv-configure-studio"
+        onErrorCapture={(event) => {
+          if (event.target instanceof HTMLImageElement) event.target.hidden = true;
+        }}
+        onLoadCapture={(event) => {
+          if (event.target instanceof HTMLImageElement) event.target.hidden = false;
+        }}
+      >
+        {/* Quiet single-line metadata strip */}
+        <header
+          className="sv-cfg-meta-bar"
+          aria-label="Source summary"
+          data-testid={loadedSource && loadedProject ? "loaded-source-card" : undefined}
+        >
+          <span className="sv-cfg-meta-title">{sourceDisplayLabel}</span>
+          {sourceDurationLabel ? (
             <>
-              Add a podcast episode or stream recording, frame your speakers, set captions, and generate a batch of vertical shorts.
+              <span className="sv-cfg-meta-dot" aria-hidden="true">·</span>
+              <span className="sv-tabular">{sourceDurationLabel}</span>
             </>
-          }
-        />
-
-        <div className="sv-studio-columns">
-          <div
-            className="sv-studio-source"
-            onErrorCapture={(event) => {
-              if (event.target instanceof HTMLImageElement) event.target.hidden = true;
-            }}
-            onLoadCapture={(event) => {
-              if (event.target instanceof HTMLImageElement) event.target.hidden = false;
-            }}
-          >
-            {/* Source Ingestion Panel: YouTube Link + Manual Upload Fallback */}
-            <HardwareChassis
-              as="section"
-              className="sv-card-pad sv-stack-md"
-              data-testid="source-ingestion-panel"
+          ) : null}
+          {loadedSource?.youtubeUrl ? (
+            <>
+              <span className="sv-cfg-meta-dot" aria-hidden="true">·</span>
+              <a
+                href={loadedSource.youtubeUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="sv-cfg-meta-link"
+              >
+                YouTube ↗
+              </a>
+            </>
+          ) : loadedSource ? (
+            <>
+              <span className="sv-cfg-meta-dot" aria-hidden="true">·</span>
+              <span>Uploaded file</span>
+            </>
+          ) : null}
+          {loadedSource ? (
+            <button
+              type="button"
+              className="sv-cfg-meta-action"
+              onClick={() => setShowSourceIntake((prev) => !prev)}
             >
-              <div className="sv-row-between-wrap">
-                <div className="sv-cluster sv-gap-sm">
-                  <Icon name="movie" size={18} className="sv-tone-lime" />
-                  <Typography as="h2" variant="title-lg" tone="default">
-                    Podcast episode or stream recording
-                  </Typography>
-                </div>
-                <SkeuoBadge variant="neutral" size="sm">
-                  {publisherSourceAvailable ? "YouTube, publisher link, or upload" : "YouTube link or direct upload"}
-                </SkeuoBadge>
-              </div>
+              {showSourceIntake ? "Close source picker" : "Change source"}
+            </button>
+          ) : null}
+        </header>
 
-              {youtubeUnavailable ? (
-                <Banner tone="warning" role="status" title={mediaUnavailable ? "Clip generation unavailable" : "YouTube unavailable"}>
-                  {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE}
-                </Banner>
-              ) : null}
+        {/* Source intake panel shown before a source loads or when switching source */}
+        {needsIntakeOpen ? (
+          <HardwareChassis
+            as="section"
+            className="sv-cfg-intake-card"
+            data-testid="source-ingestion-panel"
+          >
+            {youtubeUnavailable ? (
+              <Banner
+                tone="warning"
+                role="status"
+                title={mediaUnavailable ? "Clip generation unavailable" : "YouTube unavailable"}
+              >
+                {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE}
+              </Banner>
+            ) : null}
 
+            <div className="sv-cfg-intake-grid">
               <form className="sv-configure-url-form" onSubmit={handleLoadYouTube}>
                 <Field
                   htmlFor="configure-source-url"
-                  label={publisherSourceAvailable ? "YouTube or publisher source URL" : "YouTube source URL"}
+                  label={
+                    publisherSourceAvailable
+                      ? "YouTube or publisher source URL"
+                      : "YouTube source URL"
+                  }
                   className="sv-configure-url-field"
                 >
                   <Input
                     id="configure-source-url"
                     type="url"
                     leadingIcon={<Icon name="link" size={16} />}
-                    placeholder={publisherSourceAvailable ? "Paste an eligible YouTube or publisher link" : "Paste a YouTube link"}
+                    placeholder={
+                      publisherSourceAvailable
+                        ? "Paste an eligible YouTube or publisher link"
+                        : "Paste a YouTube link"
+                    }
                     value={sourceUrl}
                     disabled={youtubeUnavailable}
                     onChange={(event) => setSourceUrl(event.target.value)}
                   />
                 </Field>
-                <SkeuoButton type="submit" variant="tab" size="md" disabled={loadingSource || youtubeUnavailable}>
-                  {loadingSource ? "Inspecting..." : publisherSourceAvailable ? "Load video" : "Load YouTube video"}
+                <SkeuoButton
+                  type="submit"
+                  variant="tab"
+                  size="md"
+                  disabled={loadingSource || youtubeUnavailable}
+                >
+                  {loadingSource
+                    ? "Inspecting..."
+                    : publisherSourceAvailable
+                      ? "Load video"
+                      : "Load YouTube video"}
                 </SkeuoButton>
               </form>
 
-              {youtubeFailure && !youtubeUnavailable ? (
-                <Banner
-                  tone="danger"
-                  role="alert"
-                  testId="youtube-error-banner"
-                  title={`YouTube video unavailable (${youtubeFailure.code})`}
-                  actions={
-                    <SkeuoButton
-                      type="button"
-                      variant="lime"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Upload video file instead
-                    </SkeuoButton>
-                  }
-                >
-                  {youtubeFailure.message}
-                </Banner>
-              ) : null}
-
-              {session.pendingSource && !loadedSource && !youtubeUnavailable ? (
-                <PendingSourceSummary
-                  pendingSource={{
-                    url: session.pendingSource.url,
-                    meta:
-                      session.pendingSource.meta ||
-                      pendingInspectionTitle ||
-                      pendingInspectionDurationSec !== null
-                        ? {
-                            ...session.pendingSource.meta,
-                            ...(pendingInspectionTitle && !session.pendingSource.meta?.title
-                              ? { title: pendingInspectionTitle }
-                              : {}),
-                            ...(pendingInspectionDurationSec !== null &&
-                            session.pendingSource.meta?.durationSec === undefined
-                              ? {
-                                  durationSec: pendingInspectionDurationSec,
-                                  requiredMinutes: Math.max(
-                                    1,
-                                    Math.ceil(pendingInspectionDurationSec / 60)
-                                  )
-                                }
-                              : {})
-                          }
-                        : null
-                  }}
-                  heading="Video preview"
-                  testId="configure-pending-source"
-                  onClear={() => void handleDismissPending()}
+              <RecessedWell className="sv-well-pad sv-stack-xs" data-testid="manual-upload-panel">
+                <label htmlFor="configure-manual-upload" className="sv-field-label">
+                  Upload video file
+                </label>
+                <input
+                  ref={fileInputRef}
+                  id="configure-manual-upload"
+                  type="file"
+                  className="sv-file-input"
+                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                  onChange={(event) => void handleFileChange(event)}
+                  disabled={uploadingFile || mediaUnavailable}
                 />
-              ) : null}
-
-              {loadedSource && loadedProject ? (
-                <RecessedWell
-                  className="sv-well-pad sv-configure-loaded-card"
-                  data-testid="loaded-source-card"
-                >
-                  <div className="sv-configure-loaded-inner">
-                    {loadedSource.thumbnailUrl ? (
-                      <img
-                        src={loadedSource.thumbnailUrl}
-                        alt={loadedSource.title}
-                        className="sv-configure-thumb"
-                      />
-                    ) : null}
-                    <div className="sv-stack-xs sv-flex-1">
-                      <div>
-                        <SkeuoBadge variant="lime" size="sm">
-                          <StatusLed size={7} tone="lime" />
-                          <span>
-                            {loadedSource.kind === "youtube" ? "YouTube source" : "Uploaded file"} ·{" "}
-                            {loadedProject.status}
-                          </span>
-                        </SkeuoBadge>
-                      </div>
-                      <Typography as="strong" variant="title-md" tone="default" className="sv-wrap-anywhere">
-                        {loadedSource.title}
-                      </Typography>
-                      <Typography variant="body-md" tone="muted" tabularNums className="sv-text-sm">
-                        Duration: {formatDuration(loadedSource.durationSec)} ({loadedSource.durationSec}s)
-                      </Typography>
-                    </div>
-                  </div>
-                </RecessedWell>
-              ) : null}
-              <p className="sv-studio-thumb-fallback" role="status">Thumbnail unavailable</p>
-
-              <RecessedWell
-                className="sv-well-pad sv-stack-sm"
-                data-testid="manual-upload-panel"
-              >
-                <div className="sv-configure-upload-row">
-                  <div className="sv-stack-xs sv-min-0">
-                    <label
-                      htmlFor="configure-manual-upload"
-                      className="sv-field-label"
-                    >
-                      Upload video file
-                    </label>
-                    <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                      MP4, MOV, or WebM up to {effectiveUploadLimitMb} MB on this deployment. Upload recordings you own or have permission to clip.
-                    </Typography>
-                  </div>
-                  <input
-                    ref={fileInputRef}
-                    id="configure-manual-upload"
-                    type="file"
-                    className="sv-file-input"
-                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
-                    onChange={(event) => void handleFileChange(event)}
-                    disabled={uploadingFile || mediaUnavailable}
-                  />
-                </div>
-                {selectedUpload ? (
-                  <div className="sv-stack-xs" data-testid="homepage-file-handoff">
-                    <p className="sv-wrap-anywhere">Selected: {selectedUpload.name}</p>
-                    <SkeuoButton type="button" variant="tab" size="sm"
-                      disabled={uploadingFile || mediaUnavailable}
-                      onClick={() => void uploadFile(selectedUpload)}>
-                      Upload selected video
-                    </SkeuoButton>
-                  </div>
-                ) : uploadHandoff && !loadedSource && !mediaUnavailable ? (
-                  <p role="status">Choose your video file here to continue.</p>
-                ) : null}
-                <details className="sv-stack-xs">
-                  <summary>Upload only a time range</summary>
-                  <p>Choose an original you can edit. Only the selected 15–60 seconds will be uploaded.</p>
-                  <label htmlFor="configure-window-file">Original video for time range</label>
-                  <input id="configure-window-file" type="file" accept="video/*,.mp4,.mov,.webm"
-                    disabled={uploadingFile || mediaUnavailable}
-                    onChange={event => {
-                      setWindowFile(event.target.files?.[0] ?? null);
-                      setUploadError(null);
-                      event.currentTarget.value = "";
-                    }} />
-                  {windowFile && <p className="sv-wrap-anywhere">Selected: {windowFile.name}</p>}
-                  <label htmlFor="configure-window-start">Range start (seconds)</label>
-                  <Input id="configure-window-start" type="number" min={0} step="any" value={windowStart}
-                    disabled={uploadingFile} onChange={event => setWindowStart(event.target.value)} />
-                  <label htmlFor="configure-window-end">Range end (seconds)</label>
-                  <Input id="configure-window-end" type="number" min={0} step="any" value={windowEnd}
-                    disabled={uploadingFile} onChange={event => setWindowEnd(event.target.value)} />
-                  <SkeuoButton type="button" variant="tab" size="sm"
-                    disabled={!windowFile || uploadingFile || mediaUnavailable}
-                    onClick={() => {
-                      if (windowFile) void uploadFile(windowFile, { start: windowStart, end: windowEnd });
-                    }}>
-                    Upload selected range
-                  </SkeuoButton>
-                </details>
-                {uploadingFile ? (
-                  <Typography variant="label-sm" tone="lime">
-                    {preparingWindow ? "Preparing the range on this device…" : "Uploading and checking video…"}
-                  </Typography>
-                ) : null}
-                {uploadError ? (
-                  <Banner tone="danger" role="alert">
-                    {uploadError}
-                  </Banner>
-                ) : null}
+                <Typography variant="label-sm" tone="muted">
+                  MP4, MOV, or WebM up to {effectiveUploadLimitMb} MB.
+                </Typography>
               </RecessedWell>
+            </div>
 
+            {selectedUpload ? (
+              <div className="sv-stack-xs" data-testid="homepage-file-handoff">
+                <p className="sv-wrap-anywhere">Selected: {selectedUpload.name}</p>
+                <SkeuoButton
+                  type="button"
+                  variant="tab"
+                  size="sm"
+                  disabled={uploadingFile || mediaUnavailable}
+                  onClick={() => void uploadFile(selectedUpload)}
+                >
+                  Upload selected video
+                </SkeuoButton>
+              </div>
+            ) : uploadHandoff && !loadedSource && !mediaUnavailable ? (
+              <p role="status">Choose your video file here to continue.</p>
+            ) : null}
+
+            {uploadingFile ? (
+              <Typography variant="label-sm" tone="lime">
+                {preparingWindow ? "Preparing the range on this device…" : "Uploading and checking video…"}
+              </Typography>
+            ) : null}
+            {uploadError ? (
+              <Banner tone="danger" role="alert">
+                {uploadError}
+              </Banner>
+            ) : null}
+
+            {youtubeFailure && !youtubeUnavailable ? (
+              <Banner
+                tone="danger"
+                role="alert"
+                testId="youtube-error-banner"
+                title={`YouTube video unavailable (${youtubeFailure.code})`}
+                actions={
+                  <SkeuoButton
+                    type="button"
+                    variant="lime"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Upload video file instead
+                  </SkeuoButton>
+                }
+              >
+                {youtubeFailure.message}
+              </Banner>
+            ) : null}
+
+            {session.pendingSource && !loadedSource && !youtubeUnavailable ? (
+              <PendingSourceSummary
+                pendingSource={{
+                  url: session.pendingSource.url,
+                  meta:
+                    session.pendingSource.meta ||
+                    pendingInspectionTitle ||
+                    pendingInspectionDurationSec !== null
+                      ? {
+                          ...session.pendingSource.meta,
+                          ...(pendingInspectionTitle && !session.pendingSource.meta?.title
+                            ? { title: pendingInspectionTitle }
+                            : {}),
+                          ...(pendingInspectionDurationSec !== null &&
+                          session.pendingSource.meta?.durationSec === undefined
+                            ? {
+                                durationSec: pendingInspectionDurationSec,
+                                requiredMinutes: Math.max(
+                                  1,
+                                  Math.ceil(pendingInspectionDurationSec / 60)
+                                )
+                              }
+                            : {})
+                        }
+                      : null
+                }}
+                heading="Video preview"
+                testId="configure-pending-source"
+                onClear={() => void handleDismissPending()}
+              />
+            ) : null}
+
+            <details className="sv-stack-xs">
+              <summary>Upload only a time range</summary>
+              <p>Choose an original you can edit. Only the selected 15–60 seconds will be uploaded.</p>
+              <label htmlFor="configure-window-file">Original video for time range</label>
+              <input
+                id="configure-window-file"
+                type="file"
+                accept="video/*,.mp4,.mov,.webm"
+                disabled={uploadingFile || mediaUnavailable}
+                onChange={(event) => {
+                  setWindowFile(event.target.files?.[0] ?? null);
+                  setUploadError(null);
+                  event.currentTarget.value = "";
+                }}
+              />
+              {windowFile && <p className="sv-wrap-anywhere">Selected: {windowFile.name}</p>}
+              <label htmlFor="configure-window-start">Range start (seconds)</label>
+              <Input
+                id="configure-window-start"
+                type="number"
+                min={0}
+                step="any"
+                value={windowStart}
+                disabled={uploadingFile}
+                onChange={(event) => setWindowStart(event.target.value)}
+              />
+              <label htmlFor="configure-window-end">Range end (seconds)</label>
+              <Input
+                id="configure-window-end"
+                type="number"
+                min={0}
+                step="any"
+                value={windowEnd}
+                disabled={uploadingFile}
+                onChange={(event) => setWindowEnd(event.target.value)}
+              />
+              <SkeuoButton
+                type="button"
+                variant="tab"
+                size="sm"
+                disabled={!windowFile || uploadingFile || mediaUnavailable}
+                onClick={() => {
+                  if (windowFile) void uploadFile(windowFile, { start: windowStart, end: windowEnd });
+                }}
+              >
+                Upload selected range
+              </SkeuoButton>
+            </details>
+          </HardwareChassis>
+        ) : null}
+
+        {/* Core 3-card studio matching the reference screenshot */}
+        <FramingSetupPanel
+          source={loadedSource}
+          aspectRatio={aspectRatio}
+          framingTemplate={framingTemplate}
+          captionEnabled={captionEnabled}
+          captionStyle={captionStyle}
+          bannerEnabled={bannerEnabled}
+          fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
+          primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
+          accentColor={activePreset?.config.accentColor ?? ws.accentColor}
+          bannerSampleText={loadedSource?.title ?? undefined}
+          onChangeFraming={(next) => {
+            setFramingTemplate(next);
+            if (next.layout === "single" && bannerEnabled) {
+              setBannerEnabled(false);
+            }
+          }}
+          onChangeCaptionEnabled={setCaptionEnabled}
+          onChangeCaptionStyle={setCaptionStyle}
+          onChangeBannerEnabled={setBannerEnabled}
+          rightFooter={howManyShortsCard}
+        />
+
+        {/* Secondary controls tucked inside collapsed More options */}
+        <details className="sv-studio-advanced" data-testid="configure-more-options">
+          <summary>More options</summary>
+          <form className="sv-cfg-advanced-stack" onSubmit={(event) => event.preventDefault()}>
+            <HardwareChassis as="section" className="sv-card-pad sv-stack-sm">
+              <FramingBoundsControls
+                framingTemplate={framingTemplate}
+                onChangeFraming={setFramingTemplate}
+              />
             </HardwareChassis>
 
-            {/* Cost, Balance, & Reset Date Summary */}
             <HardwareChassis
               as="section"
               className="sv-card-pad sv-stack-md"
@@ -1051,79 +1334,16 @@ export function ConfigurePage({
                     : `Expanding beyond the cached timeframe charges only the ${costPreview.billedMinutes} newly uncovered source minutes.`}
                 </Banner>
               ) : null}
-
-              {costPreview?.exceedsBalance || costPreview?.exceedsTrialCap ? (
-                <Banner
-                  tone="warning"
-                  role="status"
-                  testId={costPreview.exceedsTrialCap ? "trial-cap-banner" : "balance-cap-banner"}
-                  actions={
-                    <>
-                      {costPreview.exceedsTrialCap ? (
-                        <>
-                          <SkeuoButton
-                            type="button"
-                            variant="tab"
-                            size="sm"
-                            data-testid="trim-to-10m-btn"
-                            onClick={() => {
-                              setTimeframeStartSec(0);
-                              setTimeframeEndSec(
-                                maxSourceDuration > 0 ? Math.min(600, maxSourceDuration) : 600
-                              );
-                            }}
-                          >
-                            Trim to first 10:00
-                          </SkeuoButton>
-                          <SkeuoButton
-                            type="button"
-                            variant="lime"
-                            size="sm"
-                            data-testid="trial-cap-upgrade-btn"
-                            onClick={() => setPaywallFeature("source_cap")}
-                          >
-                            Upgrade for longer videos
-                          </SkeuoButton>
-                        </>
-                      ) : null}
-                      {costPreview.outOfMinutes ? (
-                        <SkeuoButton
-                          type="button"
-                          variant="tab"
-                          size="sm"
-                          data-testid="open-oom-modal-btn"
-                          onClick={() => setOomOptions(costPreview.outOfMinutes)}
-                        >
-                          Review trim, top-up &amp; upgrade options
-                        </SkeuoButton>
-                      ) : null}
-                    </>
-                  }
-                >
-                  {costPreview.exceedsTrialCap
-                    ? "Selected timeframe exceeds the 10-minute Free Trial cap. Trim the processing timeframe below or upgrade for longer sources."
-                    : "Selected timeframe exceeds your remaining minute balance. Zero automatic overages apply—trim the timeframe, buy a top-up pack, or upgrade."}
-                </Banner>
-              ) : null}
             </HardwareChassis>
 
-            {/* 4-Section Configure Form */}
-          </div>
-
-          <form className="sv-studio-settings" onSubmit={(event) => event.preventDefault()}>
-            {/* Named Workspace Preset Selector */}
-            {/* 1. Clip Type (prominently first) */}
             <HardwareChassis
               as="section"
               className="sv-card-pad sv-stack-md"
               data-testid="configure-section-clip-type"
             >
-              <div className="sv-row-between-wrap">
-                <Typography as="h2" variant="title-lg" tone="default">
-                  Clip type
-                </Typography>
-              </div>
-
+              <Typography as="h2" variant="title-lg" tone="default">
+                Clip type
+              </Typography>
               <div className="sv-grid-2">
                 <Field
                   htmlFor="configure-clip-type"
@@ -1173,30 +1393,6 @@ export function ConfigurePage({
               </div>
             </HardwareChassis>
 
-            {/* Unified Frame, Format, and Captions Setup */}
-            <FramingSetupPanel
-              source={loadedSource}
-              aspectRatio={aspectRatio}
-              framingTemplate={framingTemplate}
-              captionEnabled={captionEnabled}
-              captionStyle={captionStyle}
-              bannerEnabled={bannerEnabled}
-              fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
-              primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
-              accentColor={activePreset?.config.accentColor ?? ws.accentColor}
-              bannerSampleText={loadedSource?.title ?? undefined}
-              onChangeFraming={(next) => {
-                setFramingTemplate(next);
-                if (next.layout === "single" && bannerEnabled) {
-                  setBannerEnabled(false);
-                }
-              }}
-              onChangeCaptionEnabled={setCaptionEnabled}
-              onChangeCaptionStyle={setCaptionStyle}
-              onChangeBannerEnabled={setBannerEnabled}
-            />
-
-            {/* 3. Enhancements */}
             <HardwareChassis
               as="section"
               className="sv-card-pad sv-stack-md"
@@ -1234,7 +1430,6 @@ export function ConfigurePage({
               </div>
             </HardwareChassis>
 
-            {/* 2. Core Settings */}
             <HardwareChassis
               as="section"
               className="sv-card-pad sv-stack-md"
@@ -1386,115 +1581,115 @@ export function ConfigurePage({
               </div>
             </HardwareChassis>
 
-            <details className="sv-studio-advanced">
-              <summary>Background video preset, saved presets, and settings</summary>
-              <HardwareChassis
-                as="section"
-                className="sv-card-pad sv-stack-sm"
-                data-testid="configure-background-video-section"
-              >
-                <Typography as="h3" variant="title-md" tone="default">
-                  Background video preset (separate from Two cams)
-                </Typography>
-                <Switch
-                  label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
-                  checked={splitScreenEnabled}
-                  onChange={(event) => setSplitScreenEnabled(event.target.checked)}
-                />
-                {splitScreenEnabled ? (
-                  <RecessedWell
-                    className="sv-well-pad sv-stack-md"
-                    data-testid="split-screen-preset-controls"
-                  >
-                    <Field htmlFor="configure-split-preset" label="Split-screen preset">
-                      <Select
-                        id="configure-split-preset"
-                        value={splitScreenPreset}
-                        onChange={(event) => setSplitScreenPreset(event.target.value)}
-                      >
-                        {SPLIT_SCREEN_PRESETS.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    <Field htmlFor="configure-split-ratio" label="Split ratio">
-                      <Select
-                        id="configure-split-ratio"
-                        value={splitRatio}
-                        onChange={(event) => setSplitRatio(event.target.value)}
-                      >
-                        {SPLIT_RATIOS.map((ratio) => (
-                          <option key={ratio} value={ratio}>
-                            {ratio}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                  </RecessedWell>
-                ) : (
-                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                    Adds an optional decorative background loop. This does not change One cam / Two cams speaker framing.
-                  </Typography>
-                )}
-              </HardwareChassis>
-              <HardwareChassis
-                as="section"
-                className="sv-card-pad sv-stack-sm"
-                data-testid="configure-preset-bar"
-              >
-                <div className="sv-row-between-wrap">
-                  <div className="sv-stack-xs sv-min-0">
-                    <label htmlFor="configure-preset-select" className="sv-field-label">
-                      Named Configure preset ({ws.name})
-                    </label>
-                    <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                      Switch between saved client setups or save these overrides as a reusable preset.
-                    </Typography>
-                  </div>
-                  <SkeuoButton to="/dashboard/workspaces" variant="tab" size="sm">
-                    Manage workspaces &amp; presets
-                  </SkeuoButton>
-                </div>
-                <div className="sv-configure-preset-row">
-                  <div className="sv-configure-preset-select-col">
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-sm"
+              data-testid="configure-background-video-section"
+            >
+              <Typography as="h3" variant="title-md" tone="default">
+                Background video preset (separate from Two cams)
+              </Typography>
+              <Switch
+                label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
+                checked={splitScreenEnabled}
+                onChange={(event) => setSplitScreenEnabled(event.target.checked)}
+              />
+              {splitScreenEnabled ? (
+                <RecessedWell
+                  className="sv-well-pad sv-stack-md"
+                  data-testid="split-screen-preset-controls"
+                >
+                  <Field htmlFor="configure-split-preset" label="Split-screen preset">
                     <Select
-                      id="configure-preset-select"
-                      data-testid="configure-preset-select"
-                      value={selectedPresetId}
-                      onChange={(event) => handleSelectPreset(event.target.value)}
+                      id="configure-split-preset"
+                      value={splitScreenPreset}
+                      onChange={(event) => setSplitScreenPreset(event.target.value)}
                     >
-                      <option value="">Workspace defaults ({ws.name})</option>
-                      {presets.map((preset) => (
+                      {SPLIT_SCREEN_PRESETS.map((preset) => (
                         <option key={preset.id} value={preset.id}>
-                          {preset.name}
+                          {preset.label}
                         </option>
                       ))}
                     </Select>
-                  </div>
-                  <div className="sv-configure-preset-input-col">
-                    <Input
-                      type="text"
-                      aria-label="New preset name"
-                      placeholder="Save current as preset..."
-                      value={newPresetName}
-                      onChange={(event) => setNewPresetName(event.target.value)}
-                    />
-                  </div>
-                  <SkeuoButton
-                    type="button"
-                    variant="tab"
-                    size="sm"
-                    data-testid="configure-save-preset-btn"
-                    disabled={savingPreset || !newPresetName.trim()}
-                    onClick={() => void handleSaveAsPreset()}
-                  >
-                    {savingPreset ? "Saving..." : "Save preset"}
-                  </SkeuoButton>
-                </div>
-              </HardwareChassis>
+                  </Field>
+                  <Field htmlFor="configure-split-ratio" label="Split ratio">
+                    <Select
+                      id="configure-split-ratio"
+                      value={splitRatio}
+                      onChange={(event) => setSplitRatio(event.target.value)}
+                    >
+                      {SPLIT_RATIOS.map((ratio) => (
+                        <option key={ratio} value={ratio}>
+                          {ratio}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </RecessedWell>
+              ) : (
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                  Adds an optional decorative background loop. This does not change One cam / Two cams speaker framing.
+                </Typography>
+              )}
+            </HardwareChassis>
 
+            <HardwareChassis
+              as="section"
+              className="sv-card-pad sv-stack-sm"
+              data-testid="configure-preset-bar"
+            >
+              <div className="sv-row-between-wrap">
+                <div className="sv-stack-xs sv-min-0">
+                  <label htmlFor="configure-preset-select" className="sv-field-label">
+                    Named Configure preset ({ws.name})
+                  </label>
+                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                    Switch between saved client setups or save these overrides as a reusable preset.
+                  </Typography>
+                </div>
+                <SkeuoButton to="/dashboard/workspaces" variant="tab" size="sm">
+                  Manage workspaces &amp; presets
+                </SkeuoButton>
+              </div>
+              <div className="sv-configure-preset-row">
+                <div className="sv-configure-preset-select-col">
+                  <Select
+                    id="configure-preset-select"
+                    data-testid="configure-preset-select"
+                    value={selectedPresetId}
+                    onChange={(event) => handleSelectPreset(event.target.value)}
+                  >
+                    <option value="">Workspace defaults ({ws.name})</option>
+                    {presets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="sv-configure-preset-input-col">
+                  <Input
+                    type="text"
+                    aria-label="New preset name"
+                    placeholder="Save current as preset..."
+                    value={newPresetName}
+                    onChange={(event) => setNewPresetName(event.target.value)}
+                  />
+                </div>
+                <SkeuoButton
+                  type="button"
+                  variant="tab"
+                  size="sm"
+                  data-testid="configure-save-preset-btn"
+                  disabled={savingPreset || !newPresetName.trim()}
+                  onClick={() => void handleSaveAsPreset()}
+                >
+                  {savingPreset ? "Saving..." : "Save preset"}
+                </SkeuoButton>
+              </div>
+            </HardwareChassis>
+
+            <div>
               <SkeuoButton
                 type="button"
                 variant="tab"
@@ -1504,65 +1699,9 @@ export function ConfigurePage({
               >
                 {savingConfig ? "Saving..." : "Save configuration & continue"}
               </SkeuoButton>
-            </details>
-
-            {saveError ? (
-              <Banner tone="danger" role="alert">
-                {saveError}
-              </Banner>
-            ) : null}
-
-            {savedNotice ? (
-              <Banner tone="lime" testId="configure-saved-banner" title={savedNotice}>
-                <span className="sv-tabular">
-                  Clip Type: {CLIP_TYPE_LABELS[clipType]} · Duration: {resolvedMinSec}s–
-                  {resolvedMaxSec}s · Aspect Ratio: {aspectRatio} · Timeframe:{" "}
-                  {formatDuration(timeframeStartSec)}–{formatDuration(timeframeEndSec)} (
-                  {costPreview?.billedMinutes ?? 0} min)
-                </span>
-              </Banner>
-            ) : null}
-
-            <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
-              <div className="sv-stack-xs">
-                <Field
-                  htmlFor="configure-clip-count"
-                  label={`Number of shorts (up to ${maxClipCap})`}
-                  hint="Requested count is a maximum — only distinct moments above the quality threshold are returned."
-                >
-                  <Input
-                    id="configure-clip-count"
-                    data-testid="configure-clip-count-input"
-                    type="number"
-                    min={1}
-                    max={maxClipCap}
-                    value={clampedClipCount}
-                    onChange={(event) =>
-                      setRequestedClipCount(
-                        Math.max(1, Math.min(maxClipCap, Number(event.target.value) || 1))
-                      )
-                    }
-                  />
-                </Field>
-                <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                  Selected timeframe: {formatDuration(timeframeStartSec)} – {formatDuration(timeframeEndSec)} · Est. {costPreview?.billedMinutes ?? 0} processing min. Framing and captions save with this request.
-                </Typography>
-              </div>
-              <SkeuoButton
-                type="button"
-                variant="lime"
-                size="md"
-                className="sv-studio-get-clips"
-                data-testid="generate-clips-btn"
-                disabled={savingConfig || generatingClips || !canGenerateMedia}
-                onClick={() => void handleGenerateClips()}
-              >
-                <span>{generatingClips ? "Getting clips…" : "Get Clips"}</span>
-                <Icon name="auto_awesome" size={16} />
-              </SkeuoButton>
-            </HardwareChassis>
+            </div>
           </form>
-        </div>
+        </details>
 
         {oomOptions ? (
           <OutOfMinutesModal
@@ -1574,7 +1713,7 @@ export function ConfigurePage({
               setSavedNotice(
                 `Trimmed processing timeframe to ${formatDuration(startSec)}–${formatDuration(
                   endSec
-                )}. Click "Get Clips" to run within your balance.`
+                )}. Click "${ctaLabel}" to run within your balance.`
               );
             }}
             onBalanceUpdated={async (notice) => {

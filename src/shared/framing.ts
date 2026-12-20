@@ -203,8 +203,12 @@ export function defaultFramingTemplate(
   const slotAspect = cameraSlotAspectRatio(aspectRatio, layout);
   if (layout === "stacked") {
     // Cam 1 defaults to left speaker (bottom of output); Cam 2 defaults to right speaker (top of output).
-    const cam1 = fitRegionToAspect("cam1", 0.28, 0.48, 0.84, slotAspect, sourceAspect);
-    const cam2 = fitRegionToAspect("cam2", 0.72, 0.48, 0.84, slotAspect, sourceAspect);
+    // Keep both boxes non-overlapping on 16:9, 4:3, and 1:1 sources so both stay visible and draggable.
+    const maxDefaultWidth = 0.45;
+    const normalizedAspect = slotAspect / Math.max(0.1, sourceAspect);
+    const desiredHeight = Math.min(0.84, maxDefaultWidth / Math.max(0.1, normalizedAspect));
+    const cam1 = fitRegionToAspect("cam1", 0.26, 0.5, desiredHeight, slotAspect, sourceAspect);
+    const cam2 = fitRegionToAspect("cam2", 0.74, 0.5, desiredHeight, slotAspect, sourceAspect);
     return {
       version: 1,
       layout: "stacked",
