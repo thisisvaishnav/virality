@@ -31,6 +31,14 @@
   box-shadow: none;
 }
 
+.sv-studio-source input[type="file"],
+.sv-configure-studio .sv-framing-studio {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .sv-studio-source .sv-configure-url-field {
   flex-basis: 100%;
 }

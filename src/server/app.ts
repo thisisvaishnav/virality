@@ -395,7 +395,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       "/api/sources/upload-original",
       "/api/projects/:id/analyze",
       "/api/projects/:id/render",
-      "/api/clips/:id/retry"
+      "/api/clips/:id/retry",
+      "/api/clips/:id/rerender"
     ];
     for (const route of mediaPostRoutes) app.post(route, () => unavailableMedia());
     app.patch("/api/clips/:id", () => unavailableMedia());
@@ -416,8 +417,10 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       authorizedYouTubeGenerationAvailable: !publisherCanary && Boolean(stagedYouTube && render.authorizeYouTubeSource),
       publisherSourceAvailable: !publisherCanary && Boolean(stagedYouTube?.resolveSourceUrl && render.authorizeYouTubeSource),
       publisherCanaryAvailable: Boolean(activePublisherCanary),
+      maxUploadBytes: source.maxUploadBytes,
       originalUploadMaxBytes: source.maxOriginalUploadBytes,
       export4kAvailable: render.supports4k,
+      framingStudioAvailable: mediaGenerationAvailable,
       pg,
       clock
     })

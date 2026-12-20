@@ -91,16 +91,16 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       await page.waitForFunction(() => document.title === "Pricing | Virality");
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       const rootText = (await page.locator(".sv-root").textContent()) ?? "";
-      assert.match(rootText, /Turn long videos into short clips/);
+      assert.match(rootText, /Turn podcasts and streams into short clips/);
       assert.match(
         rootText,
-        /Pick a highlight, edit the captions, and export a vertical MP4 for Shorts or Reels\./
+        /Frame one or two cameras once, set your captions, generate ranked shorts, and export vertical MP4s for Shorts or Reels\./
       );
-      const studio = page.getByRole("region", { name: "Turn a long video into a short clip." });
+      const studio = page.getByRole("region", { name: "Turn a podcast or stream into vertical shorts." });
       const steps = studio.getByRole("listitem");
       assert.deepEqual(await steps.getByRole("heading", { level: 3 }).allTextContents(), [
         "Find a moment",
-        "Crop and caption",
+        "Set frame, format & captions",
         "Export your clip"
       ]);
       assert.match(await steps.nth(2).innerText(), /Download an MP4 for YouTube Shorts or Instagram Reels/);
@@ -163,7 +163,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.match(rootText, /One long video\. Four ready-to-post clips\./);
       assert.match(rootText, /YouTube Shorts/);
       assert.match(rootText, /Instagram Reels/);
-      assert.match(rootText, /From YouTube link to ready clip\./);
+      assert.match(rootText, /From recording to captioned shorts\./);
       assert.match(rootText, /Questions, answered\./);
       assert.match(rootText, /Turn your next upload into ready-to-post shorts\./);
       assertNoBannedMarketingCopy(rootText, "LandingPage");
@@ -195,7 +195,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
 
       const hero = page.getByTestId("hero-section");
-      const heading = await hero.getByRole("heading", { name: "Turn long videos into short clips" }).boundingBox();
+      const heading = await hero.getByRole("heading", { name: "Turn podcasts and streams into short clips" }).boundingBox();
       const upload = await hero.getByRole("button", { name: "Upload a video" }).boundingBox();
       const sampleLink = await hero.getByRole("link", { name: "Explore sample clips" }).boundingBox();
       const monitor = await studioPreview.locator(".sv-hero-monitor").boundingBox();

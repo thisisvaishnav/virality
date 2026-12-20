@@ -104,9 +104,9 @@ export function StudioHelpPage({ mode }: { mode: StudioHelpMode }) {
         {mode === "help" && (
           <Card className="sv-studio-support-panel sv-studio-help">
             <ol>
-              <li>Add a video from the dashboard and configure the clips you want.</li>
-              <li>Select Get Clips, then open the suggested moments when they’re ready.</li>
-              <li>Review a moment, adjust the crop or captions, and export an MP4.</li>
+              <li>Add an authorized podcast episode or stream recording from the dashboard.</li>
+              <li>Set camera framing (One cam or Two cams), face following, optional seam banner, and captions together in Configure.</li>
+              <li>Choose how many shorts to generate, review ranked moments, edit captions or per-clip framing, and export MP4s.</li>
             </ol>
             <Link to="/faq">Read the FAQ</Link>
           </Card>

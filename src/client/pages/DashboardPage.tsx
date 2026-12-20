@@ -243,11 +243,11 @@ export function DashboardPage({ remainingMinutes }: { remainingMinutes: number }
 
           <Card as="section" className="sv-dashboard-intake" data-testid="dashboard-intake-panel" aria-labelledby="dashboard-intake-title">
             <div className="sv-dashboard-intake-copy">
-              <h2 id="dashboard-intake-title">Start with YouTube</h2>
+              <h2 id="dashboard-intake-title">Start with a podcast or stream recording</h2>
               <p role={youtubeUnavailable ? "status" : undefined}>
                 {mediaUnavailable ? MEDIA_UNAVAILABLE_MESSAGE : youtubeUnavailable
                   ? YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE
-                  : "Paste a video link to preview it and choose your clip settings."}
+                  : "Paste an authorized video link or upload your recording to frame speakers and generate vertical shorts."}
               </p>
             </div>
 

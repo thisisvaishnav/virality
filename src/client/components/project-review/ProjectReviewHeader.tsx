@@ -55,6 +55,18 @@ export function ProjectReviewHeader({
           <SkeuoBadge variant="neutral" size="sm">
             {QUALITY_MODE_LABELS[config.qualityMode]}
           </SkeuoBadge>
+          {config.framingTemplate ? (
+            <SkeuoBadge variant="neutral" size="sm" data-testid="project-framing-badge">
+              {config.framingTemplate.layout === "stacked"
+                ? "Two cams · Cam 2 top / Cam 1 bottom"
+                : "One cam"}
+              {config.framingTemplate.tracking === "face" ? " · Follow faces" : ""}
+              {config.captionEnabled === false ? " · Captions off" : ""}
+              {config.bannerEnabled && config.framingTemplate.layout === "stacked"
+                ? " · Seam banner"
+                : ""}
+            </SkeuoBadge>
+          ) : null}
           {!project.isTrial ? (
             <>
               <SkeuoBadge
@@ -113,7 +125,18 @@ export function ProjectReviewHeader({
                   }) ?? "24h left"}
             </SkeuoBadge>
           )}
-          {isExpired && isFreeTrialPlan ? (
+          {qualityFraming.fewerResultsExplanation ? (
+        <Banner
+          tone="info"
+          role="status"
+          testId="fewer-results-banner"
+          title={`Returned ${qualityFraming.returnedCount ?? momentCount} of up to ${qualityFraming.requestedCount} requested shorts`}
+        >
+          {qualityFraming.fewerResultsExplanation}
+        </Banner>
+      ) : null}
+
+      {isExpired && isFreeTrialPlan ? (
             <SkeuoBadge
               variant="danger"
               size="sm"
@@ -185,6 +208,17 @@ export function ProjectReviewHeader({
           }
         />
       </div>
+
+      {qualityFraming.fewerResultsExplanation ? (
+        <Banner
+          tone="info"
+          role="status"
+          testId="fewer-results-banner"
+          title={`Returned ${qualityFraming.returnedCount ?? momentCount} of up to ${qualityFraming.requestedCount} requested shorts`}
+        >
+          {qualityFraming.fewerResultsExplanation}
+        </Banner>
+      ) : null}
 
       {isExpired && isFreeTrialPlan ? (
         <Banner

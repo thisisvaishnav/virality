@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  defaultFramingTemplate,
+  framingTemplateSchema,
+  framingTemplatesEqual,
+  normalizeFramingTemplate,
+  type FramingTemplateV1
+} from "../../shared/framing.js";
+import {
   PAID_SOURCE_RETENTION_DAYS,
   addDaysIso
 } from "../../shared/retention.js";
@@ -60,7 +67,12 @@ const storedConfigSchema = z.object({
   accentColor: z.string().min(1),
   splitScreenEnabled: z.boolean(),
   splitScreenPreset: z.string().nullable(),
-  splitRatio: z.string().min(1)
+  splitRatio: z.string().min(1),
+  framingTemplate: framingTemplateSchema.optional(),
+  framingRevision: z.number().int().min(1).optional(),
+  captionEnabled: z.boolean().optional(),
+  bannerEnabled: z.boolean().optional(),
+  requestedClipCount: z.number().int().min(1).max(20).nullable().optional()
 });
 
 const countRowSchema = z.object({
@@ -103,7 +115,12 @@ export function buildDefaultConfigFromWorkspace(
     accentColor: workspace.accentColor,
     splitScreenEnabled: workspace.splitScreenEnabled,
     splitScreenPreset: workspace.splitScreenPreset,
-    splitRatio: workspace.splitRatio
+    splitRatio: workspace.splitRatio,
+    framingTemplate: defaultFramingTemplate("single", workspace.aspectRatio, "off"),
+    framingRevision: 1,
+    captionEnabled: true,
+    bannerEnabled: false,
+    requestedClipCount: null
   };
 }
 
@@ -115,11 +132,21 @@ function resolveProjectConfig(
     stored.durationMode === "auto" ? workspace.durationMinSec : stored.durationMinSec;
   const resolvedMax =
     stored.durationMode === "auto" ? workspace.durationMaxSec : stored.durationMaxSec;
+  const framingTemplate = stored.framingTemplate
+    ? normalizeFramingTemplate(stored.framingTemplate)
+    : defaultFramingTemplate("single", stored.aspectRatio, "off");
+  const bannerEnabled =
+    framingTemplate.layout === "stacked" ? Boolean(stored.bannerEnabled) : false;
 
   return {
     ...stored,
     resolvedDurationMinSec: resolvedMin,
-    resolvedDurationMaxSec: resolvedMax
+    resolvedDurationMaxSec: resolvedMax,
+    framingTemplate,
+    framingRevision: stored.framingRevision ?? 1,
+    captionEnabled: stored.captionEnabled ?? true,
+    bannerEnabled,
+    requestedClipCount: stored.requestedClipCount ?? null
   };
 }
 
@@ -172,6 +199,10 @@ export interface UpdateProjectConfigInput {
   splitScreenEnabled: boolean;
   splitScreenPreset: string | null;
   splitRatio: string;
+  framingTemplate?: FramingTemplateV1;
+  captionEnabled?: boolean;
+  bannerEnabled?: boolean;
+  requestedClipCount?: number | null;
 }
 
 export class SourceService {
@@ -271,6 +302,27 @@ export class SourceService {
 
   get maxOriginalUploadBytes(): number | undefined {
     return this.mediaUpload.maxOriginalBytes;
+  }
+
+  async resolveSourcePreview(
+    sourceId: string,
+    userId: string
+  ): Promise<{ path: string; sizeBytes: number; contentType: string } | null> {
+    if (!this.mediaUpload.resolvePreviewPath || !isUuid(sourceId) || !isUuid(userId)) {
+      return null;
+    }
+    const source = await this.getSourceById(sourceId, userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
+    if (source.kind !== "upload" || source.status !== "ready") {
+      return null;
+    }
+    const [row] = await requirePg(this.pg)<Array<{ file_path: string | null }>>`
+      SELECT file_path FROM sources
+      WHERE id = ${sourceId} AND account_id = ${userId} AND deleted_at IS NULL
+      LIMIT 1
+    `;
+    if (!row?.file_path) return null;
+    return this.mediaUpload.resolvePreviewPath(row.file_path);
   }
 
   async assertMediaAvailable(sourceId: string, userId: string): Promise<void> {
@@ -425,6 +477,16 @@ export class SourceService {
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
+    await this.analytics.track({
+      userId: input.userId,
+      workspaceId: workspace.id,
+      projectId: project.id,
+      eventName: "source_loaded",
+      properties: {
+        sourceKind: source.kind,
+        durationSec: source.durationSec
+      }
+    });
     const balance = await this.ledger.getBalanceSummary(input.userId);
     const costPreview = await this.ledger.estimateCost({
       userId: input.userId,
@@ -527,6 +589,16 @@ export class SourceService {
 
     const source = await this.getSourceById(sourceId, input.userId);
     const project = await this.getProjectRow(projectId, input.userId);
+    await this.analytics.track({
+      userId: input.userId,
+      workspaceId: workspace.id,
+      projectId: project.id,
+      eventName: "source_loaded",
+      properties: {
+        sourceKind: source.kind,
+        durationSec: source.durationSec
+      }
+    });
     const balance = await this.ledger.getBalanceSummary(input.userId);
     const costPreview = await this.ledger.estimateCost({
       userId: input.userId,
@@ -789,6 +861,87 @@ export class SourceService {
       );
     }
 
+    const sql = requirePg(this.pg);
+    const existingConfigRows = await sql<Array<{ config: unknown }>>`
+      SELECT config FROM projects
+      WHERE id = ${project.id} AND account_id = ${input.userId}
+      LIMIT 1
+    `;
+    const existingRaw = existingConfigRows[0]?.config ? unwrapJson(existingConfigRows[0].config) : null;
+    const existingParsed = existingRaw ? storedConfigSchema.safeParse(existingRaw) : null;
+    const previousConfig = existingParsed?.success
+      ? resolveProjectConfig(existingParsed.data, workspace)
+      : buildDefaultConfigFromWorkspace(workspace, source.durationSec);
+
+    const requestedFraming = input.patch.framingTemplate;
+    let nextFramingTemplate: FramingTemplateV1;
+    if (requestedFraming !== undefined) {
+      const validatedFraming = framingTemplateSchema.safeParse(requestedFraming);
+      if (!validatedFraming.success) {
+        throw new AppError(
+          400,
+          "INVALID_FRAMING",
+          validatedFraming.error.issues[0]?.message ?? "Invalid framing template.",
+          validatedFraming.error.flatten()
+        );
+      }
+      nextFramingTemplate = normalizeFramingTemplate(validatedFraming.data);
+    } else {
+      nextFramingTemplate =
+        previousConfig.framingTemplate ??
+        defaultFramingTemplate("single", input.patch.aspectRatio, "off");
+    }
+
+    const nextCaptionEnabled =
+      input.patch.captionEnabled ?? previousConfig.captionEnabled ?? true;
+
+    const requestedBanner =
+      input.patch.bannerEnabled ?? previousConfig.bannerEnabled ?? false;
+    if (requestedBanner && nextFramingTemplate.layout !== "stacked") {
+      throw new AppError(
+        400,
+        "INVALID_BANNER",
+        "The seam headline banner is only available in Two cams (stacked) mode."
+      );
+    }
+    const nextBannerEnabled =
+      nextFramingTemplate.layout === "stacked" ? Boolean(requestedBanner) : false;
+
+    const nextRequestedClipCount =
+      input.patch.requestedClipCount !== undefined
+        ? input.patch.requestedClipCount
+        : (previousConfig.requestedClipCount ?? null);
+    if (
+      nextRequestedClipCount !== null &&
+      (!Number.isInteger(nextRequestedClipCount) ||
+        nextRequestedClipCount < 1 ||
+        nextRequestedClipCount > 20)
+    ) {
+      throw new AppError(
+        400,
+        "INVALID_CLIP_COUNT",
+        "Requested clip count must be an integer between 1 and 20."
+      );
+    }
+
+    const nextCaptionStyle = input.patch.captionStyle.trim() || workspace.captionStyle;
+    const nextFontFamily = input.patch.fontFamily?.trim() || workspace.fontFamily;
+    const nextPrimaryColor = input.patch.primaryColor?.trim() || workspace.primaryColor;
+    const nextAccentColor = input.patch.accentColor?.trim() || workspace.accentColor;
+
+    const framingChanged =
+      !framingTemplatesEqual(previousConfig.framingTemplate, nextFramingTemplate) ||
+      (previousConfig.captionEnabled ?? true) !== nextCaptionEnabled ||
+      (previousConfig.bannerEnabled ?? false) !== nextBannerEnabled ||
+      previousConfig.captionStyle !== nextCaptionStyle ||
+      previousConfig.fontFamily !== nextFontFamily ||
+      previousConfig.primaryColor !== nextPrimaryColor ||
+      previousConfig.accentColor !== nextAccentColor ||
+      previousConfig.aspectRatio !== input.patch.aspectRatio;
+
+    const nextFramingRevision =
+      (previousConfig.framingRevision ?? 1) + (framingChanged ? 1 : 0);
+
     const nextConfig: ProjectConfigDto = {
       clipType: input.patch.clipType,
       durationMode: input.patch.durationMode,
@@ -804,23 +957,53 @@ export class SourceService {
       autoHook: input.patch.autoHook,
       smartReframing: input.patch.smartReframing,
       aiMusic: input.patch.aiMusic,
-      captionStyle: input.patch.captionStyle.trim() || workspace.captionStyle,
-      fontFamily: input.patch.fontFamily?.trim() || workspace.fontFamily,
-      primaryColor: input.patch.primaryColor?.trim() || workspace.primaryColor,
-      accentColor: input.patch.accentColor?.trim() || workspace.accentColor,
+      captionStyle: nextCaptionStyle,
+      fontFamily: nextFontFamily,
+      primaryColor: nextPrimaryColor,
+      accentColor: nextAccentColor,
       splitScreenEnabled: input.patch.splitScreenEnabled,
       splitScreenPreset: input.patch.splitScreenEnabled
         ? input.patch.splitScreenPreset
         : null,
-      splitRatio: input.patch.splitRatio || workspace.splitRatio
+      splitRatio: input.patch.splitRatio || workspace.splitRatio,
+      framingTemplate: nextFramingTemplate,
+      framingRevision: nextFramingRevision,
+      captionEnabled: nextCaptionEnabled,
+      bannerEnabled: nextBannerEnabled,
+      requestedClipCount: nextRequestedClipCount
     };
 
-    const sql = requirePg(this.pg);
-    await sql`
-      UPDATE projects
-      SET config = ${sql.json(toPgJsonValue(nextConfig))}
-      WHERE id = ${project.id} AND account_id = ${input.userId}
-    `;
+    await runPgTransaction(sql, async (tx) => {
+      await tx`
+        UPDATE projects
+        SET config = ${tx.json(toPgJsonValue(nextConfig))}
+        WHERE id = ${project.id} AND account_id = ${input.userId}
+      `;
+      if (framingChanged) {
+        // Keep ready MP4s downloadable until the creator explicitly re-renders.
+        await tx`
+          UPDATE clips
+          SET needs_rerender = true
+          WHERE project_id = ${project.id} AND deleted_at IS NULL
+        `;
+      }
+    });
+
+    await this.analytics.track({
+      userId: input.userId,
+      workspaceId: workspace.id,
+      projectId: project.id,
+      eventName: "framing_saved",
+      properties: {
+        sourceKind: source.kind,
+        layout: nextFramingTemplate.layout,
+        tracking: nextFramingTemplate.tracking,
+        captionEnabled: nextCaptionEnabled,
+        bannerEnabled: nextBannerEnabled,
+        requestedClipCount: nextRequestedClipCount,
+        framingRevision: nextFramingRevision
+      }
+    });
 
     const configDiffersFromWorkspace =
       nextConfig.clipType !== workspace.defaultClipType ||

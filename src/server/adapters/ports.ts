@@ -4,6 +4,8 @@ import type {
   ClipAppearanceDto,
   ClipResolution,
   ClipType,
+  FramingTemplateV1,
+  FramingWarning,
   PlanTier,
   QualityMode,
   SocialPlatform
@@ -90,6 +92,8 @@ export interface MediaUploadPort {
   readonly maxOriginalBytes?: number;
   exists?(filePath: string): Promise<boolean>;
   remove?(filePath: string): Promise<void>;
+  /** Optional server-internal resolver for authorized HTTP Range preview streaming. */
+  resolvePreviewPath?(filePath: string): Promise<{ path: string; sizeBytes: number; contentType: string } | null>;
   inspectUpload(input: MediaUploadInput): Promise<MediaUploadResult>;
 }
 
@@ -223,6 +227,11 @@ export interface RenderClipInput {
   captionCues: TranscriptCue[];
   cropOffsetX: number;
   appearance?: ClipAppearanceDto;
+  /** Validated, immutable snapshot of effective framing for this render. */
+  framing?: FramingTemplateV1;
+  captionEnabled?: boolean;
+  bannerEnabled?: boolean;
+  bannerText?: string | null;
   /** Server-owned source descriptor. Clip boundaries and cues stay in source time. */
   youtubeSource?: { videoId: string; language: string };
   signal?: AbortSignal;
@@ -234,6 +243,7 @@ export type RenderClipOutput =
       ok: true;
       mediaBytes: Uint8Array;
       vttContent: string;
+      framingWarnings?: FramingWarning[];
     }
   | {
       ok: false;

@@ -15,10 +15,10 @@ export function FeaturesSection() {
             STUDIO CAPABILITIES
           </Typography>
           <h2 id="features-heading" className="sv-type-headline-lg sv-tone-default" data-design-text-token="headline-lg">
-            Turn a long video into a short clip.
+            Turn a podcast or stream into vertical shorts.
           </h2>
           <Typography as="p" variant="body-lg" tone="muted">
-            Find the good part, add captions, and export a vertical clip.
+            Frame your speakers once, set captions and format together, and export a batch of captioned shorts.
           </Typography>
         </header>
 
@@ -51,9 +51,9 @@ export function FeaturesSection() {
             </div>
             <div className="sv-feature-flow-copy">
               <span className="sv-feature-flow-number" aria-hidden="true">02</span>
-              <Typography as="h3" variant="title-lg" tone="default">Crop and caption</Typography>
+              <Typography as="h3" variant="title-lg" tone="default">Set frame, format &amp; captions</Typography>
               <Typography as="p" variant="body-md" tone="muted">
-                Frame the shot for phones and style the captions.
+                Choose One cam or Two cams (Cam 2 top, Cam 1 bottom), optional seam banner, and caption style once.
               </Typography>
             </div>
           </li>

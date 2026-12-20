@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { framingTemplateSchema } from "../../shared/framing.js";
 import {
   ASPECT_RATIOS,
   CLIP_TYPES,
@@ -33,6 +34,11 @@ const analyzeBodySchema = z
     qualityMode: z.enum(QUALITY_MODES).optional(),
     timeframeStartSec: z.number().min(0).optional(),
     timeframeEndSec: z.number().min(1).optional(),
+    framingTemplate: framingTemplateSchema.optional(),
+    captionEnabled: z.boolean().optional(),
+    captionStyle: z.string().min(1).optional(),
+    bannerEnabled: z.boolean().optional(),
+    requestedClipCount: z.number().int().min(1).max(20).nullable().optional(),
     async: z.boolean().optional(),
     requestId: z.uuid().optional(),
     mode: z.enum(["sync", "async"]).optional()
@@ -77,6 +83,10 @@ const updateConfigBodySchema = z.object({
   splitScreenEnabled: z.boolean(),
   splitScreenPreset: z.string().nullable(),
   splitRatio: z.string().min(1),
+  framingTemplate: framingTemplateSchema.optional(),
+  captionEnabled: z.boolean().optional(),
+  bannerEnabled: z.boolean().optional(),
+  requestedClipCount: z.number().int().min(1).max(20).nullable().optional(),
   resumePending: z.boolean().optional()
 });
 
@@ -186,14 +196,29 @@ export function createProjectRoutes(
     const fingerprint = extractRequestFingerprint((name) => c.req.header(name));
     const isAsync = parsed.data?.async === true || parsed.data?.mode === "async";
     const body = parsed.data;
-    const overrides = body && (body.clipType || body.qualityMode || body.timeframeStartSec !== undefined || body.timeframeEndSec !== undefined)
-      ? {
-          clipType: body.clipType,
-          qualityMode: body.qualityMode,
-          timeframeStartSec: body.timeframeStartSec,
-          timeframeEndSec: body.timeframeEndSec
-        }
-      : undefined;
+    const overrides =
+      body &&
+      (body.clipType ||
+        body.qualityMode ||
+        body.timeframeStartSec !== undefined ||
+        body.timeframeEndSec !== undefined ||
+        body.framingTemplate !== undefined ||
+        body.captionEnabled !== undefined ||
+        body.captionStyle !== undefined ||
+        body.bannerEnabled !== undefined ||
+        body.requestedClipCount !== undefined)
+        ? {
+            clipType: body.clipType,
+            qualityMode: body.qualityMode,
+            timeframeStartSec: body.timeframeStartSec,
+            timeframeEndSec: body.timeframeEndSec,
+            framingTemplate: body.framingTemplate,
+            captionEnabled: body.captionEnabled,
+            captionStyle: body.captionStyle,
+            bannerEnabled: body.bannerEnabled,
+            requestedClipCount: body.requestedClipCount
+          }
+        : undefined;
 
     if (isAsync && queueService) {
       const queued = await queueService.enqueueJob({

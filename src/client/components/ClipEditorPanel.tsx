@@ -1,10 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  defaultFramingTemplate,
+  MAX_BANNER_TEXT_LENGTH,
+  switchFramingLayout,
+  truncateBannerToTwoLines
+} from "../../shared/framing.js";
+import {
   CAPTION_STYLES,
   hasFixedCaptionPalette,
   EDITOR_FONT_FAMILIES,
   type AspectRatio,
   type ClipDto,
+  type FramingTemplateV1,
   type PaywallFeature,
   type TranscriptCueDto
 } from "../../shared/types.js";
@@ -71,6 +78,10 @@ export function ClipEditorPanel({
   const [fontFamily, setFontFamily] = useState<string>(clip.appearance.fontFamily);
   const [primaryColor, setPrimaryColor] = useState<string>(clip.appearance.primaryColor);
   const [accentColor, setAccentColor] = useState<string>(clip.appearance.accentColor);
+  const [framingOverride, setFramingOverride] = useState<FramingTemplateV1 | null>(
+    clip.framingOverride ?? null
+  );
+  const [bannerText, setBannerText] = useState<string>(clip.bannerText ?? clip.title);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -85,9 +96,20 @@ export function ClipEditorPanel({
     setFontFamily(clip.appearance.fontFamily);
     setPrimaryColor(clip.appearance.primaryColor);
     setAccentColor(clip.appearance.accentColor);
+    setFramingOverride(clip.framingOverride ?? null);
+    setBannerText(clip.bannerText ?? clip.title);
     setSaveError(null);
     setSaveNotice(null);
   }, [clip.id]);
+
+  const effectiveFraming =
+    framingOverride ??
+    clip.effectiveFraming ??
+    defaultFramingTemplate("single", aspectRatio, "off");
+  const bannerLines =
+    effectiveFraming.layout === "stacked" && clip.bannerEnabled
+      ? truncateBannerToTwoLines(bannerText)
+      : [];
 
   const handleCueTextChange = (idx: number, nextText: string) => {
     setCues((prev) =>
@@ -117,13 +139,16 @@ export function ClipEditorPanel({
         ? {
             startSec,
             endSec,
-            captionCues: cues
+            captionCues: cues,
+            ...(clip.bannerEnabled ? { bannerText } : {})
           }
         : {
             startSec,
             endSec,
             cropOffsetX,
             captionCues: cues,
+            framingOverride,
+            bannerText: effectiveFraming.layout === "stacked" ? bannerText : null,
             appearance: {
               captionStyle,
               fontFamily,
@@ -231,15 +256,15 @@ export function ClipEditorPanel({
               </Typography>
             </div>
 
-            <div
-              className="sv-editor-subject-box"
-              style={{
-                transform: `translateX(${cropOffsetX * 0.45}%)`
-              }}
-            >
+          <div className="sv-editor-subject-box" style={{ transform: `translateX(${cropOffsetX * 0.45}%)` }}>
               <Typography variant="label-md" tone="lime">
-                Subject frame ({aspectRatio})
+                Preview · {effectiveFraming.layout === "stacked" ? "Cam 2 top / Cam 1 bottom" : "One cam"} ({aspectRatio})
               </Typography>
+              {bannerLines.length > 0 ? (
+                <div data-testid="clip-editor-banner-preview" style={{ fontSize: "0.75rem", fontWeight: 700, padding: "2px 8px", borderRadius: 4, background: "rgba(18,18,22,0.92)", color: "#fff", textAlign: "center" }}>
+                  {bannerLines.map((line, i) => <div key={i}>{line}</div>)}
+                </div>
+              ) : null}
               <Typography variant="label-sm" tone="muted" tabularNums>
                 {formatDuration(startSec)} – {formatDuration(endSec)} (
                 {Math.max(0, Math.round(endSec - startSec))}s)
@@ -384,6 +409,86 @@ export function ClipEditorPanel({
               </Field>
             ))}
           </fieldset>
+
+          {clip.framingWarnings && clip.framingWarnings.length > 0 ? (
+            <Banner tone="warning" role="status" testId="clip-editor-framing-warnings">
+              Tracking flagged {clip.framingWarnings.length} interval
+              {clip.framingWarnings.length === 1 ? "" : "s"}:{" "}
+              {clip.framingWarnings
+                .slice(0, 3)
+                .map((w) => `${w.cameraId} ${formatDuration(w.startSec)}–${formatDuration(w.endSec)} (${w.reason.replaceAll("_", " ")})`)
+                .join(", ")}
+              . You can disable face tracking below or switch this clip to a custom override.
+            </Banner>
+          ) : null}
+
+          {!isFreeTrialPlan ? (
+            <fieldset className="skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset" data-testid="editor-framing-override-section">
+              <legend className="sv-type-label-md sv-tone-lime sv-editor-legend">
+                Per-clip framing override
+              </legend>
+              <div className="sv-cluster sv-gap-sm">
+                <SkeuoButton
+                  type="button"
+                  variant={effectiveFraming.layout === "single" ? "tab-active" : "tab"}
+                  size="sm"
+                  data-testid="clip-override-single-btn"
+                  onClick={() =>
+                    setFramingOverride(switchFramingLayout(effectiveFraming, "single", aspectRatio))
+                  }
+                >
+                  One cam
+                </SkeuoButton>
+                <SkeuoButton
+                  type="button"
+                  variant={effectiveFraming.layout === "stacked" ? "tab-active" : "tab"}
+                  size="sm"
+                  data-testid="clip-override-stacked-btn"
+                  onClick={() =>
+                    setFramingOverride(switchFramingLayout(effectiveFraming, "stacked", aspectRatio))
+                  }
+                >
+                  Two cams (Cam 2 top / Cam 1 bottom)
+                </SkeuoButton>
+                <SkeuoButton
+                  type="button"
+                  variant={effectiveFraming.tracking === "off" ? "tab-active" : "tab"}
+                  size="sm"
+                  data-testid="clip-override-tracking-off-btn"
+                  onClick={() =>
+                    setFramingOverride({ ...effectiveFraming, tracking: "off" })
+                  }
+                >
+                  Tracking off
+                </SkeuoButton>
+                {framingOverride ? (
+                  <SkeuoButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setFramingOverride(null)}
+                  >
+                    Use project template
+                  </SkeuoButton>
+                ) : null}
+              </div>
+              {effectiveFraming.layout === "stacked" ? (
+                <Field
+                  htmlFor="clip-banner-text"
+                  label="Seam banner headline (max 2 lines)"
+                >
+                  <Input
+                    id="clip-banner-text"
+                    type="text"
+                    maxLength={MAX_BANNER_TEXT_LENGTH}
+                    value={bannerText}
+                    onChange={(e) => setBannerText(e.target.value)}
+                    placeholder="Short headline shown between Cam 2 and Cam 1"
+                  />
+                </Field>
+              ) : null}
+            </fieldset>
+          ) : null}
 
           {/* 3. Crop / Reframing */}
           <fieldset

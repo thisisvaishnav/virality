@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { FREE_TRIAL_LIMITS } from "../../shared/plans.js";
+import type { FramingTemplateV1 } from "../../shared/framing.js";
 import {
   CLIP_TYPE_LABELS,
   FIX_CONFIDENCES,
@@ -182,20 +183,70 @@ function buildZeroResultExplanation(qualityMode: QualityMode, clipType: ClipType
   return `No moments met the ${modeLabel} quality bar for ${typeLabel} in the selected timeframe. Virality never pads weak segments—inspect weaker candidates below or switch to More volume in Configure.`;
 }
 
+function buildFewerResultsExplanation(
+  requestedCount: number,
+  qualifyingCount: number,
+  qualityMode: QualityMode
+): string {
+  const modeLabel = QUALITY_MODE_LABELS[qualityMode];
+  return `You requested up to ${requestedCount} shorts, and ${qualifyingCount} distinct moment${qualifyingCount === 1 ? "" : "s"} cleared the ${modeLabel} quality bar in the selected timeframe. Virality never pads batches with weak or overlapping segments.`;
+}
+
+function selectDistinctCandidates(candidates: ScoredCandidate[]): ScoredCandidate[] {
+  const selected: ScoredCandidate[] = [];
+  for (const candidate of candidates) {
+    const overlapsExisting = selected.some((existing) => {
+      const overlap = Math.max(
+        0,
+        Math.min(existing.endSec, candidate.endSec) -
+          Math.max(existing.startSec, candidate.startSec)
+      );
+      if (overlap <= 0) return false;
+      const minDur = Math.max(
+        1,
+        Math.min(existing.endSec - existing.startSec, candidate.endSec - candidate.startSec)
+      );
+      const union = Math.max(existing.endSec, candidate.endSec) - Math.min(existing.startSec, candidate.startSec);
+      const iou = union > 0 ? overlap / union : 0;
+      return iou >= 0.65 || overlap / minDur >= 0.8;
+    });
+    if (!overlapsExisting) {
+      selected.push(candidate);
+    }
+  }
+  return selected;
+}
+
 function buildQualityFraming(
   config: ProjectConfigDto,
   qualifyingCount: number,
   isTrial: boolean
 ): QualityFramingDto {
+  const maxClipsCeiling = isTrial ? FREE_TRIAL_LIMITS.maxClipsPerRun : MAX_CANDIDATES_PER_RUN;
+  const requestedCount =
+    config.requestedClipCount !== undefined && config.requestedClipCount !== null
+      ? Math.min(config.requestedClipCount, maxClipsCeiling)
+      : null;
+  const fewerResultsExplanation =
+    requestedCount !== null && qualifyingCount > 0 && qualifyingCount < requestedCount
+      ? buildFewerResultsExplanation(requestedCount, qualifyingCount, config.qualityMode)
+      : null;
   return {
-    maxClipsCeiling: isTrial ? FREE_TRIAL_LIMITS.maxClipsPerRun : MAX_CANDIDATES_PER_RUN,
-    headline: isTrial ? `Up to ${FREE_TRIAL_LIMITS.maxClipsPerRun} diverse trial clips` : "Up to 20 quality clips",
+    maxClipsCeiling,
+    requestedCount,
+    returnedCount: qualifyingCount,
+    headline: requestedCount !== null
+      ? `Up to ${requestedCount} ${isTrial ? "trial " : ""}shorts requested`
+      : isTrial
+        ? `Up to ${FREE_TRIAL_LIMITS.maxClipsPerRun} diverse trial clips`
+        : "Up to 20 quality clips",
     qualityMode: config.qualityMode,
     clipType: config.clipType,
     zeroResultExplanation:
       qualifyingCount === 0
         ? buildZeroResultExplanation(config.qualityMode, config.clipType)
         : null,
+    fewerResultsExplanation,
     scoringNote:
       "Prioritized using hook, retention, emotion, clarity, and trend signals"
   };
@@ -206,6 +257,11 @@ export interface AnalyzeProjectOverrides {
   qualityMode?: QualityMode;
   timeframeStartSec?: number;
   timeframeEndSec?: number;
+  framingTemplate?: FramingTemplateV1;
+  captionEnabled?: boolean;
+  captionStyle?: string;
+  bannerEnabled?: boolean;
+  requestedClipCount?: number | null;
 }
 
 
@@ -413,13 +469,20 @@ export class AnalysisService {
         autoHook: details.config.autoHook,
         smartReframing: details.config.smartReframing,
         aiMusic: details.config.aiMusic,
-        captionStyle: details.config.captionStyle,
+        captionStyle: input.overrides.captionStyle ?? details.config.captionStyle,
         fontFamily: details.config.fontFamily,
         primaryColor: details.config.primaryColor,
         accentColor: details.config.accentColor,
         splitScreenEnabled: details.config.splitScreenEnabled,
         splitScreenPreset: details.config.splitScreenPreset,
-        splitRatio: details.config.splitRatio
+        splitRatio: details.config.splitRatio,
+        framingTemplate: input.overrides.framingTemplate ?? details.config.framingTemplate,
+        captionEnabled: input.overrides.captionEnabled ?? details.config.captionEnabled,
+        bannerEnabled: input.overrides.bannerEnabled ?? details.config.bannerEnabled,
+        requestedClipCount:
+          input.overrides.requestedClipCount !== undefined
+            ? input.overrides.requestedClipCount
+            : details.config.requestedClipCount
       };
       await this.sourceService.updateProjectConfig({
         projectId: input.projectId,
@@ -606,7 +669,8 @@ export class AnalysisService {
   async filterAndRankCandidates(
     analysisOutput: TranscriptionScoringResult,
     qualityMode: QualityMode,
-    userId?: string
+    userId?: string,
+    requestedClipCount?: number | null
   ): Promise<{ qualifying: ScoredCandidate[]; weaker: ScoredCandidate[] }> {
     const threshold = HIDDEN_QUALITY_THRESHOLDS[qualityMode];
     const sortedAll = [...analysisOutput.candidates].sort((a, b) => {
@@ -617,12 +681,18 @@ export class AnalysisService {
     });
 
     const isTrial = userId ? await this.trial.isTrialUser(userId) : false;
+    const planCap = isTrial ? FREE_TRIAL_LIMITS.maxClipsPerRun : MAX_CANDIDATES_PER_RUN;
+    const limit =
+      requestedClipCount !== undefined && requestedClipCount !== null
+        ? Math.max(1, Math.min(planCap, requestedClipCount))
+        : planCap;
+
     const filteredQualifying = sortedAll.filter(
       (c) => !c.isWeakerCandidate && c.overallScore >= threshold
     );
     const qualifying = isTrial
-      ? this.trial.selectDiverseTrialCandidates(filteredQualifying)
-      : filteredQualifying.slice(0, MAX_CANDIDATES_PER_RUN);
+      ? this.trial.selectDiverseTrialCandidates(filteredQualifying).slice(0, limit)
+      : selectDistinctCandidates(filteredQualifying).slice(0, limit);
 
     const weaker =
       qualifying.length === 0
@@ -840,6 +910,12 @@ export class AnalysisService {
       projectId: project.id,
       eventName: "generation_started",
       properties: {
+        sourceKind: context.source.kind,
+        layout: config.framingTemplate?.layout ?? "single",
+        tracking: config.framingTemplate?.tracking ?? "off",
+        captionEnabled: config.captionEnabled ?? true,
+        bannerEnabled: config.bannerEnabled ?? false,
+        requestedCount: config.requestedClipCount ?? null,
         clipType: config.clipType,
         qualityMode: config.qualityMode,
         billedMinutes: costPreview.billedMinutes,
@@ -932,7 +1008,8 @@ export class AnalysisService {
     const { qualifying, weaker } = await this.filterAndRankCandidates(
       analysisOutput,
       config.qualityMode,
-      input.userId
+      input.userId,
+      config.requestedClipCount
     );
 
     const nowIso = this.clock.now().toISOString();
@@ -1061,9 +1138,38 @@ export class AnalysisService {
         jobId: job.id,
         strongCount
       });
+      const existingShown = await sql`
+        SELECT 1 FROM analytics_events
+        WHERE project_id = ${projectId} AND event_name = 'candidates_shown'
+          AND properties->>'jobId' = ${job.id}
+        LIMIT 1
+      `;
+      if (!existingShown[0]) {
+        await this.analytics.track({
+          userId,
+          workspaceId: details.project.workspaceId,
+          projectId,
+          eventName: "candidates_shown",
+          properties: {
+            jobId: job.id,
+            sourceKind: details.source.kind,
+            layout: details.config.framingTemplate?.layout ?? "single",
+            requestedCount: details.config.requestedClipCount ?? null,
+            returnedCount: moments.length
+          }
+        });
+      }
     }
 
+    const rerenderRows = await sql<Array<{ cnt: number }>>`
+      SELECT COUNT(*)::int AS cnt FROM clips
+      WHERE project_id = ${projectId} AND deleted_at IS NULL AND needs_rerender = true
+    `;
+    const needsRerenderCount = Number(rerenderRows[0]?.cnt ?? 0);
+
     return {
+      projectFramingRevision: details.config.framingRevision ?? 1,
+      needsRerenderCount,
       project: details.project,
       source: details.source,
       config: details.config,
@@ -1074,10 +1180,13 @@ export class AnalysisService {
         ? buildQualityFraming(details.config, moments.length, isTrial)
         : {
             maxClipsCeiling: clipLimit,
+            requestedCount: details.config.requestedClipCount ?? null,
+            returnedCount: 0,
             headline: isTrial ? `Up to ${FREE_TRIAL_LIMITS.maxClipsPerRun} diverse trial clips` : "Up to 20 quality clips",
             qualityMode: details.config.qualityMode,
             clipType: details.config.clipType,
             zeroResultExplanation: null,
+            fewerResultsExplanation: null,
             scoringNote:
               "Prioritized using hook, retention, emotion, clarity, and trend signals"
           },

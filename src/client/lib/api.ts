@@ -16,6 +16,7 @@ import type {
   ConfigureContextDto,
   DowngradePreviewDto,
   EnqueueAnalysisResultDto,
+  FramingTemplateV1,
   JobStatusResponseDto,
   PendingSource,
   PendingSourceMeta,
@@ -545,12 +546,26 @@ export const api = {
     );
   },
 
-  enqueueAnalysis(projectId: string, requestId: string): Promise<EnqueueAnalysisResultDto> {
+  enqueueAnalysis(
+    projectId: string,
+    requestId: string,
+    overrides?: {
+      clipType?: ClipType;
+      qualityMode?: QualityMode;
+      timeframeStartSec?: number;
+      timeframeEndSec?: number;
+      framingTemplate?: FramingTemplateV1;
+      captionEnabled?: boolean;
+      captionStyle?: string;
+      bannerEnabled?: boolean;
+      requestedClipCount?: number | null;
+    }
+  ): Promise<EnqueueAnalysisResultDto> {
     return requestJson<EnqueueAnalysisResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/analyze`,
       {
         method: "POST",
-        body: JSON.stringify({ requestId, async: true }),
+        body: JSON.stringify({ ...(overrides ?? {}), requestId, async: true }),
         signal: AbortSignal.timeout(30_000)
       }
     );
@@ -652,6 +667,8 @@ export const api = {
       startSec?: number;
       endSec?: number;
       cropOffsetX?: number;
+      framingOverride?: FramingTemplateV1 | null;
+      bannerText?: string | null;
       captionCues?: TranscriptCueDto[];
       appearance?: Partial<ClipAppearanceDto>;
     }
@@ -660,6 +677,13 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch)
     });
+  },
+
+  rerenderClip(clipId: string): Promise<{ clip: ClipDto }> {
+    return requestJson<{ clip: ClipDto }>(
+      `/api/clips/${encodeURIComponent(clipId)}/rerender`,
+      { method: "POST" }
+    );
   },
 
   retryClip(clipId: string): Promise<{ clip: ClipDto }> {

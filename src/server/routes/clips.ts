@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { framingTemplateSchema, MAX_BANNER_TEXT_LENGTH } from "../../shared/framing.js";
 import { AppError } from "../services/errors.js";
 import type { PublishingService } from "../services/publishing.js";
 import type { RenderService } from "../services/render.js";
@@ -15,6 +16,8 @@ const updateClipBodySchema = z.object({
   startSec: z.number().min(0).optional(),
   endSec: z.number().min(0).optional(),
   cropOffsetX: z.number().min(-50).max(50).optional(),
+  framingOverride: framingTemplateSchema.nullable().optional(),
+  bannerText: z.string().max(MAX_BANNER_TEXT_LENGTH).nullable().optional(),
   captionCues: z
     .array(
       z.object({
@@ -88,6 +91,13 @@ export function createClipRoutes(
     const auth = c.get("auth");
     const clipId = c.req.param("id");
     const result = await renderService.retryClip(clipId, auth.user.id);
+    return c.json(result, 202);
+  });
+
+  router.post("/:id/rerender", async (c) => {
+    const auth = c.get("auth");
+    const clipId = c.req.param("id");
+    const result = await renderService.rerenderClip(clipId, auth.user.id);
     return c.json(result, 202);
   });
 

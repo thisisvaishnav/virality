@@ -333,6 +333,20 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     }
   };
 
+  const handleRerenderClip = async (clipId: string) => {
+    if (!guardUnexpired()) return;
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      await api.rerenderClip(clipId);
+      const refreshed = await api.getProjectClips(projectId);
+      setClipsData(refreshed);
+      setActionNotice("Re-rendering clip with your latest project framing and captions.");
+    } catch (err: unknown) {
+      reportActionError(err, "Could not re-render clip.");
+    }
+  };
+
   const handleClipUpdated = (updated: ClipDto) => {
     setClipsData((prev) => {
       if (!prev) return prev;
@@ -497,6 +511,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
             onClipUpdated={handleClipUpdated}
             onPublishClip={setPublishingClipId}
             onRetryClip={(clipId) => void handleRetryClip(clipId)}
+            onRerenderClip={(clipId) => void handleRerenderClip(clipId)}
             onDeleteClip={setDeleteTarget}
             onRequestPaywall={setPaywallFeature}
           />

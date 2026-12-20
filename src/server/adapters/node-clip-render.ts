@@ -2,6 +2,13 @@ import { spawn } from "node:child_process";
 import { readFile, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
+import {
+  framingTemplateSchema,
+  getCameraRegion,
+  truncateBannerToTwoLines,
+  type CameraRegion
+} from "../../shared/framing.js";
+import { buildSceneCutWarnings, detectClipSceneCuts } from "./framing-tracker.js";
 import { acquireNative4kSlot, createRenderScratch, defaultRenderScratchRoot, runLockedMediaCommand } from "./native-render-files.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 import { SegmentError } from "./node-youtube-segment.js";
@@ -132,10 +139,25 @@ function toAssColor(value: string | undefined, fallback: string): string {
   return "&H00" + rgb.slice(4, 6) + rgb.slice(2, 4) + rgb.slice(0, 2);
 }
 
+function sanitizeAssText(raw: string): string {
+  // Do not pass through ASS override syntax, line breaks or escape sequences.
+  return raw.replace(/[{}\\]/gu, (char) => ({ "{": "｛", "}": "｝", "\\": "＼" })[char] ?? "");
+}
+
 function asAss(
   cues: Cue[], width: number, height: number, duration: number, watermark: boolean,
-  appearance: Appearance
+  appearance: Appearance,
+  options?: {
+    captionEnabled?: boolean;
+    bannerLines?: readonly string[];
+    isStacked?: boolean;
+    seamY?: number;
+  }
 ): string {
+  const captionEnabled = options?.captionEnabled !== false;
+  const bannerLines = options?.bannerLines ?? [];
+  const isStacked = Boolean(options?.isStacked);
+  const seamY = options?.seamY ?? Math.round(height / 2);
   const style = appearance?.captionStyle;
   const boxed = style === "boxed_word" || style === "high_contrast";
   const minimal = style === "clean_minimal";
@@ -146,27 +168,45 @@ function asAss(
     ? appearance.fontFamily : "DejaVu Sans";
   const shortEdge = Math.min(width, height);
   const fontSize = Math.round(shortEdge * (minimal ? 0.043 : 0.055));
+  const bannerFontSize = Math.round(shortEdge * 0.044);
   const margin = Math.round(shortEdge * 0.065);
+  const captionMarginV = isStacked ? Math.round(height * 0.08) : margin;
   const watermarkSize = Math.round(shortEdge * 0.037);
   const lines = [
     "[Script Info]", "ScriptType: v4.00+", `PlayResX: ${width}`, `PlayResY: ${height}`,
     "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Captions,${font},${fontSize},${primary},${primary},${style === "bold_lime" ? accent : "&H00000000"},&H80000000,${minimal ? 0 : -1},0,0,0,100,100,0,0,${boxed ? 3 : 1},${boxed ? 5 : 2},${minimal ? 0 : 1},2,${margin},${margin},${margin},1`,
+    `Style: Captions,${font},${fontSize},${primary},${primary},${style === "bold_lime" ? accent : "&H00000000"},&H80000000,${minimal ? 0 : -1},0,0,0,100,100,0,0,${boxed ? 3 : 1},${boxed ? 5 : 2},${minimal ? 0 : 1},2,${margin},${margin},${captionMarginV},1`,
+    `Style: Banner,${font},${bannerFontSize},&H00FFFFFF,&H00FFFFFF,&H00141414,&H20141414,-1,0,0,0,100,100,0,0,3,8,0,5,${margin},${margin},0,1`,
     `Style: Watermark,DejaVu Sans,${watermarkSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,9,${margin},${margin},${margin},1`,
     "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
   ];
-  for (const cue of cues) {
-    if (Math.round(cue.endSec * 100) <= Math.round(cue.startSec * 100)) continue;
-    // Do not pass through ASS override syntax, line breaks or escape sequences.
-    const text = cue.text.replace(/[{}\\]/gu, (char) => ({ "{": "｛", "}": "｝", "\\": "＼" })[char] ?? "");
-    lines.push(`Dialogue: 0,${timeStamp(cue.startSec, true)},${timeStamp(cue.endSec, true)},Captions,,0,0,0,,${text}`);
+  if (captionEnabled) {
+    for (const cue of cues) {
+      if (Math.round(cue.endSec * 100) <= Math.round(cue.startSec * 100)) continue;
+      lines.push(`Dialogue: 0,${timeStamp(cue.startSec, true)},${timeStamp(cue.endSec, true)},Captions,,0,0,0,,${sanitizeAssText(cue.text)}`);
+    }
+  }
+  if (isStacked && bannerLines.length > 0) {
+    const escapedBanner = bannerLines.map(sanitizeAssText).join("\\N");
+    lines.push(
+      `Dialogue: 2,0:00:00.00,${timeStamp(duration, true)},Banner,,0,0,0,,{\\pos(${Math.round(width / 2)},${Math.round(seamY)})}${escapedBanner}`
+    );
   }
   if (watermark) {
     lines.push(`Dialogue: 1,0:00:00.00,${timeStamp(duration, true)},Watermark,,0,0,0,,VIRALITY`);
   }
   return lines.join("\n") + "\n";
+}
+
+function regionCropFilter(region: CameraRegion): string {
+  // Crop strictly inside source pixel bounds with even dimensions using normalized coordinates.
+  const x = region.x.toFixed(6);
+  const y = region.y.toFixed(6);
+  const w = region.width.toFixed(6);
+  const h = region.height.toFixed(6);
+  return `crop=w='max(2,2*trunc(min(iw,iw*${w})/2))':h='max(2,2*trunc(min(ih,ih*${h})/2))':x='max(0,min(iw-ow,trunc(iw*${x})))':y='max(0,min(ih-oh,trunc(ih*${y})))'`;
 }
 
 function encode(executable: string, args: string[], directory: string, timeoutMs: number, signal: AbortSignal | undefined, lockFds: number[]): Promise<void> {
@@ -306,34 +346,88 @@ export class NodeClipRenderAdapter implements RenderPort {
       const threads = String(nativeFfmpegThreads(this.options.ffmpegThreads?.toString()));
       const decoderThreads = videoTrack && videoTrack.width * videoTrack.height > DCI_4K_PIXELS ? "1" : threads;
       const cues = relativeCues(input.captionCues, input.startSec, input.endSec);
+      const captionEnabled = input.captionEnabled !== false;
+      let validatedFraming: ReturnType<typeof framingTemplateSchema.parse> | undefined;
+      if (input.framing !== undefined) {
+        const parsedFraming = framingTemplateSchema.safeParse(input.framing);
+        if (!parsedFraming.success) {
+          return { ok: false, retryable: false, reason: "The framing template is invalid or out of bounds." };
+        }
+        validatedFraming = parsedFraming.data;
+      }
+      const isStacked = validatedFraming?.layout === "stacked";
+      const topH = Math.floor(height / 4) * 2;
+      const bottomH = height - topH;
+      const bannerLines = isStacked && input.bannerEnabled
+        ? truncateBannerToTwoLines(input.bannerText)
+        : [];
       const output = join(directory, "clip.mp4");
-      const useAss = cues.length > 0 || input.watermarked;
+      const useAss = (captionEnabled && cues.length > 0) || input.watermarked || bannerLines.length > 0;
       if (useAss) {
         await writeFile(join(directory, "captions.ass"),
-          asAss(cues, width, height, duration, input.watermarked, input.appearance), { mode: 0o600 });
+          asAss(cues, width, height, duration, input.watermarked, input.appearance, {
+            captionEnabled,
+            bannerLines,
+            isStacked,
+            seamY: topH
+          }), { mode: 0o600 });
       }
       const offset = Number.isFinite(input.cropOffsetX) ? Math.max(-50, Math.min(50, input.cropOffsetX)) : 0;
       // Positive editor offset moves the video right, so the crop window moves left.
       const xRatio = ((50 - offset) / 100).toFixed(4);
       const earlyFps = downsampleFramesBeforeResize(videoTrack);
-      const videoFilter = [
-        ...(earlyFps ? ["fps=30"] : []),
-        // Crop in source pixels using display aspect, then scale only to the final bounds.
-        `crop=w='max(2,2*trunc(min(iw,ih*${width}/${height}/sar)/2))':h='max(2,2*trunc(min(ih,iw*sar*${height}/${width})/2))':x='(iw-ow)*${xRatio}':y='(ih-oh)/2'`,
-        `scale=${width}:${height}`, "setsar=1", ...(!earlyFps ? ["fps=30"] : []),
-        ...(useAss ? ["ass=captions.ass"] : [])
-      ].join(",");
+      const videoStreamIndex = videoTrack ? `0:${videoTrack.index}` : "0:V:0";
+      const ffmpegExe = this.options.ffmpegPath ?? "ffmpeg";
+
+      const filterArgs: string[] = [];
+      if (isStacked && validatedFraming) {
+        // Cam 2 is ALWAYS on top; Cam 1 is ALWAYS on bottom.
+        const cam2 = getCameraRegion(validatedFraming, "cam2")!;
+        const cam1 = getCameraRegion(validatedFraming, "cam1")!;
+        const preFps = earlyFps ? "fps=30," : "";
+        const postFps = !earlyFps ? ",fps=30" : "";
+        const assNode = useAss ? ",ass=captions.ass" : "";
+        const complex = [
+          `[${videoStreamIndex}]${preFps}split=2[s_top][s_bot]`,
+          `[s_top]${regionCropFilter(cam2)},scale=${width}:${topH}:force_original_aspect_ratio=increase,crop=${width}:${topH},setsar=1[top]`,
+          `[s_bot]${regionCropFilter(cam1)},scale=${width}:${bottomH}:force_original_aspect_ratio=increase,crop=${width}:${bottomH},setsar=1[bot]`,
+          `[top][bot]vstack=inputs=2${postFps}${assNode}[outv]`
+        ].join(";");
+        filterArgs.push("-filter_complex", complex, "-map", "[outv]");
+      } else if (validatedFraming?.layout === "single") {
+        const cam1 = getCameraRegion(validatedFraming, "cam1")!;
+        const videoFilter = [
+          ...(earlyFps ? ["fps=30"] : []),
+          regionCropFilter(cam1),
+          `scale=${width}:${height}:force_original_aspect_ratio=increase`,
+          `crop=${width}:${height}`,
+          "setsar=1",
+          ...(!earlyFps ? ["fps=30"] : []),
+          ...(useAss ? ["ass=captions.ass"] : [])
+        ].join(",");
+        filterArgs.push("-map", videoStreamIndex, "-vf", videoFilter);
+      } else {
+        const videoFilter = [
+          ...(earlyFps ? ["fps=30"] : []),
+          // Crop in source pixels using display aspect, then scale only to the final bounds.
+          `crop=w='max(2,2*trunc(min(iw,ih*${width}/${height}/sar)/2))':h='max(2,2*trunc(min(ih,iw*sar*${height}/${width})/2))':x='(iw-ow)*${xRatio}':y='(ih-oh)/2'`,
+          `scale=${width}:${height}`, "setsar=1", ...(!earlyFps ? ["fps=30"] : []),
+          ...(useAss ? ["ass=captions.ass"] : [])
+        ].join(",");
+        filterArgs.push("-map", videoStreamIndex, "-vf", videoFilter);
+      }
+
       // Leave room for the audio, H.264 buffer and MP4 container inside the
       // existing stored-export cap. The final size and duration still gate success.
       const bitrateKbps = Math.max(256, Math.min(35_000, Math.floor(this.maxBytes * 8 * 0.8 / (duration + 2) / 1000) - 128));
-      await encode(this.options.ffmpegPath ?? "ffmpeg", [
+      await encode(ffmpegExe, [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
         "-filter_threads", threads, "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", localSeekSec.toFixed(6),
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
-        "-map", videoTrack ? `0:${videoTrack.index}` : "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-t", duration.toFixed(6), "-vf", videoFilter,
+        ...filterArgs, "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-t", duration.toFixed(6),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22",
         ...(is4k ? ["-maxrate", `${bitrateKbps}k`, "-bufsize", `${bitrateKbps}k`] : []),
         "-threads:v", threads, "-c:a", "aac", "-b:a", "128k", "-ac", "2",
@@ -362,7 +456,30 @@ export class NodeClipRenderAdapter implements RenderPort {
           !Number.isFinite(actual) || Math.abs(actual - duration) > 0.25) {
         return { ok: false, retryable: false, reason: "The encoded clip did not match its requested length or size." };
       }
-      return { ok: true, mediaBytes: await readFile(output), vttContent: asVtt(cues) };
+      let framingWarnings;
+      if (validatedFraming?.tracking === "face") {
+        const cuts = await detectClipSceneCuts({
+          ffmpegPath: ffmpegExe,
+          sourcePath: source.path,
+          inputFormat: source.inputFormat,
+          localSeekSec,
+          durationSec: duration,
+          signal,
+          lockFds
+        });
+        framingWarnings = buildSceneCutWarnings({
+          framing: validatedFraming,
+          startSec: input.startSec,
+          endSec: input.endSec,
+          cutOffsetsSec: cuts
+        });
+      }
+      return {
+        ok: true,
+        mediaBytes: await readFile(output),
+        vttContent: asVtt(cues),
+        ...(framingWarnings ? { framingWarnings } : {})
+      };
     } catch (error) {
       // Only the bounded fetcher's curated errors survive; never expose native diagnostics or paths.
       return { ok: false, retryable: !signal.aborted && !(error instanceof SegmentError),

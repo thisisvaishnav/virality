@@ -83,6 +83,15 @@ const REMAINING_FACTOR_BY_STATUS: Record<string, number> = {
   failed: 0
 };
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b)
+  );
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+}
+
 function unwrapJson(raw: unknown): unknown {
   if (typeof raw === "string") {
     try {
@@ -418,6 +427,12 @@ export class QueueService {
       projectId: project.id,
       eventName: "generation_started",
       properties: {
+        sourceKind: context.source.kind,
+        layout: config.framingTemplate?.layout ?? "single",
+        tracking: config.framingTemplate?.tracking ?? "off",
+        captionEnabled: config.captionEnabled ?? true,
+        bannerEnabled: config.bannerEnabled ?? false,
+        requestedCount: config.requestedClipCount ?? null,
         clipType: config.clipType,
         qualityMode: config.qualityMode,
         billedMinutes: costPreview.billedMinutes,
@@ -653,7 +668,7 @@ export class QueueService {
       });
       if (this.analysisService.usesStagedYouTubeAudio(context.source.kind)) {
         const snapshot = unwrapJson(raw.config) as Record<string, unknown> | null;
-        if (!snapshot || Object.entries(context.config).some(([key, value]) => snapshot[key] !== value)) {
+        if (!snapshot || Object.entries(context.config).some(([key, value]) => canonicalJson(snapshot[key]) !== canonicalJson(value))) {
           throw new Error("The clip settings changed before analysis started. Start a new analysis with the current settings.");
         }
       }
@@ -710,7 +725,8 @@ export class QueueService {
           const filtered = await this.analysisService.filterAndRankCandidates(
             analysisOutput,
             context.config.qualityMode,
-            context.project.userId
+            context.project.userId,
+            context.config.requestedClipCount
           );
           qualifying = filtered.qualifying;
           weaker = filtered.weaker;
