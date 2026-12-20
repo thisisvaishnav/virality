@@ -750,4 +750,24 @@ describe("staged YouTube transcript coverage", () => {
     }
   });
 
+  it("invokes onAnalysisCompleted for async staged YouTube jobs and skips it for sync discovery jobs", async () => {
+    const f = await setup();
+    try {
+      const completed = vi.fn();
+      f.h.instance.services.queue.setOnAnalysisCompleted(completed);
+      f.captions.mockResolvedValue({ language: "en", intervals: [{ startSec: 0, endSec: 60, cues }] });
+
+      expect((await f.analyze()).status).toBe(201);
+      expect(completed).not.toHaveBeenCalled();
+
+      expect((await f.analyze(f.owner.headers, true)).status).toBe(202);
+      await f.h.instance.waitForBackgroundTasks();
+      expect(completed).toHaveBeenCalledOnce();
+      expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+        projectId: f.projectId,
+        userId: f.owner.userId
+      }));
+    } finally { await f.cleanup(); }
+  });
+
 });

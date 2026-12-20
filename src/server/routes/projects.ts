@@ -212,7 +212,13 @@ export function createProjectRoutes(
       const { source } = await sourceService.getProjectAndSource(projectId, auth.user.id);
       if (analysisService.usesStagedYouTubeAudio(source.kind)) {
         // Synchronous callers share the same durable job and ledger as the dashboard.
-        const accepted = await queueService.enqueueJob({ projectId, userId: auth.user.id, overrides, fingerprint });
+        const accepted = await queueService.enqueueJob({
+          projectId,
+          userId: auth.user.id,
+          overrides,
+          fingerprint,
+          autoRender: false
+        });
         const job = await queueService.waitForStagedAnalysis(accepted.job, c.req.raw.signal);
         if (job.status === "failed") {
           const failure = job.failureReason ?? "Processing failed unexpectedly.";

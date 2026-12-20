@@ -101,6 +101,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     clipsData && (clipsData.summary.queued > 0 || clipsData.summary.rendering > 0)
   );
 
+  const [autoPollExhausted, setAutoPollExhausted] = useState(false);
   const awaitingAutoClips = Boolean(
     data &&
       data.moments.length > 0 &&
@@ -108,12 +109,14 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
       data.project.status !== "expired" &&
       clipsData !== null &&
       clipsData.clips.length === 0 &&
-      !clipLoadError
+      !clipLoadError &&
+      !autoPollExhausted
   );
   const autoPollCountRef = useRef(0);
 
   useEffect(() => {
     autoPollCountRef.current = 0;
+    setAutoPollExhausted(false);
   }, [projectId]);
 
   useEffect(() => {
@@ -125,6 +128,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
         autoPollCountRef.current += 1;
         if (autoPollCountRef.current > 10) {
           window.clearInterval(timer);
+          setAutoPollExhausted(true);
           return;
         }
       }

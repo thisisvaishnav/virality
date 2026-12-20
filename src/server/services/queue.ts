@@ -132,6 +132,7 @@ export class QueueService {
 
   private closed = false;
   private readonly processingAbort = new AbortController();
+  private readonly syncDiscoveryJobIds = new Set<string>();
   private processing = false;
   private currentLoopPromise: Promise<void> | null = null;
   private readonly postEnqueueTasks = new Set<Promise<void>>();
@@ -290,6 +291,7 @@ export class QueueService {
     overrides?: AnalyzeProjectOverrides;
     fingerprint?: RequestFingerprint;
     requestId?: string;
+    autoRender?: boolean;
   }): Promise<EnqueueAnalysisResultDto> {
     const replay = () => input.requestId ? this.getAcceptedJob(input.requestId, input.projectId, input.userId) : null;
     const prior = await replay();
@@ -409,6 +411,9 @@ export class QueueService {
       const committed = await replay();
       if (committed) return committed;
       throw new AppError(409, "JOB_NOT_FOUND", "The original job is no longer available.");
+    }
+    if (input.autoRender === false) {
+      this.syncDiscoveryJobIds.add(accepted.result.job.id);
     }
     if (this.autoStart) {
       this.startBackgroundProcessing();
@@ -765,7 +770,7 @@ export class QueueService {
         qualifying
       });
 
-      if (this.analysisService.usesStagedYouTubeTranscript(context.source.kind)) return;
+      if (this.syncDiscoveryJobIds.delete(job.id)) return;
       await this.onAnalysisCompleted?.({
         jobId: job.id,
         projectId: context.project.id,
@@ -831,6 +836,8 @@ export class QueueService {
       } catch {
         // Ignore if closed during failure cleanup
       }
+    } finally {
+      this.syncDiscoveryJobIds.delete(job.id);
     }
   }
 
