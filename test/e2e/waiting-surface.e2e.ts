@@ -497,8 +497,9 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
           json: { error: { code: "TEST_QUEUE_UNAVAILABLE", message: "Queue temporarily unavailable." } }
         }), { times: 1 });
         await page.getByTestId("generate-clips-btn").click();
-        await source.waitFor({ state: "visible" });
+        await page.getByTestId("loaded-source-card").waitFor({ state: "visible" });
         assert.match(page.url(), /\/dashboard\/configure/);
+        await page.getByRole("button", { name: "Change source" }).click();
         assert.equal(await source.inputValue(), "https://www.youtube.com/watch?v=long_vid_preload");
         assert.equal(await page.getByTestId("waiting-game-card").count(), 0);
 
@@ -610,7 +611,7 @@ export async function runWaitingSurfaceE2e(browser: Browser): Promise<void> {
         assert.equal(await page.getByRole("button", { name: /find (clips|moments)/i }).count(), 0);
         const importResponse = page.waitForResponse((res) =>
           res.url().endsWith("/api/sources/youtube") && res.request().method() === "POST");
-        await page.getByRole("button", { name: "Get Clips", exact: true }).tap();
+        await page.getByTestId("generate-clips-btn").tap();
         const imported = await (await importResponse).json() as SourceIngestResultDto;
         assert.equal(imported.config.aspectRatio, "9:16");
         assert.equal(imported.config.timeframeEndSec, imported.source.durationSec);

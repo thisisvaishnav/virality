@@ -20,6 +20,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       await upgradeToProViaApi(page, server.baseUrl);
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/dashboard/configure");
+      await page.getByTestId("configure-more-options").locator("summary").click();
 
       await page.getByLabel("1. Clip type").waitFor({ state: "visible" });
 
@@ -205,6 +206,7 @@ export async function runMomentReviewE2e(browser: Browser): Promise<void> {
       // Switch to Topic Clips and verify #1 moment shifts visibly
       await page.getByRole("link", { name: "Adjust settings in Configure" }).click();
       await page.waitForURL("**/dashboard/configure?projectId=**");
+      await page.getByTestId("configure-more-options").locator("summary").click();
       await page.getByLabel("1. Clip type").selectOption("topic_clips");
       await page.getByTestId("generate-clips-btn").click();
       await openCompletedClips(page);

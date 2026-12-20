@@ -122,7 +122,7 @@ export async function runWorkspacesE2e(browser: Browser): Promise<void> {
     assert.equal(await page.getByLabel("2. Aspect ratio").inputValue(), "1:1");
 
     // Select "Funny 9:16" preset -> prefills Configure immediately
-    await page.getByText("Background video preset, saved presets, and settings", { exact: true }).click();
+    await page.getByTestId("configure-more-options").locator("summary").click();
     const funnyOption = await page
       .locator('#configure-preset-select option', { hasText: "Funny 9:16" })
       .getAttribute("value");
