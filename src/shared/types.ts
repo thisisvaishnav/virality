@@ -647,6 +647,7 @@ export interface PublicConfigDto {
   originalUploadMaxBytes?: number;
   export4kAvailable?: boolean;
   framingStudioAvailable?: boolean;
+  referenceFramesAvailable?: boolean;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;

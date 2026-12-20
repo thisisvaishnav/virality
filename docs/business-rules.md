@@ -9,6 +9,12 @@ This reference describes the behavior implemented in this checkout. A plan entit
 - A pending YouTube URL can survive the sign-in handoff. A selected upload stays in browser memory until Configure takes it. If sign-in reloads the page or opens another tab, the user may need to select the file again. [Pending source storage](../src/client/lib/pending-source.ts) and [Configure](../src/client/pages/ConfigurePage.tsx) handle this distinction.
 - Without non-stub adapters, production checkout and social publishing are unavailable. The development and test fixtures exercise those flows without charging or publishing. See the [port wiring](../src/server/app.ts) and [deployment guide](deployment.md).
 
+## Configure framing and reference frames
+
+- Native Configure requests four private JPEG stills at 12%, 36%, 60%, and 84% of the selected source's playable video timeline. The [reference-frame route](../src/server/routes/sources.ts) rechecks source ownership and retention; linked sources also require the existing publisher permission before and after bounded acquisition. A frame reports its decoded source timestamp, not the rounded billing duration. The browser never fetches the full original for crop previews.
+- [The framing editor](../src/client/components/framing/FramingSetupPanel.tsx) maps the crop boxes to the displayed still (including portrait and rotated sources), not the outer stage. Cam 2 is top; Cam 1 is bottom or solo. Fit to slot maintains the slot aspect; Free resize preserves the selected region with black padding where needed. A saved legacy crop without an explicit fit retains its previous rendering behavior.
+- Layout, normalized regions, selected source/frame, and fit mode are saved with the project configuration. Seeking alone does not invalidate existing renders. Native Configure requires an actual reference frame before Make shorts; a missing reference disables manual cropping and explains the upload/retry path. Captions are generated automatically after confirmation. This capability does not enable clipping or bypass source permissions on deployments where media generation is disabled.
+
 ## Account and workspace access
 
 - Supabase Auth owns credentials. `POST /api/auth/bootstrap` provisions a verified Account Owner and default Workspace. Protected routes verify a bearer JWT and resolve the Actor against Postgres on each request; an inactive seat cannot proceed with an unexpired token.

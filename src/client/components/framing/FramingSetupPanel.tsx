@@ -11,8 +11,10 @@ import {
   cameraSlotAspectRatio,
   clampCameraRegion,
   getCameraRegion,
-  MIN_CAMERA_REGION_SIZE,
-  switchFramingLayout,
+  defaultFramingTemplate,
+  defaultEditableFramingTemplate,
+  framingTemplatesEqual,
+  fitRegionToAspect,
   truncateBannerToTwoLines,
   type CameraRegion,
   type CameraRegionId,
@@ -25,7 +27,8 @@ import {
   type AspectRatio,
   type SourceDto
 } from "../../../shared/types.js";
-import { getCurrentAccessToken } from "../../lib/supabase.js";
+import { useReferenceFrames } from "./useReferenceFrames.js";
+import { REFERENCE_FRAME_FRACTIONS } from "../../lib/reference-frame.js";
 import { formatDuration } from "../../lib/format.js";
 import {
   Field,
@@ -34,7 +37,7 @@ import {
   SkeuoButton,
   Typography
 } from "../ui/index.js";
-import fallbackStudioPoster from "../../assets/look-preview/podcast-studio.webp";
+import { RESIZE_HANDLES, resizeCamera, type ResizeHandle } from "./framing-geometry.js";
 import "./framing-studio.css";
 
 export interface FramingSetupPanelProps {
@@ -53,12 +56,8 @@ export interface FramingSetupPanelProps {
   onChangeCaptionStyle: (next: string) => void;
   onChangeBannerEnabled: (next: boolean) => void;
   rightFooter?: ReactNode;
+  onReferenceReady?: (sourceId: string | null) => void;
 }
-
-type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-
-const RESIZE_HANDLES: readonly ResizeHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-const SEEK_FRACTIONS = [0.12, 0.36, 0.6, 0.84] as const;
 
 const CAPTION_SHORT_LABELS: Record<string, string> = {
   bold_lime: "Pop",
@@ -70,6 +69,7 @@ const CAPTION_SHORT_LABELS: Record<string, string> = {
 };
 
 type DragState = {
+  pointerId: number;
   cameraId: CameraRegionId;
   mode: "move" | ResizeHandle;
   startX: number;
@@ -83,113 +83,16 @@ function roundPct(value: number): number {
   return Math.round(value * 100);
 }
 
-/**
- * Resizes a camera box from any edge or corner handle while keeping the
- * target output slot aspect ratio and clamping inside [0, 1].
- */
-function resizeRegionFromHandle(
-  origin: CameraRegion,
-  handle: ResizeHandle,
-  dx: number,
-  dy: number,
-  normAspect: number
-): CameraRegion {
-  const cx = origin.x + origin.width / 2;
-  const cy = origin.y + origin.height / 2;
-
-  let nextWidth = origin.width;
-  if (handle === "e" || handle === "ne" || handle === "se") {
-    nextWidth = origin.width + dx;
-  } else if (handle === "w" || handle === "nw" || handle === "sw") {
-    nextWidth = origin.width - dx;
-  } else if (handle === "s") {
-    nextWidth = (origin.height + dy) * normAspect;
-  } else if (handle === "n") {
-    nextWidth = (origin.height - dy) * normAspect;
-  }
-
-  let nextHeight = nextWidth / normAspect;
-
-  // Enforce minimum dimensions in both axes.
-  if (nextWidth < MIN_CAMERA_REGION_SIZE) {
-    nextWidth = MIN_CAMERA_REGION_SIZE;
-    nextHeight = nextWidth / normAspect;
-  }
-  if (nextHeight < MIN_CAMERA_REGION_SIZE) {
-    nextHeight = MIN_CAMERA_REGION_SIZE;
-    nextWidth = nextHeight * normAspect;
-  }
-
-  // Anchor the opposite corner or edge depending on the dragged handle.
-  const anchorRight = origin.x + origin.width;
-  const anchorBottom = origin.y + origin.height;
-  let x = origin.x;
-  let y = origin.y;
-
-  if (handle === "w" || handle === "nw" || handle === "sw") {
-    x = anchorRight - nextWidth;
-  } else if (handle === "n" || handle === "s") {
-    x = cx - nextWidth / 2;
-  }
-
-  if (handle === "n" || handle === "nw" || handle === "ne") {
-    y = anchorBottom - nextHeight;
-  } else if (handle === "e" || handle === "w") {
-    y = cy - nextHeight / 2;
-  }
-
-  // Bound maximum size to fit the stage without breaking aspect ratio.
-  const maxW =
-    handle === "w" || handle === "nw" || handle === "sw"
-      ? anchorRight
-      : handle === "e" || handle === "ne" || handle === "se"
-        ? 1 - origin.x
-        : 1;
-  const maxH =
-    handle === "n" || handle === "nw" || handle === "ne"
-      ? anchorBottom
-      : handle === "s" || handle === "sw" || handle === "se"
-        ? 1 - origin.y
-        : 1;
-
-  if (nextWidth > maxW) {
-    nextWidth = maxW;
-    nextHeight = nextWidth / normAspect;
-  }
-  if (nextHeight > maxH) {
-    nextHeight = maxH;
-    nextWidth = nextHeight * normAspect;
-  }
-
-  if (handle === "w" || handle === "nw" || handle === "sw") {
-    x = anchorRight - nextWidth;
-  } else if (handle === "n" || handle === "s") {
-    x = Math.max(0, Math.min(1 - nextWidth, cx - nextWidth / 2));
-  }
-
-  if (handle === "n" || handle === "nw" || handle === "ne") {
-    y = anchorBottom - nextHeight;
-  } else if (handle === "e" || handle === "w") {
-    y = Math.max(0, Math.min(1 - nextHeight, cy - nextHeight / 2));
-  }
-
-  return clampCameraRegion({
-    id: origin.id,
-    x,
-    y,
-    width: nextWidth,
-    height: nextHeight
-  });
-}
-
 function SlotCanvas({
   media,
   region,
-  slotLabel
+  slotLabel,
+  slotAspect
 }: {
   media: HTMLVideoElement | HTMLImageElement | null;
   region: CameraRegion;
   slotLabel: string;
+  slotAspect: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -202,7 +105,7 @@ function SlotCanvas({
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#14110f";
+    ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
 
     if (!media) {
@@ -227,17 +130,12 @@ function SlotCanvas({
 
     const srcRatio = sw / sh;
     const dstRatio = w / h;
-    let drawX = 0;
-    let drawY = 0;
-    let drawW = w;
-    let drawH = h;
-    if (srcRatio > dstRatio) {
-      drawW = h * srcRatio;
-      drawX = (w - drawW) / 2;
-    } else {
-      drawH = w / srcRatio;
-      drawY = (h - drawH) / 2;
-    }
+    const contain = region.fit === "free";
+    const fillHeight = contain ? srcRatio > dstRatio : srcRatio < dstRatio;
+    const drawW = fillHeight ? w : h * srcRatio;
+    const drawH = fillHeight ? w / srcRatio : h;
+    const drawX = (w - drawW) / 2;
+    const drawY = (h - drawH) / 2;
 
     try {
       ctx.drawImage(media, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
@@ -250,7 +148,7 @@ function SlotCanvas({
     <canvas
       ref={canvasRef}
       width={360}
-      height={320}
+      height={Math.round(360 / slotAspect)}
       className="sv-framing-slot-canvas"
       aria-label={`${slotLabel} preview`}
     />
@@ -294,10 +192,14 @@ function OrangeSwitch({
  */
 export function FramingBoundsControls({
   framingTemplate,
-  onChangeFraming
+  onChangeFraming,
+  aspectRatio,
+  disabled = false
 }: {
   framingTemplate: FramingTemplateV1;
+  aspectRatio: AspectRatio;
   onChangeFraming: (next: FramingTemplateV1) => void;
+  disabled?: boolean;
 }) {
   const isStacked = framingTemplate.layout === "stacked";
   const [activeCam, setActiveCam] = useState<CameraRegionId>("cam1");
@@ -306,8 +208,13 @@ export function FramingBoundsControls({
   const cam2 = getCameraRegion(framingTemplate, "cam2");
   const activeRegion = effectiveActiveCam === "cam2" && cam2 ? cam2 : cam1;
 
+  const sourceAspect = framingTemplate.referenceFrame
+    ? framingTemplate.referenceFrame.previewWidth / framingTemplate.referenceFrame.previewHeight : 16 / 9;
+  const normalizedAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout) / sourceAspect;
+
   const updateRegion = (cameraId: CameraRegionId, nextRegion: CameraRegion) => {
-    const clamped = clampCameraRegion(nextRegion);
+    if (disabled) return;
+    const clamped = clampCameraRegion({ ...nextRegion, fit: nextRegion.fit ?? "slot" });
     onChangeFraming({
       ...framingTemplate,
       regions: framingTemplate.regions.map((region) =>
@@ -352,6 +259,7 @@ export function FramingBoundsControls({
         <Field htmlFor="framing-num-x" label="X %">
           <Input
             id="framing-num-x"
+            disabled={disabled}
             type="number"
             min={0}
             max={95}
@@ -367,6 +275,7 @@ export function FramingBoundsControls({
         <Field htmlFor="framing-num-y" label="Y %">
           <Input
             id="framing-num-y"
+            disabled={disabled}
             type="number"
             min={0}
             max={95}
@@ -382,30 +291,28 @@ export function FramingBoundsControls({
         <Field htmlFor="framing-num-w" label="W %">
           <Input
             id="framing-num-w"
+            disabled={disabled}
             type="number"
             min={5}
             max={100}
             value={roundPct(activeRegion.width)}
             onChange={(e) =>
-              updateRegion(effectiveActiveCam, {
-                ...activeRegion,
-                width: (Number(e.target.value) || 5) / 100
-              })
+              updateRegion(effectiveActiveCam, resizeCamera(activeRegion, "e",
+                (Number(e.target.value) || 5) / 100 - activeRegion.width, 0, normalizedAspect))
             }
           />
         </Field>
         <Field htmlFor="framing-num-h" label="H %">
           <Input
             id="framing-num-h"
+            disabled={disabled}
             type="number"
             min={5}
             max={100}
             value={roundPct(activeRegion.height)}
             onChange={(e) =>
-              updateRegion(effectiveActiveCam, {
-                ...activeRegion,
-                height: (Number(e.target.value) || 5) / 100
-              })
+              updateRegion(effectiveActiveCam, resizeCamera(activeRegion, "s",
+                0, (Number(e.target.value) || 5) / 100 - activeRegion.height, normalizedAspect))
             }
           />
         </Field>
@@ -434,133 +341,77 @@ export function FramingSetupPanel({
   onChangeCaptionEnabled,
   onChangeCaptionStyle,
   onChangeBannerEnabled,
-  rightFooter
+  rightFooter,
+  onReferenceReady
 }: FramingSetupPanelProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const fallbackImgRef = useRef<HTMLImageElement | null>(null);
+  const stillRef = useRef<HTMLImageElement | null>(null);
+  const initializedSource = useRef<string | null>(null);
+  const layoutDrafts = useRef<{ sourceId: string | null; layouts: Partial<Record<FramingLayout, FramingTemplateV1>> }>({ sourceId: null, layouts: {} });
+  const previousRatio = useRef(aspectRatio);
   const dragRef = useRef<DragState | null>(null);
 
   const [activeCam, setActiveCam] = useState<CameraRegionId>("cam1");
-  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
-  const [videoDuration, setVideoDuration] = useState<number>(source?.durationSec ?? 0);
-  const [seekSec, setSeekSec] = useState<number>(0);
+  const references = useReferenceFrames(source, framingTemplate.referenceFrame?.sourceId === source?.id ? framingTemplate.referenceFrame?.fraction : undefined);
   const [sourceAspect, setSourceAspect] = useState<number>(16 / 9);
-  const [mediaVersion, setMediaVersion] = useState<number>(0);
-  const [extractedThumbs, setExtractedThumbs] = useState<Record<number, string>>({});
+  const [decodedUrl, setDecodedUrl] = useState<string | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const currentFrame = useRef<string | undefined>(undefined);
+  currentFrame.current = references.frame?.url;
+  const frameReady = Boolean(references.frame && decodedUrl === references.frame.url);
+  const imageFailed = Boolean(references.frame && failedUrl === references.frame.url);
+  useEffect(() => { onReferenceReady?.(frameReady ? source?.id ?? null : null); }, [frameReady, source?.id, onReferenceReady]);
+  useEffect(() => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    const stage = stageRef.current;
+    if (drag && stage?.hasPointerCapture(drag.pointerId)) stage.releasePointerCapture(drag.pointerId);
+  }, [source?.id, references.frame?.url]);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const rect = stage.getBoundingClientRect();
+      if (Math.abs(rect.width - drag.stageWidth) <= 1 && Math.abs(rect.height - drag.stageHeight) <= 1) return;
+      // Stop a drag if the responsive stage changes under the pointer.
+      dragRef.current = null;
+      if (stage.hasPointerCapture(drag.pointerId)) stage.releasePointerCapture(drag.pointerId);
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
 
   const isStacked = framingTemplate.layout === "stacked";
   const effectiveActiveCam: CameraRegionId = isStacked ? activeCam : "cam1";
   const cam1 = getCameraRegion(framingTemplate, "cam1")!;
   const cam2 = getCameraRegion(framingTemplate, "cam2");
+  const activeRegion = effectiveActiveCam === "cam2" && cam2 ? cam2 : cam1;
+  const slotAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout);
 
-  // Load authorized uploaded-source preview media as a Blob URL so JWT headers apply.
   useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    setPreviewVideoUrl(null);
-    setExtractedThumbs({});
-    setSeekSec(0);
-    setVideoDuration(source?.durationSec ?? 0);
-
-    if (!source || source.kind !== "upload" || source.status !== "ready") {
-      return;
+    if (previousRatio.current === aspectRatio) return;
+    previousRatio.current = aspectRatio;
+    if (!frameReady) return;
+    const resizeForRatio = (template: FramingTemplateV1): FramingTemplateV1 => ({
+      ...template,
+      regions: template.regions.map(region => region.fit === "free" ? region : {
+        ...fitRegionToAspect(region.id, region.x + region.width / 2, region.y + region.height / 2,
+          region.height, cameraSlotAspectRatio(aspectRatio, template.layout), sourceAspect), fit: "slot"
+      })
+    });
+    for (const layout of ["single", "stacked"] as const) {
+      const stored = layoutDrafts.current.layouts[layout];
+      if (stored) layoutDrafts.current.layouts[layout] = resizeForRatio(stored);
     }
-
-    void (async () => {
-      try {
-        const token = await getCurrentAccessToken();
-        const res = await fetch(`/api/sources/${encodeURIComponent(source.id)}/preview-media`, {
-          credentials: "same-origin",
-          headers: token ? { authorization: `Bearer ${token}` } : undefined
-        });
-        if (!res.ok || !active) return;
-        const blob = await res.blob();
-        if (!active || blob.size === 0) return;
-        objectUrl = URL.createObjectURL(blob);
-        setPreviewVideoUrl(objectUrl);
-      } catch {
-        // Fallback thumbnail renders cleanly if stream unavailable.
-      }
-    })();
-
-    return () => {
-      active = false;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [source?.id, source?.kind, source?.status]);
-
-  // Decode 4 real JPEG frame thumbnails offscreen when an uploaded video is available.
-  useEffect(() => {
-    if (!previewVideoUrl) return;
-    let cancelled = false;
-    const probe = document.createElement("video");
-    probe.muted = true;
-    probe.playsInline = true;
-    probe.preload = "auto";
-    probe.src = previewVideoUrl;
-
-    const captureFrames = async () => {
-      await new Promise<void>((resolve) => {
-        probe.addEventListener("loadedmetadata", () => resolve(), { once: true });
-        probe.addEventListener("error", () => resolve(), { once: true });
-      });
-      if (cancelled || !probe.videoWidth || !Number.isFinite(probe.duration) || probe.duration <= 0) {
-        return;
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = 240;
-      canvas.height = 135;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      const next: Record<number, string> = {};
-      for (const fraction of SEEK_FRACTIONS) {
-        if (cancelled) return;
-        const target = Math.max(0, Math.min(probe.duration - 0.1, probe.duration * fraction));
-        await new Promise<void>((resolve) => {
-          const timer = window.setTimeout(resolve, 1200);
-          probe.addEventListener(
-            "seeked",
-            () => {
-              window.clearTimeout(timer);
-              resolve();
-            },
-            { once: true }
-          );
-          try {
-            probe.currentTime = target;
-          } catch {
-            window.clearTimeout(timer);
-            resolve();
-          }
-        });
-        if (cancelled) return;
-        try {
-          ctx.drawImage(probe, 0, 0, canvas.width, canvas.height);
-          next[fraction] = canvas.toDataURL("image/jpeg", 0.72);
-        } catch {
-          // Ignore undecodable frames.
-        }
-      }
-      if (!cancelled && Object.keys(next).length > 0) {
-        setExtractedThumbs(next);
-      }
-    };
-
-    void captureFrames();
-    return () => {
-      cancelled = true;
-      probe.removeAttribute("src");
-      probe.load();
-    };
-  }, [previewVideoUrl]);
+    onChangeFraming(resizeForRatio(framingTemplate));
+  }, [aspectRatio, frameReady, framingTemplate, onChangeFraming, sourceAspect]);
 
   const updateRegion = useCallback(
     (cameraId: CameraRegionId, nextRegion: CameraRegion) => {
-      const clamped = clampCameraRegion(nextRegion);
+      const clamped = clampCameraRegion({ ...nextRegion, fit: nextRegion.fit ?? "slot" });
       onChangeFraming({
         ...framingTemplate,
         regions: framingTemplate.regions.map((region) =>
@@ -573,13 +424,13 @@ export function FramingSetupPanel({
 
   const handleSetLayout = (nextLayout: FramingLayout) => {
     if (nextLayout === framingTemplate.layout) return;
-    const nextTemplate = switchFramingLayout(
-      framingTemplate,
-      nextLayout,
-      aspectRatio,
-      sourceAspect
+    const sourceId = source?.id ?? null;
+    if (layoutDrafts.current.sourceId !== sourceId) layoutDrafts.current = { sourceId, layouts: {} };
+    layoutDrafts.current.layouts[framingTemplate.layout] = framingTemplate;
+    const nextTemplate = layoutDrafts.current.layouts[nextLayout] ?? defaultEditableFramingTemplate(
+      nextLayout, aspectRatio, framingTemplate.tracking, sourceAspect
     );
-    onChangeFraming(nextTemplate);
+    onChangeFraming({ ...nextTemplate, tracking: framingTemplate.tracking, referenceFrame: framingTemplate.referenceFrame });
     if (nextLayout === "single") {
       setActiveCam("cam1");
       if (bannerEnabled) onChangeBannerEnabled(false);
@@ -591,6 +442,7 @@ export function FramingSetupPanel({
     cameraId: CameraRegionId,
     mode: "move" | ResizeHandle
   ) => {
+    if (!frameReady || event.button !== 0 || dragRef.current) return;
     event.preventDefault();
     event.stopPropagation();
     const stage = stageRef.current;
@@ -599,6 +451,7 @@ export function FramingSetupPanel({
     const rect = stage.getBoundingClientRect();
     setActiveCam(cameraId);
     dragRef.current = {
+      pointerId: event.pointerId,
       cameraId,
       mode,
       startX: event.clientX,
@@ -607,12 +460,12 @@ export function FramingSetupPanel({
       stageHeight: Math.max(1, rect.height),
       origin: region
     };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    stage.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = (event.clientX - drag.startX) / drag.stageWidth;
     const dy = (event.clientY - drag.startY) / drag.stageHeight;
 
@@ -629,13 +482,46 @@ export function FramingSetupPanel({
     const normAspect = slotAspect / Math.max(0.1, sourceAspect);
     updateRegion(
       drag.cameraId,
-      resizeRegionFromHandle(drag.origin, drag.mode, dx, dy, normAspect)
+      resizeCamera(drag.origin, drag.mode, dx, dy, normAspect)
     );
   };
 
-  const handlePointerUp = () => {
+  const finishDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    const stage = stageRef.current;
+    if (stage?.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
   };
+
+  const cancelDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    finishDrag(event);
+    updateRegion(drag.cameraId, drag.origin);
+  };
+
+  function setCropFit(fit: "slot" | "free") {
+    if (!frameReady || activeRegion.fit === fit) return;
+    if (fit === "free") {
+      updateRegion(activeRegion.id, { ...activeRegion, fit });
+      return;
+    }
+    updateRegion(activeRegion.id, {
+      ...fitRegionToAspect(activeRegion.id, activeRegion.x + activeRegion.width / 2,
+        activeRegion.y + activeRegion.height / 2, activeRegion.height, slotAspect, sourceAspect),
+      fit
+    });
+  }
+
+  function resetCrop() {
+    if (!frameReady) return;
+    const normalizedAspect = slotAspect / sourceAspect;
+    const fit = activeRegion.fit ?? "slot";
+    const centerX = isStacked ? activeRegion.id === "cam1" ? 0.26 : 0.74 : 0.5;
+    const height = Math.min(0.84, (isStacked ? 0.45 : 0.84) / normalizedAspect);
+    const reset = fitRegionToAspect(activeRegion.id, centerX, 0.5, height, slotAspect, sourceAspect);
+    updateRegion(activeRegion.id, { ...reset, fit });
+  }
 
   const handleBoxKeyDown = (
     event: KeyboardEvent<HTMLDivElement>,
@@ -648,12 +534,11 @@ export function FramingSetupPanel({
     const normAspect = slotAspect / Math.max(0.1, sourceAspect);
 
     if (event.shiftKey) {
-      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      const dx = event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0;
+      const dy = event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0;
+      if (dx || dy) {
         event.preventDefault();
-        updateRegion(cameraId, resizeRegionFromHandle(region, "se", step, step, normAspect));
-      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-        event.preventDefault();
-        updateRegion(cameraId, resizeRegionFromHandle(region, "se", -step, -step, normAspect));
+        updateRegion(cameraId, resizeCamera(region, dx ? "e" : "s", dx, dy, normAspect));
       }
       return;
     }
@@ -673,25 +558,12 @@ export function FramingSetupPanel({
     }
   };
 
-  const handleSeek = (targetSec: number) => {
-    const maxSec = Math.max(0, videoDuration || source?.durationSec || 0);
-    const clamped = Math.max(0, Math.min(maxSec, targetSec));
-    setSeekSec(clamped);
-    if (videoRef.current && previewVideoUrl) {
-      try {
-        videoRef.current.currentTime = clamped;
-      } catch {
-        // Ignore seek before metadata loaded.
-      }
-    }
-  };
-
-  const previewMedia = previewVideoUrl ? videoRef.current : fallbackImgRef.current;
-  const drawRevision = `${mediaVersion}-${seekSec}-${aspectRatio}-${framingTemplate.layout}-${cam1.x}-${cam1.y}-${cam1.width}-${cam1.height}-${cam2?.x ?? 0}-${cam2?.y ?? 0}-${cam2?.width ?? 0}-${cam2?.height ?? 0}`;
+  const displayAspect = source?.id && initializedSource.current === source.id ? sourceAspect : 16 / 9;
+  const stageAspect = Math.max(0.8, Math.min(16 / 9, displayAspect));
+  const previewMedia = frameReady ? stillRef.current : null;
+  const drawRevision = `${decodedUrl ?? "empty"}-${aspectRatio}-${JSON.stringify(framingTemplate)}`;
   const bannerLines = isStacked && bannerEnabled ? truncateBannerToTwoLines(bannerSampleText) : [];
   const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
-  const maxSeekSec = Math.max(0, videoDuration || source?.durationSec || 287);
-  const fallbackPoster = source?.thumbnailUrl || fallbackStudioPoster;
 
   return (
     <div className="sv-framing-studio">
@@ -701,58 +573,89 @@ export function FramingSetupPanel({
           <h2 className="sv-framing-title">Frame it</h2>
           <p className="sv-framing-copy">
             {isStacked
-              ? "Drag the orange box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Pull any edge or corner to resize; each box keeps its shape."
-              : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize; the box keeps its shape."}
+              ? "Drag the orange box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Select either camera, then pull any edge or corner. Use Free resize to change width and height independently."
+              : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize, or choose Free resize for independent width and height."}
           </p>
         </div>
 
-        <div
-          ref={stageRef}
-          className="sv-framing-source-stage"
-          data-testid="framing-source-stage"
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-        >
-          {previewVideoUrl ? (
-            <video
-              ref={videoRef}
-              src={previewVideoUrl}
-              muted
-              playsInline
-              preload="metadata"
-              className="sv-framing-source-media"
-              data-testid="framing-source-video"
-              onLoadedMetadata={(e) => {
-                const vid = e.currentTarget;
-                if (vid.videoWidth && vid.videoHeight) {
-                  setSourceAspect(vid.videoWidth / vid.videoHeight);
-                }
-                if (Number.isFinite(vid.duration) && vid.duration > 0) {
-                  setVideoDuration(Math.floor(vid.duration));
-                }
-                setMediaVersion((v) => v + 1);
-              }}
-              onSeeked={() => setMediaVersion((v) => v + 1)}
-            />
-          ) : (
-            <img
-              ref={fallbackImgRef}
-              src={fallbackPoster}
-              alt={source?.title ?? "Sample podcast studio frame"}
-              className="sv-framing-source-media"
-              crossOrigin="anonymous"
-              onLoad={(e) => {
-                const img = e.currentTarget;
-                if (img.naturalWidth && img.naturalHeight) {
-                  setSourceAspect(img.naturalWidth / img.naturalHeight);
-                }
-                setMediaVersion((v) => v + 1);
-              }}
-            />
-          )}
+        <div className="sv-framing-editor-controls" aria-disabled={!frameReady}>
+          {isStacked ? (
+            <div className="sv-framing-mode-row" role="group" aria-label="Select camera crop">
+              <SkeuoButton type="button" size="sm" variant={effectiveActiveCam === "cam1" ? "tab-active" : "tab"}
+                aria-pressed={effectiveActiveCam === "cam1"} onClick={() => setActiveCam("cam1")}>Cam 1 (Bottom)</SkeuoButton>
+              <SkeuoButton type="button" size="sm" variant={effectiveActiveCam === "cam2" ? "tab-active" : "tab"}
+                aria-pressed={effectiveActiveCam === "cam2"} onClick={() => setActiveCam("cam2")}>Cam 2 (Top)</SkeuoButton>
+            </div>
+          ) : null}
+          <div className="sv-framing-mode-row" role="group" aria-label="Crop resize mode">
+            <SkeuoButton type="button" size="sm" variant={activeRegion.fit !== "free" ? "tab-active" : "tab"}
+              disabled={!frameReady} aria-pressed={activeRegion.fit !== "free"} onClick={() => setCropFit("slot")}>Fit to slot</SkeuoButton>
+            <SkeuoButton type="button" size="sm" variant={activeRegion.fit === "free" ? "tab-active" : "tab"}
+              disabled={!frameReady} aria-pressed={activeRegion.fit === "free"} onClick={() => setCropFit("free")}>Free resize</SkeuoButton>
+            <SkeuoButton type="button" size="sm" variant="tab" disabled={!frameReady} onClick={resetCrop}>Reset crop</SkeuoButton>
+          </div>
+        </div>
 
-          {framingTemplate.regions.map((region) => {
+        <div className="sv-framing-source-stage" data-testid="framing-source-stage" style={{ aspectRatio: stageAspect }}>
+          <div
+            ref={stageRef}
+            className="sv-framing-source-content"
+            data-testid="framing-source-content"
+            style={{
+              width: `${Math.min(100, displayAspect / stageAspect * 100)}%`,
+              height: `${Math.min(100, stageAspect / displayAspect * 100)}%`
+            }}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishDrag}
+            onPointerCancel={cancelDrag}
+            onLostPointerCapture={cancelDrag}
+          >
+          {references.frame && !imageFailed ? (
+            <img
+              key={references.frame.url}
+              ref={stillRef}
+              src={references.frame.url}
+              alt={`Reference frame from ${source?.title ?? "source video"}`}
+              data-testid="framing-reference-image"
+              data-source-id={source?.id}
+              data-frame-time={references.frame.timeSec}
+              className="sv-framing-source-media"
+              onError={() => { if (currentFrame.current === references.frame?.url) setFailedUrl(references.frame!.url); }}
+              onLoad={(event) => {
+                const image = event.currentTarget;
+                if (image.src !== currentFrame.current || image.src !== references.frame?.url || !image.naturalWidth || !image.naturalHeight) return;
+                const actualAspect = image.naturalWidth / image.naturalHeight;
+                setSourceAspect(actualAspect);
+                setDecodedUrl(references.frame.url);
+                if (source) {
+                  let template = framingTemplate;
+                  if (initializedSource.current !== source.id) {
+                    initializedSource.current = source.id;
+                    const initial = defaultFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
+                    const editable = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
+                    if (!framingTemplate.referenceFrame && (framingTemplatesEqual(framingTemplate, initial) || framingTemplatesEqual(framingTemplate, editable))) {
+                      template = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking, actualAspect);
+                    }
+                  }
+                  const referenceFrame = { sourceId: source.id, timestampSec: references.frame.timeSec,
+                    fraction: references.selected, previewWidth: image.naturalWidth, previewHeight: image.naturalHeight };
+                  if (!framingTemplatesEqual(framingTemplate, { ...template, referenceFrame })) {
+                    onChangeFraming({ ...template, referenceFrame });
+                  }
+                }
+              }}
+            />
+          ) : null}
+          {!frameReady ? (
+            <div className="sv-reference-empty" role="status" data-testid="framing-reference-status">
+              {!source ? "Load a video to choose its actual frame." : references.pending && !imageFailed ? "Loading a frame from your video…" : "Reference frame unavailable. Upload an accessible original or retry."}
+              {source && (!references.pending || imageFailed) ? (
+                <SkeuoButton type="button" size="sm" variant="tab" onClick={references.retry}>Retry frame</SkeuoButton>
+              ) : null}
+            </div>
+          ) : null}
+
+          {frameReady && framingTemplate.regions.map((region) => {
             const isSelected = effectiveActiveCam === region.id;
             const tabText = region.id === "cam2" ? "CAM 2" : "CAM 1";
             const ariaLabel =
@@ -797,49 +700,39 @@ export function FramingSetupPanel({
               </div>
             );
           })}
+          </div>
         </div>
 
         <div className="sv-framing-thumbs-block">
           <div className="sv-framing-seek-thumbs" role="group" aria-label="Source frame seek points">
-            {SEEK_FRACTIONS.map((fraction, idx) => {
-              const targetSec = Math.round(maxSeekSec * fraction);
-              const isSelected =
-                idx === 1 && seekSec === 0
-                  ? true
-                  : Math.abs(seekSec - targetSec) <= Math.max(1, Math.round(maxSeekSec * 0.06));
-              const thumbSrc = extractedThumbs[fraction] ?? fallbackPoster;
+            {REFERENCE_FRAME_FRACTIONS.map((fraction) => {
+              const thumb = references.frames[fraction];
               return (
                 <button
                   key={fraction}
                   type="button"
                   className="sv-framing-seek-thumb"
-                  aria-pressed={isSelected}
-                  aria-label={`Jump to frame at ${formatDuration(targetSec)}`}
+                  disabled={!thumb}
+                  aria-pressed={Boolean(thumb && references.selected === fraction && frameReady)}
+                  aria-label={thumb ? `Jump to frame at ${formatDuration(thumb.timeSec)}` : "Reference frame unavailable"}
                   data-testid={`framing-seek-${Math.round(fraction * 100)}`}
-                  onClick={() => handleSeek(targetSec)}
+                  onClick={() => { if (fraction !== references.selected) onReferenceReady?.(null); references.select(fraction); }}
                 >
-                  <img
-                    src={thumbSrc}
-                    alt=""
-                    style={
-                      extractedThumbs[fraction]
-                        ? undefined
-                        : { objectPosition: `${25 + idx * 18}% 50%` }
-                    }
-                  />
-                  <span className="sv-framing-thumb-time">{formatDuration(targetSec)}</span>
+                  {thumb ? <img src={thumb.url} alt="" /> : <span className="sv-reference-thumb-empty">{references.pending ? "Loading…" : "—"}</span>}
+                  {thumb ? <span className="sv-framing-thumb-time">{formatDuration(thumb.timeSec)}</span> : null}
                 </button>
               );
             })}
           </div>
-          <p className="sv-framing-helper-note">Draw on the frame you like best</p>
+          <p className="sv-framing-helper-note">{frameReady ? `Reference at ${formatDuration(references.frame!.timeSec)} · Draw on the frame you like best` : "Crop controls unlock after a real reference frame loads."}</p>
+          {references.error && frameReady ? <p className="sv-framing-helper-note" role="status">Some seek frames could not load. <button type="button" onClick={references.retry}>Retry</button></p> : null}
         </div>
 
         <div className="sv-framing-toggle-row sv-framing-face-row">
           <div className="sv-framing-toggle-copy">
             <span className="sv-framing-toggle-title">Follow the faces</span>
             <span className="sv-framing-toggle-desc">
-              When the video cuts or a cam moves, a box drawn around a face moves with it. Gameplay boxes stay put.
+              Flag scene changes for review while keeping your selected camera crops in place.
             </span>
           </div>
           <OrangeSwitch
@@ -943,7 +836,7 @@ export function FramingSetupPanel({
                 <span className="sv-framing-toggle-title">Captions</span>
                 <span className="sv-framing-toggle-desc">
                   {captionEnabled
-                    ? "Words pop up as they are said"
+                    ? "Example styling only; subtitles are generated automatically"
                     : "No burned-in captions on export"}
                 </span>
               </div>
@@ -1005,6 +898,7 @@ export function FramingSetupPanel({
                         media={previewMedia}
                         region={cam2}
                         slotLabel="Cam 2"
+                        slotAspect={slotAspect}
                       />
                     </div>
                     <div className="sv-framing-slot" data-testid="preview-slot-bottom">
@@ -1013,6 +907,7 @@ export function FramingSetupPanel({
                         media={previewMedia}
                         region={cam1}
                         slotLabel="Cam 1"
+                        slotAspect={slotAspect}
                       />
                     </div>
                   </>
@@ -1023,6 +918,7 @@ export function FramingSetupPanel({
                       media={previewMedia}
                       region={cam1}
                       slotLabel="Cam 1"
+                      slotAspect={slotAspect}
                     />
                   </div>
                 )}
@@ -1039,6 +935,7 @@ export function FramingSetupPanel({
                   <div
                     className={`sv-framing-caption-overlay sv-caption-preset look-caption-${captionStyle}`}
                     data-testid="framing-caption-preview"
+                    aria-label="Example caption styling, not the source transcript"
                     data-caption-preset={captionStyle}
                     style={{
                       color: usesFixedPalette ? undefined : primaryColor,

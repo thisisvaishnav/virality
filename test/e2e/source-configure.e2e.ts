@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright-core";
 import { MEDIA_UNAVAILABLE_MESSAGE } from "../../src/shared/media-availability.js";
+import { makeNodeMediaAdapters } from "../../src/server/adapters/node-real-media.js";
 import type { SentEmail } from "../../src/server/adapters/ports.js";
 import { getBearerHeaders, startE2eServer } from "./harness.js";
 
@@ -43,7 +49,11 @@ async function signupAndVerify(
 export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
   // Flow 1: YouTube private/deleted/region-restricted failure -> manual upload fallback -> prefilled Configure + live preview + save
   {
-    const server = await startE2eServer();
+    // Red 36×64 JPEG fixture exercises letterboxing without requiring native media in default CI.
+    const stillBytes = Buffer.from("/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAAAAABgEBAQEAAAAAAAAAAAAAAAAAAAYHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAQAAkAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwEm38AAAAAAAAAAAAAAAAAAAAAB/9k=", "base64");
+    const server = await startE2eServer({
+      sourceFrame: async ({ timestampSec }) => ({ ok: true, bytes: stillBytes, timestampSec })
+    });
     const context = await browser.newContext();
     const page = await context.newPage();
 
@@ -229,6 +239,52 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         await page.getByTestId("framing-box-cam1").locator(".sv-framing-handle").count(),
         8
       );
+
+      const frame = page.getByTestId("framing-reference-image");
+      await frame.waitFor();
+      assert.equal(await page.getByTestId("framing-source-stage").locator("video").count(), 0);
+      const cam1 = page.getByTestId("framing-box-cam1");
+      const cam2 = page.getByTestId("framing-box-cam2");
+      const rect = async (camera: typeof cam1) => camera.evaluate((el: HTMLElement) =>
+        ["left", "top", "width", "height"].map(key => Number.parseFloat(el.style.getPropertyValue(key))));
+      const drag = async (target: typeof cam1, dx: number, dy: number, cancel = false) => {
+        await target.scrollIntoViewIfNeeded();
+        const box = await target.boundingBox();
+        assert.ok(box);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 4 });
+        if (cancel) await page.getByTestId("framing-source-content").dispatchEvent("pointercancel", {
+          pointerId: 1, pointerType: "mouse", isPrimary: true
+        });
+        await page.mouse.up();
+      };
+      const cam2Before = await rect(cam2);
+      const cam1Initial = await rect(cam1);
+      await drag(cam1, 20, 0);
+      assert.ok((await rect(cam1))[0]! > cam1Initial[0]!, "Moving Cam 1 must change its source X");
+      assert.deepEqual(await rect(cam2), cam2Before, "Moving Cam 1 must not move Cam 2");
+
+      const free = page.getByRole("button", { name: "Free resize", exact: true });
+      await free.click();
+      const beforeResize = await rect(cam1);
+      await drag(page.getByTestId("framing-resize-cam1-w"), -14, 0);
+      const afterResize = await rect(cam1);
+      assert.ok(afterResize[2]! > beforeResize[2]!);
+      assert.equal(afterResize[3], beforeResize[3], "A free width resize must not alter height");
+      await drag(page.getByTestId("framing-resize-cam1-s"), 0, -14);
+      const afterHeight = await rect(cam1);
+      assert.ok(afterHeight[3]! < afterResize[3]!);
+      assert.equal(afterHeight[2], afterResize[2], "A free height resize must not alter width");
+      await drag(cam1, 10, 10, true);
+      assert.deepEqual(await rect(cam1), afterHeight, "A cancelled drag restores its original crop");
+      await page.getByRole("button", { name: "Fit to slot", exact: true }).click();
+      await page.getByRole("button", { name: "Cam 2 (Top)", exact: true }).click();
+      assert.equal(await cam2.getAttribute("data-active"), "true");
+      assert.equal(await free.getAttribute("aria-pressed"), "false", "Fit mode is independent per camera");
+      await page.getByRole("button", { name: "Cam 1 (Bottom)", exact: true }).click();
+      await page.getByRole("button", { name: "Reset crop", exact: true }).click();
+      assert.deepEqual(await rect(cam1), cam1Initial);
 
       // Previewing caption styles must not start analysis (no duplicate <select> dropdown).
       assert.equal(await page.locator("#configure-caption-style").count(), 0);
@@ -455,5 +511,119 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await context.close();
       await server.close();
     }
+  }
+}
+
+
+export async function runNativeFramingE2e(browser: Browser): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "virality-framing-"));
+  try {
+    const portrait = join(root, "portrait.mp4");
+    execFileSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+      "-i", "testsrc2=size=180x320:rate=12:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", portrait]);
+    const server = await startE2eServer({ env: { NODE_ENV: "test" } }, pg => ({
+      ...makeNodeMediaAdapters(pg, { rootDir: root }).overrides
+    }));
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const page = await context.newPage();
+    try {
+      await signupAndVerify(page, server.baseUrl, "native-framing.e2e@example.com");
+      await page.goto(server.baseUrl + "/dashboard/configure");
+      const frames: number[] = [];
+      const frameResponses: string[] = [];
+      const videoRequests: string[] = [];
+      page.on("response", response => {
+        const pathname = new URL(response.url()).pathname;
+        if (pathname.endsWith("/reference-frame")) {
+          frameResponses.push(`${new URL(response.url()).search}:${response.status()}`);
+          if (response.ok()) frames.push(Number(response.headers()["x-virality-frame-time"]));
+        }
+        if (pathname.endsWith("/preview-media")) videoRequests.push(pathname);
+      });
+      const review = page.getByTestId("framing-reference-image");
+      await page.getByLabel("Upload video file").setInputFiles(portrait);
+      await review.waitFor();
+      await page.getByTestId("framing-box-cam1").waitFor();
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll<HTMLButtonElement>("[data-testid^='framing-seek-']")]
+          .filter(button => !button.disabled).length === 4, undefined, { timeout: 12_000 }).catch(error => {
+        throw new Error(`Expected four selectable frames; requests: ${frameResponses.join(", ")}; times: ${frames.join(", ")}`,
+          { cause: error });
+      });
+      assert.equal(frames.length, 4);
+      assert.equal(new Set(frames).size, 4);
+      assert.ok(frames.every(time => time > 0 && time < 6));
+      const initialTime = Number(await review.getAttribute("data-frame-time"));
+      await page.getByTestId("framing-seek-84").tap();
+      await page.waitForFunction(previous => {
+        const frame = document.querySelector<HTMLImageElement>("[data-testid='framing-reference-image']");
+        return frame?.complete && frame.naturalWidth > 0 && Number(frame.dataset.frameTime) > previous;
+      }, initialTime);
+      const geometry = await page.getByTestId("framing-source-content").evaluate(stage => {
+        const { width, height } = stage.getBoundingClientRect();
+        const frame = stage.querySelector("img")!;
+        return { aspect: width / height, original: frame.naturalWidth / frame.naturalHeight };
+      });
+      assert.ok(Math.abs(geometry.aspect - geometry.original) < 0.01, "Overlay must match portrait reference geometry");
+      assert.equal(await page.getByTestId("framing-source-stage").locator("video").count(), 0);
+      assert.deepEqual(videoRequests, [], "Crop preview must not fetch the full video");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
+      assert.equal(await page.getByTestId("generate-clips-btn").isEnabled(), true);
+      const originalSourceId = await review.getAttribute("data-source-id");
+      const chosenTime = Number(await review.getAttribute("data-frame-time"));
+      await page.getByTestId("framing-layout-stacked-btn").click();
+      const top = page.getByTestId("framing-box-cam2");
+      await top.waitFor();
+      await page.getByRole("button", { name: "Cam 2 (Top)", exact: true }).click();
+      await page.getByRole("button", { name: "Free resize", exact: true }).click();
+      const initialWidth = await top.evaluate(el => el.style.width);
+      const initialHeight = await top.evaluate(el => el.style.height);
+      await top.press("Shift+ArrowDown");
+      assert.equal(await top.evaluate(el => el.style.width), initialWidth, "Free keyboard height resize must preserve width");
+      assert.notEqual(await top.evaluate(el => el.style.height), initialHeight);
+      const screenshotDir = process.env.VIRALITY_FRAMING_SCREENSHOTS;
+      if (screenshotDir) {
+        await mkdir(screenshotDir, { recursive: true });
+        await page.getByRole("heading", { name: "Frame it", exact: true }).evaluate(heading =>
+          window.scrollBy(0, heading.getBoundingClientRect().top - 126));
+        await page.screenshot({ path: join(screenshotDir, "mobile-viewport.png"), animations: "disabled" });
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.locator(".sv-framing-studio").screenshot({ path: join(screenshotDir, "desktop.png"), animations: "disabled" });
+      }
+      const originalX = await top.evaluate(el => el.style.left);
+      await top.press("ArrowLeft");
+      const editedX = await top.evaluate(el => el.style.left);
+      assert.notEqual(editedX, originalX);
+      await page.reload();
+      await top.waitFor();
+      assert.equal(await top.evaluate(el => el.style.left), editedX, "Refresh must restore the in-progress crop");
+      assert.equal(await page.getByTestId("framing-seek-84").getAttribute("aria-pressed"), "true");
+
+      await page.getByTestId("configure-more-options").locator("summary").click();
+      const savedResponse = page.waitForResponse(response =>
+        response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith("/config"));
+      await page.getByRole("button", { name: "Save configuration & continue" }).click({ timeout: 12_000 });
+      const savedFraming = (await (await savedResponse).json()).config.framingTemplate;
+      assert.equal(savedFraming.regions.find((region: { id: string }) => region.id === "cam2").fit, "free");
+      const saved = savedFraming.referenceFrame;
+      assert.equal(saved.sourceId, originalSourceId);
+      assert.equal(saved.fraction, 0.84);
+      assert.equal(saved.timestampSec, chosenTime);
+
+      await page.getByRole("button", { name: "Change source", exact: true }).click();
+      await page.getByLabel("Upload video file").setInputFiles(fileURLToPath(
+        new URL("../../src/client/assets/dashboard-samples/stream.mp4", import.meta.url)
+      ));
+      await page.waitForFunction(oldId => {
+        const image = document.querySelector<HTMLImageElement>("[data-testid='framing-reference-image']");
+        return image?.complete && image.naturalWidth > 0 && image.dataset.sourceId && image.dataset.sourceId !== oldId;
+      }, originalSourceId);
+      assert.equal(await page.getByTestId("framing-seek-36").getAttribute("aria-pressed"), "true");
+    } finally {
+      await context.close();
+      await server.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 }

@@ -1,7 +1,7 @@
 import type { ProcessingSourcePreview } from "../components/ProcessingSourceArtwork.js";
 import { getSourceThumbnail, getSubmittedYouTubeThumbnail } from "../lib/source-thumbnail.js";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { defaultFramingTemplate, type FramingTemplateV1 } from "../../shared/framing.js";
+import { defaultFramingTemplate, framingTemplateSchema, type FramingTemplateV1 } from "../../shared/framing.js";
 import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import {
   ASPECT_RATIOS,
@@ -51,7 +51,7 @@ import { useAuth } from "../lib/auth-context.js";
 import { formatDuration, formatPlanName, formatUtcDate } from "../lib/format.js";
 import { clearPendingAuthIntent, clearStoredPendingSource, readPendingAuthIntent, takePendingUploadFile } from "../lib/pending-source.js";
 import { useMediaAvailability } from "../lib/media-availability.js";
-import { useLocation } from "../lib/router.js";
+import { navigate, useLocation } from "../lib/router.js";
 import "./configure-wait.css";
 import "./configure-studio.css";
 
@@ -83,6 +83,7 @@ export function ConfigurePage({
     mediaUnavailable,
     youtubeUnavailable,
     publisherSourceAvailable,
+    referenceFramesAvailable,
     maxUploadBytes,
     originalUploadMaxBytes
   } = useMediaAvailability(true);
@@ -120,6 +121,7 @@ export function ConfigurePage({
   const [showSourceIntake, setShowSourceIntake] = useState(false);
   const [sourceUrl, setSourceUrl] = useState(session?.pendingSource?.url ?? "");
   const [loadedSource, setLoadedSource] = useState<SourceDto | null>(null);
+  const [readyReferenceSource, setReadyReferenceSource] = useState<string | null>(null);
   const [loadedProject, setLoadedProject] = useState<ProjectDto | null>(null);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
   const [costPreview, setCostPreview] = useState<CostPreviewDto | null>(null);
@@ -217,7 +219,8 @@ export function ConfigurePage({
     setSplitRatio(ws.splitRatio);
   }, [ws]);
 
-  const applyIngestResult = (result: SourceIngestResultDto) => {
+  const framingDraftKey = (projectId: string) => `virality.configure-framing.${projectId}`;
+  const applyIngestResult = (result: SourceIngestResultDto, restoreDraft = false) => {
     setLoadedSource(result.source);
     setLoadedProject(result.project);
     if (result.source.youtubeUrl) {
@@ -240,10 +243,16 @@ export function ConfigurePage({
     setCaptionStyle(result.config.captionStyle);
     setCaptionEnabled(result.config.captionEnabled ?? true);
     setBannerEnabled(result.config.bannerEnabled ?? false);
-    setFramingTemplate(
-      result.config.framingTemplate ??
-        defaultFramingTemplate("single", result.config.aspectRatio, "off")
-    );
+    let template = result.config.framingTemplate ?? defaultFramingTemplate("single", result.config.aspectRatio, "off");
+    if (restoreDraft) {
+      try {
+        const draft = framingTemplateSchema.safeParse(JSON.parse(sessionStorage.getItem(framingDraftKey(result.project.id)) ?? "null"));
+        if (draft.success && draft.data.referenceFrame?.sourceId === result.source.id &&
+            draft.data.referenceFrame.timestampSec < result.source.durationSec) template = draft.data;
+      } catch { /* Ignore missing or malformed local drafts. */ }
+    }
+    setFramingTemplate(template);
+
     if (result.config.requestedClipCount) {
       setRequestedClipCount(result.config.requestedClipCount);
     }
@@ -254,6 +263,9 @@ export function ConfigurePage({
     setUploadError(null);
     setSavedNotice(null);
     setShowSourceIntake(false);
+    if (referenceFramesAvailable && queryProjectId !== result.project.id) {
+      navigate(`/dashboard/configure?projectId=${encodeURIComponent(result.project.id)}`, { replace: true });
+    }
   };
 
   // Load existing project when navigated with ?projectId=...
@@ -268,7 +280,7 @@ export function ConfigurePage({
       .getProject(queryProjectId)
       .then((details) => {
         if (!cancelled) {
-          applyIngestResult(details);
+          applyIngestResult(details, true);
         }
       })
       .catch(() => {
@@ -514,6 +526,7 @@ export function ConfigurePage({
     });
 
     applyIngestResult(updated);
+    try { sessionStorage.removeItem(framingDraftKey(updated.project.id)); } catch { /* Storage is optional. */ }
     if (session.pendingSource) {
       clearStoredPendingSource();
       clearPendingAuthIntent();
@@ -553,7 +566,15 @@ export function ConfigurePage({
     }
   };
 
-  const canGenerateMedia = !mediaUnavailable && (!youtubeUnavailable || loadedSource?.kind === "upload");
+  const needsReferenceFrame = referenceFramesAvailable && (!loadedSource || readyReferenceSource !== loadedSource.id);
+  const updateFramingDraft = (next: FramingTemplateV1) => {
+    setFramingTemplate(next);
+    if (loadedProject && loadedSource && next.referenceFrame?.sourceId === loadedSource.id) {
+      try { sessionStorage.setItem(framingDraftKey(loadedProject.id), JSON.stringify(next)); } catch { /* Storage is optional. */ }
+    }
+  };
+  const canGenerateMedia = !mediaUnavailable && !loadingSource && !uploadingFile && !needsReferenceFrame &&
+    (!youtubeUnavailable || loadedSource?.kind === "upload");
   const handleGenerateClips = async () => {
     if (!canGenerateMedia || analysisInFlight.current) return;
     setSaveError(null);
@@ -964,8 +985,8 @@ export function ConfigurePage({
         {ctaLabel}
       </button>
 
-      <p className="sv-cfg-timing-note">
-        About 15 to 30s per short. They appear as they finish.
+      <p className="sv-cfg-timing-note" role="status">
+        {needsReferenceFrame ? "Load your source and its reference frame before making shorts." : "About 15 to 30s per short. They appear as they finish."}
       </p>
     </HardwareChassis>
   );
@@ -1232,7 +1253,8 @@ export function ConfigurePage({
 
         {/* Core 3-card studio matching the reference screenshot */}
         <FramingSetupPanel
-          source={loadedSource}
+          source={loadingSource || uploadingFile ? null : loadedSource}
+          onReferenceReady={setReadyReferenceSource}
           aspectRatio={aspectRatio}
           framingTemplate={framingTemplate}
           captionEnabled={captionEnabled}
@@ -1243,7 +1265,7 @@ export function ConfigurePage({
           accentColor={activePreset?.config.accentColor ?? ws.accentColor}
           bannerSampleText={loadedSource?.title ?? undefined}
           onChangeFraming={(next) => {
-            setFramingTemplate(next);
+            updateFramingDraft(next);
             if (next.layout === "single" && bannerEnabled) {
               setBannerEnabled(false);
             }
@@ -1260,8 +1282,10 @@ export function ConfigurePage({
           <form className="sv-cfg-advanced-stack" onSubmit={(event) => event.preventDefault()}>
             <HardwareChassis as="section" className="sv-card-pad sv-stack-sm">
               <FramingBoundsControls
+                aspectRatio={aspectRatio}
+                disabled={!loadedSource || readyReferenceSource !== loadedSource.id}
                 framingTemplate={framingTemplate}
-                onChangeFraming={setFramingTemplate}
+                onChangeFraming={updateFramingDraft}
               />
             </HardwareChassis>
 

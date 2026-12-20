@@ -639,3 +639,62 @@
   flex-wrap: wrap;
   gap: 0.4rem;
 }
+
+.sv-framing-source-content {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.sv-framing-editor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sv-framing-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+}
+
+.sv-framing-box[data-active="false"] .sv-framing-handle {
+  opacity: 0.65;
+}
+
+.sv-reference-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  padding: 1rem;
+  text-align: center;
+  color: var(--cfg-muted, #9a9088);
+  font-size: .85rem;
+}
+.sv-reference-thumb-empty {
+  display: grid;
+  place-items: center;
+  min-height: 2.5rem;
+  color: var(--cfg-muted, #9a9088);
+  font-size: .72rem;
+}
+.sv-framing-seek-thumb:disabled { cursor: not-allowed; opacity: .55; }
+
+/* Keep the visible grips inside the image, including at exact source edges. */
+.sv-framing-handle[data-handle="nw"], .sv-framing-handle[data-handle="ne"], .sv-framing-handle[data-handle="n"] { top: 0; }
+.sv-framing-handle[data-handle="sw"], .sv-framing-handle[data-handle="se"], .sv-framing-handle[data-handle="s"] { bottom: 0; }
+.sv-framing-handle[data-handle="nw"], .sv-framing-handle[data-handle="sw"], .sv-framing-handle[data-handle="w"] { left: 0; }
+.sv-framing-handle[data-handle="ne"], .sv-framing-handle[data-handle="se"], .sv-framing-handle[data-handle="e"] { right: 0; }
+@media (pointer: coarse) {
+  .sv-framing-handle::after { width: 44px; height: 44px; }
+}

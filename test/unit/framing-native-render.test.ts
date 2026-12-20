@@ -48,19 +48,87 @@ function countBrightInBand(
 }
 
 describe("Native stacked framing, banner, captions, and tracking", () => {
+  it.skipIf(!nativeAvailable)("fits explicit slots using source display aspect without changing legacy crops", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-slot-sar-"));
+    try {
+      const sourcePath = join(dir, "wide-pixels.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i",
+        "color=blue:s=320x320:r=24:d=2,drawbox=x=120:y=0:w=80:h=320:color=red:t=fill,setsar=2",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath
+      ]);
+      const adapter = new NodeClipRenderAdapter({
+        resolveSource: async () => ({ path: sourcePath, durationSec: 2, inputFormat: "mov" })
+      });
+      const region = { id: "cam1", x: 0, y: 0, width: 1, height: 1 } as const;
+      for (const explicit of [false, true]) {
+        const result = await adapter.renderClip({
+          clipId: String(explicit), sourceId: "source", title: "Slot", startSec: 0, endSec: 1,
+          aspectRatio: "1:1", resolution: "720p", watermarked: false, captionCues: [], cropOffsetX: 0,
+          framing: { version: 1, layout: "single", tracking: "off", regions: [
+            explicit ? { ...region, fit: "slot" } : region
+          ] }
+        });
+        if (!result.ok) throw new Error(result.reason);
+        const file = join(dir, explicit ? "explicit.mp4" : "legacy.mp4");
+        await writeFile(file, result.mediaBytes);
+        const [red, , blue] = sampleRgb(file, 720, 720, 0.5, 220, 360);
+        expect(explicit ? red : blue).toBeGreaterThan(180);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it.skipIf(!nativeAvailable)("contains free single and stacked crops without losing source edges", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-free-framing-"));
+    try {
+      const sourcePath = join(dir, "source.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i",
+        "color=blue:s=320x180:r=24:d=2,drawbox=x=160:y=0:w=160:h=180:color=red:t=fill",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath
+      ]);
+      const adapter = new NodeClipRenderAdapter({
+        resolveSource: async () => ({ path: sourcePath, durationSec: 2, inputFormat: "mov" })
+      });
+      const cam1 = { id: "cam1", x: 0, y: 0, width: 0.5, height: 0.5, fit: "free" } as const;
+      const cam2 = { ...cam1, id: "cam2", x: 0.5 } as const;
+      for (const layout of ["single", "stacked"] as const) {
+        const result = await adapter.renderClip({
+          clipId: layout, sourceId: "source", title: "Free", startSec: 0, endSec: 1,
+          aspectRatio: "9:16", resolution: "720p", watermarked: false, captionCues: [], cropOffsetX: 0,
+          framing: { version: 1, layout, tracking: "off", regions: layout === "single" ? [cam1] : [cam1, cam2] }
+        });
+        if (!result.ok) throw new Error(result.reason);
+        const file = join(dir, `${layout}.mp4`);
+        await writeFile(file, result.mediaBytes);
+        expect(Math.max(...sampleRgb(file, 720, 1280, 0.5, 360, 10))).toBeLessThan(20);
+        if (layout === "stacked") {
+          expect(sampleRgb(file, 720, 1280, 0.5, 20, 320)[0]).toBeGreaterThan(180);
+          expect(sampleRgb(file, 720, 1280, 0.5, 20, 960)[2]).toBeGreaterThan(180);
+        } else {
+          expect(sampleRgb(file, 720, 1280, 0.5, 20, 640)[2]).toBeGreaterThan(180);
+        }
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it.skipIf(!nativeAvailable)(
     "renders Cam 2 on top, Cam 1 on bottom, seam banner, optional captions, and scene-cut warnings",
     async () => {
       const dir = await mkdtemp(join(tmpdir(), "virality-framing-native-"));
       try {
         // 3s source: first 1.5s is LEFT=BLUE (Cam 1) / RIGHT=RED (Cam 2),
-        // then hard cut to bright GREEN flash to trigger scene detection.
+        // then cut to WHITE: a luma change that exceeds the scene detector threshold.
         const sourcePath = join(dir, "two-cam.mp4");
         execFileSync("ffmpeg", [
           "-v", "error",
           "-f", "lavfi", "-i", "color=c=blue:s=640x720:r=24:d=1.5",
           "-f", "lavfi", "-i", "color=c=red:s=640x720:r=24:d=1.5",
-          "-f", "lavfi", "-i", "color=c=green:s=1280x720:r=24:d=1.5",
+          "-f", "lavfi", "-i", "color=c=white:s=1280x720:r=24:d=1.5",
           "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=3",
           "-filter_complex", "[0:v][1:v]hstack=inputs=2[first];[first][2:v]concat=n=2:v=1:a=0[v]",
           "-map", "[v]", "-map", "3:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
