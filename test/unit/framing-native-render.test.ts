@@ -48,6 +48,71 @@ function countBrightInBand(
 }
 
 describe("Native stacked framing, banner, captions, and tracking", () => {
+  it.skipIf(!nativeAvailable)("renders a moving muted bottom loop with the selected panel ratio and preserves source audio", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "virality-background-"));
+    try {
+      const sourcePath = join(dir, "speaker.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=24:d=8",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=8",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", sourcePath
+      ]);
+      const adapter = new NodeClipRenderAdapter({
+        resolveSource: async () => ({ path: sourcePath, durationSec: 8, inputFormat: "mov" })
+      });
+      const probe = (file: string) => JSON.parse(execFileSync("ffprobe", [
+        "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file
+      ], { encoding: "utf8" })) as {
+        format: { duration: string }; streams: { codec_type: string; width?: number; height?: number }[];
+      };
+      const audio = (file: string) => execFileSync("ffmpeg", [
+        "-v", "error", "-ss", "6", "-i", file, "-t", "0.10", "-vn",
+        "-ar", "8000", "-ac", "1", "-f", "s16le", "pipe:1"
+      ]);
+      const baseline = {
+        clipId: "baseline", sourceId: "source", title: "Speaker", startSec: 0, endSec: 7,
+        aspectRatio: "9:16" as const, resolution: "720p" as const, watermarked: false,
+        captionCues: [], cropOffsetX: 0
+      };
+      const render = async (file: string, input: Parameters<typeof adapter.renderClip>[0]) => {
+        const result = await adapter.renderClip(input);
+        if (!result.ok) throw new Error(result.reason);
+        await writeFile(file, result.mediaBytes);
+      };
+      const baselineFile = join(dir, "source-only.mp4");
+      const splitFile = join(dir, "split.mp4");
+      await render(baselineFile, baseline);
+      const split = {
+        ...baseline, clipId: "split",
+        background: { preset: "kinetic_abstract" as const, ratio: "60:40" as const },
+        captionCues: [{ startSec: 0.1, endSec: 0.9, text: "SPEAKER CAPTION" }]
+      };
+      await render(splitFile, split);
+      expect(probe(splitFile).streams).toEqual([{ codec_type: "video", width: 720, height: 1280 }, { codec_type: "audio" }]);
+      expect(Number(probe(splitFile).format.duration)).toBeCloseTo(7, 1);
+      expect(audio(splitFile)).toEqual(audio(baselineFile));
+      expect(countBrightInBand(splitFile, 720, 1280, 0.5, 0.50, 0.58)).toBeGreaterThan(150);
+      const top = sampleRgb(splitFile, 720, 1280, 1, 360, 750);
+      const bottomFirst = sampleRgb(splitFile, 720, 1280, 1, 360, 800);
+      const bottomFrame = (at: number) => execFileSync("ffmpeg", [
+        "-v", "error", "-ss", String(at), "-i", splitFile, "-frames:v", "1", "-an",
+        "-vf", "crop=720:512:0:768,scale=48:32", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"
+      ]);
+      expect(top[0]).toBeGreaterThan(200);
+      expect(bottomFirst).not.toEqual(top);
+      // Both samples are after the bundled five-second movie's first iteration.
+      const a = bottomFrame(5.5);
+      const b = bottomFrame(6.5);
+      const changedPixels = a.reduce((count, v, index) => count + Number(Math.abs(v - b[index]!) > 8), 0);
+      expect(changedPixels).toBeGreaterThan(30);
+      expect(sampleRgb(baselineFile, 720, 1280, 6.5, 360, 800)[0]).toBeGreaterThan(200);
+      const invalid = { ...split, background: { ...split.background, preset: "../source" as never } };
+      expect(await adapter.renderClip(invalid)).toMatchObject({ ok: false, retryable: false });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it.skipIf(!nativeAvailable)("fits explicit slots using source display aspect without changing legacy crops", async () => {
     const dir = await mkdtemp(join(tmpdir(), "virality-slot-sar-"));
     try {

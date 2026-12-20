@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import { readFile, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { backgroundLayoutSchema } from "./background-layout.js";
 
 import {
   framingTemplateSchema,
@@ -152,6 +155,7 @@ export function asAss(
     bannerLines?: readonly string[];
     isStacked?: boolean;
     seamY?: number;
+    speakerPaneHeight?: number;
   }
 ): string {
   const captionEnabled = options?.captionEnabled !== false;
@@ -187,7 +191,9 @@ export function asAss(
   const fontSize = Math.round(shortEdge * (minimal ? 0.043 : 0.055));
   const bannerFontSize = Math.round(shortEdge * 0.044);
   const margin = Math.round(shortEdge * 0.065);
-  const captionMarginV = isStacked ? Math.round(height * 0.08) : margin;
+  const captionMarginV = options?.speakerPaneHeight !== undefined
+    ? height - options.speakerPaneHeight + Math.round(height * 0.04)
+    : isStacked ? Math.round(height * 0.08) : margin;
   const watermarkSize = Math.round(shortEdge * 0.037);
   const lines = [
     "[Script Info]", "ScriptType: v4.00+", `PlayResX: ${width}`, `PlayResY: ${height}`,
@@ -333,7 +339,15 @@ export class NodeClipRenderAdapter implements RenderPort {
       if (is4k && (!this.supports4k || input.watermarked || duration > 60)) {
         return { ok: false, retryable: false, reason: "4K is available for clean exports up to 60 seconds on an enabled native worker." };
       }
-      const [width, height] = dimensions(input.aspectRatio, input.resolution);
+      const background = input.background === undefined ? undefined : backgroundLayoutSchema.safeParse(input.background);
+      if (background && !background.success) {
+        return { ok: false, retryable: false, reason: "Invalid background loop or split ratio." };
+      }
+      const layout = background?.data;
+      const backgroundPath = layout
+        ? fileURLToPath(new URL(`../../client/assets/backgrounds/${layout.preset}.mp4`, import.meta.url))
+        : undefined;
+      const [width, height] = dimensions(layout ? "9:16" : input.aspectRatio, input.resolution);
       if (is4k && process.platform === "linux") {
         slot = await acquireNative4kSlot(this.options.maxConcurrent4k ?? 1, signal, this.options.host4kRoot);
       }
@@ -388,8 +402,9 @@ export class NodeClipRenderAdapter implements RenderPort {
         }
         validatedFraming = parsedFraming.data;
       }
-      const isStacked = validatedFraming?.layout === "stacked";
-      const topH = Math.floor(height / 4) * 2;
+      const isStacked = !layout && validatedFraming?.layout === "stacked";
+      const topShare = layout?.ratio === "70:30" ? 0.7 : layout?.ratio === "60:40" ? 0.6 : 0.5;
+      const topH = Math.round(height * topShare / 2) * 2;
       const bottomH = height - topH;
       const bannerLines = isStacked && input.bannerEnabled
         ? truncateBannerToTwoLines(input.bannerText)
@@ -402,7 +417,8 @@ export class NodeClipRenderAdapter implements RenderPort {
             captionEnabled,
             bannerLines,
             isStacked,
-            seamY: topH
+            seamY: topH,
+            speakerPaneHeight: layout ? topH : undefined
           }), { mode: 0o600 });
       }
       const offset = Number.isFinite(input.cropOffsetX) ? Math.max(-50, Math.min(50, input.cropOffsetX)) : 0;
@@ -413,7 +429,16 @@ export class NodeClipRenderAdapter implements RenderPort {
       const ffmpegExe = this.options.ffmpegPath ?? "ffmpeg";
 
       const filterArgs: string[] = [];
-      if (isStacked && validatedFraming) {
+      if (layout) {
+        const cam1 = validatedFraming && getCameraRegion(validatedFraming, "cam1");
+        const wholeFrame: CameraRegion = { id: "cam1", x: 0, y: 0, width: 1, height: 1, fit: "slot" };
+        const complex = [
+          `[${videoStreamIndex}]fps=30,${regionSlotFilter(cam1 ?? wholeFrame, width, topH)}[top]`,
+          `[1:V:0]fps=30,${regionSlotFilter(wholeFrame, width, bottomH)}[bottom]`,
+          `[top][bottom]vstack=inputs=2:shortest=1${useAss ? ",ass=captions.ass" : ""}[outv]`
+        ].join(";");
+        filterArgs.push("-filter_complex_threads", threads, "-filter_complex", complex, "-map", "[outv]");
+      } else if (isStacked && validatedFraming) {
         // Cam 2 is ALWAYS on top; Cam 1 is ALWAYS on bottom.
         const cam2 = getCameraRegion(validatedFraming, "cam2")!;
         const cam1 = getCameraRegion(validatedFraming, "cam1")!;
@@ -456,6 +481,8 @@ export class NodeClipRenderAdapter implements RenderPort {
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
+        ...(backgroundPath ? ["-stream_loop", "-1", "-threads", "1", "-protocol_whitelist", "file",
+          "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-i", backgroundPath] : []),
         ...filterArgs, "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
         "-t", duration.toFixed(6),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22",

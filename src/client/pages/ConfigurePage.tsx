@@ -9,7 +9,6 @@ import {
   CLIP_TYPE_LABELS,
   QUALITY_MODES,
   QUALITY_MODE_LABELS,
-  SPLIT_RATIOS,
   SPLIT_SCREEN_PRESETS,
   SUPPORTED_LANGUAGES,
   type AspectRatio,
@@ -180,7 +179,7 @@ export function ConfigurePage({
     session?.trial.isTrialUser ? FREE_TRIAL_LIMITS.maxClipsPerRun : 20
   );
   const [splitScreenEnabled, setSplitScreenEnabled] = useState<boolean>(
-    ws?.splitScreenEnabled ?? false
+    Boolean(ws?.splitScreenEnabled && ws.aspectRatio === "9:16")
   );
   const [splitScreenPreset, setSplitScreenPreset] = useState<string>(
     ws?.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id
@@ -215,7 +214,7 @@ export function ConfigurePage({
     setSmartReframing(ws.smartReframing);
     setAiMusic(ws.aiMusic);
     setCaptionStyle(ws.captionStyle);
-    setSplitScreenEnabled(ws.splitScreenEnabled);
+    setSplitScreenEnabled(ws.splitScreenEnabled && ws.aspectRatio === "9:16" && framingTemplate.layout === "single");
     setSplitScreenPreset(ws.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
     setSplitRatio(ws.splitRatio);
   }, [ws]);
@@ -257,7 +256,7 @@ export function ConfigurePage({
     if (result.config.requestedClipCount) {
       setRequestedClipCount(result.config.requestedClipCount);
     }
-    setSplitScreenEnabled(result.config.splitScreenEnabled);
+    setSplitScreenEnabled(result.config.splitScreenEnabled && result.config.aspectRatio === "9:16" && template.layout === "single");
     setSplitScreenPreset(result.config.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
     setSplitRatio(result.config.splitRatio);
     setYoutubeFailure(null);
@@ -697,7 +696,7 @@ export function ConfigurePage({
       setSmartReframing(ws.smartReframing);
       setAiMusic(ws.aiMusic);
       setCaptionStyle(ws.captionStyle);
-      setSplitScreenEnabled(ws.splitScreenEnabled);
+      setSplitScreenEnabled(ws.splitScreenEnabled && ws.aspectRatio === "9:16" && framingTemplate.layout === "single");
       setSplitScreenPreset(ws.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
       setSplitRatio(ws.splitRatio);
       setSavedNotice(`Reset settings to workspace "${ws.name}" defaults.`);
@@ -718,7 +717,7 @@ export function ConfigurePage({
     setSmartReframing(preset.config.smartReframing);
     setAiMusic(preset.config.aiMusic);
     setCaptionStyle(preset.config.captionStyle);
-    setSplitScreenEnabled(preset.config.splitScreenEnabled);
+    setSplitScreenEnabled(preset.config.splitScreenEnabled && preset.config.aspectRatio === "9:16" && framingTemplate.layout === "single");
     setSplitScreenPreset(preset.config.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
     setSplitRatio(preset.config.splitRatio);
     setSavedNotice(`Applied named preset "${preset.name}".`);
@@ -1251,12 +1250,24 @@ export function ConfigurePage({
           captionEnabled={captionEnabled}
           captionStyle={captionStyle}
           bannerEnabled={bannerEnabled}
+          background={{
+            enabled: splitScreenEnabled,
+            preset: splitScreenPreset,
+            ratio: splitRatio,
+            onChangeEnabled: (enabled) => {
+              if (enabled) setAspectRatio("9:16");
+              setSplitScreenEnabled(enabled);
+            },
+            onChangePreset: setSplitScreenPreset,
+            onChangeRatio: setSplitRatio
+          }}
           fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
           primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
           accentColor={activePreset?.config.accentColor ?? ws.accentColor}
           bannerSampleText={loadedSource?.title ?? undefined}
           onChangeFraming={(next) => {
             updateFramingDraft(next);
+            if (next.layout === "stacked") setSplitScreenEnabled(false);
             if (next.layout === "single" && bannerEnabled) {
               setBannerEnabled(false);
             }
@@ -1279,6 +1290,7 @@ export function ConfigurePage({
             <HardwareChassis as="section" className="sv-card-pad sv-stack-sm sv-dashboard-panel">
               <FramingBoundsControls
                 aspectRatio={aspectRatio}
+                backgroundRatio={splitScreenEnabled ? splitRatio : undefined}
                 disabled={!loadedSource || readyReferenceSource !== loadedSource.id}
                 framingTemplate={framingTemplate}
                 onChangeFraming={updateFramingDraft}
@@ -1489,14 +1501,16 @@ export function ConfigurePage({
                   </Select>
                 </Field>
 
-                <Field htmlFor="configure-aspect-ratio" label="Aspect ratio">
+                <Field htmlFor="configure-aspect-ratio" label="Aspect ratio"
+                  hint={splitScreenEnabled ? "Background split uses 9:16." : undefined}>
                   <Select
                     id="configure-aspect-ratio"
                     aria-label="2. Aspect ratio"
+                    disabled={splitScreenEnabled}
                     value={aspectRatio}
                     onChange={(event) => {
                       const next = event.target.value;
-                      if (isAspectRatio(next)) {
+                      if (!splitScreenEnabled && isAspectRatio(next)) {
                         setAspectRatio(next);
                       }
                     }}
@@ -1601,57 +1615,6 @@ export function ConfigurePage({
               </div>
             </HardwareChassis>
 
-            <HardwareChassis
-              as="section"
-              className="sv-card-pad sv-stack-sm sv-dashboard-panel"
-              data-testid="configure-background-video-section"
-            >
-              <Typography as="h3" variant="title-md" tone="default">
-                Background video preset (separate from Two cams)
-              </Typography>
-              <Switch
-                label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
-                checked={splitScreenEnabled}
-                onChange={(event) => setSplitScreenEnabled(event.target.checked)}
-              />
-              {splitScreenEnabled ? (
-                <RecessedWell
-                  className="sv-well-pad sv-stack-md"
-                  data-testid="split-screen-preset-controls"
-                >
-                  <Field htmlFor="configure-split-preset" label="Split-screen preset">
-                    <Select
-                      id="configure-split-preset"
-                      value={splitScreenPreset}
-                      onChange={(event) => setSplitScreenPreset(event.target.value)}
-                    >
-                      {SPLIT_SCREEN_PRESETS.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field htmlFor="configure-split-ratio" label="Split ratio">
-                    <Select
-                      id="configure-split-ratio"
-                      value={splitRatio}
-                      onChange={(event) => setSplitRatio(event.target.value)}
-                    >
-                      {SPLIT_RATIOS.map((ratio) => (
-                        <option key={ratio} value={ratio}>
-                          {ratio}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </RecessedWell>
-              ) : (
-                <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                  Adds an optional decorative background loop. This does not change One cam / Two cams speaker framing.
-                </Typography>
-              )}
-            </HardwareChassis>
 
             <HardwareChassis
               as="section"

@@ -1,3 +1,4 @@
+import { canSaveBackgroundLayout, readBackgroundLayout } from "../adapters/background-layout.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -980,7 +981,19 @@ export class SourceService {
     const nextPrimaryColor = input.patch.primaryColor?.trim() || workspace.primaryColor;
     const nextAccentColor = input.patch.accentColor?.trim() || workspace.accentColor;
 
+    if (input.patch.splitScreenEnabled &&
+      (input.patch.aspectRatio !== "9:16" || nextFramingTemplate.layout === "stacked" ||
+        !canSaveBackgroundLayout(input.patch.splitScreenPreset, input.patch.splitRatio))) {
+      throw new AppError(400, "INVALID_BACKGROUND_LAYOUT",
+        "Choose a supported background loop and ratio with one camera and a 9:16 export.");
+    }
+    const previousBackground = readBackgroundLayout(previousConfig);
+    const nextBackground = readBackgroundLayout(input.patch);
+    const backgroundChanged = previousBackground?.preset !== nextBackground?.preset ||
+      previousBackground?.ratio !== nextBackground?.ratio;
+
     const framingChanged =
+      backgroundChanged ||
       !framingTemplatesEqual(previousConfig.framingTemplate, nextFramingTemplate, false) ||
       (previousConfig.captionEnabled ?? true) !== nextCaptionEnabled ||
       (previousConfig.bannerEnabled ?? false) !== nextBannerEnabled ||
@@ -1014,7 +1027,7 @@ export class SourceService {
       accentColor: nextAccentColor,
       splitScreenEnabled: input.patch.splitScreenEnabled,
       splitScreenPreset: input.patch.splitScreenEnabled
-        ? input.patch.splitScreenPreset
+        ? (nextBackground?.preset ?? null)
         : null,
       splitRatio: input.patch.splitRatio || workspace.splitRatio,
       framingTemplate: nextFramingTemplate,
@@ -1069,6 +1082,7 @@ export class SourceService {
       nextConfig.aiMusic !== workspace.aiMusic ||
       nextConfig.captionStyle !== workspace.captionStyle ||
       nextConfig.splitScreenEnabled !== workspace.splitScreenEnabled ||
+      nextConfig.splitScreenPreset !== workspace.splitScreenPreset ||
       nextConfig.splitRatio !== workspace.splitRatio;
 
     if (configDiffersFromWorkspace) {

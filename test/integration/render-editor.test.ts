@@ -74,6 +74,56 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
     // Harness instantiated per test to allow custom RenderPort injection where needed
   });
 
+  it("snapshots the background across retries and applies new project settings on rerender", async () => {
+    const base = new StubRenderAdapter();
+    const calls: Array<RenderClipInput["background"]> = [];
+    let fail = true;
+    harness = await createPgAppHarness({
+      render: { renderClip: async (input) => {
+        calls.push(input.background);
+        return fail ? { ok: false, reason: "Test failure", retryable: false } : base.renderClip(input);
+      } }
+    });
+    const owner = await bootstrapPgOwner(harness, "background-layout@example.com");
+    await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
+    const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
+    const { app } = harness.instance;
+    const headers = { ...owner.headers, "content-type": "application/json" };
+    const path = `/api/projects/${projectId}`;
+    const { config } = (await (await app.request(path, { headers })).json()) as { config: Record<string, unknown> };
+    const putLayout = (splitScreenPreset: string, splitRatio: string, aspectRatio = "9:16") =>
+      app.request(path + "/config", {
+        method: "PUT", headers, body: JSON.stringify({
+          ...config, aspectRatio, splitScreenEnabled: true, splitScreenPreset, splitRatio
+        })
+      });
+    expect((await putLayout("../fake", "60:40")).status).toBe(400);
+    expect((await putLayout("runner_loop", "99:01")).status).toBe(400);
+    expect((await putLayout("runner_loop", "60:40", "16:9")).status).toBe(400);
+    expect((await putLayout("runner_loop", "60:40")).status).toBe(200);
+
+    expect((await app.request(path + "/render", {
+      method: "POST", headers, body: JSON.stringify({ momentIds: [momentIds[0]] })
+    })).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    const { clips } = (await (await app.request(path + "/clips", { headers })).json()) as {
+      clips: { id: string; renderStatus: string }[];
+    };
+    expect(clips[0]?.renderStatus).toBe("failed");
+    expect(calls).toEqual([{ preset: "runner_loop", ratio: "60:40" }]);
+
+    expect((await putLayout("asmr_motion", "70:30")).status).toBe(200);
+    fail = false;
+    const clipPath = `/api/clips/${clips[0]!.id}`;
+    expect((await app.request(clipPath + "/retry", { method: "POST", headers })).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    expect(calls.at(-1)).toEqual({ preset: "runner_loop", ratio: "60:40" });
+
+    expect((await app.request(clipPath + "/rerender", { method: "POST", headers })).status).toBe(202);
+    await harness.instance.waitForBackgroundTasks();
+    expect(calls.at(-1)).toEqual({ preset: "asmr_motion", ratio: "70:30" });
+  });
+
   it("renders selected moments progressively so completed clips appear immediately while slower clips are still rendering", async () => {
     const baseRender = new StubRenderAdapter();
     const slowClipGate = createDeferred<void>();

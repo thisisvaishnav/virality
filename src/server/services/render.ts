@@ -1,12 +1,13 @@
+import { backgroundLayoutSchema, readBackgroundLayout } from "../adapters/background-layout.js";
 import { clipMetadataColumns } from "../db/clip-metadata-query.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   defaultFramingTemplate,
   framingTemplateSchema,
+  framingRenderSnapshotSchema,
   normalizeBannerText,
   normalizeFramingTemplate,
-  type FramingRenderSnapshot,
   type FramingTemplateV1
 } from "../../shared/framing.js";
 import {
@@ -44,6 +45,18 @@ import type { LedgerService } from "./ledger.js";
 import type { SourceService } from "./source.js";
 import type { TrialService } from "./trial.js";
 import type { WorkspaceService } from "./workspace.js";
+
+const renderSnapshotSchema = framingRenderSnapshotSchema.extend({
+  background: backgroundLayoutSchema.optional()
+});
+type FramingRenderSnapshot = z.infer<typeof renderSnapshotSchema>;
+
+function readRenderSnapshot(raw: unknown): FramingRenderSnapshot | undefined {
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return undefined; }
+  }
+  return renderSnapshotSchema.safeParse(raw).data;
+}
 
 const renderCountRowSchema = z.object({
   pending_cnt: z.coerce.number().nullable(),
@@ -141,7 +154,10 @@ function renderKey(source: string, account: string, workspace: string, language:
           framingSnapshot.framing.regions.map((r) => [r.id, r.x, r.y, r.width, r.height]),
           framingSnapshot.captionEnabled,
           framingSnapshot.bannerEnabled,
-          framingSnapshot.bannerText
+          framingSnapshot.bannerText,
+          ...(framingSnapshot.background
+            ? [framingSnapshot.background, framingSnapshot.framing.regions.find((r) => r.id === "cam1")?.fit ?? null]
+            : [])
         ]
       : null
   ])).digest("hex");
@@ -230,7 +246,7 @@ export class RenderService {
       if (!project) continue;
       await this.executeClipRender({
         clipId: row.clip_id, userId: row.user_id, sourceId: project.sourceId, renderRevision: row.render_revision,
-        aspectRatio: project.aspectRatio, allowAutoRetry: true,
+        aspectRatio: project.aspectRatio, allowAutoRetry: true, framingSnapshot: project.framingSnapshot,
         youtubeSource: this.describeYouTubeSource(project.source, project.language)
       });
     }
@@ -334,6 +350,7 @@ export class RenderService {
     aspectRatio: AspectRatio;
     projectConfig: Awaited<ReturnType<SourceService["getProjectDetails"]>>["config"];
     projectUserId: string;
+    framingSnapshot?: FramingRenderSnapshot;
   }> {
     if (!isUuid(clipId) || !isUuid(userId)) {
       throw new AppError(404, "CLIP_NOT_FOUND", "Clip not found.");
@@ -367,7 +384,8 @@ export class RenderService {
       language: details.config.language,
       aspectRatio: details.config.aspectRatio,
       projectConfig: details.config,
-      projectUserId: row.owner_user_id
+      projectUserId: row.owner_user_id,
+      framingSnapshot: readRenderSnapshot(row.framing_snapshot)
     };
   }
 
@@ -430,7 +448,8 @@ export class RenderService {
                 framing: snapshot.framing,
                 captionEnabled: snapshot.captionEnabled,
                 bannerEnabled: snapshot.bannerEnabled,
-                bannerText: snapshot.bannerText
+                bannerText: snapshot.bannerText,
+                background: snapshot.background
               }
             : {}),
           ...(input.youtubeSource ? { youtubeSource: input.youtubeSource } : {}),
@@ -809,7 +828,8 @@ export class RenderService {
           captionEnabled: projectCaptionEnabled,
           bannerEnabled,
           bannerText,
-          framingRevision: projectFramingRevision
+          framingRevision: projectFramingRevision,
+          background: readBackgroundLayout(details.config)
         };
         const key = renderKey(details.source.id, input.userId, details.project.workspaceId, details.config.language, {
           startSec, endSec, resolution, watermarked, aspectRatio: details.config.aspectRatio,
@@ -999,7 +1019,8 @@ export class RenderService {
       captionEnabled: nextCaptionEnabled,
       bannerEnabled: nextBannerEnabled,
       bannerText: nextBannerEnabled ? nextBannerText : null,
-      framingRevision: nextFramingRevision
+      framingRevision: nextFramingRevision,
+      background: readBackgroundLayout(projectConfig)
     };
 
     const tier = await this.resolveOutputTierForUser(projectUserId);
@@ -1104,7 +1125,8 @@ export class RenderService {
       captionEnabled: projectConfig.captionEnabled ?? true,
       bannerEnabled,
       bannerText,
-      framingRevision
+      framingRevision,
+      background: readBackgroundLayout(projectConfig)
     };
     const nextAppearance: ClipAppearanceDto = {
       captionStyle: projectConfig.captionStyle,
@@ -1153,7 +1175,7 @@ export class RenderService {
   }
 
   async retryClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
-    const { clip, sourceId, source, language, aspectRatio } = await this.getOwnedClipContext(clipId, userId);
+    const { clip, sourceId, source, language, aspectRatio, framingSnapshot } = await this.getOwnedClipContext(clipId, userId);
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
     if (clip.resolution === "2160p") {
       await this.trial.assertDownloadOptionAllowed({ userId, requestedResolution: "2160p" });
@@ -1174,7 +1196,7 @@ export class RenderService {
       RETURNING id
     `;
 
-    const retrySnapshot: FramingRenderSnapshot | undefined = clip.effectiveFraming
+    const retrySnapshot: FramingRenderSnapshot | undefined = framingSnapshot ?? (clip.effectiveFraming
       ? {
           framing: clip.effectiveFraming,
           captionEnabled: clip.captionEnabled ?? true,
@@ -1182,7 +1204,7 @@ export class RenderService {
           bannerText: clip.bannerText ?? null,
           framingRevision: clip.framingRevision ?? 1
         }
-      : undefined;
+      : undefined);
 
     if (claimed) {
       this.scheduleClipRender({
