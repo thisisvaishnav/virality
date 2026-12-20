@@ -122,7 +122,7 @@ export function ClipEditorPanel({
         : {
             startSec,
             endSec,
-            cropOffsetX,
+            ...(clip.appearance.composition ? {} : { cropOffsetX }),
             captionCues: cues,
             appearance: {
               captionStyle,
@@ -227,7 +227,7 @@ export function ClipEditorPanel({
                 {clip.watermarked ? "Virality Trial · 720p" : `${clip.resolution} Clean`}
               </SkeuoBadge>
               <Typography variant="label-sm" tone="muted" tabularNums>
-                Crop X: {cropOffsetX > 0 ? `+${cropOffsetX}%` : `${cropOffsetX}%`}
+                {clip.appearance.composition ? "Fixed layout" : `Crop X: ${cropOffsetX > 0 ? "+" : ""}${cropOffsetX}%`}
               </Typography>
             </div>
 
@@ -386,7 +386,7 @@ export function ClipEditorPanel({
           </fieldset>
 
           {/* 3. Crop / Reframing */}
-          <fieldset
+          {clip.appearance.composition ? null : <fieldset
             className={`skeuo-well sv-well-pad sv-stack-sm sv-editor-fieldset ${
               isFreeTrialPlan ? "sv-editor-section-locked" : ""
             }`}
@@ -433,7 +433,7 @@ export function ClipEditorPanel({
                 </SkeuoButton>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
           {/* 4. Lightweight Appearance */}
           <fieldset

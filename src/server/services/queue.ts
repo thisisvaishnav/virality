@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
@@ -137,6 +138,7 @@ export class QueueService {
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTimerResolve: (() => void) | null = null;
   private onAnalysisCompleted?: (input: {
+    jobId: string;
     projectId: string;
     userId: string;
     workspaceId: string;
@@ -172,6 +174,7 @@ export class QueueService {
 
   setOnAnalysisCompleted(
     handler: (input: {
+      jobId: string;
       projectId: string;
       userId: string;
       workspaceId: string;
@@ -653,7 +656,7 @@ export class QueueService {
       });
       if (this.analysisService.usesStagedYouTubeAudio(context.source.kind)) {
         const snapshot = unwrapJson(raw.config) as Record<string, unknown> | null;
-        if (!snapshot || Object.entries(context.config).some(([key, value]) => snapshot[key] !== value)) {
+        if (!snapshot || Object.entries(context.config).some(([key, value]) => !isDeepStrictEqual(snapshot[key], value))) {
           throw new Error("The clip settings changed before analysis started. Start a new analysis with the current settings.");
         }
       }
@@ -764,6 +767,7 @@ export class QueueService {
 
       if (this.analysisService.usesStagedYouTubeTranscript(context.source.kind)) return;
       await this.onAnalysisCompleted?.({
+        jobId: job.id,
         projectId: context.project.id,
         userId: context.project.userId,
         workspaceId: context.project.workspaceId,

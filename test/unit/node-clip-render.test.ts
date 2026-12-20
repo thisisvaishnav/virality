@@ -70,6 +70,49 @@ function brightPixels(
 }
 
 describe("Node clip rendering", () => {
+  it.skipIf(!nativeAvailable)("renders independent source crops and preserves the full frame when selected", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "virality-layout-"));
+    try {
+      const source = join(directory, "source.mp4");
+      execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=24,drawbox=x=160:y=0:w=160:h=180:color=blue:t=fill",
+        "-f", "lavfi", "-i", "sine=frequency=1000", "-t", "4", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", source
+      ]);
+      const adapter = new NodeClipRenderAdapter({ resolveSource: async () => ({ path: source, durationSec: 4, inputFormat: "mov" }) });
+      const sample = (file: string, x: number, y: number, at: number) => execFileSync("ffmpeg", [
+        "-v", "error", "-ss", String(at), "-i", file, "-frames:v", "1", "-an",
+        "-vf", `crop=16:16:${x}:${y},scale=1:1,format=rgb24`, "-threads:v", "1", "-f", "rawvideo", "pipe:1"
+      ]);
+      const base = { ...renderInput, captionCues: [], watermarked: false };
+      const splitLayout = {
+        mode: "top-bottom" as const,
+        top: { x: 0.5, y: 0, width: 0.5, height: 0.79 },
+        bottom: { x: 0, y: 0, width: 0.5, height: 0.79 }
+      };
+      const splitRequest = { ...base, clipLayout: splitLayout };
+      const split = await adapter.renderClip(splitRequest);
+      if (!split.ok) throw new Error(split.reason);
+      const splitFile = join(directory, "split.mp4");
+      await writeFile(splitFile, split.mediaBytes);
+      expect(inspect(splitFile).streams.map((s) => s.codec_name)).toEqual(["h264", "aac"]);
+      for (const at of [0.25, 1.5]) {
+        expect(sample(splitFile, 350, 300, at)[2]).toBeGreaterThan(200);
+        expect(sample(splitFile, 350, 950, at)[0]).toBeGreaterThan(200);
+      }
+      const fullLayout = { mode: "full-frame" as const };
+      const fullRequest = { ...base, clipLayout: fullLayout };
+      const full = await adapter.renderClip(fullRequest);
+      if (!full.ok) throw new Error(full.reason);
+      const fullFile = join(directory, "full.mp4");
+      await writeFile(fullFile, full.mediaBytes);
+      expect(sample(fullFile, 10, 630, 0.25)[0]).toBeGreaterThan(200);
+      expect(sample(fullFile, 690, 630, 0.25)[2]).toBeGreaterThan(200);
+      expect(Math.max(...sample(fullFile, 350, 10, 0.25))).toBeLessThan(20);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("chooses the highest frame dimensions within the bound rather than the first track", () => {
     const low = { index: 0, width: 854, height: 480, disposition: { default: 1 } };
     const high = { index: 2, width: 7680, height: 4320 };

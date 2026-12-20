@@ -26,6 +26,8 @@ import {
 } from "../../shared/types.js";
 import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
+import type { ClipLayout } from "../../shared/clip-layout.js";
+import { ClipLayoutPicker } from "../components/ClipLayoutPicker.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
 import { LookPreview } from "../components/LookPreview.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
@@ -114,6 +116,28 @@ export function ConfigurePage({
 
   const [sourceUrl, setSourceUrl] = useState(session?.pendingSource?.url ?? "");
   const [loadedSource, setLoadedSource] = useState<SourceDto | null>(null);
+  const [clipLayout, setClipLayout] = useState<ClipLayout>({ mode: "full-frame" });
+  const [referenceFile, setReferenceFile] = useState<{ sourceId: string; file: File }>();
+  const [reference, setReference] = useState<{ sourceId: string; url: string }>();
+  const [referenceReady, setReferenceReady] = useState(false);
+  const referenceImageUrl = reference?.sourceId === loadedSource?.id ? reference?.url : undefined;
+  useEffect(() => {
+    if (!referenceFile || referenceFile.sourceId !== loadedSource?.id) return;
+    let active = true;
+    let url: string | undefined;
+    void import("../lib/source-reference-frame.js")
+      .then(({ readSourceReferenceFrame }) => active ? readSourceReferenceFrame(referenceFile.file) : undefined)
+      .then(blob => {
+        if (!active || !blob) return;
+        url = URL.createObjectURL(blob);
+        setReference({ sourceId: referenceFile.sourceId, url });
+      })
+      .catch(() => { /* Full frame remains available if a still cannot be decoded. */ });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [referenceFile, loadedSource?.id]);
   const [loadedProject, setLoadedProject] = useState<ProjectDto | null>(null);
   const [balance, setBalance] = useState<BalanceSummaryDto | null>(null);
   const [costPreview, setCostPreview] = useState<CostPreviewDto | null>(null);
@@ -204,6 +228,10 @@ export function ConfigurePage({
   }, [ws]);
 
   const applyIngestResult = (result: SourceIngestResultDto) => {
+    if (loadedSource?.id !== result.source.id) {
+      setReferenceReady(false);
+      setClipLayout(result.config.clipLayout ?? { mode: "full-frame" });
+    }
     setLoadedSource(result.source);
     setLoadedProject(result.project);
     if (result.source.youtubeUrl) {
@@ -407,6 +435,7 @@ export function ConfigurePage({
         resumePending: Boolean(session.pendingSource)
       });
       applyIngestResult(result);
+      setReferenceFile({ sourceId: result.source.id, file: upload });
       setSelectedUpload(null);
       if (window) setWindowFile(null);
       setUploadHandoff(false);
@@ -482,6 +511,7 @@ export function ConfigurePage({
       splitScreenEnabled,
       splitScreenPreset: splitScreenEnabled ? splitScreenPreset : null,
       splitRatio,
+      clipLayout,
       resumePending: Boolean(session.pendingSource)
     });
 
@@ -527,7 +557,11 @@ export function ConfigurePage({
 
   const canGenerateMedia = !mediaUnavailable && (!youtubeUnavailable || loadedSource?.kind === "upload");
   const handleGenerateClips = async () => {
-    if (!canGenerateMedia || analysisInFlight.current) return;
+    if (!canGenerateMedia || analysisInFlight.current || uploadingFile || loadingSource || loadingProject) return;
+    if (clipLayout.mode === "top-bottom" && (!referenceImageUrl || !referenceReady)) {
+      setSaveError("A source reference frame is needed for Top + bottom. Use Full frame or upload the original.");
+      return;
+    }
     setSaveError(null);
     setSavedNotice(null);
     if (!loadedProject && !sourceUrl.trim()) {
@@ -1519,6 +1553,19 @@ export function ConfigurePage({
               </Banner>
             ) : null}
 
+            {loadedSource || sourceUrl.trim() ? (
+              <HardwareChassis as="section" className="sv-card-pad" data-testid="configure-clip-layout">
+                <ClipLayoutPicker
+                  key={loadedSource?.id ?? "link"}
+                  layout={clipLayout}
+                  onChange={setClipLayout}
+                  aspectRatio={aspectRatio}
+                  referenceImageUrl={referenceImageUrl}
+                  onReferenceReady={setReferenceReady}
+                />
+              </HardwareChassis>
+            ) : null}
+
             <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
               <Typography variant="body-md" tone="muted" className="sv-text-sm">
                 Minutes are confirmed before analysis.
@@ -1529,7 +1576,8 @@ export function ConfigurePage({
                 size="md"
                 className="sv-studio-get-clips"
                 data-testid="generate-clips-btn"
-                disabled={savingConfig || generatingClips || !canGenerateMedia}
+                disabled={savingConfig || generatingClips || uploadingFile || loadingSource || loadingProject || !canGenerateMedia ||
+                  (clipLayout.mode === "top-bottom" && (!referenceImageUrl || !referenceReady))}
                 onClick={() => void handleGenerateClips()}
               >
                 <span>{generatingClips ? "Getting clips…" : "Get Clips"}</span>

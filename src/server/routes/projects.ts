@@ -1,3 +1,4 @@
+import { clipLayoutSchema } from "../../shared/clip-layout.js";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -77,6 +78,7 @@ const updateConfigBodySchema = z.object({
   splitScreenEnabled: z.boolean(),
   splitScreenPreset: z.string().nullable(),
   splitRatio: z.string().min(1),
+  clipLayout: clipLayoutSchema.optional(),
   resumePending: z.boolean().optional()
 });
 

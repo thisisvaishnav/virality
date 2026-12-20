@@ -276,7 +276,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     Boolean(stagedYouTube && render.authorizeYouTubeSource)
   );
   queue.setOnAnalysisCompleted(
-    async ({ projectId, userId, isTrial, qualifyingCount }) => {
+    async ({ jobId, projectId, userId, qualifyingCount }) => {
       if (!mediaGenerationAvailable || qualifyingCount === 0) {
         return;
       }
@@ -286,7 +286,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       await renderService.startRenderBatch({
         projectId,
         userId,
-        topN
+        topN,
+        jobId
       });
     }
   );

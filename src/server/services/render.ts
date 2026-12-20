@@ -1,3 +1,4 @@
+import { clipLayoutSchema } from "../../shared/clip-layout.js";
 import { clipMetadataColumns } from "../db/clip-metadata-query.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import {
   addDaysIso
 } from "../../shared/retention.js";
 import {
+  ASPECT_RATIOS,
   type AspectRatio,
   type ClipAppearanceDto,
   type ClipDto,
@@ -121,7 +123,8 @@ function renderKey(source: string, account: string, workspace: string, language:
     source, account, workspace, language, input.startSec, input.endSec, input.resolution,
     input.watermarked, input.aspectRatio, input.cropOffsetX,
     input.captionCues.map(({ startSec, endSec, text }) => [startSec, endSec, text]),
-    [appearance.captionStyle, appearance.fontFamily, appearance.primaryColor, appearance.accentColor]
+    [appearance.captionStyle, appearance.fontFamily, appearance.primaryColor, appearance.accentColor],
+    ...(appearance.composition ? [appearance.composition.layout] : [])
   ])).digest("hex");
 }
 
@@ -342,7 +345,7 @@ export class RenderService {
       sourceDurationSec: details.source.durationSec,
       source: details.source,
       language: details.config.language,
-      aspectRatio: details.config.aspectRatio,
+      aspectRatio: clip.appearance.composition?.aspectRatio ?? details.config.aspectRatio,
       projectUserId: row.owner_user_id
     };
   }
@@ -394,7 +397,8 @@ export class RenderService {
           title: clip.title,
           startSec: clip.startSec,
           endSec: clip.endSec,
-          aspectRatio: input.aspectRatio,
+          aspectRatio: clip.appearance.composition?.aspectRatio ?? input.aspectRatio,
+          clipLayout: clip.appearance.composition?.layout,
           resolution: clip.resolution,
           watermarked: clip.watermarked,
           captionCues: clip.captionCues,
@@ -614,6 +618,7 @@ export class RenderService {
     userId: string;
     momentIds?: string[];
     topN?: number;
+    jobId?: string;
     resolution?: "2160p";
   }): Promise<ProjectClipsResultDto> {
     await this.trial.assertProjectNotExpired(input.projectId, input.userId);
@@ -635,10 +640,11 @@ export class RenderService {
       throw new AppError(400, "CLIP_4K_LIMIT", "Select exactly one moment to export in 4K.");
     }
     const sql = requirePg(this.pg);
-    const latestJobRows = await sql<Array<{ id: string }>>`
-      SELECT id
+    const latestJobRows = await sql<Array<{ id: string; config: unknown }>>`
+      SELECT id, config
       FROM analysis_jobs
       WHERE project_id = ${input.projectId} AND account_id = ${input.userId}
+        AND (${input.jobId ?? null}::uuid IS NULL OR id = ${input.jobId ?? null}::uuid)
       ORDER BY created_at DESC, seq DESC
       LIMIT 1
     `;
@@ -651,6 +657,14 @@ export class RenderService {
         "Run moment analysis before rendering clips."
       );
     }
+
+    const snapshot = z.object({
+      aspectRatio: z.enum(ASPECT_RATIOS),
+      clipLayout: clipLayoutSchema.optional()
+    }).safeParse(latestJob.config);
+    const composition = snapshot.success && snapshot.data.clipLayout
+      ? { layout: snapshot.data.clipLayout, aspectRatio: snapshot.data.aspectRatio }
+      : undefined;
 
     const allMomentsRows = await sql`
       SELECT id, project_id, rank_order, start_sec, end_sec, summary,
@@ -754,9 +768,12 @@ export class RenderService {
         }
         const cues = edited?.captionCues ?? this.buildInitialCues(cachedCues, moment);
         const cropOffsetX = edited?.cropOffsetX ?? 0;
-        const appearance = edited?.appearance ?? defaultAppearance;
+        const appearance = edited?.appearance ?? {
+          ...defaultAppearance,
+          ...(composition ? { composition } : {})
+        };
         const key = renderKey(details.source.id, input.userId, details.project.workspaceId, details.config.language, {
-          startSec, endSec, resolution, watermarked, aspectRatio: details.config.aspectRatio,
+          startSec, endSec, resolution, watermarked, aspectRatio: appearance.composition?.aspectRatio ?? details.config.aspectRatio,
           cropOffsetX, captionCues: cues, appearance
         });
         const [existing] = await tx<Array<{ id: string; render_status: string }>>`
@@ -896,6 +913,7 @@ export class RenderService {
     }
 
     const nextAppearance: ClipAppearanceDto = {
+      ...clip.appearance,
       captionStyle: input.appearance?.captionStyle ?? clip.appearance.captionStyle,
       fontFamily: input.appearance?.fontFamily ?? clip.appearance.fontFamily,
       primaryColor: input.appearance?.primaryColor ?? clip.appearance.primaryColor,
