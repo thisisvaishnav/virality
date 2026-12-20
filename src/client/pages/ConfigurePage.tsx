@@ -43,6 +43,7 @@ import {
   Select,
   SkeuoBadge,
   SkeuoButton,
+  StatusLed,
   Switch,
   Typography
 } from "../components/ui/index.js";
@@ -769,8 +770,6 @@ export function ConfigurePage({
   const activePreset = presets.find((p) => p.id === selectedPresetId) ?? null;
   const isTrial = session.trial.isTrialUser;
   const selectedRangeSec = Math.max(0, timeframeEndSec - timeframeStartSec);
-  const sliderPct =
-    maxClipCap > 1 ? ((clampedClipCount - 1) / (maxClipCap - 1)) * 100 : 100;
   const quickPickOptions = isTrial ? [1, 2, 3, 5] : [1, 2, 5, 10];
   const needsIntakeOpen = !loadedSource || showSourceIntake;
   const sourceDisplayLabel =
@@ -791,30 +790,18 @@ export function ConfigurePage({
   const howManyShortsCard = (
     <HardwareChassis
       as="section"
-      className="sv-cfg-shorts-card"
+      className="sv-dashboard-panel sv-cfg-shorts-card"
       data-testid="configure-shorts-card"
       aria-label="How many shorts"
     >
-      <div className="sv-cfg-shorts-head">
-        <label htmlFor="configure-clip-count" className="sv-cfg-shorts-label">
-          How many shorts
-        </label>
-        <span className="sv-cfg-shorts-count" data-testid="configure-clip-count-display">
-          {clampedClipCount}
-        </span>
-      </div>
-
-      <input
+      <RangeSlider
         id="configure-clip-count"
         data-testid="configure-clip-count-input"
-        type="range"
-        className="sv-cfg-range"
+        label="How many shorts"
+        valueLabel={<span className="sv-cfg-shorts-count" data-testid="configure-clip-count-display">{clampedClipCount}</span>}
         min={1}
         max={maxClipCap}
         value={clampedClipCount}
-        style={{
-          background: `linear-gradient(to right, #ff6b2b 0%, #ff6b2b ${sliderPct}%, #3a2d26 ${sliderPct}%, #3a2d26 100%)`
-        }}
         onChange={(event) =>
           setRequestedClipCount(
             Math.max(1, Math.min(maxClipCap, Number(event.target.value) || 1))
@@ -827,9 +814,11 @@ export function ConfigurePage({
           const locked = value > maxClipCap;
           const active = !locked && clampedClipCount === value;
           return (
-            <button
+            <SkeuoButton
               key={value}
               type="button"
+              variant={active ? "tab-active" : "tab"}
+              size="sm"
               className="sv-cfg-quick-pill"
               aria-pressed={active}
               data-locked={locked ? "true" : "false"}
@@ -853,30 +842,32 @@ export function ConfigurePage({
                   <Icon name="lock" size={9} />
                 </span>
               ) : null}
-            </button>
+            </SkeuoButton>
           );
         })}
-        <span className="sv-cfg-allowance-text">
+        <Typography variant="label-sm" tone="muted" tabularNums>
           {isTrial
             ? `${maxClipCap} free max`
             : balance
               ? `${balance.remainingMinutes} min left`
               : "Loading…"}
-        </span>
+        </Typography>
       </div>
 
-      <p className="sv-cfg-plan-note">
+      <Typography as="p" variant="body-md" tone="muted" className="sv-cfg-plan-note">
         {isTrial ? (
           <>
             Free Trial includes up to {FREE_TRIAL_LIMITS.maxClipsPerRun} clips (
             {FREE_TRIAL_LIMITS.maxSourceMinutes} min max).{" "}
-            <button
+            <SkeuoButton
               type="button"
+              variant="ghost"
+              size="sm"
               className="sv-cfg-upgrade-link"
               onClick={() => setPaywallFeature("source_cap")}
             >
               Upgrade to Pro ($39/mo)
-            </button>{" "}
+            </SkeuoButton>{" "}
             to make up to 20.
           </>
         ) : (
@@ -885,15 +876,11 @@ export function ConfigurePage({
             returned.
           </>
         )}
-      </p>
+      </Typography>
 
-      <div className="sv-cfg-status-pill" data-testid="configure-status-pill">
-        <span
-          className="sv-cfg-status-dot"
-          data-tone={hasCapWarning ? "warning" : "ready"}
-          aria-hidden="true"
-        />
-        <span>
+      <RecessedWell className="sv-cfg-status-pill" data-testid="configure-status-pill">
+        <StatusLed tone={hasCapWarning ? "warning" : loadedSource ? "success" : "muted"} size={8} />
+        <Typography variant="label-md" tone="default">
           {hasCapWarning
             ? costPreview?.exceedsTrialCap
               ? "Exceeds 10 min trial cap"
@@ -901,8 +888,8 @@ export function ConfigurePage({
             : loadedSource
               ? `Ready to scan ${formatDuration(selectedRangeSec || loadedSource.durationSec)} · est. ${costPreview?.billedMinutes ?? 0} min`
               : "Load a video to estimate minutes"}
-        </span>
-      </div>
+        </Typography>
+      </RecessedWell>
 
       {hasCapWarning ? (
         <Banner
@@ -975,15 +962,17 @@ export function ConfigurePage({
         </Banner>
       ) : null}
 
-      <button
+      <SkeuoButton
         type="button"
-        className="sv-cfg-cta skeuo-btn-lime"
+        variant="lime"
+        size="lg"
+        fullWidth
         data-testid="generate-clips-btn"
         disabled={savingConfig || generatingClips || !canGenerateMedia}
         onClick={() => void handleGenerateClips()}
       >
         {ctaLabel}
-      </button>
+      </SkeuoButton>
 
       <p className="sv-cfg-timing-note" role="status">
         {needsReferenceFrame ? "Load your source and its reference frame before making shorts." : "About 15 to 30s per short. They appear as they finish."}
@@ -994,7 +983,7 @@ export function ConfigurePage({
   return (
     <>
       <div
-        className="sv-configure-studio"
+        className="sv-configure-studio sv-dashboard-controls"
         onErrorCapture={(event) => {
           if (event.target instanceof HTMLImageElement) event.target.hidden = true;
         }}
@@ -1008,11 +997,11 @@ export function ConfigurePage({
           aria-label="Source summary"
           data-testid={loadedSource && loadedProject ? "loaded-source-card" : undefined}
         >
-          <span className="sv-cfg-meta-title">{sourceDisplayLabel}</span>
+          <Typography variant="title-md" className="sv-cfg-meta-title">{sourceDisplayLabel}</Typography>
           {sourceDurationLabel ? (
             <>
               <span className="sv-cfg-meta-dot" aria-hidden="true">·</span>
-              <span className="sv-tabular">{sourceDurationLabel}</span>
+              <Typography variant="label-sm" tone="muted" tabularNums>{sourceDurationLabel}</Typography>
             </>
           ) : null}
           {loadedSource?.youtubeUrl ? (
@@ -1030,17 +1019,19 @@ export function ConfigurePage({
           ) : loadedSource ? (
             <>
               <span className="sv-cfg-meta-dot" aria-hidden="true">·</span>
-              <span>Uploaded file</span>
+              <Typography variant="label-sm" tone="muted">Uploaded file</Typography>
             </>
           ) : null}
           {loadedSource ? (
-            <button
+            <SkeuoButton
               type="button"
-              className="sv-cfg-meta-action"
+              variant="tab"
+              size="sm"
+              aria-expanded={showSourceIntake}
               onClick={() => setShowSourceIntake((prev) => !prev)}
             >
               {showSourceIntake ? "Close source picker" : "Change source"}
-            </button>
+            </SkeuoButton>
           ) : null}
         </header>
 
@@ -1048,7 +1039,7 @@ export function ConfigurePage({
         {needsIntakeOpen ? (
           <HardwareChassis
             as="section"
-            className="sv-cfg-intake-card"
+            className="sv-dashboard-panel sv-cfg-intake-card"
             data-testid="source-ingestion-panel"
           >
             {youtubeUnavailable ? (
@@ -1277,10 +1268,15 @@ export function ConfigurePage({
         />
 
         {/* Secondary controls tucked inside collapsed More options */}
-        <details className="sv-studio-advanced" data-testid="configure-more-options">
-          <summary>More options</summary>
+        <details data-slot="card" className="skeuo-chassis sv-dashboard-panel sv-accordion-item sv-studio-advanced" data-testid="configure-more-options">
+          <summary className="sv-accordion-summary">
+            <Typography variant="title-md">More options</Typography>
+            <span className="skeuo-pill-tab sv-accordion-chevron-box" aria-hidden="true">
+              <Icon name="expand_more" size={18} className="sv-accordion-chevron" />
+            </span>
+          </summary>
           <form className="sv-cfg-advanced-stack" onSubmit={(event) => event.preventDefault()}>
-            <HardwareChassis as="section" className="sv-card-pad sv-stack-sm">
+            <HardwareChassis as="section" className="sv-card-pad sv-stack-sm sv-dashboard-panel">
               <FramingBoundsControls
                 aspectRatio={aspectRatio}
                 disabled={!loadedSource || readyReferenceSource !== loadedSource.id}
@@ -1291,7 +1287,7 @@ export function ConfigurePage({
 
             <HardwareChassis
               as="section"
-              className="sv-card-pad sv-stack-md"
+              className="sv-card-pad sv-stack-md sv-dashboard-panel"
               data-testid="configure-cost-summary"
             >
               <div className="sv-row-between-wrap">
@@ -1362,7 +1358,7 @@ export function ConfigurePage({
 
             <HardwareChassis
               as="section"
-              className="sv-card-pad sv-stack-md"
+              className="sv-card-pad sv-stack-md sv-dashboard-panel"
               data-testid="configure-section-clip-type"
             >
               <Typography as="h2" variant="title-lg" tone="default">
@@ -1419,7 +1415,7 @@ export function ConfigurePage({
 
             <HardwareChassis
               as="section"
-              className="sv-card-pad sv-stack-md"
+              className="sv-card-pad sv-stack-md sv-dashboard-panel"
               data-testid="configure-section-enhancements"
             >
               <Typography as="h2" variant="title-md" tone="default">
@@ -1456,7 +1452,7 @@ export function ConfigurePage({
 
             <HardwareChassis
               as="section"
-              className="sv-card-pad sv-stack-md"
+              className="sv-card-pad sv-stack-md sv-dashboard-panel"
               data-testid="configure-section-core"
             >
               <Typography as="h2" variant="title-md" tone="default">
@@ -1607,7 +1603,7 @@ export function ConfigurePage({
 
             <HardwareChassis
               as="section"
-              className="sv-card-pad sv-stack-sm"
+              className="sv-card-pad sv-stack-sm sv-dashboard-panel"
               data-testid="configure-background-video-section"
             >
               <Typography as="h3" variant="title-md" tone="default">
@@ -1659,7 +1655,7 @@ export function ConfigurePage({
 
             <HardwareChassis
               as="section"
-              className="sv-card-pad sv-stack-sm"
+              className="sv-card-pad sv-stack-sm sv-dashboard-panel"
               data-testid="configure-preset-bar"
             >
               <div className="sv-row-between-wrap">
