@@ -1,3 +1,4 @@
+import type { ClipLayout } from "./clip-layout.js";
 export const PLAN_TIERS = ["free_trial", "pro", "agency"] as const;
 export type PlanTier = (typeof PLAN_TIERS)[number];
 
@@ -397,6 +398,7 @@ export interface SourceDto {
 }
 
 export interface ProjectConfigDto {
+  clipLayout?: ClipLayout;
   clipType: ClipType;
   durationMode: DurationMode;
   durationMinSec: number;
@@ -751,6 +753,7 @@ export const EDITOR_FONT_FAMILIES = [
 ] as const;
 
 export interface ClipAppearanceDto {
+  composition?: { layout: ClipLayout; aspectRatio: AspectRatio };
   captionStyle: string;
   fontFamily: string;
   primaryColor: string;

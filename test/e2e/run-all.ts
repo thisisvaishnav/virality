@@ -87,6 +87,11 @@ async function main(): Promise<void> {
       }
     ];
 
+    if (process.env.VIRALITY_CLIP_LAYOUT_TESTS === "1") {
+      const { runClipLayoutE2e } = await import("./clip-layout.e2e.js");
+      suites.push({ name: "clip-layout", run: () => runClipLayoutE2e(browser) });
+    }
+
     if (process.env.VIRALITY_REAL_MEDIA_TESTS === "1") {
       const { runRealClippingE2e } = await import("./real-clipping.e2e.js");
       suites.push({ name: "real-clipping", run: () => runRealClippingE2e(browser) });

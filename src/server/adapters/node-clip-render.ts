@@ -94,6 +94,13 @@ function dimensions(aspect: string, resolution: string): [number, number] {
   }
 }
 
+function normalizedCrop(rect: { x: number; y: number; width: number; height: number }): string {
+  const { x, y, width, height } = rect;
+  if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+    x + width > 1 + 1e-9 || y + height > 1 + 1e-9) throw new Error("Invalid crop rectangle.");
+  return `crop=w='max(2,2*trunc(iw*${width}/2))':h='max(2,2*trunc(ih*${height}/2))':x='min(iw-ow,2*trunc(iw*${x}/2))':y='min(ih-oh,2*trunc(ih*${y}/2))'`;
+}
+
 function relativeCues(cues: Cue[], start: number, end: number): Cue[] {
   if (cues.length > MAX_CUE_COUNT) throw new Error("Too many captions.");
   return cues.flatMap((cue) => {
@@ -316,24 +323,41 @@ export class NodeClipRenderAdapter implements RenderPort {
       // Positive editor offset moves the video right, so the crop window moves left.
       const xRatio = ((50 - offset) / 100).toFixed(4);
       const earlyFps = downsampleFramesBeforeResize(videoTrack);
+      const filterTail = [...(!earlyFps ? ["fps=30"] : []), ...(useAss ? ["ass=captions.ass"] : [])];
+      const filterHead = earlyFps ? ["fps=30"] : [];
       const videoFilter = [
-        ...(earlyFps ? ["fps=30"] : []),
+        ...filterHead,
         // Crop in source pixels using display aspect, then scale only to the final bounds.
         `crop=w='max(2,2*trunc(min(iw,ih*${width}/${height}/sar)/2))':h='max(2,2*trunc(min(ih,iw*sar*${height}/${width})/2))':x='(iw-ow)*${xRatio}':y='(ih-oh)/2'`,
-        `scale=${width}:${height}`, "setsar=1", ...(!earlyFps ? ["fps=30"] : []),
-        ...(useAss ? ["ass=captions.ass"] : [])
+        `scale=${width}:${height}`, "setsar=1", ...filterTail
+      ].join(",");
+      const videoTrackSpec = videoTrack ? `0:${videoTrack.index}` : "0:V:0";
+      const layout = input.clipLayout;
+      const panelScale = `scale=${width}:${height / 2},setsar=1`;
+      const splitFilter = layout?.mode === "top-bottom" ? [
+        `[${videoTrackSpec}]${[...filterHead, "split=2"].join(",")}[top][bottom]`,
+        `[top]${normalizedCrop(layout.top)},${panelScale}[topPanel]`,
+        `[bottom]${normalizedCrop(layout.bottom)},${panelScale}[bottomPanel]`,
+        `[topPanel][bottomPanel]${["vstack=inputs=2", ...filterTail].join(",")}[video]`
+      ].join(";") : null;
+      const fullFrameFilter = [
+        ...filterHead,
+        `scale=w='max(2,2*trunc(min(${width},${height}*dar)/2))':h='max(2,2*trunc(min(${height},${width}/dar)/2))'`,
+        "setsar=1", `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`, ...filterTail
       ].join(",");
       // Leave room for the audio, H.264 buffer and MP4 container inside the
       // existing stored-export cap. The final size and duration still gate success.
       const bitrateKbps = Math.max(256, Math.min(35_000, Math.floor(this.maxBytes * 8 * 0.8 / (duration + 2) / 1000) - 128));
       await encode(this.options.ffmpegPath ?? "ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-        "-filter_threads", threads, "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", localSeekSec.toFixed(6),
+        "-filter_threads", threads, ...(splitFilter ? ["-filter_complex_threads", threads] : []),
+        "-threads", decoderThreads, "-max_pixels", String(maxPixels), "-ss", localSeekSec.toFixed(6),
         "-protocol_whitelist", "file", "-f", source.inputFormat,
         ...(source.inputFormat === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
         "-i", source.path,
-        "-map", videoTrack ? `0:${videoTrack.index}` : "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-t", duration.toFixed(6), "-vf", videoFilter,
+        "-map", splitFilter ? "[video]" : videoTrackSpec, "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-t", duration.toFixed(6),
+        ...(splitFilter ? ["-filter_complex", splitFilter] : ["-vf", layout?.mode === "full-frame" ? fullFrameFilter : videoFilter]),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "22",
         ...(is4k ? ["-maxrate", `${bitrateKbps}k`, "-bufsize", `${bitrateKbps}k`] : []),
         "-threads:v", threads, "-c:a", "aac", "-b:a", "128k", "-ac", "2",

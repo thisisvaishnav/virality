@@ -1,3 +1,4 @@
+import { clipLayoutSchema, type ClipLayout } from "../../shared/clip-layout.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -42,6 +43,7 @@ import type { TrialService } from "./trial.js";
 import type { WorkspaceService } from "./workspace.js";
 
 const storedConfigSchema = z.object({
+  clipLayout: clipLayoutSchema.optional(),
   clipType: z.enum(CLIP_TYPES),
   durationMode: z.enum(DURATION_MODES),
   durationMinSec: z.number().int().min(5).max(180),
@@ -153,6 +155,7 @@ function mapYouTubeFailure(code: YouTubeFailureCode): {
 }
 
 export interface UpdateProjectConfigInput {
+  clipLayout?: ClipLayout;
   clipType: (typeof CLIP_TYPES)[number];
   durationMode: (typeof DURATION_MODES)[number];
   durationMinSec?: number;
@@ -790,6 +793,7 @@ export class SourceService {
     }
 
     const nextConfig: ProjectConfigDto = {
+      clipLayout: input.patch.clipLayout,
       clipType: input.patch.clipType,
       durationMode: input.patch.durationMode,
       durationMinSec: resolvedMin,

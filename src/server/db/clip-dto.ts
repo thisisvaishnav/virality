@@ -1,6 +1,7 @@
+import { clipLayoutSchema } from "../../shared/clip-layout.js";
 import { z } from "zod";
 import { computeRetentionMetrics } from "../../shared/retention.js";
-import { APPROVAL_STATUSES, CLIP_RESOLUTIONS, RENDER_STATUSES, type ClipDto, type TranscriptCueDto } from "../../shared/types.js";
+import { APPROVAL_STATUSES, ASPECT_RATIOS, CLIP_RESOLUTIONS, RENDER_STATUSES, type ClipDto, type TranscriptCueDto } from "../../shared/types.js";
 import { pgNullableTimestampSchema, pgTimestampSchema } from "./pg-client.js";
 
 const captionCueSchema = z.object({
@@ -10,6 +11,7 @@ const captionCueSchema = z.object({
 });
 
 const appearanceSchema = z.object({
+  composition: z.object({ layout: clipLayoutSchema, aspectRatio: z.enum(ASPECT_RATIOS) }).optional(),
   captionStyle: z.string().min(1),
   fontFamily: z.string().min(1),
   primaryColor: z.string().min(1),

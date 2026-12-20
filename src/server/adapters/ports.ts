@@ -1,3 +1,4 @@
+import type { ClipLayout } from "../../shared/clip-layout.js";
 import type {
   AspectRatio,
   BillingInterval,
@@ -222,6 +223,7 @@ export interface RenderClipInput {
   watermarked: boolean;
   captionCues: TranscriptCue[];
   cropOffsetX: number;
+  clipLayout?: ClipLayout;
   appearance?: ClipAppearanceDto;
   /** Server-owned source descriptor. Clip boundaries and cues stay in source time. */
   youtubeSource?: { videoId: string; language: string };
