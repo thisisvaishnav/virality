@@ -1,5 +1,6 @@
-import { SurferPreviewImage } from "./SurferPreviewImage.js";
+import { PodcastPreviewImage } from "./PodcastPreviewImage.js";
 import { MobilePodcastCoverWall } from "../PodcastCovers.js";
+import { CreatorGallery } from "./CreatorGallery.js";
 import { YouTubeLinkForm } from "../YouTubeLinkForm.js";
 import {
   DitheredCanvas,
@@ -82,9 +83,9 @@ export function HeroSection() {
               {/* Video Viewport with 9:16 Crop Frame */}
               <RecessedWell className="sv-monitor-viewport-well">
                 <div className="sv-monitor-viewport-inner">
-                  <SurferPreviewImage
+                  <PodcastPreviewImage
                     desktopOnly
-                    alt="Surfer riding a deep teal wave inside the Virality 9:16 portrait crop editor"
+                    alt="Five creators in a podcast recording inside the Virality 9:16 portrait crop editor"
                     style={{ width: "100%", height: "100%", objectFit: "cover" }}
                   />
                   <div
@@ -126,7 +127,7 @@ export function HeroSection() {
                         className="sv-monitor-caption-top"
                         style={{ fontFamily: "var(--sv-font-headline)" }}
                       >
-                        Wait for
+                        That's when
                       </Typography>
                       <Typography
                         variant="label-lg"
@@ -134,7 +135,7 @@ export function HeroSection() {
                         className="sv-monitor-caption-bottom"
                         style={{ fontFamily: "var(--sv-font-headline)" }}
                       >
-                        the wave.
+                        chat lit up.
                       </Typography>
                     </div>
                   </div>
@@ -155,7 +156,7 @@ export function HeroSection() {
 
                 <RecessedWell className="sv-timeline-strip">
                   {TIMELINE_FRAMES_BEFORE.map((opacity, index) => (
-                    <SurferPreviewImage
+                    <PodcastPreviewImage
                       key={`before-${index}`}
                       desktopOnly
                       alt=""
@@ -169,7 +170,7 @@ export function HeroSection() {
                   ))}
                   <div className="sv-timeline-selection">
                     {TIMELINE_FRAMES_ACTIVE.map((idx) => (
-                      <SurferPreviewImage
+                      <PodcastPreviewImage
                         key={`active-${idx}`}
                         desktopOnly
                         alt=""
@@ -178,7 +179,7 @@ export function HeroSection() {
                     ))}
                   </div>
                   {TIMELINE_FRAMES_AFTER.map((opacity, index) => (
-                    <SurferPreviewImage
+                    <PodcastPreviewImage
                       key={`after-${index}`}
                       desktopOnly
                       alt=""
@@ -205,7 +206,7 @@ export function HeroSection() {
               {/* Studio Footer Metadata */}
               <div className="sv-monitor-footer">
                 <Typography variant="label-lg" tone="default">
-                  Reading the break
+                  The moment chat lit up
                 </Typography>
                 <Typography variant="label-sm" tone="muted">
                   Portrait clip · MP4
@@ -214,6 +215,7 @@ export function HeroSection() {
             </HardwareChassis>
           </div>
         </div>
+        <CreatorGallery />
       </div>
     </section>
   );

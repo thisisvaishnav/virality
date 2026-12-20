@@ -181,7 +181,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await footer.getByRole("link", { name: "Privacy" }).getAttribute("href"), "/privacy");
       assert.equal(await footer.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
 
-      // Hero studio preview monitor & local surfer image loaded
+      // Hero studio preview monitor & local podcast image loaded
       const studioPreview = page.getByTestId("hero-studio-preview");
       await studioPreview.waitFor({ state: "visible" });
       await studioPreview.getByText("Clip preview", { exact: true }).waitFor();
@@ -190,7 +190,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         return { width: img.naturalWidth, url: img.currentSrc };
       });
       assert.equal(heroImage.width, 1600);
-      assert.match(heroImage.url, /\/hero-surfer-(?!960-)[^/]+\.webp$/);
+      assert.match(heroImage.url, /\/hero-podcast-(?!960-)[^/]+\.webp$/);
 
       assert.equal(await page.getByTestId("mobile-cover-wall").isVisible(), false);
 
@@ -568,7 +568,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         return { width: img.naturalWidth, url: img.currentSrc, bytes: resource?.encodedBodySize ?? 0 };
       });
       assert.equal(mobilePreview.width, 960);
-      assert.match(mobilePreview.url, /\/hero-surfer-960-[^/]+\.webp$/);
+      assert.match(mobilePreview.url, /\/hero-podcast-960-[^/]+\.webp$/);
       assert.ok(mobilePreview.bytes > 0 && mobilePreview.bytes <= 50_000, "The mobile workflow image must stay under 50 KB");
 
       assert.equal(await mobileHero.getByRole("heading", { name: "Shorts worth stopping for." }).isVisible(), true);
