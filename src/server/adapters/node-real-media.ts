@@ -11,6 +11,7 @@ import { nativeFfmpegThreads, NodeClipRenderAdapter } from "./node-clip-render.j
 import { defaultRenderScratchRoot, reapRenderScratch } from "./native-render-files.js";
 import { SegmentError } from "./node-youtube-segment.js";
 import { makeNodeYouTubePreview } from "./node-youtube-preview.js";
+import { makeNodeSourceReferenceFrame } from "./node-source-reference-frame.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -116,8 +117,9 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     maxConcurrent: lowConcurrency ? 1 : 2
   });
   const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
+  const previewBudget = nativeBudget ?? new NativeJobLimiter(4);
   const preview = youtubeMoments ? makeNodeYouTubePreview({
-    youtubeMoments, scratchRoot, ffmpegThreads, limiter: nativeBudget ?? new NativeJobLimiter(4),
+    youtubeMoments, scratchRoot, ffmpegThreads, limiter: previewBudget,
     shutdownSignal: options.shutdownSignal
   }) : undefined;
   const transcribeExcerpt = options.speechToText?.transcribeExcerpt?.bind(options.speechToText);
@@ -137,6 +139,10 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     } : undefined,
     allowFixtureIntegrations: false,
     mediaUpload,
+    sourceFrame: makeNodeSourceReferenceFrame({
+      resolveSource, youtubeMoments, resolveAuthorizedSource, scratchRoot, ffmpegThreads,
+      limiter: previewBudget, shutdownSignal: options.shutdownSignal
+    }),
     transcriptionScoring: nativeBudget ? {
       supportsYouTubeTranscripts: analysis.supportsYouTubeTranscripts,
       analyze: (input) => nativeBudget.run(() => analysis.analyze(input), input.signal)

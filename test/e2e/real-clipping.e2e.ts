@@ -45,8 +45,12 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
     assert.ok(address && typeof address !== "string");
     const origin = `http://127.0.0.1:${address.port}`;
     const id = "preview0001";
+    // Keep the first two exact media windows; the remaining moments must be
+    // distinct and in bounds or the real ranker legitimately removes them.
     const candidates: ScoredCandidate[] = Array.from({ length: 20 }, (_, index) => ({
-      startSec: index === 0 ? 100 : 120 + index * 20, endSec: 130 + index * 40, suggestedStartSec: null, suggestedEndSec: null,
+      startSec: index === 0 ? 100 : index === 1 ? 140 : 180 + (index - 2) * 20,
+      endSec: index === 0 ? 130 : index === 1 ? 170 : 195 + (index - 2) * 20,
+      suggestedStartSec: null, suggestedEndSec: null,
       autoFixed: false, fixConfidence: "none", fixNote: null, summary: "Candidate " + index, oneLineReason: "Browser fixture",
       weakTraitWarning: null, overallScore: 95 - index, strengthLabel: "strong", isWeakerCandidate: false,
       hookScore: 90, retentionScore: 90, emotionScore: 90, clarityScore: 90, trendScore: 90, transcriptExcerpt: "Timed speech"
@@ -96,12 +100,10 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
         const availability = await publicConfig.json();
         assert.equal(availability.youtubeGenerationAvailable, false, "Anonymous extraction stays disabled.");
         assert.equal(availability.authorizedYouTubeGenerationAvailable, true);
-        await page.getByRole("link", { name: "Add video & configure" }).click();
-        await page.getByLabel("YouTube source URL").fill(`https://www.youtube.com/watch?v=${id}`);
-        const [result] = await Promise.all([
-          page.waitForResponse(response => new URL(response.url()).pathname === "/api/sources/youtube" && response.request().method() === "POST"),
-          page.getByRole("button", { name: "Load YouTube video" }).click()
-        ]);
+        // Isolate review/discovery traffic from Configure's intentional reference-still requests.
+        const result = await page.request.post(server.baseUrl + "/api/sources/youtube", {
+          headers, data: { url: `https://www.youtube.com/watch?v=${id}` }
+        });
         assert.equal(result.status(), 201, await result.text());
         const { project } = await result.json();
         const analyze = await page.request.post(server.baseUrl + `/api/projects/${project.id}/analyze`, { headers, data: pro ? {} : { timeframeEndSec: 560 } });

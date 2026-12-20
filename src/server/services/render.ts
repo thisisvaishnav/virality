@@ -974,6 +974,10 @@ export class RenderService {
           parsedFraming.error.issues[0]?.message ?? "Invalid clip framing override."
         );
       }
+      const reference = parsedFraming.data.referenceFrame;
+      if (reference && (reference.sourceId !== sourceId || reference.timestampSec >= sourceDurationSec)) {
+        throw new AppError(400, "INVALID_REFERENCE_FRAME", "The reference frame must belong to the selected source and be inside its duration.");
+      }
       nextFramingOverride = normalizeFramingTemplate(parsedFraming.data);
     }
 

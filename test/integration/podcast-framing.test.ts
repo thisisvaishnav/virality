@@ -118,7 +118,18 @@ describe("Podcast & stream framing API, persistence, batch ranking, and re-rende
     expect(badBanner.status).toBe(400);
 
     // Save valid stacked 2-cam template with banner + captions ON + requestedClipCount=12
-    const stacked = defaultFramingTemplate("stacked", "9:16", "face");
+    const stacked = {
+      ...defaultFramingTemplate("stacked", "9:16", "face"),
+      referenceFrame: { sourceId: ingested.source.id, fraction: 0.36 as const, timestampSec: 216,
+        previewWidth: 640, previewHeight: 360 }
+    };
+    const badReference = await app.request(`/api/projects/${projectId}/config`, {
+      method: "PUT", headers: ownerHeaders,
+      body: JSON.stringify({ ...legacyConfig, framingTemplate: { ...stacked,
+        referenceFrame: { ...stacked.referenceFrame, sourceId: "01234567-0123-4123-8123-0123456789ab" } } })
+    });
+    expect(badReference.status).toBe(400);
+    expect(await badReference.json()).toMatchObject({ error: { code: "INVALID_REFERENCE_FRAME" } });
     const saveRes = await app.request(`/api/projects/${projectId}/config`, {
       method: "PUT",
       headers: ownerHeaders,
@@ -134,9 +145,21 @@ describe("Podcast & stream framing API, persistence, batch ranking, and re-rende
     const saved = (await saveRes.json()) as SourceIngestResultDto;
     expect(saved.config.framingTemplate?.layout).toBe("stacked");
     expect(saved.config.framingTemplate?.tracking).toBe("face");
+    expect(saved.config.framingTemplate?.referenceFrame).toEqual(stacked.referenceFrame);
     expect(saved.config.bannerEnabled).toBe(true);
     expect(saved.config.requestedClipCount).toBe(12);
     expect(saved.config.framingRevision).toBe(2);
+    const sought = await app.request(`/api/projects/${projectId}/config`, {
+      method: "PUT", headers: ownerHeaders,
+      body: JSON.stringify({ ...legacyConfig, framingTemplate: { ...stacked,
+        referenceFrame: { ...stacked.referenceFrame, fraction: 0.6, timestampSec: 360 } },
+        captionEnabled: true, bannerEnabled: true, requestedClipCount: 12 })
+    });
+    expect(sought.status).toBe(200);
+    const soughtConfig = (await sought.json()) as SourceIngestResultDto;
+    expect(soughtConfig.config.framingTemplate?.referenceFrame?.timestampSec).toBe(360);
+    expect(soughtConfig.config.framingRevision).toBe(2); // Seeking does not change render geometry.
+
 
     // Cross-account access is blocked
     const forbidden = await app.request(`/api/projects/${projectId}`, {

@@ -45,7 +45,7 @@ Open [localhost:5173](http://localhost:5173). Vite proxies `/api` to the app on 
 
 1. Install FFmpeg with subtitles support, FFprobe, whisper.cpp and a Whisper model. Linux also needs `flock`. Use a separate private media directory and loopback endpoints for the app, database and Auth.
 2. Set `WHISPER_BIN`, `WHISPER_MODEL_PATH` and `VIRALITY_MEDIA_ROOT`, then start `VIRALITY_MEDIA_MODE=node pnpm dev`. Follow the [native setup example](docs/deployment.md#local-node-upload-opt-in).
-3. Sign in, open **Dashboard → Configure**, upload an original you have permission to edit, review the suggested moments and render a clip. Download it and check playback and captions.
+3. Sign in, open **Dashboard → Configure**, upload an original you have permission to edit, select a real reference frame, choose one or two cameras and adjust the crops, then make shorts. Review the suggested moments and render a clip. Download it and check playback and captions.
 4. To send less data, use **Upload only a time range** and enter a known 15–60 second window. The browser sends only the prepared window; if preparation fails it does not send the full file. The window becomes a new source with timestamps starting at zero. See the [time-range upload guide](docs/browser-selected-window.md).
 
 ## Verify changes
@@ -56,6 +56,7 @@ Set `TEST_DATABASE_URL` to a separate test database for the integration and brow
 pnpm check                             # lint, dependency checks, types, tests and build
 pnpm exec playwright-core install chromium
 pnpm test:e2e --skip-build              # use the build produced by pnpm check
+VIRALITY_REAL_MEDIA_TESTS=1 pnpm test:e2e --skip-build native-framing  # actual stills + browser crop controls
 ```
 
 Native media tests require the binaries and a local fixture described in the [deployment guide](docs/deployment.md#local-node-upload-opt-in). On a deployment, check `GET /api/health` for liveness and `GET /api/public/config` for active capabilities. Neither replaces an authenticated upload-to-download smoke test.

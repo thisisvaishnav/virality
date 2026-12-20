@@ -190,6 +190,19 @@ export interface YouTubeRenderAccess {
   videoId: string;
 }
 
+export const SOURCE_REFERENCE_FRAME_MAX_BYTES = 256 * 1024;
+
+export type SourceFrameInput = Omit<YouTubeRenderAccess, "videoId"> & {
+  durationSec: number;
+  timestampSec: number;
+  signal: AbortSignal;
+} & ({ kind: "upload" } | { kind: "youtube"; videoId: string });
+
+export type SourceFramePort = (input: SourceFrameInput) => Promise<
+  | { ok: true; bytes: Uint8Array; timestampSec: number }
+  | { ok: false; code: "unavailable" | "retryable" }
+>;
+
 export interface YouTubeRenderSegment {
   path: string;
   inputFormat: "matroska";

@@ -211,6 +211,25 @@ export function createSourceRoutes(
     return c.json({ source }, 200);
   });
 
+  router.get("/:id/reference-frame", async (c) => {
+    const fraction = c.req.query("fraction");
+    if (fraction !== "0.12" && fraction !== "0.36" && fraction !== "0.6" && fraction !== "0.84") {
+      throw new AppError(400, "VALIDATION_ERROR", "Choose a valid reference frame.");
+    }
+    const seconds = { "0.12": 0.12, "0.36": 0.36, "0.6": 0.6, "0.84": 0.84 } as const;
+    const { bytes, timestampSec } = await sourceService.loadReferenceFrame(
+      c.req.param("id"), c.get("auth").user.id, seconds[fraction], c.req.raw.signal,
+      async () => !publisherCanary || await allowsPublisher(c)
+    );
+    return new Response(new Uint8Array(bytes), { headers: {
+      "Content-Type": "image/jpeg",
+      "Content-Length": String(bytes.byteLength),
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Virality-Frame-Time": String(timestampSec)
+    } });
+  });
+
   router.get("/:id/preview-media", async (c) => {
     const auth = c.get("auth");
     const preview = await sourceService.resolveSourcePreview(c.req.param("id"), auth.user.id);

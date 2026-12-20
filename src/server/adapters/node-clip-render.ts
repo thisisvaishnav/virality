@@ -218,6 +218,21 @@ export function asAss(
   return lines.join("\n") + "\n";
 }
 
+function regionSlotFilter(region: CameraRegion, width: number, height: number): string {
+  const crop = regionCropFilter(region);
+  if (region.fit === undefined) {
+    return `${crop},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`;
+  }
+  if (region.fit === "slot") {
+    // Crop in source pixels first so extreme display aspects cannot inflate the intermediate frame.
+    const cover = `crop=w='max(2,2*trunc(min(iw,ih*${width}/${height}/sar)/2))':h='max(2,2*trunc(min(ih,iw*sar*${height}/${width})/2))'`;
+    return `${crop},${cover},scale=${width}:${height},setsar=1`;
+  }
+  // Use display aspect (including non-square source pixels), then center without a second crop.
+  const scale = `scale=w='max(2,2*trunc(min(${width},${height}*dar)/2))':h='max(2,2*trunc(min(${height},${width}/dar)/2))'`;
+  return `${crop},${scale},setsar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
+}
+
 function regionCropFilter(region: CameraRegion): string {
   // Crop strictly inside source pixel bounds with even dimensions using normalized coordinates.
   const x = region.x.toFixed(6);
@@ -407,8 +422,8 @@ export class NodeClipRenderAdapter implements RenderPort {
         const assNode = useAss ? ",ass=captions.ass" : "";
         const complex = [
           `[${videoStreamIndex}]${preFps}split=2[s_top][s_bot]`,
-          `[s_top]${regionCropFilter(cam2)},scale=${width}:${topH}:force_original_aspect_ratio=increase,crop=${width}:${topH},setsar=1[top]`,
-          `[s_bot]${regionCropFilter(cam1)},scale=${width}:${bottomH}:force_original_aspect_ratio=increase,crop=${width}:${bottomH},setsar=1[bot]`,
+          `[s_top]${regionSlotFilter(cam2, width, topH)}[top]`,
+          `[s_bot]${regionSlotFilter(cam1, width, bottomH)}[bot]`,
           `[top][bot]vstack=inputs=2${postFps}${assNode}[outv]`
         ].join(";");
         filterArgs.push("-filter_complex", complex, "-map", "[outv]");
@@ -416,10 +431,7 @@ export class NodeClipRenderAdapter implements RenderPort {
         const cam1 = getCameraRegion(validatedFraming, "cam1")!;
         const videoFilter = [
           ...(earlyFps ? ["fps=30"] : []),
-          regionCropFilter(cam1),
-          `scale=${width}:${height}:force_original_aspect_ratio=increase`,
-          `crop=${width}:${height}`,
-          "setsar=1",
+          regionSlotFilter(cam1, width, height),
           ...(!earlyFps ? ["fps=30"] : []),
           ...(useAss ? ["ass=captions.ass"] : [])
         ].join(",");

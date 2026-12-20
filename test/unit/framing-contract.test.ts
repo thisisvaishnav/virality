@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   clampCameraRegion,
   defaultFramingTemplate,
+  defaultEditableFramingTemplate,
+  normalizeFramingTemplate,
   framingTemplatesEqual,
   normalizeBannerText,
   switchFramingLayout,
@@ -14,6 +16,36 @@ import {
 } from "../../src/server/adapters/framing-tracker.js";
 
 describe("Framing contract and tracking helpers", () => {
+  it("retains a validated source reference as part of framing identity", () => {
+    const legacy = defaultFramingTemplate();
+    const next = {
+      ...legacy,
+      referenceFrame: {
+        sourceId: "9ab265ab-facd-4dbb-8da9-fbb3d40aec9a",
+        timestampSec: 12.25, fraction: 0.12 as const, previewWidth: 640, previewHeight: 360
+      }
+    };
+    expect(validateFramingTemplate(normalizeFramingTemplate(next))).toEqual({ ok: true, value: next });
+    expect(framingTemplatesEqual(legacy, next)).toBe(false);
+    expect(framingTemplatesEqual(next, { ...next, referenceFrame: { ...next.referenceFrame, fraction: 0.36 } })).toBe(false);
+    expect(validateFramingTemplate({ ...next, referenceFrame: { ...next.referenceFrame, previewWidth: 0 } }).ok).toBe(false);
+    expect(validateFramingTemplate({ ...next, referenceFrame: { ...next.referenceFrame, fraction: 0.5 } }).ok).toBe(false);
+    expect(validateFramingTemplate(legacy)).toEqual({ ok: true, value: legacy });
+  });
+
+  it("preserves free fit and starts fresh single regions with room for movement", () => {
+    const legacy = defaultFramingTemplate();
+    const editable = defaultEditableFramingTemplate();
+    expect(legacy.regions[0]?.height).toBe(1);
+    expect(editable.regions[0]).toMatchObject({ fit: "slot", y: 0.08, height: 0.84 });
+    expect(validateFramingTemplate(normalizeFramingTemplate(editable))).toEqual({ ok: true, value: editable });
+    const free = { ...legacy, regions: legacy.regions.map((r) => ({ ...r, fit: "free" as const })) };
+    const slot = { ...legacy, regions: legacy.regions.map((r) => ({ ...r, fit: "slot" as const })) };
+    expect(framingTemplatesEqual(legacy, free)).toBe(false);
+    expect(framingTemplatesEqual(legacy, slot)).toBe(false); // Explicit slot preserves display aspect; legacy render semantics are unchanged.
+    expect(validateFramingTemplate({ ...legacy, regions: [{ ...legacy.regions[0], fit: "stretch" }] }).ok).toBe(false);
+  });
+
   it("builds valid default single and stacked framing templates inside bounds", () => {
     const single = defaultFramingTemplate("single", "9:16", "off");
     expect(single.layout).toBe("single");

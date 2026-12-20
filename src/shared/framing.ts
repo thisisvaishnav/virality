@@ -23,13 +23,24 @@ export type CameraRegion = {
   y: number;
   width: number;
   height: number;
+  fit?: "slot" | "free";
 };
+
+export const framingReferenceFrameSchema = z.object({
+  sourceId: z.uuid(),
+  timestampSec: z.number().finite().nonnegative(),
+  fraction: z.literal([0.12, 0.36, 0.6, 0.84]),
+  previewWidth: z.number().int().positive(),
+  previewHeight: z.number().int().positive()
+});
+export type FramingReferenceFrame = z.infer<typeof framingReferenceFrameSchema>;
 
 export type FramingTemplateV1 = {
   version: 1;
   layout: FramingLayout;
   regions: CameraRegion[];
   tracking: FramingTrackingMode;
+  referenceFrame?: FramingReferenceFrame;
 };
 
 export type FramingWarning = {
@@ -58,7 +69,8 @@ export const cameraRegionSchema = z
     x: z.number().finite().min(0).max(1),
     y: z.number().finite().min(0).max(1),
     width: z.number().finite().min(MIN_CAMERA_REGION_SIZE).max(1),
-    height: z.number().finite().min(MIN_CAMERA_REGION_SIZE).max(1)
+    height: z.number().finite().min(MIN_CAMERA_REGION_SIZE).max(1),
+    fit: z.enum(["slot", "free"]).optional()
   })
   .superRefine((region, ctx) => {
     if (region.x + region.width > 1 + BOUNDS_EPSILON) {
@@ -80,7 +92,8 @@ export const framingTemplateSchema = z
     version: z.literal(1),
     layout: z.enum(FRAMING_LAYOUTS),
     regions: z.array(cameraRegionSchema).min(1).max(2),
-    tracking: z.enum(FRAMING_TRACKING_MODES)
+    tracking: z.enum(FRAMING_TRACKING_MODES),
+    referenceFrame: framingReferenceFrameSchema.optional()
   })
   .superRefine((template, ctx) => {
     const ids = template.regions.map((r) => r.id);
@@ -141,7 +154,8 @@ export function clampCameraRegion(region: CameraRegion): CameraRegion {
     x: roundNorm(x),
     y: roundNorm(y),
     width: roundNorm(width),
-    height: roundNorm(height)
+    height: roundNorm(height),
+    ...(region.fit === undefined ? {} : { fit: region.fit })
   };
 }
 
@@ -225,6 +239,20 @@ export function defaultFramingTemplate(
   };
 }
 
+/** Defaults used only by fresh editable regions, not existing renders or migrations. */
+export function defaultEditableFramingTemplate(
+  layout: FramingLayout = "single",
+  aspectRatio: AspectRatio = "9:16",
+  tracking: FramingTrackingMode = "off",
+  sourceAspect = 16 / 9
+): FramingTemplateV1 {
+  const defaults = defaultFramingTemplate(layout, aspectRatio, tracking, sourceAspect);
+  const regions = layout === "single"
+    ? [fitRegionToAspect("cam1", 0.5, 0.5, 0.84, cameraSlotAspectRatio(aspectRatio, layout), sourceAspect)]
+    : defaults.regions;
+  return { ...defaults, regions: regions.map((region) => ({ ...region, fit: "slot" })) };
+}
+
 /**
  * Returns a framing template with regions sorted deterministically (`cam1`, then `cam2`)
  * and floating-point drift rounded within [0, 1].
@@ -242,7 +270,8 @@ export function normalizeFramingTemplate(template: FramingTemplateV1): FramingTe
     version: 1,
     layout: template.layout,
     regions,
-    tracking: template.tracking
+    tracking: template.tracking,
+    ...(template.referenceFrame ? { referenceFrame: { ...template.referenceFrame } } : {})
   };
 }
 
@@ -289,11 +318,12 @@ export function switchFramingLayout(
       version: 1,
       layout: "single",
       regions: [fitRegionToAspect("cam1", centerX, centerY, 1, slotAspect, sourceAspect)],
-      tracking: current.tracking
+      tracking: current.tracking,
+      ...(current.referenceFrame ? { referenceFrame: current.referenceFrame } : {})
     };
   }
   const defaults = defaultFramingTemplate("stacked", aspectRatio, current.tracking, sourceAspect);
-  return defaults;
+  return current.referenceFrame ? { ...defaults, referenceFrame: current.referenceFrame } : defaults;
 }
 
 /**
@@ -301,19 +331,27 @@ export function switchFramingLayout(
  */
 export function framingTemplatesEqual(
   a: FramingTemplateV1 | null | undefined,
-  b: FramingTemplateV1 | null | undefined
+  b: FramingTemplateV1 | null | undefined,
+  compareReference = true
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   if (a.layout !== b.layout || a.tracking !== b.tracking || a.regions.length !== b.regions.length) {
     return false;
   }
+  const aFrame = a.referenceFrame;
+  const bFrame = b.referenceFrame;
+  if (compareReference && aFrame !== bFrame && (!aFrame || !bFrame ||
+    aFrame.sourceId !== bFrame.sourceId || aFrame.timestampSec !== bFrame.timestampSec ||
+    aFrame.fraction !== bFrame.fraction || aFrame.previewWidth !== bFrame.previewWidth ||
+    aFrame.previewHeight !== bFrame.previewHeight)) return false;
   for (const id of CAMERA_REGION_IDS) {
     const ra = getCameraRegion(a, id);
     const rb = getCameraRegion(b, id);
     if (!ra && !rb) continue;
     if (!ra || !rb) return false;
     if (
+      ra.fit !== rb.fit ||
       Math.abs(ra.x - rb.x) > 0.0005 ||
       Math.abs(ra.y - rb.y) > 0.0005 ||
       Math.abs(ra.width - rb.width) > 0.0005 ||

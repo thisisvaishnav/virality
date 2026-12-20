@@ -52,6 +52,7 @@ import type {
 } from "../../shared/types.js";
 import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import { buildRequestHeaders } from "./auth-helpers.js";
+import { readReferenceFrame, type ReferenceFrameFraction } from "./reference-frame.js";
 import { fetchPublicConfig, getCurrentAccessToken } from "./supabase.js";
 
 const DEVICE_ID_STORAGE_KEY = "virality_device_id";
@@ -594,6 +595,11 @@ export const api = {
     return requestJson<ProjectMomentsResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/moments`
     );
+  },
+
+  async referenceFrame(sourceId: string, fraction: ReferenceFrameFraction, signal: AbortSignal) {
+    const url = `/api/sources/${encodeURIComponent(sourceId)}/reference-frame?fraction=${fraction}`;
+    return readReferenceFrame(await request(url, { signal }));
   },
 
   async previewYouTubeMoment(projectId: string, momentId: string, signal: AbortSignal): Promise<Blob> {

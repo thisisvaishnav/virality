@@ -17,6 +17,7 @@ import type {
   JwtVerifier,
   MediaUploadPort,
   RenderPort,
+  SourceFramePort,
   SocialPublishPort,
   StagedYouTubeIngest,
   TranscriptionScoringPort,
@@ -101,6 +102,7 @@ export interface AppOverrides {
   mediaUpload?: MediaUploadPort;
   transcriptionScoring?: TranscriptionScoringPort;
   render?: RenderPort;
+  sourceFrame?: SourceFramePort;
   clipMediaStorage?: ClipMediaStoragePort;
   email?: EmailPort;
   socialPublish?: SocialPublishPort;
@@ -237,7 +239,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ledger,
     analytics,
     trial,
-    stagedYouTube
+    stagedYouTube,
+    mediaGenerationAvailable ? overrides.sourceFrame : undefined
   );
   const analysis = new AnalysisService(
     pg,
@@ -421,6 +424,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       originalUploadMaxBytes: source.maxOriginalUploadBytes,
       export4kAvailable: render.supports4k,
       framingStudioAvailable: mediaGenerationAvailable,
+      referenceFramesAvailable: mediaGenerationAvailable && Boolean(overrides.sourceFrame) && !allowFixtureIntegrations,
       pg,
       clock
     })

@@ -24,10 +24,12 @@ import {
   type WorkspaceDto,
   type YouTubeInspectResultDto
 } from "../../shared/types.js";
+import { SOURCE_REFERENCE_FRAME_MAX_BYTES } from "../adapters/ports.js";
 import type {
   Clock,
   MediaUploadInput,
   MediaUploadPort,
+  SourceFramePort,
   StagedYouTubeIngest,
   YouTubeFailureCode,
   YouTubeMetadataPort,
@@ -224,7 +226,8 @@ export class SourceService {
     ledger: LedgerService,
     analytics: AnalyticsService,
     trial: TrialService,
-    private readonly stagedYouTube?: StagedYouTubeIngest
+    private readonly stagedYouTube?: StagedYouTubeIngest,
+    private readonly sourceFrame?: SourceFramePort
   ) {
     this.pg = pg;
     this.clock = clock;
@@ -323,6 +326,50 @@ export class SourceService {
     `;
     if (!row?.file_path) return null;
     return this.mediaUpload.resolvePreviewPath(row.file_path);
+  }
+
+  async loadReferenceFrame(
+    sourceId: string,
+    userId: string,
+    fraction: 0.12 | 0.36 | 0.6 | 0.84,
+    signal: AbortSignal,
+    allowsPublisher: () => Promise<boolean>
+  ): Promise<{ bytes: Uint8Array; timestampSec: number }> {
+    const unsupported = () => new AppError(422, "REFERENCE_FRAME_UNAVAILABLE",
+      "A reference frame is unavailable for this source. Try uploading the original video.");
+    const source = await this.getSourceById(sourceId, userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(sourceId, userId);
+    if (!this.sourceFrame || source.status !== "ready" ||
+        !Number.isSafeInteger(source.durationSec) || source.durationSec <= 0) throw unsupported();
+
+    const videoId = source.youtubeVideoId;
+    const allowsLinkedSource = async () => Boolean(videoId && this.stagedYouTube &&
+      await allowsPublisher() && await this.stagedYouTube.permission.isVideoPermitted(videoId));
+    if (source.kind === "youtube" && !(await allowsLinkedSource())) throw unsupported();
+
+    const input = {
+      sourceId, accountId: userId, workspaceId: source.workspaceId, durationSec: source.durationSec,
+      timestampSec: source.durationSec * fraction, signal
+    };
+    signal.throwIfAborted();
+    const result = await this.sourceFrame(source.kind === "youtube"
+      ? { ...input, kind: "youtube", videoId: videoId! }
+      : { ...input, kind: "upload" });
+    if (!result.ok) {
+      if (result.code === "unavailable") throw unsupported();
+      throw new AppError(503, "REFERENCE_FRAME_RETRYABLE", "Could not load the reference frame. Try again.");
+    }
+    const { bytes, timestampSec } = result;
+    if (!Number.isFinite(timestampSec) || timestampSec < 0 ||
+        timestampSec >= source.durationSec || bytes.length > SOURCE_REFERENCE_FRAME_MAX_BYTES ||
+        bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) {
+      throw new AppError(503, "REFERENCE_FRAME_RETRYABLE", "Could not load the reference frame. Try again.");
+    }
+    // Media may expire or linked-source permission may change while a frame is being decoded.
+    await this.trial.assertSourceNotExpiredOrDeleted(sourceId, userId);
+    if (source.kind === "youtube" && !(await allowsLinkedSource())) throw unsupported();
+    signal.throwIfAborted();
+    return result;
   }
 
   async assertMediaAvailable(sourceId: string, userId: string): Promise<void> {
@@ -885,6 +932,10 @@ export class SourceService {
           validatedFraming.error.flatten()
         );
       }
+      const reference = validatedFraming.data.referenceFrame;
+      if (reference && (reference.sourceId !== source.id || reference.timestampSec >= source.durationSec)) {
+        throw new AppError(400, "INVALID_REFERENCE_FRAME", "The reference frame must belong to the selected source and be inside its duration.");
+      }
       nextFramingTemplate = normalizeFramingTemplate(validatedFraming.data);
     } else {
       nextFramingTemplate =
@@ -930,7 +981,7 @@ export class SourceService {
     const nextAccentColor = input.patch.accentColor?.trim() || workspace.accentColor;
 
     const framingChanged =
-      !framingTemplatesEqual(previousConfig.framingTemplate, nextFramingTemplate) ||
+      !framingTemplatesEqual(previousConfig.framingTemplate, nextFramingTemplate, false) ||
       (previousConfig.captionEnabled ?? true) !== nextCaptionEnabled ||
       (previousConfig.bannerEnabled ?? false) !== nextBannerEnabled ||
       previousConfig.captionStyle !== nextCaptionStyle ||
