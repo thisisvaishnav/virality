@@ -1,6 +1,6 @@
 .sv-framing-studio {
   --framing-cam1: #4ea1ff;
-  --framing-cam2: #ff6b2b;
+  --framing-cam2: var(--sv-acid-lime);
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -17,6 +17,7 @@
   }
 }
 
+.sv-framing-left-rail,
 .sv-framing-right-rail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -60,7 +61,7 @@
   pointer-events: none;
 }
 
-/* Cam boxes: blue Cam 1 (bottom / solo), orange Cam 2 (top) */
+/* Cam boxes: blue Cam 1 (bottom / solo), lime Cam 2 (top) */
 .sv-framing-box {
   position: absolute;
   box-sizing: border-box;
@@ -542,4 +543,44 @@
 .sv-framing-handle[data-handle="ne"], .sv-framing-handle[data-handle="se"], .sv-framing-handle[data-handle="e"] { right: 0; }
 @media (pointer: coarse) {
   .sv-framing-handle::after { width: 44px; height: 44px; }
+}
+
+/* The speaker and decorative background render in separate, non-overlapping panes. */
+.sv-framing-background-top { flex: 0 0 var(--framing-speaker-share); }
+.sv-framing-background-bottom { flex: 1 1 0%; }
+.sv-framing-background-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sv-framing-portrait-frame[data-layout="background"] .sv-framing-caption-overlay {
+  bottom: calc(100% - var(--framing-speaker-share) + 4%);
+}
+.sv-framing-background-library {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sv-gutter-sm);
+}
+@media (min-width: 520px) {
+  .sv-framing-background-library { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.sv-framing-background-tile.sv-btn {
+  display: grid;
+  align-content: start;
+  gap: var(--sv-gutter-xs);
+  height: auto;
+  min-width: 0;
+  padding: var(--sv-gutter-xs);
+  text-align: left;
+  white-space: normal;
+}
+.sv-framing-background-tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--sv-radius-sm);
+  background: var(--sv-dark-surface-lowest);
+  pointer-events: none;
 }

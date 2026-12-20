@@ -337,11 +337,47 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         await page.getByRole("button", { name: /Close|Not now|Maybe later/i }).first().click();
       });
 
-      // Background video preset remains strictly separate inside More options.
-      await page.getByLabel(/Background \/ Split-screen video/).check();
-      await page.getByTestId("split-screen-preset-controls").waitFor({ state: "visible" });
-      await page.getByLabel("Split-screen preset").selectOption("kinetic_abstract");
-      await page.getByLabel("Split ratio").selectOption("60:40");
+      // The background layout lives in the main editor and replaces, rather than stacks onto, Two cams.
+      const layoutOptions = page.getByRole("group", { name: "Layout options" });
+      const split = layoutOptions.getByRole("switch", { name: "Background split" });
+      const aspect = page.getByLabel("2. Aspect ratio");
+      await aspect.selectOption("16:9");
+      await split.check();
+      assert.equal(await aspect.inputValue(), "9:16");
+      assert.equal(await aspect.isDisabled(), true);
+      assert.equal(await previewFrame.getAttribute("data-layout"), "background");
+      assert.equal(await cam2.count(), 0);
+      assert.equal(await page.getByTestId("framing-banner-toggle").isDisabled(), true);
+      await page.getByTestId("background-preset-runner_loop").click();
+      const video = page.getByTestId("preview-background-video");
+      await video.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const element = document.querySelector<HTMLVideoElement>("[data-testid=preview-background-video]");
+        return Boolean(element && element.readyState >= 2 && element.muted && element.loop && element.currentTime > 0);
+      });
+      const runnerSource = await video.getAttribute("src");
+      await page.getByTestId("background-preset-asmr_motion").click();
+      await video.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const element = document.querySelector<HTMLVideoElement>("[data-testid=preview-background-video]");
+        return Boolean(element && element.currentTime > 0 && !element.paused);
+      });
+      assert.notEqual(await video.getAttribute("src"), runnerSource);
+      await page.getByRole("button", { name: "60:40", exact: true }).click();
+      const paneHeight = () => page.getByTestId("preview-slot-background-top").evaluate(el =>
+        el.getBoundingClientRect().height / el.parentElement!.getBoundingClientRect().height);
+      assert.ok(Math.abs(await paneHeight() - 0.6) < 0.02, "Expected a 60% speaker pane");
+      await page.getByRole("button", { name: "70:30", exact: true }).click();
+      assert.ok(Math.abs(await paneHeight() - 0.7) < 0.02, "Expected a 70% speaker pane");
+      await page.getByRole("button", { name: "60:40", exact: true }).click();
+      await page.getByTestId("framing-layout-stacked-btn").click();
+      assert.equal(await split.isChecked(), false);
+      assert.equal(await aspect.isEnabled(), true);
+      assert.equal(await video.count(), 0);
+      assert.equal(await previewFrame.getAttribute("data-layout"), "stacked");
+      await split.check();
+      assert.equal(await page.getByTestId("background-preset-asmr_motion").getAttribute("aria-pressed"), "true");
+      assert.equal(startsFromCaptionPreview, 0, "Changing the layout preview must not start analysis");
 
       // Save configuration without starting analysis. The framing template and caption style persist.
       const configurationSaved = page.waitForResponse((response) =>
@@ -351,11 +387,14 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         .click();
 
       const savedConfig = await (await configurationSaved).json() as {
-        config: { captionStyle: string; framingTemplate?: { layout: string }; bannerEnabled?: boolean };
+        config: { captionStyle: string; framingTemplate?: { layout: string }; bannerEnabled?: boolean; splitScreenEnabled?: boolean; splitScreenPreset?: string; splitRatio?: string };
       };
       assert.equal(savedConfig.config.captionStyle, "cyan_outline");
-      assert.equal(savedConfig.config.framingTemplate?.layout, "stacked");
-      assert.equal(savedConfig.config.bannerEnabled, true);
+      assert.equal(savedConfig.config.framingTemplate?.layout, "single");
+      assert.equal(savedConfig.config.bannerEnabled, false);
+      assert.equal(savedConfig.config.splitScreenEnabled, true);
+      assert.equal(savedConfig.config.splitScreenPreset, "asmr_motion");
+      assert.equal(savedConfig.config.splitRatio, "60:40");
       const savedBanner = page.getByTestId("configure-saved-banner");
       await savedBanner.waitFor({ state: "visible" });
       const savedText = (await savedBanner.textContent()) ?? "";
@@ -598,7 +637,7 @@ export async function runNativeFramingE2e(browser: Browser): Promise<void> {
       assert.equal(await page.getByTestId("framing-source-stage").locator("video").count(), 0);
       assert.deepEqual(videoRequests, [], "Crop preview must not fetch the full video");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
-      assert.equal(await page.getByTestId("generate-clips-btn").isEnabled(), true);
+      await page.locator('[data-testid="generate-clips-btn"]:enabled').waitFor();
       const originalSourceId = await review.getAttribute("data-source-id");
       const chosenTime = Number(await review.getAttribute("data-frame-time"));
       await page.getByTestId("framing-layout-stacked-btn").click();

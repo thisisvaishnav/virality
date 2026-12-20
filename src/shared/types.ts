@@ -390,7 +390,9 @@ export const SPLIT_SCREEN_PRESETS = [
   { id: "kinetic_abstract", label: "Kinetic Abstract Loop" },
   { id: "nature_calm", label: "Calm Nature Backdrop" },
   { id: "studio_gradient", label: "Studio Motion Gradient" },
-  { id: "craft_process", label: "Overhead Craft Loop" }
+  { id: "craft_process", label: "Overhead Craft Loop" },
+  { id: "runner_loop", label: "Neon Runner" },
+  { id: "asmr_motion", label: "ASMR-inspired Motion" }
 ] as const;
 
 export const SPLIT_RATIOS = ["50:50", "60:40", "70:30"] as const;

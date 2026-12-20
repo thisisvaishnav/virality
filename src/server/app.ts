@@ -138,6 +138,8 @@ const MIME_BY_EXT: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2"
 };
@@ -488,6 +490,24 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
           try {
             const content = readFileSync(candidatePath);
             const mime = MIME_BY_EXT[extname(candidatePath)] ?? "application/octet-stream";
+            if (mime === "video/mp4") {
+              const total = content.length;
+              const headers = { "content-type": mime, "accept-ranges": "bytes" };
+              const range = c.req.header("range");
+              if (!range) return c.body(content, 200, { ...headers, "content-length": String(total) });
+              const match = /^bytes=(\d*)-(\d*)$/u.exec(range.trim());
+              const invalid = () => new Response(null, {
+                status: 416, headers: { ...headers, "content-range": `bytes */${total}` }
+              });
+              if (!match || (!match[1] && !match[2])) return invalid();
+              const first = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2]));
+              const last = match[1] && match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+              if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
+                first < 0 || first > last || first >= total) return invalid();
+              return c.body(content.subarray(first, last + 1), 206, {
+                ...headers, "content-length": String(last - first + 1), "content-range": `bytes ${first}-${last}/${total}`
+              });
+            }
             return c.body(content, 200, { "content-type": mime });
           } catch {
             // Fall back to SPA index.html

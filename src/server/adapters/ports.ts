@@ -1,3 +1,4 @@
+import type { BackgroundLayout } from "./background-layout.js";
 import type {
   AspectRatio,
   BillingInterval,
@@ -242,6 +243,7 @@ export interface RenderClipInput {
   appearance?: ClipAppearanceDto;
   /** Validated, immutable snapshot of effective framing for this render. */
   framing?: FramingTemplateV1;
+  background?: BackgroundLayout;
   captionEnabled?: boolean;
   bannerEnabled?: boolean;
   bannerText?: string | null;

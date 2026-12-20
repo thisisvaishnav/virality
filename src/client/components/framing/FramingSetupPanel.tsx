@@ -24,6 +24,8 @@ import {
 import {
   CAPTION_STYLES,
   hasFixedCaptionPalette,
+  SPLIT_RATIOS,
+  SPLIT_SCREEN_PRESETS,
   type AspectRatio,
   type SourceDto
 } from "../../../shared/types.js";
@@ -48,6 +50,14 @@ export interface FramingSetupPanelProps {
   captionEnabled: boolean;
   captionStyle: string;
   bannerEnabled: boolean;
+  background?: {
+    enabled: boolean;
+    preset: string;
+    ratio: string;
+    onChangeEnabled: (enabled: boolean) => void;
+    onChangePreset: (preset: string) => void;
+    onChangeRatio: (ratio: string) => void;
+  };
   fontFamily: string;
   primaryColor: string;
   accentColor: string;
@@ -58,6 +68,26 @@ export interface FramingSetupPanelProps {
   onChangeBannerEnabled: (next: boolean) => void;
   rightFooter?: ReactNode;
   onReferenceReady?: (sourceId: string | null) => void;
+}
+
+const backgroundVideos = import.meta.glob<string>("../../assets/backgrounds/*.mp4", {
+  eager: true,
+  import: "default",
+  query: "?url"
+});
+
+const backgroundPosters = import.meta.glob<string>("../../assets/backgrounds/*.webp", {
+  eager: true,
+  import: "default",
+  query: "?url"
+});
+
+function getBackgroundVideo(preset: string) {
+  return backgroundVideos[`../../assets/backgrounds/${preset}.mp4`];
+}
+
+function speakerShare(ratio?: string): number {
+  return ratio === "50:50" ? 0.5 : ratio === "60:40" ? 0.6 : ratio === "70:30" ? 0.7 : 1;
 }
 
 const CAPTION_SHORT_LABELS: Record<string, string> = {
@@ -163,10 +193,12 @@ export function FramingBoundsControls({
   framingTemplate,
   onChangeFraming,
   aspectRatio,
+  backgroundRatio,
   disabled = false
 }: {
   framingTemplate: FramingTemplateV1;
   aspectRatio: AspectRatio;
+  backgroundRatio?: string;
   onChangeFraming: (next: FramingTemplateV1) => void;
   disabled?: boolean;
 }) {
@@ -179,7 +211,7 @@ export function FramingBoundsControls({
 
   const sourceAspect = framingTemplate.referenceFrame
     ? framingTemplate.referenceFrame.previewWidth / framingTemplate.referenceFrame.previewHeight : 16 / 9;
-  const normalizedAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout) / sourceAspect;
+  const normalizedAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout) / speakerShare(backgroundRatio) / sourceAspect;
 
   const updateRegion = (cameraId: CameraRegionId, nextRegion: CameraRegion) => {
     if (disabled) return;
@@ -302,6 +334,7 @@ export function FramingSetupPanel({
   captionEnabled,
   captionStyle,
   bannerEnabled,
+  background,
   fontFamily,
   primaryColor,
   accentColor,
@@ -317,7 +350,7 @@ export function FramingSetupPanel({
   const stillRef = useRef<HTMLImageElement | null>(null);
   const initializedSource = useRef<string | null>(null);
   const layoutDrafts = useRef<{ sourceId: string | null; layouts: Partial<Record<FramingLayout, FramingTemplateV1>> }>({ sourceId: null, layouts: {} });
-  const previousRatio = useRef(aspectRatio);
+  const previousRatio = useRef<{ aspect: AspectRatio; share: number } | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
   const [activeCam, setActiveCam] = useState<CameraRegionId>("cam1");
@@ -358,25 +391,31 @@ export function FramingSetupPanel({
   const cam1 = getCameraRegion(framingTemplate, "cam1")!;
   const cam2 = getCameraRegion(framingTemplate, "cam2");
   const activeRegion = effectiveActiveCam === "cam2" && cam2 ? cam2 : cam1;
-  const slotAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout);
+  const hasBackground = Boolean(background?.enabled && !isStacked);
+  const topShare = speakerShare(hasBackground ? background?.ratio : undefined);
+  const slotAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout) / topShare;
+  const selectedBackground = background ? getBackgroundVideo(background.preset) : undefined;
 
   useEffect(() => {
-    if (previousRatio.current === aspectRatio) return;
-    previousRatio.current = aspectRatio;
-    if (!frameReady) return;
-    const resizeForRatio = (template: FramingTemplateV1): FramingTemplateV1 => ({
+    const oldRatio = previousRatio.current;
+    if (!frameReady || (oldRatio?.aspect === aspectRatio && oldRatio.share === topShare)) return;
+    previousRatio.current = { aspect: aspectRatio, share: topShare };
+    if (oldRatio === null && topShare === 1) return;
+    const resizeForRatio = (template: FramingTemplateV1, share: number): FramingTemplateV1 => ({
       ...template,
       regions: template.regions.map(region => region.fit === "free" ? region : {
         ...fitRegionToAspect(region.id, region.x + region.width / 2, region.y + region.height / 2,
-          region.height, cameraSlotAspectRatio(aspectRatio, template.layout), sourceAspect), fit: "slot"
+          region.height, cameraSlotAspectRatio(aspectRatio, template.layout) / share, sourceAspect), fit: "slot"
       })
     });
-    for (const layout of ["single", "stacked"] as const) {
-      const stored = layoutDrafts.current.layouts[layout];
-      if (stored) layoutDrafts.current.layouts[layout] = resizeForRatio(stored);
+    if (oldRatio?.aspect !== aspectRatio) {
+      for (const layout of ["single", "stacked"] as const) {
+        const stored = layoutDrafts.current.layouts[layout];
+        if (stored) layoutDrafts.current.layouts[layout] = resizeForRatio(stored, 1);
+      }
     }
-    onChangeFraming(resizeForRatio(framingTemplate));
-  }, [aspectRatio, frameReady, framingTemplate, onChangeFraming, sourceAspect]);
+    onChangeFraming(resizeForRatio(framingTemplate, topShare));
+  }, [aspectRatio, topShare, frameReady, framingTemplate, onChangeFraming, sourceAspect]);
 
   const updateRegion = useCallback(
     (cameraId: CameraRegionId, nextRegion: CameraRegion) => {
@@ -447,7 +486,6 @@ export function FramingSetupPanel({
       return;
     }
 
-    const slotAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout);
     const normAspect = slotAspect / Math.max(0.1, sourceAspect);
     updateRegion(
       drag.cameraId,
@@ -499,7 +537,6 @@ export function FramingSetupPanel({
     const region = getCameraRegion(framingTemplate, cameraId);
     if (!region) return;
     const step = 0.02;
-    const slotAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout);
     const normAspect = slotAspect / Math.max(0.1, sourceAspect);
 
     if (event.shiftKey) {
@@ -536,13 +573,13 @@ export function FramingSetupPanel({
 
   return (
     <div className="sv-framing-studio">
-      {/* Left column: Frame it */}
+      <div className="sv-framing-left-rail">
       <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-framing-card" aria-label="Frame it">
         <div className="sv-framing-card-head">
           <Typography as="h2" variant="title-lg">Frame it</Typography>
           <Typography as="p" variant="body-md" tone="muted" className="sv-framing-copy">
             {isStacked
-              ? "Drag the orange box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Select either camera, then pull any edge or corner. Use Free resize to change width and height independently."
+              ? "Drag the green box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Select either camera, then pull any edge or corner. Use Free resize to change width and height independently."
               : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize, or choose Free resize for independent width and height."}
           </Typography>
         </div>
@@ -714,6 +751,45 @@ export function FramingSetupPanel({
         />
       </HardwareChassis>
 
+        {background && hasBackground ? (
+        <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-stack-sm" data-testid="split-screen-preset-controls" aria-label="Background motion library">
+          <Typography as="h2" variant="title-md">Motion library</Typography>
+          <div className="sv-framing-background-library" role="group" aria-label="Background motion clips">
+            {SPLIT_SCREEN_PRESETS.map(preset => {
+              const url = getBackgroundVideo(preset.id);
+              const poster = backgroundPosters[`../../assets/backgrounds/${preset.id}.webp`];
+              return (
+                <SkeuoButton
+                  key={preset.id}
+                  type="button"
+                  variant={background.preset === preset.id ? "tab-active" : "tab"}
+                  className="sv-framing-background-tile"
+                  aria-pressed={background.preset === preset.id}
+                  data-testid={`background-preset-${preset.id}`}
+                  disabled={!url}
+                  onClick={() => background.onChangePreset(preset.id)}
+                >
+                  {poster ? <img loading="lazy" decoding="async" alt="" src={poster} /> : null}
+                  <span>{preset.label}</span>
+                </SkeuoButton>
+              );
+            })}
+          </div>
+          <div className="sv-stack-xs" role="group" aria-label="Split ratio">
+            <Typography variant="label-md" tone="muted">Split ratio · speaker / background</Typography>
+            <div className="sv-framing-mode-row">
+              {SPLIT_RATIOS.map(ratio => (
+                <SkeuoButton key={ratio} type="button" size="sm"
+                  variant={background.ratio === ratio ? "tab-active" : "tab"}
+                  aria-pressed={background.ratio === ratio}
+                  onClick={() => background.onChangeRatio(ratio)}>{ratio}</SkeuoButton>
+              ))}
+            </div>
+          </div>
+        </HardwareChassis>
+      ) : null}
+      </div>
+
       {/* Right column: Setup card + optional How many shorts card */}
       <div className="sv-framing-right-rail">
         <HardwareChassis
@@ -722,16 +798,16 @@ export function FramingSetupPanel({
           data-testid="configure-section-look"
           aria-label="Format, banner, captions, and preview"
         >
-          <div>
-            <Typography as="h2" variant="title-md" className="sv-framing-section-label">Format</Typography>
+          <div role="group" aria-label="Layout options" data-testid="configure-background-video-section" className="sv-stack-sm">
+            <Typography as="h2" variant="title-md">Layout options</Typography>
             <div className="sv-framing-format-grid" role="group" aria-label="Camera layout format">
               <SkeuoButton
                 type="button"
                 className="sv-framing-format-card"
-                variant={isStacked ? "tab" : "tab-active"}
-                aria-pressed={!isStacked}
+                variant={isStacked || hasBackground ? "tab" : "tab-active"}
+                aria-pressed={!isStacked && !hasBackground}
                 data-testid="framing-layout-single-btn"
-                onClick={() => handleSetLayout("single")}
+                onClick={() => { background?.onChangeEnabled(false); handleSetLayout("single"); }}
               >
                 <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
                   <rect
@@ -776,61 +852,19 @@ export function FramingSetupPanel({
                 <span className="sv-framing-format-sub">Cam 2 on top, Cam 1 below</span>
               </SkeuoButton>
             </div>
-          </div>
-
-          <Switch
-            id="framing-banner-input"
-            label="Banner"
-            description={isStacked ? "A headline card on the seam between the cams" : "Available in Two cams mode"}
-            aria-label="Banner"
-            checked={isStacked && bannerEnabled}
-            disabled={!isStacked}
-            data-testid="framing-banner-toggle"
-            onChange={(event) => onChangeBannerEnabled(event.target.checked)}
-          />
-
-          <div className="sv-stack-sm">
-            <Switch
-              id="framing-caption-input"
-              label="Captions"
-              description={captionEnabled ? "Example styling only; subtitles are generated automatically" : "No burned-in captions on export"}
-              aria-label="Captions"
-              checked={captionEnabled}
-              data-testid="framing-caption-toggle"
-              onChange={(event) => onChangeCaptionEnabled(event.target.checked)}
-            />
-
-            <div
-              className="sv-framing-caption-grid"
-              role="group"
-              aria-label="Visual caption styles"
-            >
-              {CAPTION_STYLES.map((style) => (
-                <SkeuoButton
-                  key={style.id}
-                  type="button"
-                  className="sv-framing-caption-tile"
-                  variant={captionStyle === style.id ? "tab-active" : "tab"}
-                  data-style={style.id}
-                  aria-label={style.label}
-                  title={style.label}
-                  aria-pressed={captionStyle === style.id}
-                  disabled={!captionEnabled}
-                  onClick={() => onChangeCaptionStyle(style.id)}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="sv-framing-caption-swatch sv-caption-preset"
-                    data-caption-preset={style.id}
-                  >
-                    No way
-                  </span>
-                  <span className="sv-framing-caption-name">
-                    {CAPTION_SHORT_LABELS[style.id] ?? style.label}
-                  </span>
-                </SkeuoButton>
-              ))}
-            </div>
+            {background ? <>
+              <Switch
+                id="framing-background-input"
+                label="Background split"
+                aria-label="Background split"
+                description="Use a 9:16 canvas with the speaker on top and a muted motion loop below."
+                checked={hasBackground}
+                onChange={(event) => {
+                  if (event.target.checked) handleSetLayout("single");
+                  background.onChangeEnabled(event.target.checked);
+                }}
+              />
+            </> : null}
           </div>
 
           <div className="sv-framing-phone-wrap" data-testid="configure-look-preview">
@@ -839,10 +873,28 @@ export function FramingSetupPanel({
                 className="sv-framing-portrait-frame"
                 data-aspect-ratio={aspectRatio}
                 data-caption-style={captionStyle}
-                data-layout={framingTemplate.layout}
-                style={{ fontFamily }}
+                data-layout={hasBackground ? "background" : framingTemplate.layout}
+                style={{ fontFamily, ["--framing-speaker-share" as string]: `${topShare * 100}%` }}
               >
-                {isStacked && cam2 ? (
+                {hasBackground ? (
+                  <>
+                    <div className="sv-framing-slot sv-framing-background-top" data-testid="preview-slot-background-top">
+                      <SlotCanvas key={`speaker-${drawRevision}`} media={previewMedia} region={cam1}
+                        slotLabel="Cam 1" slotAspect={slotAspect} />
+                    </div>
+                    <div className="sv-framing-slot sv-framing-background-bottom" data-testid="preview-slot-background-bottom">
+                      {selectedBackground ? (
+                        <video
+                          key={selectedBackground}
+                          className="sv-framing-background-video"
+                          data-testid="preview-background-video"
+                          aria-label="Muted background loop preview"
+                          muted autoPlay loop playsInline preload="metadata" src={selectedBackground}
+                        />
+                      ) : <Typography variant="body-md" tone="muted">Choose an available motion clip</Typography>}
+                    </div>
+                  </>
+                ) : isStacked && cam2 ? (
                   <>
                     <div className="sv-framing-slot" data-testid="preview-slot-top">
                       <SlotCanvas
@@ -903,6 +955,62 @@ export function FramingSetupPanel({
               </div>
             </div>
           </div>
+
+          <Switch
+            id="framing-banner-input"
+            label="Banner"
+            description={isStacked ? "A headline card on the seam between the cams" : "Available in Two cams mode"}
+            aria-label="Banner"
+            checked={isStacked && bannerEnabled}
+            disabled={!isStacked}
+            data-testid="framing-banner-toggle"
+            onChange={(event) => onChangeBannerEnabled(event.target.checked)}
+          />
+
+          <div className="sv-stack-sm">
+            <Switch
+              id="framing-caption-input"
+              label="Captions"
+              description={captionEnabled ? "Example styling only; subtitles are generated automatically" : "No burned-in captions on export"}
+              aria-label="Captions"
+              checked={captionEnabled}
+              data-testid="framing-caption-toggle"
+              onChange={(event) => onChangeCaptionEnabled(event.target.checked)}
+            />
+
+            <div
+              className="sv-framing-caption-grid"
+              role="group"
+              aria-label="Visual caption styles"
+            >
+              {CAPTION_STYLES.map((style) => (
+                <SkeuoButton
+                  key={style.id}
+                  type="button"
+                  className="sv-framing-caption-tile"
+                  variant={captionStyle === style.id ? "tab-active" : "tab"}
+                  data-style={style.id}
+                  aria-label={style.label}
+                  title={style.label}
+                  aria-pressed={captionStyle === style.id}
+                  disabled={!captionEnabled}
+                  onClick={() => onChangeCaptionStyle(style.id)}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="sv-framing-caption-swatch sv-caption-preset"
+                    data-caption-preset={style.id}
+                  >
+                    No way
+                  </span>
+                  <span className="sv-framing-caption-name">
+                    {CAPTION_SHORT_LABELS[style.id] ?? style.label}
+                  </span>
+                </SkeuoButton>
+              ))}
+            </div>
+          </div>
+
         </HardwareChassis>
 
         {rightFooter}
