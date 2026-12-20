@@ -4,7 +4,8 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode
 } from "react";
 import {
   cameraSlotAspectRatio,
@@ -29,15 +30,8 @@ import { formatDuration } from "../../lib/format.js";
 import {
   Field,
   HardwareChassis,
-  Icon,
   Input,
-  RangeSlider,
-  RecessedWell,
-  Select,
-  SkeuoBadge,
   SkeuoButton,
-  StatusLed,
-  Switch,
   Typography
 } from "../ui/index.js";
 import fallbackStudioPoster from "../../assets/look-preview/podcast-studio.webp";
@@ -58,11 +52,26 @@ export interface FramingSetupPanelProps {
   onChangeCaptionEnabled: (next: boolean) => void;
   onChangeCaptionStyle: (next: string) => void;
   onChangeBannerEnabled: (next: boolean) => void;
+  rightFooter?: ReactNode;
 }
+
+type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+const RESIZE_HANDLES: readonly ResizeHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const SEEK_FRACTIONS = [0.12, 0.36, 0.6, 0.84] as const;
+
+const CAPTION_SHORT_LABELS: Record<string, string> = {
+  bold_lime: "Pop",
+  clean_minimal: "Clean",
+  high_contrast: "Broadcast",
+  boxed_word: "Box",
+  editorial_serif: "Serif",
+  cyan_outline: "Cyan"
+};
 
 type DragState = {
   cameraId: CameraRegionId;
-  mode: "move" | "resize";
+  mode: "move" | ResizeHandle;
   startX: number;
   startY: number;
   stageWidth: number;
@@ -70,16 +79,109 @@ type DragState = {
   origin: CameraRegion;
 };
 
-const SEEK_FRACTIONS = [0, 0.25, 0.5, 0.75, 0.95] as const;
-
 function roundPct(value: number): number {
   return Math.round(value * 100);
 }
 
 /**
- * Draws the normalized crop rectangle of the active video frame (or fallback image)
- * onto a live portrait preview canvas so preview mirrors export region ordering.
+ * Resizes a camera box from any edge or corner handle while keeping the
+ * target output slot aspect ratio and clamping inside [0, 1].
  */
+function resizeRegionFromHandle(
+  origin: CameraRegion,
+  handle: ResizeHandle,
+  dx: number,
+  dy: number,
+  normAspect: number
+): CameraRegion {
+  const cx = origin.x + origin.width / 2;
+  const cy = origin.y + origin.height / 2;
+
+  let nextWidth = origin.width;
+  if (handle === "e" || handle === "ne" || handle === "se") {
+    nextWidth = origin.width + dx;
+  } else if (handle === "w" || handle === "nw" || handle === "sw") {
+    nextWidth = origin.width - dx;
+  } else if (handle === "s") {
+    nextWidth = (origin.height + dy) * normAspect;
+  } else if (handle === "n") {
+    nextWidth = (origin.height - dy) * normAspect;
+  }
+
+  let nextHeight = nextWidth / normAspect;
+
+  // Enforce minimum dimensions in both axes.
+  if (nextWidth < MIN_CAMERA_REGION_SIZE) {
+    nextWidth = MIN_CAMERA_REGION_SIZE;
+    nextHeight = nextWidth / normAspect;
+  }
+  if (nextHeight < MIN_CAMERA_REGION_SIZE) {
+    nextHeight = MIN_CAMERA_REGION_SIZE;
+    nextWidth = nextHeight * normAspect;
+  }
+
+  // Anchor the opposite corner or edge depending on the dragged handle.
+  const anchorRight = origin.x + origin.width;
+  const anchorBottom = origin.y + origin.height;
+  let x = origin.x;
+  let y = origin.y;
+
+  if (handle === "w" || handle === "nw" || handle === "sw") {
+    x = anchorRight - nextWidth;
+  } else if (handle === "n" || handle === "s") {
+    x = cx - nextWidth / 2;
+  }
+
+  if (handle === "n" || handle === "nw" || handle === "ne") {
+    y = anchorBottom - nextHeight;
+  } else if (handle === "e" || handle === "w") {
+    y = cy - nextHeight / 2;
+  }
+
+  // Bound maximum size to fit the stage without breaking aspect ratio.
+  const maxW =
+    handle === "w" || handle === "nw" || handle === "sw"
+      ? anchorRight
+      : handle === "e" || handle === "ne" || handle === "se"
+        ? 1 - origin.x
+        : 1;
+  const maxH =
+    handle === "n" || handle === "nw" || handle === "ne"
+      ? anchorBottom
+      : handle === "s" || handle === "sw" || handle === "se"
+        ? 1 - origin.y
+        : 1;
+
+  if (nextWidth > maxW) {
+    nextWidth = maxW;
+    nextHeight = nextWidth / normAspect;
+  }
+  if (nextHeight > maxH) {
+    nextHeight = maxH;
+    nextWidth = nextHeight * normAspect;
+  }
+
+  if (handle === "w" || handle === "nw" || handle === "sw") {
+    x = anchorRight - nextWidth;
+  } else if (handle === "n" || handle === "s") {
+    x = Math.max(0, Math.min(1 - nextWidth, cx - nextWidth / 2));
+  }
+
+  if (handle === "n" || handle === "nw" || handle === "ne") {
+    y = anchorBottom - nextHeight;
+  } else if (handle === "e" || handle === "w") {
+    y = Math.max(0, Math.min(1 - nextHeight, cy - nextHeight / 2));
+  }
+
+  return clampCameraRegion({
+    id: origin.id,
+    x,
+    y,
+    width: nextWidth,
+    height: nextHeight
+  });
+}
+
 function SlotCanvas({
   media,
   region,
@@ -100,11 +202,11 @@ function SlotCanvas({
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#12141a";
+    ctx.fillStyle = "#14110f";
     ctx.fillRect(0, 0, w, h);
 
     if (!media) {
-      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      ctx.fillStyle = "rgba(255,255,255,0.2)";
       ctx.font = "600 18px sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(slotLabel, w / 2, h / 2);
@@ -116,16 +218,13 @@ function SlotCanvas({
     const mediaHeight =
       media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
 
-    if (!mediaWidth || !mediaHeight) {
-      return;
-    }
+    if (!mediaWidth || !mediaHeight) return;
 
     const sx = Math.max(0, Math.min(mediaWidth - 2, region.x * mediaWidth));
     const sy = Math.max(0, Math.min(mediaHeight - 2, region.y * mediaHeight));
     const sw = Math.max(2, Math.min(mediaWidth - sx, region.width * mediaWidth));
     const sh = Math.max(2, Math.min(mediaHeight - sy, region.height * mediaHeight));
 
-    // Cover-fit source crop into the output slot canvas (matches FFmpeg force_original_aspect_ratio=increase).
     const srcRatio = sw / sh;
     const dstRatio = w / h;
     let drawX = 0;
@@ -143,7 +242,7 @@ function SlotCanvas({
     try {
       ctx.drawImage(media, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
     } catch {
-      // Ignore cross-origin or unready video frames.
+      // Ignore cross-origin or unready frames.
     }
   });
 
@@ -158,10 +257,167 @@ function SlotCanvas({
   );
 }
 
+function OrangeSwitch({
+  id,
+  checked,
+  disabled,
+  testId,
+  ariaLabel,
+  onChange
+}: {
+  id: string;
+  checked: boolean;
+  disabled?: boolean;
+  testId?: string;
+  ariaLabel: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="sv-cfg-switch" htmlFor={id}>
+      <input
+        id={id}
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        data-testid={testId}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="sv-cfg-switch-track" aria-hidden="true" />
+    </label>
+  );
+}
+
 /**
- * Unified pre-generation setup panel: Source Frame (draggable/resizable Cam 1 & Cam 2),
- * Format (One cam / Two cams, Follow the faces, Seam Banner), Captions (On/Off + styles),
- * and live portrait output preview on a single surface.
+ * Accessible numeric bounds editor rendered inside the collapsed More options drawer.
+ */
+export function FramingBoundsControls({
+  framingTemplate,
+  onChangeFraming
+}: {
+  framingTemplate: FramingTemplateV1;
+  onChangeFraming: (next: FramingTemplateV1) => void;
+}) {
+  const isStacked = framingTemplate.layout === "stacked";
+  const [activeCam, setActiveCam] = useState<CameraRegionId>("cam1");
+  const effectiveActiveCam: CameraRegionId = isStacked ? activeCam : "cam1";
+  const cam1 = getCameraRegion(framingTemplate, "cam1")!;
+  const cam2 = getCameraRegion(framingTemplate, "cam2");
+  const activeRegion = effectiveActiveCam === "cam2" && cam2 ? cam2 : cam1;
+
+  const updateRegion = (cameraId: CameraRegionId, nextRegion: CameraRegion) => {
+    const clamped = clampCameraRegion(nextRegion);
+    onChangeFraming({
+      ...framingTemplate,
+      regions: framingTemplate.regions.map((region) =>
+        region.id === cameraId ? clamped : region
+      )
+    });
+  };
+
+  return (
+    <div className="sv-stack-xs" data-testid="framing-bounds-controls">
+      <div className="sv-row-between-wrap">
+        <Typography variant="label-md" tone="default">
+          {effectiveActiveCam === "cam2"
+            ? "Cam 2 (Top)"
+            : isStacked
+              ? "Cam 1 (Bottom)"
+              : "Cam 1"}{" "}
+          bounds (%)
+        </Typography>
+        {isStacked ? (
+          <div className="sv-framing-mode-row">
+            <SkeuoButton
+              type="button"
+              variant={effectiveActiveCam === "cam1" ? "tab-active" : "tab"}
+              size="sm"
+              onClick={() => setActiveCam("cam1")}
+            >
+              Cam 1
+            </SkeuoButton>
+            <SkeuoButton
+              type="button"
+              variant={effectiveActiveCam === "cam2" ? "tab-active" : "tab"}
+              size="sm"
+              onClick={() => setActiveCam("cam2")}
+            >
+              Cam 2
+            </SkeuoButton>
+          </div>
+        ) : null}
+      </div>
+      <div className="sv-framing-numeric-grid">
+        <Field htmlFor="framing-num-x" label="X %">
+          <Input
+            id="framing-num-x"
+            type="number"
+            min={0}
+            max={95}
+            value={roundPct(activeRegion.x)}
+            onChange={(e) =>
+              updateRegion(effectiveActiveCam, {
+                ...activeRegion,
+                x: (Number(e.target.value) || 0) / 100
+              })
+            }
+          />
+        </Field>
+        <Field htmlFor="framing-num-y" label="Y %">
+          <Input
+            id="framing-num-y"
+            type="number"
+            min={0}
+            max={95}
+            value={roundPct(activeRegion.y)}
+            onChange={(e) =>
+              updateRegion(effectiveActiveCam, {
+                ...activeRegion,
+                y: (Number(e.target.value) || 0) / 100
+              })
+            }
+          />
+        </Field>
+        <Field htmlFor="framing-num-w" label="W %">
+          <Input
+            id="framing-num-w"
+            type="number"
+            min={5}
+            max={100}
+            value={roundPct(activeRegion.width)}
+            onChange={(e) =>
+              updateRegion(effectiveActiveCam, {
+                ...activeRegion,
+                width: (Number(e.target.value) || 5) / 100
+              })
+            }
+          />
+        </Field>
+        <Field htmlFor="framing-num-h" label="H %">
+          <Input
+            id="framing-num-h"
+            type="number"
+            min={5}
+            max={100}
+            value={roundPct(activeRegion.height)}
+            onChange={(e) =>
+              updateRegion(effectiveActiveCam, {
+                ...activeRegion,
+                height: (Number(e.target.value) || 5) / 100
+              })
+            }
+          />
+        </Field>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Simple two-column Configure studio matching the reference screenshot:
+ * Left card: Frame it (16:9 stage, 8-handle Cam 1 / Cam 2 boxes, 4 thumbnails, Follow the faces).
+ * Right rail: Format / Banner / Captions / tiles / live phone preview, plus optional rightFooter card.
  */
 export function FramingSetupPanel({
   source,
@@ -177,7 +433,8 @@ export function FramingSetupPanel({
   onChangeFraming,
   onChangeCaptionEnabled,
   onChangeCaptionStyle,
-  onChangeBannerEnabled
+  onChangeBannerEnabled,
+  rightFooter
 }: FramingSetupPanelProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -190,18 +447,19 @@ export function FramingSetupPanel({
   const [seekSec, setSeekSec] = useState<number>(0);
   const [sourceAspect, setSourceAspect] = useState<number>(16 / 9);
   const [mediaVersion, setMediaVersion] = useState<number>(0);
+  const [extractedThumbs, setExtractedThumbs] = useState<Record<number, string>>({});
 
   const isStacked = framingTemplate.layout === "stacked";
   const effectiveActiveCam: CameraRegionId = isStacked ? activeCam : "cam1";
   const cam1 = getCameraRegion(framingTemplate, "cam1")!;
   const cam2 = getCameraRegion(framingTemplate, "cam2");
-  const activeRegion = (effectiveActiveCam === "cam2" && cam2) ? cam2 : cam1;
 
-  // Load authorized uploaded-source preview media as a Blob URL so JWT headers apply cleanly.
+  // Load authorized uploaded-source preview media as a Blob URL so JWT headers apply.
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
     setPreviewVideoUrl(null);
+    setExtractedThumbs({});
     setSeekSec(0);
     setVideoDuration(source?.durationSec ?? 0);
 
@@ -222,7 +480,7 @@ export function FramingSetupPanel({
         objectUrl = URL.createObjectURL(blob);
         setPreviewVideoUrl(objectUrl);
       } catch {
-        // Fallback thumbnail / studio preview frame renders cleanly if stream unavailable.
+        // Fallback thumbnail renders cleanly if stream unavailable.
       }
     })();
 
@@ -233,6 +491,72 @@ export function FramingSetupPanel({
       }
     };
   }, [source?.id, source?.kind, source?.status]);
+
+  // Decode 4 real JPEG frame thumbnails offscreen when an uploaded video is available.
+  useEffect(() => {
+    if (!previewVideoUrl) return;
+    let cancelled = false;
+    const probe = document.createElement("video");
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.preload = "auto";
+    probe.src = previewVideoUrl;
+
+    const captureFrames = async () => {
+      await new Promise<void>((resolve) => {
+        probe.addEventListener("loadedmetadata", () => resolve(), { once: true });
+        probe.addEventListener("error", () => resolve(), { once: true });
+      });
+      if (cancelled || !probe.videoWidth || !Number.isFinite(probe.duration) || probe.duration <= 0) {
+        return;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = 240;
+      canvas.height = 135;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const next: Record<number, string> = {};
+      for (const fraction of SEEK_FRACTIONS) {
+        if (cancelled) return;
+        const target = Math.max(0, Math.min(probe.duration - 0.1, probe.duration * fraction));
+        await new Promise<void>((resolve) => {
+          const timer = window.setTimeout(resolve, 1200);
+          probe.addEventListener(
+            "seeked",
+            () => {
+              window.clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+          try {
+            probe.currentTime = target;
+          } catch {
+            window.clearTimeout(timer);
+            resolve();
+          }
+        });
+        if (cancelled) return;
+        try {
+          ctx.drawImage(probe, 0, 0, canvas.width, canvas.height);
+          next[fraction] = canvas.toDataURL("image/jpeg", 0.72);
+        } catch {
+          // Ignore undecodable frames.
+        }
+      }
+      if (!cancelled && Object.keys(next).length > 0) {
+        setExtractedThumbs(next);
+      }
+    };
+
+    void captureFrames();
+    return () => {
+      cancelled = true;
+      probe.removeAttribute("src");
+      probe.load();
+    };
+  }, [previewVideoUrl]);
 
   const updateRegion = useCallback(
     (cameraId: CameraRegionId, nextRegion: CameraRegion) => {
@@ -265,7 +589,7 @@ export function FramingSetupPanel({
   const handlePointerDown = (
     event: ReactPointerEvent<HTMLElement>,
     cameraId: CameraRegionId,
-    mode: "move" | "resize"
+    mode: "move" | ResizeHandle
   ) => {
     event.preventDefault();
     event.stopPropagation();
@@ -301,34 +625,12 @@ export function FramingSetupPanel({
       return;
     }
 
-    // Maintain the camera slot's output aspect ratio while resizing inside [0, 1].
     const slotAspect = cameraSlotAspectRatio(aspectRatio, framingTemplate.layout);
     const normAspect = slotAspect / Math.max(0.1, sourceAspect);
-    let nextWidth = Math.max(MIN_CAMERA_REGION_SIZE, drag.origin.width + dx);
-    let nextHeight = nextWidth / normAspect;
-
-    if (drag.origin.x + nextWidth > 1) {
-      nextWidth = 1 - drag.origin.x;
-      nextHeight = nextWidth / normAspect;
-    }
-    if (drag.origin.y + nextHeight > 1) {
-      nextHeight = 1 - drag.origin.y;
-      nextWidth = nextHeight * normAspect;
-    }
-    if (nextHeight < MIN_CAMERA_REGION_SIZE) {
-      nextHeight = MIN_CAMERA_REGION_SIZE;
-      nextWidth = nextHeight * normAspect;
-    }
-    if (nextWidth < MIN_CAMERA_REGION_SIZE) {
-      nextWidth = MIN_CAMERA_REGION_SIZE;
-      nextHeight = nextWidth / normAspect;
-    }
-
-    updateRegion(drag.cameraId, {
-      ...drag.origin,
-      width: nextWidth,
-      height: nextHeight
-    });
+    updateRegion(
+      drag.cameraId,
+      resizeRegionFromHandle(drag.origin, drag.mode, dx, dy, normAspect)
+    );
   };
 
   const handlePointerUp = () => {
@@ -348,16 +650,10 @@ export function FramingSetupPanel({
     if (event.shiftKey) {
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
         event.preventDefault();
-        const nextWidth = Math.min(1 - region.x, region.width + step);
-        const nextHeight = nextWidth / normAspect;
-        if (region.y + nextHeight <= 1) {
-          updateRegion(cameraId, { ...region, width: nextWidth, height: nextHeight });
-        }
+        updateRegion(cameraId, resizeRegionFromHandle(region, "se", step, step, normAspect));
       } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         event.preventDefault();
-        const nextWidth = Math.max(MIN_CAMERA_REGION_SIZE, region.width - step);
-        const nextHeight = Math.max(MIN_CAMERA_REGION_SIZE, nextWidth / normAspect);
-        updateRegion(cameraId, { ...region, width: nextWidth, height: nextHeight });
+        updateRegion(cameraId, resizeRegionFromHandle(region, "se", -step, -step, normAspect));
       }
       return;
     }
@@ -385,454 +681,383 @@ export function FramingSetupPanel({
       try {
         videoRef.current.currentTime = clamped;
       } catch {
-        // Ignore seek before metadata loaded
+        // Ignore seek before metadata loaded.
       }
     }
   };
 
-  const previewMedia = previewVideoUrl
-    ? videoRef.current
-    : fallbackImgRef.current;
-
-  // Keep canvas refreshed after state or media changes.
+  const previewMedia = previewVideoUrl ? videoRef.current : fallbackImgRef.current;
   const drawRevision = `${mediaVersion}-${seekSec}-${aspectRatio}-${framingTemplate.layout}-${cam1.x}-${cam1.y}-${cam1.width}-${cam1.height}-${cam2?.x ?? 0}-${cam2?.y ?? 0}-${cam2?.width ?? 0}-${cam2?.height ?? 0}`;
-  const bannerLines = isStacked && bannerEnabled
-    ? truncateBannerToTwoLines(bannerSampleText)
-    : [];
+  const bannerLines = isStacked && bannerEnabled ? truncateBannerToTwoLines(bannerSampleText) : [];
   const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
-  const captionLabel =
-    CAPTION_STYLES.find((style) => style.id === captionStyle)?.label ?? captionStyle;
-  const maxSeekSec = Math.max(0, videoDuration || source?.durationSec || 0);
+  const maxSeekSec = Math.max(0, videoDuration || source?.durationSec || 287);
+  const fallbackPoster = source?.thumbnailUrl || fallbackStudioPoster;
 
   return (
-    <HardwareChassis
-      as="section"
-      className="sv-card-pad sv-framing-studio"
-      data-testid="configure-section-look"
-      aria-label="Frame, format, and captions setup"
-    >
-      <div className="sv-row-between sv-row-wrap sv-gap-sm">
-        <div className="sv-stack-xs">
-          <div className="sv-cluster sv-gap-sm">
-            <StatusLed size={8} tone="lime" />
-            <Typography as="h2" variant="title-lg" tone="default">
-              Frame, format, and captions
-            </Typography>
-          </div>
-          <Typography as="p" variant="body-md" tone="muted" className="sv-text-sm">
-            Set framing, camera layout, face following, banner, and captions once for every clip in this batch.
-          </Typography>
+    <div className="sv-framing-studio">
+      {/* Left column: Frame it */}
+      <HardwareChassis as="section" className="sv-framing-card" aria-label="Frame it">
+        <div className="sv-framing-card-head">
+          <h2 className="sv-framing-title">Frame it</h2>
+          <p className="sv-framing-copy">
+            {isStacked
+              ? "Drag the orange box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Pull any edge or corner to resize; each box keeps its shape."
+              : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize; the box keeps its shape."}
+          </p>
         </div>
-        <SkeuoBadge variant="neutral" size="sm" data-testid="framing-layout-badge">
-          {isStacked ? "Two cams · Cam 2 top / Cam 1 bottom" : "One cam"} ·{" "}
-          {captionEnabled ? captionLabel : "Captions off"}
-        </SkeuoBadge>
-      </div>
 
-      {/* Top row: interactive source frame + live portrait output preview */}
-      <div className="sv-framing-top-grid">
-        <div className="sv-framing-stage-wrap">
-          <div
-            ref={stageRef}
-            className="sv-framing-source-stage"
-            data-testid="framing-source-stage"
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-          >
-            {previewVideoUrl ? (
-              <video
-                ref={videoRef}
-                src={previewVideoUrl}
-                muted
-                playsInline
-                preload="metadata"
-                className="sv-framing-source-media"
-                data-testid="framing-source-video"
-                onLoadedMetadata={(e) => {
-                  const vid = e.currentTarget;
-                  if (vid.videoWidth && vid.videoHeight) {
-                    setSourceAspect(vid.videoWidth / vid.videoHeight);
-                  }
-                  if (Number.isFinite(vid.duration) && vid.duration > 0) {
-                    setVideoDuration(Math.floor(vid.duration));
-                  }
-                  setMediaVersion((v) => v + 1);
-                }}
-                onSeeked={() => setMediaVersion((v) => v + 1)}
-              />
-            ) : (
-              <img
-                ref={fallbackImgRef}
-                src={source?.thumbnailUrl || fallbackStudioPoster}
-                alt={source?.title ?? "Sample podcast studio frame"}
-                className="sv-framing-source-media"
-                crossOrigin="anonymous"
-                onLoad={(e) => {
-                  const img = e.currentTarget;
-                  if (img.naturalWidth && img.naturalHeight) {
-                    setSourceAspect(img.naturalWidth / img.naturalHeight);
-                  }
-                  setMediaVersion((v) => v + 1);
-                }}
-              />
-            )}
+        <div
+          ref={stageRef}
+          className="sv-framing-source-stage"
+          data-testid="framing-source-stage"
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+        >
+          {previewVideoUrl ? (
+            <video
+              ref={videoRef}
+              src={previewVideoUrl}
+              muted
+              playsInline
+              preload="metadata"
+              className="sv-framing-source-media"
+              data-testid="framing-source-video"
+              onLoadedMetadata={(e) => {
+                const vid = e.currentTarget;
+                if (vid.videoWidth && vid.videoHeight) {
+                  setSourceAspect(vid.videoWidth / vid.videoHeight);
+                }
+                if (Number.isFinite(vid.duration) && vid.duration > 0) {
+                  setVideoDuration(Math.floor(vid.duration));
+                }
+                setMediaVersion((v) => v + 1);
+              }}
+              onSeeked={() => setMediaVersion((v) => v + 1)}
+            />
+          ) : (
+            <img
+              ref={fallbackImgRef}
+              src={fallbackPoster}
+              alt={source?.title ?? "Sample podcast studio frame"}
+              className="sv-framing-source-media"
+              crossOrigin="anonymous"
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth && img.naturalHeight) {
+                  setSourceAspect(img.naturalWidth / img.naturalHeight);
+                }
+                setMediaVersion((v) => v + 1);
+              }}
+            />
+          )}
 
-            {framingTemplate.regions.map((region) => {
-              const isSelected = effectiveActiveCam === region.id;
-              const label =
-                region.id === "cam2"
-                  ? "Cam 2 (Top)"
-                  : isStacked
-                    ? "Cam 1 (Bottom)"
-                    : "Cam 1";
-              return (
-                <div
-                  key={region.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${label} framing box — arrow keys to move, Shift+arrow to resize`}
-                  data-testid={`framing-box-${region.id}`}
-                  data-camera-id={region.id}
-                  data-active={isSelected ? "true" : "false"}
-                  className="sv-framing-box"
-                  style={{
-                    left: `${region.x * 100}%`,
-                    top: `${region.y * 100}%`,
-                    width: `${region.width * 100}%`,
-                    height: `${region.height * 100}%`
-                  }}
-                  onPointerDown={(e) => handlePointerDown(e, region.id, "move")}
-                  onFocus={() => setActiveCam(region.id)}
-                  onKeyDown={(e) => handleBoxKeyDown(e, region.id)}
-                >
-                  <span className="sv-framing-box-label">{label}</span>
+          {framingTemplate.regions.map((region) => {
+            const isSelected = effectiveActiveCam === region.id;
+            const tabText = region.id === "cam2" ? "CAM 2" : "CAM 1";
+            const ariaLabel =
+              region.id === "cam2"
+                ? "Cam 2 (Top) framing box — arrow keys to move, Shift+arrow to resize"
+                : isStacked
+                  ? "Cam 1 (Bottom) framing box — arrow keys to move, Shift+arrow to resize"
+                  : "Cam 1 framing box — arrow keys to move, Shift+arrow to resize";
+
+            return (
+              <div
+                key={region.id}
+                role="button"
+                tabIndex={0}
+                aria-label={ariaLabel}
+                data-testid={`framing-box-${region.id}`}
+                data-camera-id={region.id}
+                data-active={isSelected ? "true" : "false"}
+                data-near-top={region.y < 0.08 ? "true" : "false"}
+                className="sv-framing-box"
+                style={{
+                  left: `${region.x * 100}%`,
+                  top: `${region.y * 100}%`,
+                  width: `${region.width * 100}%`,
+                  height: `${region.height * 100}%`
+                }}
+                onPointerDown={(e) => handlePointerDown(e, region.id, "move")}
+                onFocus={() => setActiveCam(region.id)}
+                onKeyDown={(e) => handleBoxKeyDown(e, region.id)}
+              >
+                <span className="sv-framing-box-label">{tabText}</span>
+                {RESIZE_HANDLES.map((handle) => (
                   <span
-                    className="sv-framing-resize-handle"
-                    data-testid={`framing-resize-${region.id}`}
+                    key={handle}
+                    className="sv-framing-handle"
+                    data-handle={handle}
+                    data-testid={`framing-resize-${region.id}-${handle}`}
                     aria-hidden="true"
-                    onPointerDown={(e) => handlePointerDown(e, region.id, "resize")}
+                    onPointerDown={(e) => handlePointerDown(e, region.id, handle)}
                   />
-                </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="sv-framing-thumbs-block">
+          <div className="sv-framing-seek-thumbs" role="group" aria-label="Source frame seek points">
+            {SEEK_FRACTIONS.map((fraction, idx) => {
+              const targetSec = Math.round(maxSeekSec * fraction);
+              const isSelected =
+                idx === 1 && seekSec === 0
+                  ? true
+                  : Math.abs(seekSec - targetSec) <= Math.max(1, Math.round(maxSeekSec * 0.06));
+              const thumbSrc = extractedThumbs[fraction] ?? fallbackPoster;
+              return (
+                <button
+                  key={fraction}
+                  type="button"
+                  className="sv-framing-seek-thumb"
+                  aria-pressed={isSelected}
+                  aria-label={`Jump to frame at ${formatDuration(targetSec)}`}
+                  data-testid={`framing-seek-${Math.round(fraction * 100)}`}
+                  onClick={() => handleSeek(targetSec)}
+                >
+                  <img
+                    src={thumbSrc}
+                    alt=""
+                    style={
+                      extractedThumbs[fraction]
+                        ? undefined
+                        : { objectPosition: `${25 + idx * 18}% 50%` }
+                    }
+                  />
+                  <span className="sv-framing-thumb-time">{formatDuration(targetSec)}</span>
+                </button>
               );
             })}
           </div>
-
-          {maxSeekSec > 0 ? (
-            <div className="sv-stack-xs">
-              <div className="sv-framing-seek-thumbs" role="group" aria-label="Source frame seek points">
-                {SEEK_FRACTIONS.map((fraction) => {
-                  const t = Math.round(maxSeekSec * fraction);
-                  return (
-                    <button
-                      key={fraction}
-                      type="button"
-                      className="sv-framing-seek-thumb"
-                      aria-pressed={Math.abs(seekSec - t) <= 1}
-                      data-testid={`framing-seek-${Math.round(fraction * 100)}`}
-                      onClick={() => handleSeek(t)}
-                    >
-                      {formatDuration(t)}
-                    </button>
-                  );
-                })}
-              </div>
-              <RangeSlider
-                id="framing-source-scrubber"
-                label="Preview source frame"
-                min={0}
-                max={maxSeekSec}
-                value={Math.min(maxSeekSec, seekSec)}
-                valueLabel={formatDuration(seekSec)}
-                onChange={(e) => handleSeek(Number(e.target.value) || 0)}
-              />
-            </div>
-          ) : (
-            <Typography variant="label-sm" tone="muted">
-              Upload a recording or load a source URL to seek real frames. Sample frame shown for setup.
-            </Typography>
-          )}
+          <p className="sv-framing-helper-note">Draw on the frame you like best</p>
         </div>
 
-        {/* Live portrait preview */}
-        <div className="sv-framing-portrait-shell" data-testid="configure-look-preview">
-          <div className="sv-row-between sv-w-full">
-            <Typography variant="label-md" tone="muted">
-              Live output preview ({aspectRatio})
-            </Typography>
-            <SkeuoBadge variant="well" size="sm">
-              {isStacked ? "Stacked" : "Single"}
-            </SkeuoBadge>
+        <div className="sv-framing-toggle-row sv-framing-face-row">
+          <div className="sv-framing-toggle-copy">
+            <span className="sv-framing-toggle-title">Follow the faces</span>
+            <span className="sv-framing-toggle-desc">
+              When the video cuts or a cam moves, a box drawn around a face moves with it. Gameplay boxes stay put.
+            </span>
           </div>
-          <div
-            className="sv-framing-portrait-frame"
-            data-aspect-ratio={aspectRatio}
-            data-caption-style={captionStyle}
-            data-layout={framingTemplate.layout}
-            style={{ fontFamily }}
-          >
-            {isStacked && cam2 ? (
-              <>
-                <div className="sv-framing-slot" data-testid="preview-slot-top">
-                  <SlotCanvas key={`top-${drawRevision}`} media={previewMedia} region={cam2} slotLabel="Cam 2 (Top)" />
-                  <span className="sv-framing-slot-badge">Cam 2 · Top</span>
-                </div>
-                <div className="sv-framing-slot" data-testid="preview-slot-bottom">
-                  <SlotCanvas key={`bot-${drawRevision}`} media={previewMedia} region={cam1} slotLabel="Cam 1 (Bottom)" />
-                  <span className="sv-framing-slot-badge">Cam 1 · Bottom</span>
-                </div>
-              </>
-            ) : (
-              <div className="sv-framing-slot" data-testid="preview-slot-single">
-                <SlotCanvas key={`single-${drawRevision}`} media={previewMedia} region={cam1} slotLabel="Cam 1" />
-                <span className="sv-framing-slot-badge">Cam 1</span>
-              </div>
-            )}
-
-            {bannerLines.length > 0 ? (
-              <div className="sv-framing-seam-banner" data-testid="framing-banner-preview">
-                {bannerLines.map((line, i) => (
-                  <div key={i}>{line}</div>
-                ))}
-              </div>
-            ) : null}
-
-            {captionEnabled ? (
-              <div
-                className={`sv-framing-caption-overlay sv-caption-preset look-caption-${captionStyle}`}
-                data-testid="framing-caption-preview"
-                data-caption-preset={captionStyle}
-                style={{
-                  color: usesFixedPalette ? undefined : primaryColor,
-                  ["--preview-accent" as string]: accentColor
-                }}
-              >
-                <span>Keep the </span>
-                <strong style={{ color: usesFixedPalette ? undefined : accentColor }}>
-                  30s moment
-                </strong>
-                <span> that hits.</span>
-              </div>
-            ) : null}
-          </div>
+          <OrangeSwitch
+            id="framing-tracking-input"
+            ariaLabel="Follow the faces"
+            checked={framingTemplate.tracking === "face"}
+            testId="framing-tracking-toggle"
+            onChange={(checked) =>
+              onChangeFraming({
+                ...framingTemplate,
+                tracking: checked ? "face" : "off"
+              })
+            }
+          />
         </div>
-      </div>
+      </HardwareChassis>
 
-      {/* Unified Format + Numeric Frame + Captions Controls */}
-      <div className="sv-framing-controls-grid">
-        {/* Format & Tracking */}
-        <RecessedWell className="sv-well-pad sv-stack-md" data-testid="framing-format-controls">
-          <div className="sv-stack-xs">
-            <Typography variant="label-lg" tone="default">Format</Typography>
-            <div className="sv-framing-mode-row" role="group" aria-label="Camera layout format">
-              <SkeuoButton
+      {/* Right column: Setup card + optional How many shorts card */}
+      <div className="sv-framing-right-rail">
+        <HardwareChassis
+          as="section"
+          className="sv-framing-card sv-framing-setup-stack"
+          data-testid="configure-section-look"
+          aria-label="Format, banner, captions, and preview"
+        >
+          <div>
+            <h2 className="sv-framing-section-label">Format</h2>
+            <div className="sv-framing-format-grid" role="group" aria-label="Camera layout format">
+              <button
                 type="button"
-                variant={!isStacked ? "tab-active" : "tab"}
-                size="sm"
+                className="sv-framing-format-card"
                 aria-pressed={!isStacked}
                 data-testid="framing-layout-single-btn"
                 onClick={() => handleSetLayout("single")}
               >
-                One cam
-              </SkeuoButton>
-              <SkeuoButton
+                <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
+                  <rect
+                    x="3"
+                    y="2"
+                    width="18"
+                    height="24"
+                    rx="4"
+                    fill="rgba(78,161,255,0.22)"
+                    stroke="#4ea1ff"
+                    strokeWidth="2"
+                  />
+                </svg>
+                <span className="sv-framing-format-name">One cam</span>
+                <span className="sv-framing-format-sub">Cam 1 + captions</span>
+              </button>
+
+              <button
                 type="button"
-                variant={isStacked ? "tab-active" : "tab"}
-                size="sm"
+                className="sv-framing-format-card"
                 aria-pressed={isStacked}
                 data-testid="framing-layout-stacked-btn"
                 onClick={() => handleSetLayout("stacked")}
               >
-                Two cams (Cam 2 top · Cam 1 bottom)
-              </SkeuoButton>
+                <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
+                  <rect
+                    x="3"
+                    y="2"
+                    width="18"
+                    height="24"
+                    rx="4"
+                    fill="none"
+                    stroke="#ff6b2b"
+                    strokeWidth="2"
+                  />
+                  <rect x="5" y="4" width="14" height="9" rx="2" fill="#ff6b2b" fillOpacity="0.55" />
+                  <rect x="5" y="15" width="14" height="9" rx="2" fill="#4ea1ff" fillOpacity="0.55" />
+                </svg>
+                <span className="sv-framing-format-name">Two cams</span>
+                <span className="sv-framing-format-sub">Cam 2 on top, Cam 1 below</span>
+              </button>
             </div>
-            {isStacked ? (
-              <Typography variant="label-sm" tone="muted">
-                Cam 2 renders on top and Cam 1 renders on the bottom in both preview and MP4 export.
-              </Typography>
-            ) : null}
           </div>
 
-          <Switch
-            label={`Follow the faces (${framingTemplate.tracking === "face" ? "On" : "Off"})`}
-            checked={framingTemplate.tracking === "face"}
-            data-testid="framing-tracking-toggle"
-            onChange={(event) =>
-              onChangeFraming({
-                ...framingTemplate,
-                tracking: event.target.checked ? "face" : "off"
-              })
-            }
-          />
-          <Typography variant="label-sm" tone="muted">
-            When on, camera cuts are checked and flagged for review while preserving Cam 1/Cam 2 order. Non-face regions stay anchored.
-          </Typography>
-
-          <div className="sv-stack-xs">
-            <Switch
-              label={`Seam banner (${isStacked && bannerEnabled ? "On" : "Off"})`}
+          <div className="sv-framing-toggle-row">
+            <div className="sv-framing-toggle-copy">
+              <span className="sv-framing-toggle-title">Banner</span>
+              <span className="sv-framing-toggle-desc">
+                {isStacked
+                  ? "A headline card on the seam between the cams"
+                  : "Available in Two cams mode"}
+              </span>
+            </div>
+            <OrangeSwitch
+              id="framing-banner-input"
+              ariaLabel="Banner"
               checked={isStacked && bannerEnabled}
               disabled={!isStacked}
-              data-testid="framing-banner-toggle"
-              onChange={(event) => onChangeBannerEnabled(event.target.checked)}
+              testId="framing-banner-toggle"
+              onChange={onChangeBannerEnabled}
             />
-            <Typography variant="label-sm" tone="muted">
-              {isStacked
-                ? "Places a 2-line headline card on the seam between Cam 2 and Cam 1. Edit each clip's headline in Review."
-                : "Available in Two cams mode — adds a headline card on the seam between speakers."}
-            </Typography>
           </div>
 
-          {/* Accessible numeric box coordinates */}
-          <div className="sv-stack-xs">
-            <div className="sv-row-between">
-              <Typography variant="label-md" tone="default">
-                {effectiveActiveCam === "cam2" ? "Cam 2 (Top)" : isStacked ? "Cam 1 (Bottom)" : "Cam 1"} bounds (%)
-              </Typography>
-              {isStacked ? (
-                <div className="sv-cluster sv-gap-xs">
-                  <SkeuoButton
-                    type="button"
-                    variant={effectiveActiveCam === "cam1" ? "tab-active" : "tab"}
-                    size="sm"
-                    onClick={() => setActiveCam("cam1")}
-                  >
-                    Cam 1
-                  </SkeuoButton>
-                  <SkeuoButton
-                    type="button"
-                    variant={effectiveActiveCam === "cam2" ? "tab-active" : "tab"}
-                    size="sm"
-                    onClick={() => setActiveCam("cam2")}
-                  >
-                    Cam 2
-                  </SkeuoButton>
-                </div>
-              ) : null}
+          <div className="sv-stack-sm">
+            <div className="sv-framing-toggle-row">
+              <div className="sv-framing-toggle-copy">
+                <span className="sv-framing-toggle-title">Captions</span>
+                <span className="sv-framing-toggle-desc">
+                  {captionEnabled
+                    ? "Words pop up as they are said"
+                    : "No burned-in captions on export"}
+                </span>
+              </div>
+              <OrangeSwitch
+                id="framing-caption-input"
+                ariaLabel="Captions"
+                checked={captionEnabled}
+                testId="framing-caption-toggle"
+                onChange={onChangeCaptionEnabled}
+              />
             </div>
-            <div className="sv-framing-numeric-grid">
-              <Field htmlFor="framing-num-x" label="X %">
-                <Input
-                  id="framing-num-x"
-                  type="number"
-                  min={0}
-                  max={95}
-                  value={roundPct(activeRegion.x)}
-                  onChange={(e) =>
-                    updateRegion(effectiveActiveCam, {
-                      ...activeRegion,
-                      x: (Number(e.target.value) || 0) / 100
-                    })
-                  }
-                />
-              </Field>
-              <Field htmlFor="framing-num-y" label="Y %">
-                <Input
-                  id="framing-num-y"
-                  type="number"
-                  min={0}
-                  max={95}
-                  value={roundPct(activeRegion.y)}
-                  onChange={(e) =>
-                    updateRegion(effectiveActiveCam, {
-                      ...activeRegion,
-                      y: (Number(e.target.value) || 0) / 100
-                    })
-                  }
-                />
-              </Field>
-              <Field htmlFor="framing-num-w" label="W %">
-                <Input
-                  id="framing-num-w"
-                  type="number"
-                  min={5}
-                  max={100}
-                  value={roundPct(activeRegion.width)}
-                  onChange={(e) =>
-                    updateRegion(effectiveActiveCam, {
-                      ...activeRegion,
-                      width: (Number(e.target.value) || 5) / 100
-                    })
-                  }
-                />
-              </Field>
-              <Field htmlFor="framing-num-h" label="H %">
-                <Input
-                  id="framing-num-h"
-                  type="number"
-                  min={5}
-                  max={100}
-                  value={roundPct(activeRegion.height)}
-                  onChange={(e) =>
-                    updateRegion(effectiveActiveCam, {
-                      ...activeRegion,
-                      height: (Number(e.target.value) || 5) / 100
-                    })
-                  }
-                />
-              </Field>
-            </div>
-          </div>
-        </RecessedWell>
 
-        {/* Captions */}
-        <RecessedWell className="sv-well-pad sv-stack-md" data-testid="framing-caption-controls">
-          <Switch
-            label={`Captions (${captionEnabled ? "On" : "Off"})`}
-            checked={captionEnabled}
-            data-testid="framing-caption-toggle"
-            onChange={(event) => onChangeCaptionEnabled(event.target.checked)}
-          />
-          <Typography variant="label-sm" tone="muted">
-            {captionEnabled
-              ? "Captions are burned into exports and can be edited before final render."
-              : "No captions will be burned into exported MP4s. Transcription still finds strong moments."}
-          </Typography>
-
-          <Field htmlFor="configure-caption-style" label="Caption style">
-            <Select
-              id="configure-caption-style"
-              value={captionStyle}
-              disabled={!captionEnabled}
-              onChange={(event) => onChangeCaptionStyle(event.target.value)}
+            <div
+              className="sv-framing-caption-grid"
+              role="group"
+              aria-label="Visual caption styles"
             >
               {CAPTION_STYLES.map((style) => (
-                <option key={style.id} value={style.id}>
-                  {style.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-
-          <div className="sv-framing-caption-tiles" role="group" aria-label="Visual caption styles">
-            {CAPTION_STYLES.map((style) => (
-              <button
-                key={style.id}
-                type="button"
-                className="sv-studio-caption-tile"
-                data-style={style.id}
-                aria-pressed={captionStyle === style.id}
-                disabled={!captionEnabled}
-                onClick={() => onChangeCaptionStyle(style.id)}
-              >
-                <span
-                  aria-hidden="true"
-                  className="sv-studio-caption-sample sv-caption-preset"
-                  data-caption-preset={style.id}
+                <button
+                  key={style.id}
+                  type="button"
+                  className="sv-framing-caption-tile"
+                  data-style={style.id}
+                  aria-label={style.label}
+                  title={style.label}
+                  aria-pressed={captionStyle === style.id}
+                  disabled={!captionEnabled}
+                  onClick={() => onChangeCaptionStyle(style.id)}
                 >
-                  <span>Make it <strong>worth watching</strong></span>
-                </span>
-                <span className="sv-studio-caption-title">
-                  <span>{style.label}</span>
-                  {captionStyle === style.id && captionEnabled ? (
-                    <Icon name="check" size={14} aria-hidden="true" />
-                  ) : null}
-                </span>
-              </button>
-            ))}
+                  <span
+                    aria-hidden="true"
+                    className="sv-framing-caption-swatch sv-caption-preset"
+                    data-caption-preset={style.id}
+                  >
+                    No way
+                  </span>
+                  <span className="sv-framing-caption-name">
+                    {CAPTION_SHORT_LABELS[style.id] ?? style.label}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-        </RecessedWell>
+
+          <div className="sv-framing-phone-wrap" data-testid="configure-look-preview">
+            <div className="sv-framing-phone-bezel">
+              <div
+                className="sv-framing-portrait-frame"
+                data-aspect-ratio={aspectRatio}
+                data-caption-style={captionStyle}
+                data-layout={framingTemplate.layout}
+                style={{ fontFamily }}
+              >
+                {isStacked && cam2 ? (
+                  <>
+                    <div className="sv-framing-slot" data-testid="preview-slot-top">
+                      <SlotCanvas
+                        key={`top-${drawRevision}`}
+                        media={previewMedia}
+                        region={cam2}
+                        slotLabel="Cam 2"
+                      />
+                    </div>
+                    <div className="sv-framing-slot" data-testid="preview-slot-bottom">
+                      <SlotCanvas
+                        key={`bot-${drawRevision}`}
+                        media={previewMedia}
+                        region={cam1}
+                        slotLabel="Cam 1"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="sv-framing-slot" data-testid="preview-slot-single">
+                    <SlotCanvas
+                      key={`single-${drawRevision}`}
+                      media={previewMedia}
+                      region={cam1}
+                      slotLabel="Cam 1"
+                    />
+                  </div>
+                )}
+
+                {bannerLines.length > 0 ? (
+                  <div className="sv-framing-seam-banner" data-testid="framing-banner-preview">
+                    {bannerLines.map((line, i) => (
+                      <div key={i}>{line}</div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {captionEnabled ? (
+                  <div
+                    className={`sv-framing-caption-overlay sv-caption-preset look-caption-${captionStyle}`}
+                    data-testid="framing-caption-preview"
+                    data-caption-preset={captionStyle}
+                    style={{
+                      color: usesFixedPalette ? undefined : primaryColor,
+                      ["--preview-accent" as string]: accentColor
+                    }}
+                  >
+                    <span>No way </span>
+                    <strong style={{ color: usesFixedPalette ? undefined : accentColor }}>
+                      bro
+                    </strong>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </HardwareChassis>
+
+        {rightFooter}
       </div>
-    </HardwareChassis>
+    </div>
   );
 }

@@ -104,6 +104,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     // Return to Configure -> cached transcript reuse shows 10 min reused, 0 newly billed
     await page.getByRole("link", { name: "Adjust settings in Configure" }).click();
     await page.waitForURL(`**/dashboard/configure?projectId=${projectId}`);
+    await page.getByTestId("configure-more-options").locator("summary").click();
 
     const cacheNote = page.getByTestId("cost-cache-reuse-note");
     await cacheNote.waitFor({ state: "visible" });
@@ -277,6 +278,7 @@ export async function runBillingMinutesE2e(browser: Browser): Promise<void> {
     await page.goto(`${server.baseUrl}/dashboard/configure?projectId=${projectId}`, {
       waitUntil: "networkidle"
     });
+    await page.getByTestId("configure-more-options").locator("summary").click();
     await page.getByLabel("End (sec)").fill("900");
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="cost-cache-reuse-note"]');

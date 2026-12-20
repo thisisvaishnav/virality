@@ -52,6 +52,8 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.waitForURL((url) => url.pathname === "/dashboard");
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/dashboard/configure");
+      // Open collapsed More options drawer to inspect secondary defaults
+      await page.getByTestId("configure-more-options").locator("summary").click();
       await page.waitForFunction(() => {
         const el = document.querySelector('[data-testid="cost-remaining-balance"]');
         return Boolean(el?.textContent && !el.textContent.includes("Loading"));
@@ -73,7 +75,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         /[A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}/
       );
 
-      // Verify Clip Type section is rendered before Core settings
+      // Verify Clip Type section is rendered before Core settings inside More options
       const clipTypeBox = await page
         .getByTestId("configure-section-clip-type")
         .boundingBox();
@@ -81,7 +83,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       assert.ok(clipTypeBox && coreBox);
       assert.ok(clipTypeBox.y < coreBox.y, "Clip Type should sit above Core settings");
 
-      // Verify skeuomorphic hardware chassis surfaces, :focus-visible ring, and zero overflow on desktop & 375px mobile
+      // Verify skeuomorphic hardware chassis surfaces, :focus-visible ring, and zero overflow on desktop
       const configureHardware = await page.evaluate(() => {
         const root = document.querySelector(".sv-root");
         const font = root ? getComputedStyle(root).fontFamily : "";
@@ -91,7 +93,8 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
           "configure-section-clip-type",
           "configure-section-core",
           "configure-section-enhancements",
-          "configure-section-look"
+          "configure-section-look",
+          "configure-shorts-card"
         ];
         const missingChassis = requiredChassis.filter(
           (id) => !document.querySelector(`[data-testid="${id}"]`)?.classList.contains("skeuo-chassis")
@@ -100,7 +103,6 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
           hasSvRoot: Boolean(root),
           font,
           missingChassis,
-          wellCount: document.querySelectorAll(".sv-root .skeuo-well").length,
           overflowX: document.documentElement.scrollWidth - window.innerWidth
         };
       });
@@ -111,13 +113,12 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         [],
         `Expected skeuo-chassis on Configure panels, missing: ${configureHardware.missingChassis.join(", ")}`
       );
-      assert.ok(configureHardware.wellCount >= 3, "Expected recessed .skeuo-well controls on Configure");
       assert.ok(
         configureHardware.overflowX <= 0,
         `Expected no horizontal overflow on desktop /dashboard/configure, got ${configureHardware.overflowX}`
       );
 
-      // Keyboard :focus-visible check on primary Generate CTA and Clip Type select
+      // Keyboard :focus-visible check on primary Generate CTA
       await page.locator("#configure-clip-type").focus();
       await page.keyboard.press("Tab");
       await page.getByTestId("generate-clips-btn").focus();
@@ -219,7 +220,18 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.getByTestId("framing-caption-toggle").check();
       await page.getByTestId("framing-caption-preview").waitFor({ state: "visible" });
 
-      // Previewing caption styles must not start analysis.
+      // 4 thumbnail seek buttons and 8 resize handles on Cam 1
+      assert.equal(
+        await page.getByRole("group", { name: "Source frame seek points" }).getByRole("button").count(),
+        4
+      );
+      assert.equal(
+        await page.getByTestId("framing-box-cam1").locator(".sv-framing-handle").count(),
+        8
+      );
+
+      // Previewing caption styles must not start analysis (no duplicate <select> dropdown).
+      assert.equal(await page.locator("#configure-caption-style").count(), 0);
       for (const style of ["bold_lime", "clean_minimal", "high_contrast", "boxed_word", "editorial_serif", "cyan_outline"]) {
         const tile = tiles.locator(`[data-style="${style}"]`);
         await tile.click();
@@ -228,10 +240,18 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
           .locator("[data-caption-style]").getAttribute("data-caption-style"), style);
       }
       assert.equal(startsFromCaptionPreview, 0, "Previewing captions must not start clip analysis");
-      assert.equal(await page.getByLabel("Caption style", { exact: true }).inputValue(), "cyan_outline");
 
-      // Background video preset remains strictly separate inside advanced details.
-      await page.getByText("Background video preset, saved presets, and settings", { exact: true }).click();
+      // Quick-pick count buttons update display; locked 5 opens upgrade paywall.
+      await page.getByTestId("configure-quick-count-2").click();
+      assert.equal((await page.getByTestId("configure-clip-count-display").textContent())?.trim(), "2");
+      await page.getByTestId("configure-quick-count-5").click();
+      await page.getByTestId("contextual-paywall").waitFor({ state: "visible" });
+      await page.keyboard.press("Escape");
+      await page.getByTestId("contextual-paywall").waitFor({ state: "hidden" }).catch(async () => {
+        await page.getByRole("button", { name: /Close|Not now|Maybe later/i }).first().click();
+      });
+
+      // Background video preset remains strictly separate inside More options.
       await page.getByLabel(/Background \/ Split-screen video/).check();
       await page.getByTestId("split-screen-preset-controls").waitFor({ state: "visible" });
       await page.getByLabel("Split-screen preset").selectOption("kinetic_abstract");
@@ -289,6 +309,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
 
       await page.waitForURL("**/dashboard/configure");
       await page.getByTestId("configure-pending-source").waitFor({ state: "visible" });
+      await page.getByTestId("configure-more-options").locator("summary").click();
 
       // Non-mutating inspect displays video title and 8-minute cost immediately
       await page.waitForFunction(() => {
@@ -296,7 +317,6 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         return el?.textContent?.includes("8 processing min") ?? false;
       });
 
-      await page.getByText("Background video preset, saved presets, and settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();
@@ -309,6 +329,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       );
 
       // Verify OutOfMinutesModal skeuomorphic hardware frame, corner screws, focus ring, and 375px mobile overflow
+      await page.getByRole("button", { name: "Change source" }).click();
       await page
         .getByLabel("YouTube source URL")
         .fill("https://www.youtube.com/watch?v=long_vid_001");
@@ -353,7 +374,10 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       await page.getByTestId("homepage-file-handoff").getByText("Selected: homepage-interview.mp4").waitFor();
       assert.equal(await page.getByTestId("loaded-source-card").count(), 0, "Choosing on Home does not upload before confirmation");
       await page.getByRole("button", { name: "Upload selected video" }).click();
-      await page.getByTestId("loaded-source-card").getByText(/homepage-interview/).waitFor();
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-testid="loaded-source-card"]');
+        return Boolean(el?.textContent?.includes("homepage-interview"));
+      });
 
     } finally {
       await context.close();

@@ -87,6 +87,7 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
           };
           assert.equal(await digestFile(join(mediaDirectory, entries[0]!)), await digestFile(upload));
         }
+        await page.getByTestId("configure-more-options").locator("summary").click();
         await page.getByLabel("Clip duration").selectOption("custom");
         await page.getByLabel("Min clip duration (sec)").fill("15");
         await page.getByLabel("Max clip duration (sec)").fill("60");

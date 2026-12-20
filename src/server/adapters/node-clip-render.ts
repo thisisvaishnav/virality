@@ -144,7 +144,7 @@ function sanitizeAssText(raw: string): string {
   return raw.replace(/[{}\\]/gu, (char) => ({ "{": "｛", "}": "｝", "\\": "＼" })[char] ?? "");
 }
 
-function asAss(
+export function asAss(
   cues: Cue[], width: number, height: number, duration: number, watermark: boolean,
   appearance: Appearance,
   options?: {
@@ -161,11 +161,28 @@ function asAss(
   const style = appearance?.captionStyle;
   const boxed = style === "boxed_word" || style === "high_contrast";
   const minimal = style === "clean_minimal";
-  const primary = toAssColor(appearance?.primaryColor, "ffffff");
+  const editorial = style === "editorial_serif";
+  const cyanOutline = style === "cyan_outline";
+  const primary = editorial
+    ? "&H00DFF1FF"
+    : cyanOutline
+      ? "&H00FFF9C2"
+      : toAssColor(appearance?.primaryColor, "ffffff");
   const accent = toAssColor(appearance?.accentColor, "bef264");
+  const outlineColour = editorial
+    ? "&H00252230"
+    : cyanOutline
+      ? "&H00181005"
+      : style === "bold_lime"
+        ? accent
+        : "&H00000000";
   const fonts = new Set(["Geist", "Inter", "Space Grotesk", "Plus Jakarta Sans"]);
-  const font = appearance?.fontFamily && fonts.has(appearance.fontFamily)
-    ? appearance.fontFamily : "DejaVu Sans";
+  const font = editorial
+    ? "DejaVu Serif"
+    : appearance?.fontFamily && fonts.has(appearance.fontFamily)
+      ? appearance.fontFamily
+      : "DejaVu Sans";
+  const uppercaseCues = cyanOutline || style === "high_contrast";
   const shortEdge = Math.min(width, height);
   const fontSize = Math.round(shortEdge * (minimal ? 0.043 : 0.055));
   const bannerFontSize = Math.round(shortEdge * 0.044);
@@ -177,7 +194,7 @@ function asAss(
     "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Captions,${font},${fontSize},${primary},${primary},${style === "bold_lime" ? accent : "&H00000000"},&H80000000,${minimal ? 0 : -1},0,0,0,100,100,0,0,${boxed ? 3 : 1},${boxed ? 5 : 2},${minimal ? 0 : 1},2,${margin},${margin},${captionMarginV},1`,
+    `Style: Captions,${font},${fontSize},${primary},${primary},${outlineColour},&H80000000,${minimal ? 0 : -1},0,0,0,100,100,0,0,${boxed ? 3 : 1},${boxed ? 5 : cyanOutline ? 3 : 2},${minimal ? 0 : 1},2,${margin},${margin},${captionMarginV},1`,
     `Style: Banner,${font},${bannerFontSize},&H00FFFFFF,&H00FFFFFF,&H00141414,&H20141414,-1,0,0,0,100,100,0,0,3,8,0,5,${margin},${margin},0,1`,
     `Style: Watermark,DejaVu Sans,${watermarkSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,9,${margin},${margin},${margin},1`,
     "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
@@ -185,7 +202,8 @@ function asAss(
   if (captionEnabled) {
     for (const cue of cues) {
       if (Math.round(cue.endSec * 100) <= Math.round(cue.startSec * 100)) continue;
-      lines.push(`Dialogue: 0,${timeStamp(cue.startSec, true)},${timeStamp(cue.endSec, true)},Captions,,0,0,0,,${sanitizeAssText(cue.text)}`);
+      const text = sanitizeAssText(uppercaseCues ? cue.text.toUpperCase() : cue.text);
+      lines.push(`Dialogue: 0,${timeStamp(cue.startSec, true)},${timeStamp(cue.endSec, true)},Captions,,0,0,0,,${text}`);
     }
   }
   if (isStacked && bannerLines.length > 0) {
