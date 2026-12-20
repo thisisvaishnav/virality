@@ -770,4 +770,47 @@ describe("staged YouTube transcript coverage", () => {
     } finally { await f.cleanup(); }
   });
 
+  it("preserves onAnalysisCompleted when a sync call coalesces onto an active async staged YouTube job", async () => {
+    let release!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const f = await setup({
+      transcribe: async ({ windows }) => {
+        markStarted();
+        await gate;
+        return windows.map(window => ({ ...window, cues }));
+      }
+    });
+    try {
+      const completed = vi.fn();
+      f.h.instance.services.queue.setOnAnalysisCompleted(completed);
+      const enqueueSpy = vi.spyOn(f.h.instance.services.queue, "enqueueJob");
+      const asyncRes = await f.analyze(f.owner.headers, true);
+      expect(asyncRes.status).toBe(202);
+      const { job: asyncJob } = await asyncRes.json() as { job: { id: string } };
+      await started;
+
+      const syncPromise = f.analyze();
+      await vi.waitFor(() => expect(enqueueSpy).toHaveBeenCalledTimes(2));
+      const coalesced = await enqueueSpy.mock.results[1]!.value as { job: { id: string } };
+      expect(coalesced.job.id).toBe(asyncJob.id);
+
+      release();
+      const syncRes = await syncPromise;
+      expect(syncRes.status).toBe(201);
+      await f.h.instance.waitForBackgroundTasks();
+      expect(completed).toHaveBeenCalledOnce();
+      expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+        jobId: asyncJob.id,
+        projectId: f.projectId,
+        userId: f.owner.userId
+      }));
+    } finally {
+      release();
+      await f.h.instance.waitForBackgroundTasks();
+      await f.cleanup();
+    }
+  });
+
 });

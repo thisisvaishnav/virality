@@ -412,8 +412,10 @@ export class QueueService {
       if (committed) return committed;
       throw new AppError(409, "JOB_NOT_FOUND", "The original job is no longer available.");
     }
-    if (input.autoRender === false) {
+    if (input.autoRender === false && accepted.costPreview !== null) {
       this.syncDiscoveryJobIds.add(accepted.result.job.id);
+    } else if (input.autoRender !== false) {
+      this.syncDiscoveryJobIds.delete(accepted.result.job.id);
     }
     if (this.autoStart) {
       this.startBackgroundProcessing();
