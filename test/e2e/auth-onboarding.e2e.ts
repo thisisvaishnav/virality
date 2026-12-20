@@ -85,7 +85,7 @@ export async function runAuthOnboardingE2e(browser: Browser): Promise<void> {
         false
       );
       assert.equal(
-        await page.getByLabel(/Background \/ Split-screen video/).isChecked(),
+        await page.getByRole("switch", { name: "Background split" }).isChecked(),
         false
       );
 
