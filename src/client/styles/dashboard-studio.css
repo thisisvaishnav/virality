@@ -124,18 +124,29 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--sv-acid-lime);
-  color: var(--sv-dark-surface);
   font: 650 14px var(--sv-font-body);
   cursor: pointer;
 }
 
-.sv-dashboard-button:hover:not(:disabled) { background: var(--sv-lime-soft); }
+/* Flat Studio primary actions, shared by intake and dashboard control groups. */
+.sv-dashboard-button,
+.sv-dashboard-controls .skeuo-btn-lime.sv-btn {
+  border: 1px solid transparent;
+  border-radius: var(--sv-studio-control-radius, 10px);
+  background: var(--sv-acid-lime);
+  color: var(--sv-dark-surface);
+  text-shadow: none;
+}
+
+.sv-dashboard-controls .skeuo-btn-lime.sv-btn:not(:focus-visible) { box-shadow: none; }
+
+.sv-dashboard-button:hover:not(:disabled),
+.sv-dashboard-controls .skeuo-btn-lime.sv-btn:hover:not(:disabled) { background: var(--sv-lime-soft); }
 .sv-dashboard-button:disabled { opacity: .65; cursor: wait; }
 
-.sv-dashboard-input:focus-visible, .sv-dashboard-button:focus-visible {
+.sv-dashboard-input:focus-visible,
+.sv-dashboard-button:focus-visible,
+.sv-dashboard-controls .skeuo-btn-lime.sv-btn:focus-visible {
   outline: none;
   box-shadow: var(--sv-focus-ring);
 }

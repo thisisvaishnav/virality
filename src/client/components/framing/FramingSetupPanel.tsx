@@ -35,6 +35,7 @@ import {
   HardwareChassis,
   Input,
   SkeuoButton,
+  Switch,
   Typography
 } from "../ui/index.js";
 import { RESIZE_HANDLES, resizeCamera, type ResizeHandle } from "./framing-geometry.js";
@@ -152,38 +153,6 @@ function SlotCanvas({
       className="sv-framing-slot-canvas"
       aria-label={`${slotLabel} preview`}
     />
-  );
-}
-
-function OrangeSwitch({
-  id,
-  checked,
-  disabled,
-  testId,
-  ariaLabel,
-  onChange
-}: {
-  id: string;
-  checked: boolean;
-  disabled?: boolean;
-  testId?: string;
-  ariaLabel: string;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="sv-cfg-switch" htmlFor={id}>
-      <input
-        id={id}
-        type="checkbox"
-        role="switch"
-        checked={checked}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        data-testid={testId}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span className="sv-cfg-switch-track" aria-hidden="true" />
-    </label>
   );
 }
 
@@ -568,14 +537,14 @@ export function FramingSetupPanel({
   return (
     <div className="sv-framing-studio">
       {/* Left column: Frame it */}
-      <HardwareChassis as="section" className="sv-framing-card" aria-label="Frame it">
+      <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-framing-card" aria-label="Frame it">
         <div className="sv-framing-card-head">
-          <h2 className="sv-framing-title">Frame it</h2>
-          <p className="sv-framing-copy">
+          <Typography as="h2" variant="title-lg">Frame it</Typography>
+          <Typography as="p" variant="body-md" tone="muted" className="sv-framing-copy">
             {isStacked
               ? "Drag the orange box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Select either camera, then pull any edge or corner. Use Free resize to change width and height independently."
               : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize, or choose Free resize for independent width and height."}
-          </p>
+          </Typography>
         </div>
 
         <div className="sv-framing-editor-controls" aria-disabled={!frameReady}>
@@ -725,45 +694,41 @@ export function FramingSetupPanel({
             })}
           </div>
           <p className="sv-framing-helper-note">{frameReady ? `Reference at ${formatDuration(references.frame!.timeSec)} · Draw on the frame you like best` : "Crop controls unlock after a real reference frame loads."}</p>
-          {references.error && frameReady ? <p className="sv-framing-helper-note" role="status">Some seek frames could not load. <button type="button" onClick={references.retry}>Retry</button></p> : null}
+          {references.error && frameReady ? <p className="sv-framing-helper-note" role="status">Some seek frames could not load. <SkeuoButton type="button" variant="ghost" size="sm" onClick={references.retry}>Retry</SkeuoButton></p> : null}
         </div>
 
-        <div className="sv-framing-toggle-row sv-framing-face-row">
-          <div className="sv-framing-toggle-copy">
-            <span className="sv-framing-toggle-title">Follow the faces</span>
-            <span className="sv-framing-toggle-desc">
-              Flag scene changes for review while keeping your selected camera crops in place.
-            </span>
-          </div>
-          <OrangeSwitch
-            id="framing-tracking-input"
-            ariaLabel="Follow the faces"
-            checked={framingTemplate.tracking === "face"}
-            testId="framing-tracking-toggle"
-            onChange={(checked) =>
-              onChangeFraming({
-                ...framingTemplate,
-                tracking: checked ? "face" : "off"
-              })
-            }
-          />
-        </div>
+        <Switch
+          id="framing-tracking-input"
+          label="Follow the faces"
+          description="Flag scene changes for review while keeping your selected camera crops in place."
+          aria-label="Follow the faces"
+          checked={framingTemplate.tracking === "face"}
+          data-testid="framing-tracking-toggle"
+          wrapperClassName="sv-framing-face-row"
+          onChange={(event) =>
+            onChangeFraming({
+              ...framingTemplate,
+              tracking: event.target.checked ? "face" : "off"
+            })
+          }
+        />
       </HardwareChassis>
 
       {/* Right column: Setup card + optional How many shorts card */}
       <div className="sv-framing-right-rail">
         <HardwareChassis
           as="section"
-          className="sv-framing-card sv-framing-setup-stack"
+          className="sv-card-pad sv-dashboard-panel sv-framing-card sv-framing-setup-stack"
           data-testid="configure-section-look"
           aria-label="Format, banner, captions, and preview"
         >
           <div>
-            <h2 className="sv-framing-section-label">Format</h2>
+            <Typography as="h2" variant="title-md" className="sv-framing-section-label">Format</Typography>
             <div className="sv-framing-format-grid" role="group" aria-label="Camera layout format">
-              <button
+              <SkeuoButton
                 type="button"
                 className="sv-framing-format-card"
+                variant={isStacked ? "tab" : "tab-active"}
                 aria-pressed={!isStacked}
                 data-testid="framing-layout-single-btn"
                 onClick={() => handleSetLayout("single")}
@@ -775,18 +740,20 @@ export function FramingSetupPanel({
                     width="18"
                     height="24"
                     rx="4"
-                    fill="rgba(78,161,255,0.22)"
-                    stroke="#4ea1ff"
+                    fill="var(--framing-cam1)"
+                    fillOpacity="0.22"
+                    stroke="var(--framing-cam1)"
                     strokeWidth="2"
                   />
                 </svg>
                 <span className="sv-framing-format-name">One cam</span>
                 <span className="sv-framing-format-sub">Cam 1 + captions</span>
-              </button>
+              </SkeuoButton>
 
-              <button
+              <SkeuoButton
                 type="button"
                 className="sv-framing-format-card"
+                variant={isStacked ? "tab-active" : "tab"}
                 aria-pressed={isStacked}
                 data-testid="framing-layout-stacked-btn"
                 onClick={() => handleSetLayout("stacked")}
@@ -799,55 +766,39 @@ export function FramingSetupPanel({
                     height="24"
                     rx="4"
                     fill="none"
-                    stroke="#ff6b2b"
+                    stroke="var(--framing-cam2)"
                     strokeWidth="2"
                   />
-                  <rect x="5" y="4" width="14" height="9" rx="2" fill="#ff6b2b" fillOpacity="0.55" />
-                  <rect x="5" y="15" width="14" height="9" rx="2" fill="#4ea1ff" fillOpacity="0.55" />
+                  <rect x="5" y="4" width="14" height="9" rx="2" fill="var(--framing-cam2)" fillOpacity="0.55" />
+                  <rect x="5" y="15" width="14" height="9" rx="2" fill="var(--framing-cam1)" fillOpacity="0.55" />
                 </svg>
                 <span className="sv-framing-format-name">Two cams</span>
                 <span className="sv-framing-format-sub">Cam 2 on top, Cam 1 below</span>
-              </button>
+              </SkeuoButton>
             </div>
           </div>
 
-          <div className="sv-framing-toggle-row">
-            <div className="sv-framing-toggle-copy">
-              <span className="sv-framing-toggle-title">Banner</span>
-              <span className="sv-framing-toggle-desc">
-                {isStacked
-                  ? "A headline card on the seam between the cams"
-                  : "Available in Two cams mode"}
-              </span>
-            </div>
-            <OrangeSwitch
-              id="framing-banner-input"
-              ariaLabel="Banner"
-              checked={isStacked && bannerEnabled}
-              disabled={!isStacked}
-              testId="framing-banner-toggle"
-              onChange={onChangeBannerEnabled}
-            />
-          </div>
+          <Switch
+            id="framing-banner-input"
+            label="Banner"
+            description={isStacked ? "A headline card on the seam between the cams" : "Available in Two cams mode"}
+            aria-label="Banner"
+            checked={isStacked && bannerEnabled}
+            disabled={!isStacked}
+            data-testid="framing-banner-toggle"
+            onChange={(event) => onChangeBannerEnabled(event.target.checked)}
+          />
 
           <div className="sv-stack-sm">
-            <div className="sv-framing-toggle-row">
-              <div className="sv-framing-toggle-copy">
-                <span className="sv-framing-toggle-title">Captions</span>
-                <span className="sv-framing-toggle-desc">
-                  {captionEnabled
-                    ? "Example styling only; subtitles are generated automatically"
-                    : "No burned-in captions on export"}
-                </span>
-              </div>
-              <OrangeSwitch
-                id="framing-caption-input"
-                ariaLabel="Captions"
-                checked={captionEnabled}
-                testId="framing-caption-toggle"
-                onChange={onChangeCaptionEnabled}
-              />
-            </div>
+            <Switch
+              id="framing-caption-input"
+              label="Captions"
+              description={captionEnabled ? "Example styling only; subtitles are generated automatically" : "No burned-in captions on export"}
+              aria-label="Captions"
+              checked={captionEnabled}
+              data-testid="framing-caption-toggle"
+              onChange={(event) => onChangeCaptionEnabled(event.target.checked)}
+            />
 
             <div
               className="sv-framing-caption-grid"
@@ -855,10 +806,11 @@ export function FramingSetupPanel({
               aria-label="Visual caption styles"
             >
               {CAPTION_STYLES.map((style) => (
-                <button
+                <SkeuoButton
                   key={style.id}
                   type="button"
                   className="sv-framing-caption-tile"
+                  variant={captionStyle === style.id ? "tab-active" : "tab"}
                   data-style={style.id}
                   aria-label={style.label}
                   title={style.label}
@@ -876,7 +828,7 @@ export function FramingSetupPanel({
                   <span className="sv-framing-caption-name">
                     {CAPTION_SHORT_LABELS[style.id] ?? style.label}
                   </span>
-                </button>
+                </SkeuoButton>
               ))}
             </div>
           </div>

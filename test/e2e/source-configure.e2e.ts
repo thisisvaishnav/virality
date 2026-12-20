@@ -60,6 +60,11 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
     try {
       await signupAndVerify(page, server.baseUrl, "source.e2e@example.com");
       await page.waitForURL((url) => url.pathname === "/dashboard");
+      const panelChrome = (el: Element) => {
+        const style = getComputedStyle(el);
+        return { color: style.backgroundColor, border: style.borderColor, radius: style.borderRadius, shadow: style.boxShadow };
+      };
+      const dashboardChrome = await page.locator('.sv-dashboard-panel[data-slot="card"]').first().evaluate(panelChrome);
       await page.getByRole("link", { name: "Add video & configure" }).click();
       await page.waitForURL("**/dashboard/configure");
       // Open collapsed More options drawer to inspect secondary defaults
@@ -127,6 +132,31 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         configureHardware.overflowX <= 0,
         `Expected no horizontal overflow on desktop /dashboard/configure, got ${configureHardware.overflowX}`
       );
+
+      // Configure action controls use the same component and theme as the dashboard.
+      const action = page.getByTestId("generate-clips-btn");
+      assert.equal(await action.getAttribute("data-slot"), "button");
+      assert.equal(await page.getByTestId("configure-quick-count-3").getAttribute("data-slot"), "button");
+      assert.ok(await page.getByTestId("configure-clip-count-input").evaluate(el => el.classList.contains("sv-slider-input")));
+      assert.ok(await page.getByTestId("configure-status-pill").locator(".skeuo-led").count() === 1);
+      const theme = await action.evaluate(el => {
+        const style = getComputedStyle(el);
+        const expected = document.createElement("button");
+        expected.className = "sv-dashboard-button";
+        el.parentElement!.appendChild(expected);
+        const referenceStyle = getComputedStyle(expected);
+        const result = { background: style.backgroundColor, expectedBackground: referenceStyle.backgroundColor,
+          radius: style.borderRadius, expectedRadius: referenceStyle.borderRadius, image: style.backgroundImage };
+        expected.remove();
+        return result;
+      });
+      assert.equal(theme.background, theme.expectedBackground, "Primary actions share the same background");
+      assert.equal(theme.radius, theme.expectedRadius, "Primary actions share the same radius");
+      assert.equal(theme.image, "none", "Studio primary actions use the flat dashboard palette");
+      for (const id of ["configure-shorts-card", "configure-section-look", "source-ingestion-panel", "configure-section-core"]) {
+        assert.deepEqual(await page.getByTestId(id).evaluate(panelChrome), dashboardChrome,
+          `Configure ${id} must share dashboard panel chrome`);
+      }
 
       // Keyboard :focus-visible check on primary Generate CTA
       await page.locator("#configure-clip-type").focus();
