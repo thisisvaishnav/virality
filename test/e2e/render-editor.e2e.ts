@@ -237,10 +237,11 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
         (await page.locator('[data-testid^="clip-card-"]').first().textContent()) ?? "";
       assert.match(clipCardText, /1080p · Clean/i);
 
-      // Paid Pro editor unlocks crop reframing & custom appearance styling
+      // Configure creates fixed-layout clips: Pro editor shows Fixed layout and unlocks appearance styling
       await page.locator('[data-testid^="edit-clip-btn-"]').first().click();
       await page.getByTestId("clip-editor-panel").waitFor({ state: "visible" });
-      await page.getByRole("button", { name: "Pan right (+30%)" }).click();
+      await page.getByTestId("clip-editor-preview").getByText("Fixed layout").waitFor({ state: "visible" });
+      assert.equal(await page.getByRole("button", { name: "Pan right (+30%)" }).count(), 0);
       await page.getByLabel("Caption style").selectOption("high_contrast");
       await page.getByLabel("Accent color").fill("#ff9f1c");
       await page.getByTestId("save-clip-edits-btn").click();
@@ -257,7 +258,47 @@ export async function runRenderEditorE2e(browser: Browser): Promise<void> {
       assert.equal(dlRes.status(), 200);
       assert.equal(dlRes.headers()["x-virality-resolution"], "1080p");
       assert.equal(dlRes.headers()["x-virality-watermarked"], "false");
-      assert.equal(dlRes.headers()["x-virality-crop-offset-x"], "30");
+
+      // Legacy clips without clipLayout still unlock horizontal crop reframing in the Pro editor
+      const headers = await getBearerHeaders(page);
+      const legacyIngest = await page.request.post(`${server.baseUrl}/api/sources/youtube`, {
+        headers,
+        data: { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }
+      });
+      assert.equal(legacyIngest.status(), 201);
+      const { project: legacyProject } = (await legacyIngest.json()) as {
+        project: { id: string };
+      };
+      const legacyAnalyze = await page.request.post(
+        `${server.baseUrl}/api/projects/${legacyProject.id}/analyze`,
+        { headers, data: {} }
+      );
+      assert.equal(legacyAnalyze.status(), 201);
+      const legacyRender = await page.request.post(
+        `${server.baseUrl}/api/projects/${legacyProject.id}/render`,
+        { headers, data: { topN: 1 } }
+      );
+      assert.equal(legacyRender.status(), 202);
+      await page.goto(`${server.baseUrl}/dashboard/projects/${legacyProject.id}`, {
+        waitUntil: "networkidle"
+      });
+      await page.waitForFunction(() => {
+        const cards = Array.from(document.querySelectorAll('[data-testid^="clip-card-"]'));
+        return cards.length > 0 && cards.every((c) => c.getAttribute("data-clip-status") === "ready");
+      });
+      await page.locator('[data-testid^="edit-clip-btn-"]').first().click();
+      await page.getByTestId("clip-editor-panel").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Pan right (+30%)" }).click();
+      await page.getByTestId("save-clip-edits-btn").click();
+      await page.getByTestId("clip-editor-saved-banner").waitFor({ state: "visible" });
+      const legacyDlHref = await page
+        .locator('[data-testid^="download-clip-btn-"]')
+        .first()
+        .getAttribute("href");
+      assert.ok(legacyDlHref);
+      const legacyDlRes = await page.request.get(`${server.baseUrl}${legacyDlHref}`, { headers });
+      assert.equal(legacyDlRes.status(), 200);
+      assert.equal(legacyDlRes.headers()["x-virality-crop-offset-x"], "30");
     } finally {
       await context.close();
       await server.close();
