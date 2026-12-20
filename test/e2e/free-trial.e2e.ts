@@ -145,7 +145,9 @@ export async function runFreeTrialE2e(browser: Browser): Promise<void> {
     await page.getByTestId("save-clip-edits-btn").click();
     await page.getByTestId("clip-editor-saved-banner").waitFor({ state: "visible" });
 
-    await page.getByTestId("unlock-advanced-crop-btn").click();
+    // Fixed-layout clips omit crop pan controls; advanced appearance triggers the edit paywall
+    assert.equal(await page.getByTestId("unlock-advanced-crop-btn").count(), 0);
+    await page.getByTestId("unlock-advanced-appearance-btn").click();
     await paywall.waitFor({ state: "visible" });
     assert.equal(await paywall.getAttribute("data-paywall-feature"), "edit");
     await page.getByTestId("paywall-close-btn").click();
