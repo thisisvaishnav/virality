@@ -1,9 +1,10 @@
 import type { ProcessingSourcePreview } from "../components/ProcessingSourceArtwork.js";
 import { getSourceThumbnail, getSubmittedYouTubeThumbnail } from "../lib/source-thumbnail.js";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { defaultFramingTemplate, type FramingTemplateV1 } from "../../shared/framing.js";
+import { MULTIPART_UPLOAD_MAX_BYTES } from "../../shared/media-limits.js";
 import {
   ASPECT_RATIOS,
-  CAPTION_STYLES,
   CLIP_TYPES,
   CLIP_TYPE_LABELS,
   QUALITY_MODES,
@@ -25,9 +26,9 @@ import {
   type WorkspacePresetDto
 } from "../../shared/types.js";
 import { MEDIA_UNAVAILABLE_MESSAGE, YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE } from "../../shared/media-availability.js";
-import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/plans.js";
+import { DEFAULT_WORKSPACE_CONFIG, FREE_TRIAL_LIMITS } from "../../shared/plans.js";
 import { ContextualPaywall } from "../components/ContextualPaywall.js";
-import { LookPreview } from "../components/LookPreview.js";
+import { FramingSetupPanel } from "../components/framing/FramingSetupPanel.js";
 import { OutOfMinutesModal } from "../components/OutOfMinutesModal.js";
 import { PendingSourceSummary } from "../components/PendingSourceSummary.js";
 import { PageHeader } from "../components/layout/index.js";
@@ -80,7 +81,13 @@ export function ConfigurePage({
   onAnalysisNotStarted: () => void;
   onAnalysisQueued: (jobId: string) => void;
 }) {
-  const { mediaUnavailable, youtubeUnavailable, publisherSourceAvailable } = useMediaAvailability(true);
+  const {
+    mediaUnavailable,
+    youtubeUnavailable,
+    publisherSourceAvailable,
+    maxUploadBytes,
+    originalUploadMaxBytes
+  } = useMediaAvailability(true);
   const analysisInFlight = useRef(false);
   const pendingAnalysis = useRef<{ projectId: string; requestId: string } | null>(null);
   useEffect(() => () => {
@@ -162,6 +169,14 @@ export function ConfigurePage({
   const [captionStyle, setCaptionStyle] = useState<string>(
     ws?.captionStyle ?? DEFAULT_WORKSPACE_CONFIG.captionStyle
   );
+  const [captionEnabled, setCaptionEnabled] = useState<boolean>(true);
+  const [bannerEnabled, setBannerEnabled] = useState<boolean>(false);
+  const [framingTemplate, setFramingTemplate] = useState<FramingTemplateV1>(() =>
+    defaultFramingTemplate("single", ws?.aspectRatio ?? "9:16", "off")
+  );
+  const [requestedClipCount, setRequestedClipCount] = useState<number>(
+    session?.trial.isTrialUser ? FREE_TRIAL_LIMITS.maxClipsPerRun : 20
+  );
   const [splitScreenEnabled, setSplitScreenEnabled] = useState<boolean>(
     ws?.splitScreenEnabled ?? false
   );
@@ -224,6 +239,15 @@ export function ConfigurePage({
     setSmartReframing(result.config.smartReframing);
     setAiMusic(result.config.aiMusic);
     setCaptionStyle(result.config.captionStyle);
+    setCaptionEnabled(result.config.captionEnabled ?? true);
+    setBannerEnabled(result.config.bannerEnabled ?? false);
+    setFramingTemplate(
+      result.config.framingTemplate ??
+        defaultFramingTemplate("single", result.config.aspectRatio, "off")
+    );
+    if (result.config.requestedClipCount) {
+      setRequestedClipCount(result.config.requestedClipCount);
+    }
     setSplitScreenEnabled(result.config.splitScreenEnabled);
     setSplitScreenPreset(result.config.splitScreenPreset ?? SPLIT_SCREEN_PRESETS[0].id);
     setSplitRatio(result.config.splitRatio);
@@ -476,6 +500,10 @@ export function ConfigurePage({
       smartReframing,
       aiMusic,
       captionStyle,
+      captionEnabled,
+      bannerEnabled: framingTemplate.layout === "stacked" ? bannerEnabled : false,
+      framingTemplate,
+      requestedClipCount: clampedClipCount,
       fontFamily: ws.fontFamily,
       primaryColor: ws.primaryColor,
       accentColor: ws.accentColor,
@@ -566,7 +594,17 @@ export function ConfigurePage({
         ? pendingAnalysis.current.requestId
         : crypto.randomUUID();
       pendingAnalysis.current = { projectId, requestId };
-      const queued = await api.enqueueAnalysis(projectId, requestId).catch(async (error: unknown) => {
+      const queued = await api.enqueueAnalysis(projectId, requestId, {
+        clipType,
+        qualityMode,
+        timeframeStartSec,
+        timeframeEndSec: updated.config.timeframeEndSec,
+        framingTemplate,
+        captionEnabled,
+        captionStyle,
+        bannerEnabled: framingTemplate.layout === "stacked" ? bannerEnabled : false,
+        requestedClipCount: clampedClipCount
+      }).catch(async (error: unknown) => {
         if (error instanceof ApiClientError && error.status < 500) {
           pendingAnalysis.current = null;
           throw error;
@@ -610,6 +648,11 @@ export function ConfigurePage({
     }
   };
 
+  const maxClipCap = session.trial.isTrialUser ? FREE_TRIAL_LIMITS.maxClipsPerRun : 20;
+  const clampedClipCount = Math.max(1, Math.min(maxClipCap, Math.floor(requestedClipCount) || 1));
+  const effectiveUploadLimitMb = Math.round(
+    (originalUploadMaxBytes ?? maxUploadBytes ?? MULTIPART_UPLOAD_MAX_BYTES) / (1024 * 1024)
+  );
   const maxSourceDuration =
     loadedSource?.durationSec ?? pendingInspectionDurationSec ?? 0;
   const resolvedMinSec =
@@ -708,11 +751,11 @@ export function ConfigurePage({
     <>
       <div className="sv-stack-lg sv-configure-layout sv-configure-studio">
         <PageHeader
-          eyebrow="CLIP STUDIO"
-          title="Set up your clips"
+          eyebrow="PODCAST & STREAM CLIPPING STUDIO"
+          title="Set up your shorts"
           description={
             <>
-              Add a video and choose how you want your clips to look.
+              Add a podcast episode or stream recording, frame your speakers, set captions, and generate a batch of vertical shorts.
             </>
           }
         />
@@ -737,7 +780,7 @@ export function ConfigurePage({
                 <div className="sv-cluster sv-gap-sm">
                   <Icon name="movie" size={18} className="sv-tone-lime" />
                   <Typography as="h2" variant="title-lg" tone="default">
-                    Source video
+                    Podcast episode or stream recording
                   </Typography>
                 </div>
                 <SkeuoBadge variant="neutral" size="sm">
@@ -873,7 +916,7 @@ export function ConfigurePage({
                       Upload video file
                     </label>
                     <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                      MP4, MOV, or WebM for client footage or restricted YouTube videos.
+                      MP4, MOV, or WebM up to {effectiveUploadLimitMb} MB on this deployment. Upload recordings you own or have permission to clip.
                     </Typography>
                   </div>
                   <input
@@ -1130,118 +1173,28 @@ export function ConfigurePage({
               </div>
             </HardwareChassis>
 
-            {/* Captions and layout + Live Visual Preview */}
-            <HardwareChassis
-              as="section"
-              className="sv-card-pad sv-stack-md"
-              data-testid="configure-section-look"
-            >
-              <Typography as="h2" variant="title-md" tone="default">
-                Captions and layout
-              </Typography>
-
-              <div className="sv-configure-look-layout">
-                <div className="sv-stack-md sv-min-0">
-                  <Field htmlFor="configure-caption-style" label="Caption style">
-                    <Select
-                      id="configure-caption-style"
-                      value={captionStyle}
-                      onChange={(event) => setCaptionStyle(event.target.value)}
-                    >
-                      {CAPTION_STYLES.map((style) => (
-                        <option key={style.id} value={style.id}>
-                          {style.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <p className="sv-studio-caption-help">
-                    Choose a style to see it in the preview. Nothing starts until you click Get Clips.
-                  </p>
-                  <div className="sv-studio-caption-tiles" role="group" aria-label="Visual caption previews">
-                    {CAPTION_STYLES.map((style) => (
-                      <button
-                        key={style.id}
-                        type="button"
-                        className="sv-studio-caption-tile"
-                        data-style={style.id}
-                        aria-pressed={captionStyle === style.id}
-                        onClick={() => setCaptionStyle(style.id)}
-                      >
-                        <span aria-hidden="true" className="sv-studio-caption-sample sv-caption-preset" data-caption-preset={style.id}>
-                          <span>Make it <strong>worth watching</strong></span>
-                        </span>
-                        <span className="sv-studio-caption-title">
-                          <span>{style.label}</span>
-                          {captionStyle === style.id ? <Icon name="check" size={14} aria-hidden="true" /> : null}
-                        </span>
-                        <span className="sv-studio-caption-description">{style.description}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <Switch
-                    label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
-                    checked={splitScreenEnabled}
-                    onChange={(event) => setSplitScreenEnabled(event.target.checked)}
-                  />
-
-                  {splitScreenEnabled ? (
-                    <RecessedWell
-                      className="sv-well-pad sv-stack-md"
-                      data-testid="split-screen-preset-controls"
-                    >
-                      <Field htmlFor="configure-split-preset" label="Split-screen preset">
-                        <Select
-                          id="configure-split-preset"
-                          value={splitScreenPreset}
-                          onChange={(event) => setSplitScreenPreset(event.target.value)}
-                        >
-                          {SPLIT_SCREEN_PRESETS.map((preset) => (
-                            <option key={preset.id} value={preset.id}>
-                              {preset.label}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-
-                      <Field htmlFor="configure-split-ratio" label="Split ratio">
-                        <Select
-                          id="configure-split-ratio"
-                          value={splitRatio}
-                          onChange={(event) => setSplitRatio(event.target.value)}
-                        >
-                          {SPLIT_RATIOS.map((ratio) => (
-                            <option key={ratio} value={ratio}>
-                              {ratio}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                    </RecessedWell>
-                  ) : (
-                    <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                      Background / split-screen presets are opt-in to keep client footage original.
-                    </Typography>
-                  )}
-                </div>
-
-                <LookPreview
-                  aspectRatio={aspectRatio}
-                  captionStyle={captionStyle}
-                  fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
-                  primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
-                  accentColor={activePreset?.config.accentColor ?? ws.accentColor}
-                  autoHook={autoHook}
-                  smartReframing={smartReframing}
-                  aiMusic={aiMusic}
-                  splitScreenEnabled={splitScreenEnabled}
-                  splitScreenPreset={splitScreenEnabled ? splitScreenPreset : null}
-                  splitRatio={splitRatio}
-                  variant="video"
-                />
-              </div>
-            </HardwareChassis>
+            {/* Unified Frame, Format, and Captions Setup */}
+            <FramingSetupPanel
+              source={loadedSource}
+              aspectRatio={aspectRatio}
+              framingTemplate={framingTemplate}
+              captionEnabled={captionEnabled}
+              captionStyle={captionStyle}
+              bannerEnabled={bannerEnabled}
+              fontFamily={activePreset?.config.fontFamily ?? ws.fontFamily}
+              primaryColor={activePreset?.config.primaryColor ?? ws.primaryColor}
+              accentColor={activePreset?.config.accentColor ?? ws.accentColor}
+              bannerSampleText={loadedSource?.title ?? undefined}
+              onChangeFraming={(next) => {
+                setFramingTemplate(next);
+                if (next.layout === "single" && bannerEnabled) {
+                  setBannerEnabled(false);
+                }
+              }}
+              onChangeCaptionEnabled={setCaptionEnabled}
+              onChangeCaptionStyle={setCaptionStyle}
+              onChangeBannerEnabled={setBannerEnabled}
+            />
 
             {/* 3. Enhancements */}
             <HardwareChassis
@@ -1434,7 +1387,58 @@ export function ConfigurePage({
             </HardwareChassis>
 
             <details className="sv-studio-advanced">
-              <summary>Presets and save settings</summary>
+              <summary>Background video preset, saved presets, and settings</summary>
+              <HardwareChassis
+                as="section"
+                className="sv-card-pad sv-stack-sm"
+                data-testid="configure-background-video-section"
+              >
+                <Typography as="h3" variant="title-md" tone="default">
+                  Background video preset (separate from Two cams)
+                </Typography>
+                <Switch
+                  label={`Background / Split-screen video (${splitScreenEnabled ? "On" : "Off"})`}
+                  checked={splitScreenEnabled}
+                  onChange={(event) => setSplitScreenEnabled(event.target.checked)}
+                />
+                {splitScreenEnabled ? (
+                  <RecessedWell
+                    className="sv-well-pad sv-stack-md"
+                    data-testid="split-screen-preset-controls"
+                  >
+                    <Field htmlFor="configure-split-preset" label="Split-screen preset">
+                      <Select
+                        id="configure-split-preset"
+                        value={splitScreenPreset}
+                        onChange={(event) => setSplitScreenPreset(event.target.value)}
+                      >
+                        {SPLIT_SCREEN_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field htmlFor="configure-split-ratio" label="Split ratio">
+                      <Select
+                        id="configure-split-ratio"
+                        value={splitRatio}
+                        onChange={(event) => setSplitRatio(event.target.value)}
+                      >
+                        {SPLIT_RATIOS.map((ratio) => (
+                          <option key={ratio} value={ratio}>
+                            {ratio}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </RecessedWell>
+                ) : (
+                  <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                    Adds an optional decorative background loop. This does not change One cam / Two cams speaker framing.
+                  </Typography>
+                )}
+              </HardwareChassis>
               <HardwareChassis
                 as="section"
                 className="sv-card-pad sv-stack-sm"
@@ -1520,9 +1524,30 @@ export function ConfigurePage({
             ) : null}
 
             <HardwareChassis className="sv-card-pad sv-configure-actions-bar">
-              <Typography variant="body-md" tone="muted" className="sv-text-sm">
-                Minutes are confirmed before analysis.
-              </Typography>
+              <div className="sv-stack-xs">
+                <Field
+                  htmlFor="configure-clip-count"
+                  label={`Number of shorts (up to ${maxClipCap})`}
+                  hint="Requested count is a maximum — only distinct moments above the quality threshold are returned."
+                >
+                  <Input
+                    id="configure-clip-count"
+                    data-testid="configure-clip-count-input"
+                    type="number"
+                    min={1}
+                    max={maxClipCap}
+                    value={clampedClipCount}
+                    onChange={(event) =>
+                      setRequestedClipCount(
+                        Math.max(1, Math.min(maxClipCap, Number(event.target.value) || 1))
+                      )
+                    }
+                  />
+                </Field>
+                <Typography variant="body-md" tone="muted" className="sv-text-sm">
+                  Selected timeframe: {formatDuration(timeframeStartSec)} – {formatDuration(timeframeEndSec)} · Est. {costPreview?.billedMinutes ?? 0} processing min. Framing and captions save with this request.
+                </Typography>
+              </div>
               <SkeuoButton
                 type="button"
                 variant="lime"

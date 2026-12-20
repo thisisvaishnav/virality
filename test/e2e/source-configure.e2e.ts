@@ -91,8 +91,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
           "configure-section-clip-type",
           "configure-section-core",
           "configure-section-enhancements",
-          "configure-section-look",
-          "configure-look-preview"
+          "configure-section-look"
         ];
         const missingChassis = requiredChassis.filter(
           (id) => !document.querySelector(`[data-testid="${id}"]`)?.classList.contains("skeuo-chassis")
@@ -194,28 +193,33 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
           startsFromCaptionPreview += 1;
         }
       });
-      const tiles = page.getByRole("group", { name: "Visual caption previews" });
+      const tiles = page.getByRole("group", { name: "Visual caption styles" });
       assert.equal(await tiles.getByRole("button").count(), 6);
       const previewFrame = page.getByTestId("configure-look-preview").locator("[data-caption-style]");
       assert.equal(await tiles.locator('[data-style="clean_minimal"]').getAttribute("aria-pressed"), "true");
       assert.equal(await previewFrame.getAttribute("data-caption-style"), "clean_minimal");
-      const footage = previewFrame.getByTestId("look-preview-footage");
-      await footage.scrollIntoViewIfNeeded();
-      await page.waitForFunction(() => {
-        const video = document.querySelector<HTMLVideoElement>('[data-testid="look-preview-footage"]');
-        return Boolean(video && video.videoWidth > 0 && !video.paused && video.currentTime > 0);
-      });
-      assert.doesNotMatch((await previewFrame.textContent()) ?? "", /Default Workspace|Subject tracked|HOOK:|Speaker frame/i);
-      assert.match((await previewFrame.locator(".sv-look-caption").textContent()) ?? "", /30s moment/);
-      const play = page.getByRole("button", { name: "Play sample video" });
-      const pause = page.getByRole("button", { name: "Pause sample video" });
-      await pause.click();
-      await play.waitFor({ state: "visible" });
-      await play.click();
-      await pause.waitFor({ state: "visible" });
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await play.waitFor({ state: "visible" });
-      await page.emulateMedia({ reducedMotion: "no-preference" });
+      assert.equal(await previewFrame.getAttribute("data-layout"), "single");
+
+      // Seam banner is disabled in One cam mode.
+      assert.equal(await page.getByTestId("framing-banner-toggle").isDisabled(), true);
+
+      // Switch to Two cams (stacked): Cam 2 top / Cam 1 bottom & banner becomes available.
+      await page.getByTestId("framing-layout-stacked-btn").click();
+      assert.equal(await previewFrame.getAttribute("data-layout"), "stacked");
+      await page.getByTestId("preview-slot-top").waitFor({ state: "visible" });
+      await page.getByTestId("preview-slot-bottom").waitFor({ state: "visible" });
+      await page.getByTestId("framing-box-cam2").waitFor({ state: "visible" });
+      assert.equal(await page.getByTestId("framing-banner-toggle").isDisabled(), false);
+      await page.getByTestId("framing-banner-toggle").check();
+      await page.getByTestId("framing-banner-preview").waitFor({ state: "visible" });
+
+      // Test caption on/off toggle inside the same unified setup surface.
+      await page.getByTestId("framing-caption-toggle").uncheck();
+      assert.equal(await page.getByTestId("framing-caption-preview").count(), 0);
+      await page.getByTestId("framing-caption-toggle").check();
+      await page.getByTestId("framing-caption-preview").waitFor({ state: "visible" });
+
+      // Previewing caption styles must not start analysis.
       for (const style of ["bold_lime", "clean_minimal", "high_contrast", "boxed_word", "editorial_serif", "cyan_outline"]) {
         const tile = tiles.locator(`[data-style="${style}"]`);
         await tile.click();
@@ -225,28 +229,27 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
       }
       assert.equal(startsFromCaptionPreview, 0, "Previewing captions must not start clip analysis");
       assert.equal(await page.getByLabel("Caption style", { exact: true }).inputValue(), "cyan_outline");
+
+      // Background video preset remains strictly separate inside advanced details.
+      await page.getByText("Background video preset, saved presets, and settings", { exact: true }).click();
       await page.getByLabel(/Background \/ Split-screen video/).check();
       await page.getByTestId("split-screen-preset-controls").waitFor({ state: "visible" });
       await page.getByLabel("Split-screen preset").selectOption("kinetic_abstract");
       await page.getByLabel("Split ratio").selectOption("60:40");
 
-      // Verify live visual preview reflects updates
-      const preview = page.getByTestId("configure-look-preview");
-      const previewText = (await preview.textContent()) ?? "";
-      assert.match(previewText, /AI Music: On/);
-      assert.match(previewText, /Split \(60:40\) · Kinetic Abstract Loop/);
-      await page.getByTestId("look-split-pane").waitFor({ state: "visible" });
-
-      // Save configuration without starting analysis. The selected preset stays on the project.
+      // Save configuration without starting analysis. The framing template and caption style persist.
       const configurationSaved = page.waitForResponse((response) =>
         response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith("/config"));
-      await page.getByText("Presets and save settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();
 
-      const savedConfig = await (await configurationSaved).json() as { config: { captionStyle: string } };
+      const savedConfig = await (await configurationSaved).json() as {
+        config: { captionStyle: string; framingTemplate?: { layout: string }; bannerEnabled?: boolean };
+      };
       assert.equal(savedConfig.config.captionStyle, "cyan_outline");
+      assert.equal(savedConfig.config.framingTemplate?.layout, "stacked");
+      assert.equal(savedConfig.config.bannerEnabled, true);
       const savedBanner = page.getByTestId("configure-saved-banner");
       await savedBanner.waitFor({ state: "visible" });
       const savedText = (await savedBanner.textContent()) ?? "";
@@ -293,7 +296,7 @@ export async function runSourceConfigureE2e(browser: Browser): Promise<void> {
         return el?.textContent?.includes("8 processing min") ?? false;
       });
 
-      await page.getByText("Presets and save settings", { exact: true }).click();
+      await page.getByText("Background video preset, saved presets, and settings", { exact: true }).click();
       await page
         .getByRole("button", { name: "Save configuration & continue" })
         .click();

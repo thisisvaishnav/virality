@@ -1,3 +1,26 @@
+export {
+  CAMERA_REGION_IDS,
+  FRAMING_LAYOUTS,
+  FRAMING_TRACKING_MODES,
+  FRAMING_WARNING_REASONS,
+  MAX_BANNER_LINES,
+  MAX_BANNER_TEXT_LENGTH,
+  MIN_CAMERA_REGION_SIZE,
+  type CameraRegion,
+  type CameraRegionId,
+  type FramingLayout,
+  type FramingRenderSnapshot,
+  type FramingTemplateV1,
+  type FramingTrackingMode,
+  type FramingWarning,
+  type FramingWarningReason
+} from "./framing.js";
+
+import type {
+  FramingTemplateV1,
+  FramingWarning
+} from "./framing.js";
+
 export const PLAN_TIERS = ["free_trial", "pro", "agency"] as const;
 export type PlanTier = (typeof PLAN_TIERS)[number];
 
@@ -41,9 +64,13 @@ export const ANALYTICS_EVENT_NAMES = [
   "landing_video_pasted",
   "email_verified",
   "configure_viewed",
+  "source_loaded",
+  "framing_saved",
   "generation_started",
+  "candidates_shown",
   "first_strong_moment_seen",
   "first_clip_rendered",
+  "clip_exported",
   "trial_clip_downloaded",
   "upgrade_clicked",
   "upgrade_completed",
@@ -131,6 +158,11 @@ export interface WorkspacePresetConfigDto {
   splitScreenEnabled: boolean;
   splitScreenPreset: string | null;
   splitRatio: string;
+  framingTemplate?: FramingTemplateV1;
+  framingRevision?: number;
+  captionEnabled?: boolean;
+  bannerEnabled?: boolean;
+  requestedClipCount?: number | null;
 }
 
 export interface WorkspacePresetDto {
@@ -418,6 +450,11 @@ export interface ProjectConfigDto {
   splitScreenEnabled: boolean;
   splitScreenPreset: string | null;
   splitRatio: string;
+  framingTemplate?: FramingTemplateV1;
+  framingRevision?: number;
+  captionEnabled?: boolean;
+  bannerEnabled?: boolean;
+  requestedClipCount?: number | null;
 }
 
 export interface ProjectDto {
@@ -606,8 +643,10 @@ export interface PublicConfigDto {
   authorizedYouTubeGenerationAvailable?: boolean;
   publisherSourceAvailable?: boolean;
   publisherCanaryAvailable?: boolean;
+  maxUploadBytes?: number;
   originalUploadMaxBytes?: number;
   export4kAvailable?: boolean;
+  framingStudioAvailable?: boolean;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;
@@ -709,15 +748,20 @@ export interface CandidateMomentDto {
 
 export interface QualityFramingDto {
   maxClipsCeiling: number;
+  requestedCount?: number | null;
+  returnedCount?: number;
   headline: string;
   qualityMode: QualityMode;
   clipType: ClipType;
   zeroResultExplanation: string | null;
+  fewerResultsExplanation?: string | null;
   scoringNote: "Prioritized using hook, retention, emotion, clarity, and trend signals";
 }
 
 export interface ProjectMomentsResultDto {
   youtubeMomentPreviewAvailable?: boolean;
+  projectFramingRevision?: number;
+  needsRerenderCount?: number;
   project: ProjectDto;
   source: SourceDto;
   config: ProjectConfigDto;
@@ -769,6 +813,14 @@ export interface ClipDto {
   captionCues: TranscriptCueDto[];
   cropOffsetX: number;
   appearance: ClipAppearanceDto;
+  framingOverride?: FramingTemplateV1 | null;
+  effectiveFraming?: FramingTemplateV1 | null;
+  captionEnabled?: boolean;
+  bannerEnabled?: boolean;
+  bannerText?: string | null;
+  framingWarnings?: FramingWarning[];
+  framingRevision?: number;
+  needsRerender?: boolean;
   resolution: ClipResolution;
   watermarked: boolean;
   renderStatus: RenderStatus;

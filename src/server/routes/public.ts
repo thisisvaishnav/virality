@@ -26,8 +26,10 @@ export interface PublicRouteDeps {
   authorizedYouTubeGenerationAvailable?: boolean;
   publisherSourceAvailable?: boolean;
   publisherCanaryAvailable?: boolean;
+  maxUploadBytes?: number;
   originalUploadMaxBytes?: number;
   export4kAvailable?: boolean;
+  framingStudioAvailable?: boolean;
   supabaseConfig: {
     url: string;
     publishableKey: string;
@@ -51,6 +53,8 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
       ...(deps.publisherSourceAvailable ? { publisherSourceAvailable: true } : {}),
       ...(deps.publisherCanaryAvailable ? { publisherCanaryAvailable: true } : {}),
       ...(deps.export4kAvailable ? { export4kAvailable: true } : {}),
+      ...(deps.framingStudioAvailable !== undefined ? { framingStudioAvailable: deps.framingStudioAvailable } : {}),
+      ...(deps.maxUploadBytes !== undefined ? { maxUploadBytes: deps.maxUploadBytes } : {}),
       ...(deps.originalUploadMaxBytes !== undefined ? { originalUploadMaxBytes: deps.originalUploadMaxBytes } : {})
     };
     return c.json(payload, 200);

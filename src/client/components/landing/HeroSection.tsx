@@ -31,7 +31,7 @@ export function HeroSection() {
               tone="default"
               data-component-id="typography-display"
             >
-              <span className="sv-hero-desktop-copy">Turn long videos into short clips</span>
+              <span className="sv-hero-desktop-copy">Turn podcasts and streams into short clips</span>
               <span className="sv-hero-mobile-copy">Shorts worth stopping for.</span>
             </Typography>
 
@@ -42,10 +42,10 @@ export function HeroSection() {
               data-component-id="typography-body"
             >
               <span className="sv-hero-desktop-copy">
-                Pick a highlight, edit the captions, and export a vertical MP4 for Shorts or Reels.
+                Frame one or two cameras once, set your captions, generate ranked shorts, and export vertical MP4s for Shorts or Reels.
               </span>
               <span className="sv-hero-mobile-copy">
-                See how long-form podcasts can look as vertical clips.
+                Turn long-form podcasts and streams into captioned vertical shorts.
               </span>
             </Typography>
 

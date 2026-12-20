@@ -9,24 +9,24 @@ const HOW_IT_WORKS_STEPS: ReadonlyArray<{
 }> = [
   {
     kicker: "SOURCE",
-    title: "Add your video",
+    title: "Add your recording",
     description:
-      "Paste a YouTube link in the dashboard and let Virality index the transcript.",
+      "Upload an authorized podcast episode or stream recording, or use a supported link when available.",
     icon: "link",
     active: true
   },
   {
-    kicker: "SELECT",
-    title: "Pick your clip",
+    kicker: "SETUP",
+    title: "Set frame, format & captions",
     description:
-      "Review the available moments and choose the exact part you want to share.",
-    icon: "content_cut"
+      "Position One cam or Two cams (Cam 2 top, Cam 1 bottom), toggle face following, banner, and captions in one screen.",
+    icon: "tune"
   },
   {
-    kicker: "EXPORT",
-    title: "Make the final cut",
+    kicker: "GENERATE & EXPORT",
+    title: "Review ranked shorts",
     description:
-      "Edit captions, set the 9:16 frame, and download your finished MP4 clip.",
+      "Pick how many shorts to generate, edit captions or per-clip framing, and export vertical MP4s.",
     icon: "download"
   }
 ];
@@ -38,10 +38,10 @@ export function HowItWorksSection() {
         <div className="sv-split-grid">
           <div className="sv-col-4" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <Typography as="h2" variant="headline-lg" tone="default">
-              From YouTube link to ready clip.
+              From recording to captioned shorts.
             </Typography>
             <Typography as="p" variant="body-md" tone="muted">
-              Three focused steps from raw upload to a vertical clip ready for the feed.
+              A repeatable studio workflow for podcast episodes and stream archives.
             </Typography>
           </div>
 

@@ -3,7 +3,13 @@ import { api } from "./api.js";
 import { fetchPublicConfig } from "./supabase.js";
 
 export function useMediaAvailability(authenticated = false) {
-  const [availability, setAvailability] = useState({ mediaUnavailable: false, youtubeUnavailable: false, publisherSourceAvailable: false });
+  const [availability, setAvailability] = useState<{
+    mediaUnavailable: boolean;
+    youtubeUnavailable: boolean;
+    publisherSourceAvailable: boolean;
+    maxUploadBytes?: number;
+    originalUploadMaxBytes?: number;
+  }>({ mediaUnavailable: false, youtubeUnavailable: false, publisherSourceAvailable: false });
 
   useEffect(() => {
     let active = true;
@@ -16,7 +22,9 @@ export function useMediaAvailability(authenticated = false) {
         mediaUnavailable,
         publisherSourceAvailable: authenticated && (cfg.publisherSourceAvailable === true || canaryAvailable),
         youtubeUnavailable: mediaUnavailable || (cfg.youtubeGenerationAvailable === false &&
-          !(authenticated && (cfg.authorizedYouTubeGenerationAvailable === true || canaryAvailable)))
+          !(authenticated && (cfg.authorizedYouTubeGenerationAvailable === true || canaryAvailable))),
+        maxUploadBytes: cfg.maxUploadBytes,
+        originalUploadMaxBytes: cfg.originalUploadMaxBytes
       });
     }).catch(() => {
       // The server still rejects unsupported actions if config cannot be loaded.

@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  framingRenderSnapshotSchema,
+  framingTemplateSchema,
+  framingWarningSchema
+} from "../../shared/framing.js";
 import { computeRetentionMetrics } from "../../shared/retention.js";
 import { APPROVAL_STATUSES, CLIP_RESOLUTIONS, RENDER_STATUSES, type ClipDto, type TranscriptCueDto } from "../../shared/types.js";
 import { pgNullableTimestampSchema, pgTimestampSchema } from "./pg-client.js";
@@ -27,6 +32,12 @@ const clipRowSchema = z.object({
   caption_cues: z.unknown(),
   crop_offset_x: z.number(),
   appearance: z.unknown(),
+  framing_override: z.unknown().optional(),
+  banner_text: z.string().nullable().optional(),
+  framing_warnings: z.unknown().optional(),
+  framing_snapshot: z.unknown().optional(),
+  framing_revision: z.number().int().min(1).optional(),
+  needs_rerender: z.boolean().optional(),
   resolution: z.enum(CLIP_RESOLUTIONS),
   watermarked: z.boolean(),
   render_status: z.enum(RENDER_STATUSES),
@@ -68,6 +79,11 @@ export function toClipDto(raw: unknown, nowMs: number): ClipDto {
     primaryColor: "#f8f8f0",
     accentColor: "#c5fa52"
   });
+  const framingOverrideParsed = framingTemplateSchema.safeParse(unwrapJson(row.framing_override));
+  const framingOverride = framingOverrideParsed.success ? framingOverrideParsed.data : null;
+  const framingWarnings = parseJsonSafe(row.framing_warnings, z.array(framingWarningSchema), []);
+  const framingSnapshotParsed = framingRenderSnapshotSchema.safeParse(unwrapJson(row.framing_snapshot));
+  const framingSnapshot = framingSnapshotParsed.success ? framingSnapshotParsed.data : null;
   const isReady = row.render_status === "ready";
   const retentionExpiresAt = row.retention_expires_at ?? null;
   const retentionMetrics = computeRetentionMetrics(retentionExpiresAt, nowMs);
@@ -83,6 +99,14 @@ export function toClipDto(raw: unknown, nowMs: number): ClipDto {
     captionCues,
     cropOffsetX: row.crop_offset_x,
     appearance,
+    framingOverride,
+    effectiveFraming: framingSnapshot?.framing ?? framingOverride ?? null,
+    captionEnabled: framingSnapshot?.captionEnabled ?? true,
+    bannerEnabled: framingSnapshot?.bannerEnabled ?? false,
+    bannerText: row.banner_text ?? framingSnapshot?.bannerText ?? null,
+    framingWarnings,
+    framingRevision: row.framing_revision ?? framingSnapshot?.framingRevision ?? 1,
+    needsRerender: row.needs_rerender ?? false,
     resolution: row.resolution,
     watermarked: row.watermarked,
     renderStatus: row.render_status,

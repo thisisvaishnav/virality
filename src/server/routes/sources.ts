@@ -1,3 +1,5 @@
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import type { PublisherCanaryScope } from "../adapters/hosted-publisher-canary.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -207,6 +209,54 @@ export function createSourceRoutes(
     const auth = c.get("auth");
     const source = await sourceService.getSourceById(c.req.param("id"), auth.user.id);
     return c.json({ source }, 200);
+  });
+
+  router.get("/:id/preview-media", async (c) => {
+    const auth = c.get("auth");
+    const preview = await sourceService.resolveSourcePreview(c.req.param("id"), auth.user.id);
+    if (!preview) {
+      throw new AppError(404, "PREVIEW_UNAVAILABLE", "Video preview is not available for this source.");
+    }
+    const total = preview.sizeBytes;
+    const rangeHeader = c.req.header("range");
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/u.exec(rangeHeader.trim());
+      if (!match) {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": `bytes */${total}`, "cache-control": "private, no-store" }
+        });
+      }
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= total) {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": `bytes */${total}`, "cache-control": "private, no-store" }
+        });
+      }
+      const webStream = Readable.toWeb(createReadStream(preview.path, { start, end })) as ReadableStream<Uint8Array>;
+      return new Response(webStream, {
+        status: 206,
+        headers: {
+          "content-type": preview.contentType,
+          "content-length": String(end - start + 1),
+          "content-range": `bytes ${start}-${end}/${total}`,
+          "accept-ranges": "bytes",
+          "cache-control": "private, no-store"
+        }
+      });
+    }
+    const webStream = Readable.toWeb(createReadStream(preview.path)) as ReadableStream<Uint8Array>;
+    return new Response(webStream, {
+      status: 200,
+      headers: {
+        "content-type": preview.contentType,
+        "content-length": String(total),
+        "accept-ranges": "bytes",
+        "cache-control": "private, no-store"
+      }
+    });
   });
 
   router.delete("/:id", async (c) => {

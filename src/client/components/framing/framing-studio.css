@@ -1,0 +1,334 @@
+.sv-framing-studio {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.sv-framing-studio > *,
+.sv-framing-studio .skeuo-well,
+.sv-framing-studio .sv-field,
+.sv-framing-studio select,
+.sv-framing-studio input {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.sv-framing-studio .sv-slider-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.sv-framing-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .sv-framing-top-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(13.5rem, 0.72fr);
+  }
+}
+
+.sv-framing-stage-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.sv-framing-source-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #0d0e11;
+  border: 1px solid var(--studio-line, #34353b);
+  user-select: none;
+  touch-action: none;
+}
+
+.sv-framing-source-media {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #0b0c0f;
+  pointer-events: none;
+}
+
+.sv-framing-source-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: #a1a4ad;
+  font-size: 0.85rem;
+  text-align: center;
+  padding: 1rem;
+  background: linear-gradient(145deg, #15171c, #0f1014);
+}
+
+.sv-framing-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #c5fa52;
+  background: rgba(197, 250, 82, 0.12);
+  border-radius: 4px;
+  cursor: move;
+  transition: box-shadow 120ms ease;
+}
+
+.sv-framing-box[data-camera-id="cam2"] {
+  border-color: #67e8f9;
+  background: rgba(103, 232, 249, 0.14);
+}
+
+.sv-framing-box[data-active="true"] {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 16px rgba(0, 0, 0, 0.55);
+  z-index: 3;
+}
+
+.sv-framing-box:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.sv-framing-box-label {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(12, 13, 16, 0.88);
+  color: #c5fa52;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.sv-framing-box[data-camera-id="cam2"] .sv-framing-box-label {
+  color: #67e8f9;
+}
+
+.sv-framing-resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 2px solid #121316;
+  background: #fff;
+  cursor: nwse-resize;
+}
+
+.sv-framing-seek-thumbs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.sv-framing-seek-thumb {
+  display: grid;
+  place-items: center;
+  padding: 0.35rem 0.25rem;
+  border: 1px solid var(--studio-line, #34353b);
+  border-radius: 6px;
+  background: #141519;
+  color: #c7c9d1;
+  font: inherit;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sv-framing-seek-thumb[aria-pressed="true"] {
+  border-color: #c5fa52;
+  background: #232721;
+  color: #fff;
+}
+
+.sv-framing-seek-thumb:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.sv-framing-portrait-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
+  justify-items: center;
+  min-width: 0;
+}
+
+.sv-framing-portrait-frame {
+  position: relative;
+  width: 100%;
+  max-width: 240px;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--studio-line, #34353b);
+  background: #0a0b0d;
+  display: flex;
+  flex-direction: column;
+}
+
+.sv-framing-portrait-frame[data-aspect-ratio="1:1"] {
+  aspect-ratio: 1 / 1;
+  max-width: 280px;
+}
+
+.sv-framing-portrait-frame[data-aspect-ratio="16:9"] {
+  aspect-ratio: 16 / 9;
+  max-width: 320px;
+}
+
+.sv-framing-slot {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+  background: #121318;
+}
+
+.sv-framing-slot + .sv-framing-slot {
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.sv-framing-slot-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sv-framing-slot-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(10, 11, 14, 0.8);
+  color: #e4e6ec;
+  font-size: 0.65rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.sv-framing-seam-banner {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0.35rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(16, 17, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.22;
+  text-align: center;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.sv-framing-caption-overlay {
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  bottom: 8%;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.22;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.sv-framing-controls-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+}
+
+@media (min-width: 720px) {
+  .sv-framing-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sv-framing-numeric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+@media (min-width: 520px) {
+  .sv-framing-numeric-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.sv-framing-numeric-grid > *,
+.sv-framing-controls-grid > *,
+.sv-framing-top-grid > *,
+.sv-framing-seek-thumbs > * {
+  min-width: 0;
+}
+
+.sv-framing-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.sv-framing-mode-row > button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.sv-framing-caption-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.sv-framing-caption-tiles > button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 640px) {
+  .sv-framing-caption-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.sv-framing-studio .sv-badge,
+.sv-framing-studio .skeuo-pill-tab {
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.sv-framing-studio .sv-framing-resize-handle {
+  right: 2px;
+  bottom: 2px;
+}

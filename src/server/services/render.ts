@@ -2,6 +2,14 @@ import { clipMetadataColumns } from "../db/clip-metadata-query.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  defaultFramingTemplate,
+  framingTemplateSchema,
+  normalizeBannerText,
+  normalizeFramingTemplate,
+  type FramingRenderSnapshot,
+  type FramingTemplateV1
+} from "../../shared/framing.js";
+import {
   PAID_CLIP_RETENTION_DAYS,
   addDaysIso
 } from "../../shared/retention.js";
@@ -87,6 +95,8 @@ export interface UpdateClipInput {
   endSec?: number;
   captionCues?: TranscriptCueDto[];
   cropOffsetX?: number;
+  framingOverride?: FramingTemplateV1 | null;
+  bannerText?: string | null;
   appearance?: Partial<ClipAppearanceDto>;
 }
 
@@ -103,6 +113,7 @@ type ClipRenderWork = {
   aspectRatio: AspectRatio;
   allowAutoRetry: boolean;
   renderRevision: string;
+  framingSnapshot?: FramingRenderSnapshot;
   youtubeSource?: YouTubeRenderDescriptor;
 };
 
@@ -115,13 +126,24 @@ function renderKey(source: string, account: string, workspace: string, language:
   cropOffsetX: number;
   captionCues: TranscriptCueDto[];
   appearance: ClipAppearanceDto;
+  framingSnapshot?: FramingRenderSnapshot;
 }): string {
-  const { appearance } = input;
+  const { appearance, framingSnapshot } = input;
   return createHash("sha256").update(JSON.stringify([
     source, account, workspace, language, input.startSec, input.endSec, input.resolution,
     input.watermarked, input.aspectRatio, input.cropOffsetX,
     input.captionCues.map(({ startSec, endSec, text }) => [startSec, endSec, text]),
-    [appearance.captionStyle, appearance.fontFamily, appearance.primaryColor, appearance.accentColor]
+    [appearance.captionStyle, appearance.fontFamily, appearance.primaryColor, appearance.accentColor],
+    framingSnapshot
+      ? [
+          framingSnapshot.framing.layout,
+          framingSnapshot.framing.tracking,
+          framingSnapshot.framing.regions.map((r) => [r.id, r.x, r.y, r.width, r.height]),
+          framingSnapshot.captionEnabled,
+          framingSnapshot.bannerEnabled,
+          framingSnapshot.bannerText
+        ]
+      : null
   ])).digest("hex");
 }
 
@@ -310,6 +332,7 @@ export class RenderService {
     source: RenderSource;
     language: string;
     aspectRatio: AspectRatio;
+    projectConfig: Awaited<ReturnType<SourceService["getProjectDetails"]>>["config"];
     projectUserId: string;
   }> {
     if (!isUuid(clipId) || !isUuid(userId)) {
@@ -343,6 +366,7 @@ export class RenderService {
       source: details.source,
       language: details.config.language,
       aspectRatio: details.config.aspectRatio,
+      projectConfig: details.config,
       projectUserId: row.owner_user_id
     };
   }
@@ -385,6 +409,7 @@ export class RenderService {
     const attemptSignal = AbortSignal.any([signal, deadline]);
     const runAttempt = async (clip: ClipDto) => {
       try {
+        const snapshot = input.framingSnapshot;
         return await this.renderPort.renderClip({
           clipId: clip.id,
           momentId: clip.momentId,
@@ -400,6 +425,14 @@ export class RenderService {
           captionCues: clip.captionCues,
           cropOffsetX: clip.cropOffsetX,
           appearance: clip.appearance,
+          ...(snapshot
+            ? {
+                framing: snapshot.framing,
+                captionEnabled: snapshot.captionEnabled,
+                bannerEnabled: snapshot.bannerEnabled,
+                bannerText: snapshot.bannerText
+              }
+            : {}),
           ...(input.youtubeSource ? { youtubeSource: input.youtubeSource } : {}),
           signal: attemptSignal,
           onTransferRetry: input.youtubeSource ? async () => {
@@ -489,7 +522,11 @@ export class RenderService {
                 auto_retry_count = ${autoRetryCount},
                 render_error = NULL,
                 media_url = ${mediaUrl},
-                vtt_content = ${renderOutput.vttContent}
+                vtt_content = ${renderOutput.vttContent},
+                framing_warnings = ${tx.json(toPgJsonValue(renderOutput.framingWarnings ?? []))},
+                needs_rerender = false,
+                framing_snapshot = COALESCE(${input.framingSnapshot ? tx.json(toPgJsonValue(input.framingSnapshot)) : null}::jsonb, framing_snapshot),
+                framing_revision = COALESCE(${input.framingSnapshot?.framingRevision ?? null}::int, framing_revision)
             WHERE id = ${input.clipId} AND deleted_at IS NULL AND render_status = 'rendering'
               AND (retention_expires_at IS NULL OR retention_expires_at > ${this.clock.now().toISOString()}::timestamptz)
               AND EXISTS (
@@ -725,7 +762,14 @@ export class RenderService {
       ? details.project.expiresAt
       : addDaysIso(now, PAID_CLIP_RETENTION_DAYS);
 
-    const queued: Array<{ clipId: string; renderRevision: string }> = [];
+    const queued: Array<{ clipId: string; renderRevision: string; framingSnapshot: FramingRenderSnapshot }> = [];
+    const projectFraming = details.config.framingTemplate
+      ? normalizeFramingTemplate(details.config.framingTemplate)
+      : defaultFramingTemplate("single", details.config.aspectRatio, "off");
+    const projectCaptionEnabled = details.config.captionEnabled ?? true;
+    const projectBannerEnabled =
+      projectFraming.layout === "stacked" ? Boolean(details.config.bannerEnabled) : false;
+    const projectFramingRevision = details.config.framingRevision ?? 1;
 
     await runPgTransaction(sql, async (tx) => {
       // All duplicate checks and enqueues for this authorized project share
@@ -755,9 +799,21 @@ export class RenderService {
         const cues = edited?.captionCues ?? this.buildInitialCues(cachedCues, moment);
         const cropOffsetX = edited?.cropOffsetX ?? 0;
         const appearance = edited?.appearance ?? defaultAppearance;
+        const effectiveFraming = edited?.framingOverride ?? projectFraming;
+        const bannerEnabled = effectiveFraming.layout === "stacked" ? projectBannerEnabled : false;
+        const bannerText = bannerEnabled
+          ? normalizeBannerText(edited?.bannerText ?? moment.summary)
+          : null;
+        const framingSnapshot: FramingRenderSnapshot = {
+          framing: effectiveFraming,
+          captionEnabled: projectCaptionEnabled,
+          bannerEnabled,
+          bannerText,
+          framingRevision: projectFramingRevision
+        };
         const key = renderKey(details.source.id, input.userId, details.project.workspaceId, details.config.language, {
           startSec, endSec, resolution, watermarked, aspectRatio: details.config.aspectRatio,
-          cropOffsetX, captionCues: cues, appearance
+          cropOffsetX, captionCues: cues, appearance, framingSnapshot
         });
         const [existing] = await tx<Array<{ id: string; render_status: string }>>`
           SELECT id, render_status FROM clips
@@ -770,7 +826,11 @@ export class RenderService {
         if (existing) {
           await tx`
             UPDATE clips SET render_status = 'queued', render_revision = ${renderRevision}, auto_retry_count = 0,
-              render_error = NULL, media_url = NULL, vtt_content = NULL, retention_expires_at = ${clipRetentionExpiresAt}
+              render_error = NULL, media_url = NULL, vtt_content = NULL, retention_expires_at = ${clipRetentionExpiresAt},
+              framing_snapshot = ${tx.json(toPgJsonValue(framingSnapshot))},
+              framing_revision = ${projectFramingRevision},
+              banner_text = ${bannerText},
+              needs_rerender = false
             WHERE id = ${clipId}
           `;
           await this.mediaStorage.deleteRenderedMedia(clipId, tx);
@@ -779,16 +839,16 @@ export class RenderService {
             INSERT INTO clips (
               id, project_id, workspace_id, moment_id, title, start_sec, end_sec, caption_cues, crop_offset_x, appearance,
               resolution, watermarked, render_status, auto_retry_count, approval_status, retention_expires_at, created_at,
-              render_key, render_revision
+              render_key, render_revision, framing_snapshot, framing_revision, banner_text, needs_rerender
             ) VALUES (
               ${clipId}, ${input.projectId}, ${details.project.workspaceId}, ${moment.id}, ${edited?.title ?? moment.summary},
               ${startSec}, ${endSec}, ${tx.json(toPgJsonValue(cues))}, ${cropOffsetX}, ${tx.json(toPgJsonValue(appearance))},
               ${resolution}, ${watermarked}, 'queued', 0, 'ready', ${clipRetentionExpiresAt}, ${nowIso},
-              ${key}, ${renderRevision}
+              ${key}, ${renderRevision}, ${tx.json(toPgJsonValue(framingSnapshot))}, ${projectFramingRevision}, ${bannerText}, false
             )
           `;
         }
-        queued.push({ clipId, renderRevision });
+        queued.push({ clipId, renderRevision, framingSnapshot });
       }
     });
 
@@ -840,7 +900,7 @@ export class RenderService {
   }
 
   async updateClip(input: UpdateClipInput): Promise<{ clip: ClipDto }> {
-    const { clip, sourceId, sourceDurationSec, source, language, aspectRatio, projectUserId } =
+    const { clip, sourceId, sourceDurationSec, source, language, aspectRatio, projectConfig, projectUserId } =
       await this.getOwnedClipContext(input.clipId, input.userId);
 
     await this.trial.assertClipNotExpired(clip.id, clip.projectId, input.userId);
@@ -902,6 +962,42 @@ export class RenderService {
       accentColor: input.appearance?.accentColor ?? clip.appearance.accentColor
     };
 
+    let nextFramingOverride: FramingTemplateV1 | null = clip.framingOverride ?? null;
+    if (input.framingOverride === null) {
+      nextFramingOverride = null;
+    } else if (input.framingOverride !== undefined) {
+      const parsedFraming = framingTemplateSchema.safeParse(input.framingOverride);
+      if (!parsedFraming.success) {
+        throw new AppError(
+          400,
+          "INVALID_FRAMING",
+          parsedFraming.error.issues[0]?.message ?? "Invalid clip framing override."
+        );
+      }
+      nextFramingOverride = normalizeFramingTemplate(parsedFraming.data);
+    }
+
+    const effectiveFraming =
+      nextFramingOverride ??
+      (projectConfig.framingTemplate
+        ? normalizeFramingTemplate(projectConfig.framingTemplate)
+        : defaultFramingTemplate("single", aspectRatio, "off"));
+    const nextCaptionEnabled = projectConfig.captionEnabled ?? true;
+    const nextBannerEnabled =
+      effectiveFraming.layout === "stacked" ? Boolean(projectConfig.bannerEnabled) : false;
+    const nextBannerText =
+      input.bannerText !== undefined
+        ? normalizeBannerText(input.bannerText)
+        : normalizeBannerText(clip.bannerText ?? clip.title);
+    const nextFramingRevision = projectConfig.framingRevision ?? 1;
+    const framingSnapshot: FramingRenderSnapshot = {
+      framing: effectiveFraming,
+      captionEnabled: nextCaptionEnabled,
+      bannerEnabled: nextBannerEnabled,
+      bannerText: nextBannerEnabled ? nextBannerText : null,
+      framingRevision: nextFramingRevision
+    };
+
     const tier = await this.resolveOutputTierForUser(projectUserId);
     if (clip.resolution === "2160p" && tier.watermarked) {
       throw new AppError(403, "TRIAL_UPGRADE_REQUIRED", "Editing a 4K export requires Pro or Agency.", { feature: "resolution_1080p" });
@@ -919,7 +1015,8 @@ export class RenderService {
     const renderRevision = randomUUID();
     const key = renderKey(sourceId, input.userId, clip.workspaceId, language, {
       startSec: nextStart, endSec: nextEnd, resolution, watermarked, aspectRatio,
-      cropOffsetX: nextCropOffsetX, captionCues: nextCues, appearance: nextAppearance
+      cropOffsetX: nextCropOffsetX, captionCues: nextCues, appearance: nextAppearance,
+      framingSnapshot
     });
     const prior = this.runningRenders.get(clip.id);
     const [changed] = await sql`
@@ -928,9 +1025,14 @@ export class RenderService {
           caption_cues = ${sql.json(toPgJsonValue(nextCues))}, crop_offset_x = ${nextCropOffsetX},
           appearance = ${sql.json(toPgJsonValue(nextAppearance))}, resolution = ${resolution},
           watermarked = ${watermarked}, auto_retry_count = 0, render_error = NULL, render_status = 'queued',
+          framing_override = ${nextFramingOverride ? sql.json(toPgJsonValue(nextFramingOverride)) : null},
+          banner_text = ${nextBannerText},
+          framing_snapshot = ${sql.json(toPgJsonValue(framingSnapshot))},
+          framing_revision = ${nextFramingRevision},
+          needs_rerender = false,
           render_key = ${key}, render_revision = ${renderRevision}
       WHERE id = ${clip.id} AND deleted_at IS NULL
-        AND (render_key IS DISTINCT FROM ${key} OR render_status = 'failed')
+        AND (render_key IS DISTINCT FROM ${key} OR render_status = 'failed' OR needs_rerender = true)
       RETURNING id
     `;
     if (!changed) {
@@ -946,7 +1048,10 @@ export class RenderService {
       userId: input.userId,
       sourceId,
       aspectRatio,
-      renderRevision, allowAutoRetry: true, youtubeSource
+      renderRevision,
+      allowAutoRetry: true,
+      framingSnapshot,
+      youtubeSource
     });
 
     if (
@@ -954,6 +1059,8 @@ export class RenderService {
       (input.startSec !== undefined ||
         input.endSec !== undefined ||
         input.cropOffsetX !== undefined ||
+        input.framingOverride !== undefined ||
+        input.bannerText !== undefined ||
         input.appearance !== undefined)
     ) {
       await this.workspaces.markProjectAltered({
@@ -964,6 +1071,81 @@ export class RenderService {
     }
 
     return await this.getClip(clip.id, input.userId);
+  }
+
+  async rerenderClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
+    const { clip, sourceId, source, language, aspectRatio, projectConfig } =
+      await this.getOwnedClipContext(clipId, userId);
+    await this.trial.assertClipNotExpired(clip.id, clip.projectId, userId);
+    if (clip.resolution === "2160p") {
+      await this.trial.assertDownloadOptionAllowed({ userId, requestedResolution: "2160p" });
+      if (!this.renderPort.supports4k) {
+        throw new AppError(503, "CLIP_4K_UNAVAILABLE", "4K export is not enabled on this worker.");
+      }
+    }
+    const youtubeSource = await this.requireRenderSource(source, language, userId, clip.workspaceId);
+    const effectiveFraming =
+      clip.framingOverride ??
+      (projectConfig.framingTemplate
+        ? normalizeFramingTemplate(projectConfig.framingTemplate)
+        : defaultFramingTemplate("single", aspectRatio, "off"));
+    const bannerEnabled =
+      effectiveFraming.layout === "stacked" ? Boolean(projectConfig.bannerEnabled) : false;
+    const bannerText = bannerEnabled
+      ? normalizeBannerText(clip.bannerText ?? clip.title)
+      : null;
+    const framingRevision = projectConfig.framingRevision ?? 1;
+    const framingSnapshot: FramingRenderSnapshot = {
+      framing: effectiveFraming,
+      captionEnabled: projectConfig.captionEnabled ?? true,
+      bannerEnabled,
+      bannerText,
+      framingRevision
+    };
+    const nextAppearance: ClipAppearanceDto = {
+      captionStyle: projectConfig.captionStyle,
+      fontFamily: projectConfig.fontFamily,
+      primaryColor: projectConfig.primaryColor,
+      accentColor: projectConfig.accentColor
+    };
+    const key = renderKey(sourceId, userId, clip.workspaceId, language, {
+      startSec: clip.startSec,
+      endSec: clip.endSec,
+      resolution: clip.resolution,
+      watermarked: clip.watermarked,
+      aspectRatio,
+      cropOffsetX: clip.cropOffsetX,
+      captionCues: clip.captionCues,
+      appearance: nextAppearance,
+      framingSnapshot
+    });
+    const renderRevision = randomUUID();
+    const sql = requirePg(this.pg);
+    await sql`
+      UPDATE clips
+      SET render_status = 'queued',
+          render_error = NULL,
+          auto_retry_count = 0,
+          appearance = ${sql.json(toPgJsonValue(nextAppearance))},
+          framing_snapshot = ${sql.json(toPgJsonValue(framingSnapshot))},
+          framing_revision = ${framingRevision},
+          banner_text = ${bannerText},
+          needs_rerender = false,
+          render_key = ${key},
+          render_revision = ${renderRevision}
+      WHERE id = ${clip.id} AND deleted_at IS NULL
+    `;
+    this.scheduleClipRender({
+      clipId: clip.id,
+      userId,
+      sourceId,
+      aspectRatio,
+      renderRevision,
+      allowAutoRetry: true,
+      framingSnapshot,
+      youtubeSource
+    });
+    return await this.getClip(clip.id, userId);
   }
 
   async retryClip(clipId: string, userId: string): Promise<{ clip: ClipDto }> {
@@ -988,9 +1170,26 @@ export class RenderService {
       RETURNING id
     `;
 
+    const retrySnapshot: FramingRenderSnapshot | undefined = clip.effectiveFraming
+      ? {
+          framing: clip.effectiveFraming,
+          captionEnabled: clip.captionEnabled ?? true,
+          bannerEnabled: clip.bannerEnabled ?? false,
+          bannerText: clip.bannerText ?? null,
+          framingRevision: clip.framingRevision ?? 1
+        }
+      : undefined;
+
     if (claimed) {
       this.scheduleClipRender({
-        clipId: claimed.id, userId, sourceId, aspectRatio, renderRevision, allowAutoRetry: false, youtubeSource
+        clipId: claimed.id,
+        userId,
+        sourceId,
+        aspectRatio,
+        renderRevision,
+        allowAutoRetry: false,
+        framingSnapshot: retrySnapshot,
+        youtubeSource
       });
     }
 
@@ -1037,18 +1236,34 @@ export class RenderService {
       );
     }
 
-    if (!options?.inline && (await this.trial.isTrialUser(userId))) {
+    if (!options?.inline) {
       await this.analytics.track({
         userId,
         workspaceId: clip.workspaceId,
         projectId: clip.projectId,
-        eventName: "trial_clip_downloaded",
+        eventName: "clip_exported",
         properties: {
           clipId: clip.id,
+          layout: clip.effectiveFraming?.layout ?? "single",
+          captionEnabled: clip.captionEnabled ?? true,
+          bannerEnabled: clip.bannerEnabled ?? false,
           resolution: clip.resolution,
           watermarked: clip.watermarked
         }
       });
+      if (await this.trial.isTrialUser(userId)) {
+        await this.analytics.track({
+          userId,
+          workspaceId: clip.workspaceId,
+          projectId: clip.projectId,
+          eventName: "trial_clip_downloaded",
+          properties: {
+            clipId: clip.id,
+            resolution: clip.resolution,
+            watermarked: clip.watermarked
+          }
+        });
+      }
     }
 
     return {

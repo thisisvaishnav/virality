@@ -304,6 +304,13 @@ const PG_SCHEMA_STATEMENTS: readonly string[] = [
   );`,
 
   `ALTER TABLE clips ADD COLUMN IF NOT EXISTS render_revision UUID, ADD COLUMN IF NOT EXISTS render_key TEXT;`,
+  `ALTER TABLE clips
+    ADD COLUMN IF NOT EXISTS framing_override JSONB,
+    ADD COLUMN IF NOT EXISTS banner_text TEXT,
+    ADD COLUMN IF NOT EXISTS framing_warnings JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS framing_snapshot JSONB,
+    ADD COLUMN IF NOT EXISTS framing_revision INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS needs_rerender BOOLEAN NOT NULL DEFAULT false;`,
   `CREATE INDEX IF NOT EXISTS idx_clips_render_key ON clips(project_id, render_key) WHERE deleted_at IS NULL;`,
   `CREATE INDEX IF NOT EXISTS idx_clips_project_id ON clips(project_id);`,
   `CREATE INDEX IF NOT EXISTS idx_clips_workspace_id ON clips(workspace_id);`,

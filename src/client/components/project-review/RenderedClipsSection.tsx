@@ -73,6 +73,7 @@ interface RenderedClipCardProps {
   onEditClip: (clipId: string) => void;
   onPublishClip: (clipId: string) => void;
   onRetryClip: (clipId: string) => void;
+  onRerenderClip: (clipId: string) => void;
   onDeleteClip: (target: DeleteTarget) => void;
   onRequestPaywall: (feature: PaywallFeature) => void;
 }
@@ -86,6 +87,7 @@ function RenderedClipCard({
   onEditClip,
   onPublishClip,
   onRetryClip,
+  onRerenderClip,
   onDeleteClip,
   onRequestPaywall
 }: RenderedClipCardProps) {
@@ -139,9 +141,28 @@ function RenderedClipCard({
         </Typography>
         <Typography variant="label-sm" tone="muted" tabularNums>
           {formatDuration(clip.startSec)} – {formatDuration(clip.endSec)} (
-          {clip.durationSec}s) · Crop{" "}
-          {clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}
+          {clip.durationSec}s) ·{" "}
+          {clip.effectiveFraming?.layout === "stacked"
+            ? "Two cams (Cam 2 top / Cam 1 bottom)"
+            : clip.effectiveFraming?.layout === "single"
+              ? "One cam"
+              : `Crop ${clip.cropOffsetX > 0 ? `+${clip.cropOffsetX}%` : `${clip.cropOffsetX}%`}`}
+          {clip.captionEnabled === false ? " · Captions off" : ""}
         </Typography>
+
+        {clip.needsRerender ? (
+          <Banner tone="warning" role="status" testId={`clip-rerender-banner-${clip.id}`}>
+            Project framing or captions changed. The current MP4 remains downloadable until you re-render.
+          </Banner>
+        ) : null}
+
+        {clip.framingWarnings && clip.framingWarnings.length > 0 ? (
+          <Banner tone="info" role="status" testId={`clip-warnings-banner-${clip.id}`}>
+            {clip.framingWarnings.length} tracking check
+            {clip.framingWarnings.length === 1 ? "" : "s"} flagged (scene cut or uncertain face).
+            Review or override framing in Edit clip.
+          </Banner>
+        ) : null}
 
         <ProgressBar
           value={statusMeta.progressPct}
@@ -160,6 +181,19 @@ function RenderedClipCard({
             </SkeuoBadge>
           ) : (
             <>
+              {clip.needsRerender ? (
+                <SkeuoButton
+                  variant="lime"
+                  size="sm"
+                  data-testid={`rerender-clip-btn-${clip.id}`}
+                  onClick={() =>
+                    isExpired ? onRequestPaywall("expired") : onRerenderClip(clip.id)
+                  }
+                >
+                  <Icon name="refresh" size={14} />
+                  <span>Re-render clip</span>
+                </SkeuoButton>
+              ) : null}
               <SkeuoButton
                 variant="tab"
                 size="sm"
@@ -299,6 +333,7 @@ export interface RenderedClipsSectionProps {
   onClipUpdated: (updated: ClipDto) => void;
   onPublishClip: (clipId: string) => void;
   onRetryClip: (clipId: string) => void;
+  onRerenderClip: (clipId: string) => void;
   onDeleteClip: (target: DeleteTarget) => void;
   onRequestPaywall: (feature: PaywallFeature) => void;
 }
@@ -319,6 +354,7 @@ export function RenderedClipsSection({
   onClipUpdated,
   onPublishClip,
   onRetryClip,
+  onRerenderClip,
   onDeleteClip,
   onRequestPaywall
 }: RenderedClipsSectionProps) {
@@ -388,6 +424,7 @@ export function RenderedClipsSection({
             onEditClip={onEditClip}
             onPublishClip={onPublishClip}
             onRetryClip={onRetryClip}
+            onRerenderClip={onRerenderClip}
             onDeleteClip={onDeleteClip}
             onRequestPaywall={onRequestPaywall}
           />

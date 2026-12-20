@@ -410,6 +410,21 @@ export class NodeMediaUploadAdapter implements MediaUploadPort {
   remove(filePath: string): Promise<void> {
     return this.storage.remove(filePath);
   }
+
+  async resolvePreviewPath(
+    filePath: string
+  ): Promise<{ path: string; sizeBytes: number; contentType: string } | null> {
+    if (!(await this.storage.exists(filePath))) return null;
+    const path = this.storage.pathFor(filePath);
+    const info = await stat(path);
+    if (!info.isFile() || info.size <= 0) return null;
+    const format = await this.storage.inputFormatFor(filePath);
+    return {
+      path,
+      sizeBytes: info.size,
+      contentType: format === "matroska" ? "video/webm" : "video/mp4"
+    };
+  }
 }
 
 export interface YouTubeAudioRepresentation {
