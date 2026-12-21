@@ -1,0 +1,33 @@
+# Dependencies & build output
+node_modules/
+dist/
+build/
+coverage/
+.wrangler/
+tmp/
+test-results/
+
+# Agent tooling & Graphify output
+.git/
+.agent/
+.agents/
+.handoff/
+graphify-out/
+
+# Lockfiles & logs
+pnpm-lock.yaml
+*.log
+
+# Binary media & font assets
+src/client/assets/
+*.mp4
+*.webp
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.woff2
+*.woff
+*.ttf
+*.sqlite*
+*.db*

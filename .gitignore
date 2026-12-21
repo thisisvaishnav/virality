@@ -2,6 +2,7 @@
 .agent/
 .agents/
 .handoff/
+graphify-out/
 
 # Dependencies & build output
 node_modules/
