@@ -12,33 +12,17 @@ Multi-seat video clipping app (React/Vite SPA + Hono BFF + Supabase Auth/Postgre
 - **Business rules**: [docs/business-rules.md](docs/business-rules.md) — capability gates, framing/background split, trial, processing minutes, retention.
 - **Architecture decisions**: [docs/adr/](docs/adr/) — current tenancy, Supabase Auth, and default-deny RLS model (0002 supersedes 0001).
 - **Judgement rules**: `CODING_STANDARDS.md` — transactions, post-commit side effects, Owner/Member symmetry, analytics, DTO mapping.
-- **Studio UI**: [docs/ui/studio.md](docs/ui/studio.md) — `AppShell`, shared primitives, lazy routes, `design-system-audit` and `waiting-surface` checks.
-- **Deployment & native media**: [docs/deployment.md](docs/deployment.md) — Cloudflare Worker, local/hosted Node FFmpeg/Whisper, canary gates.
-- **Product spec**: `.agent/specs/virality_product_spec.md` — end-to-end flows and acceptance criteria (local gitignored path).
-- **Composition root**: `src/server/app.ts` — ports, adapters, services, and Hono routes.
-- **Persistence schema**: `src/server/db/pg-schema.ts` — Postgres tables, `seq` ordering, and default-deny RLS.
-- **Shared contracts**: `src/shared/plans.ts` (plan limits/entitlements) and `src/shared/types.ts` (symmetric DTOs).
-- **Dev email outbox**: `GET /api/dev/outbox` — stub email adapter output in dev/test (owner alerts). Supabase Auth handles verification and seat invites.
+- **Studio UI & deployment**: [docs/ui/studio.md](docs/ui/studio.md) (`AppShell`, shared primitives, lazy routes, `design-system-audit`, `waiting-surface`); [docs/deployment.md](docs/deployment.md) (Worker, local/hosted Node FFmpeg/Whisper, canary gates).
+- **Specs & core files**: `.agent/specs/virality_product_spec.md` (local gitignored path); `src/server/app.ts` (ports, adapters, services, routes); `src/server/db/pg-schema.ts` (Postgres tables, `seq` ordering, default-deny RLS).
+- **Shared contracts & dev outbox**: `src/shared/plans.ts` (plan limits/entitlements), `src/shared/types.ts` (symmetric DTOs), `GET /api/dev/outbox` (stub owner alerts; Supabase Auth handles verification/invites).
 
 ## Verification
 - **Required gate**: run `pnpm check` (lint, dep audit, typecheck, Vitest unit/integration, Vite build); CI (`.github/workflows/ci.yml`) also runs `wrangler deploy --dry-run` and `pnpm benchmark`.
-- **Test DB**: set `TEST_DATABASE_URL` to a dedicated direct/session Postgres DB (never `:6543` transaction pooler or production); `pnpm db:setup --reset` drops tables.
-- **E2E & native media**: `pnpm test:e2e --skip-build [suite]` (Chromium). Real-media framing/speech tests require `VIRALITY_REAL_MEDIA_TESTS=1` / `VIRALITY_REAL_STT=1` plus local FFmpeg/Whisper (see [docs/deployment.md](docs/deployment.md)).
+- **Test DB & E2E**: set `TEST_DATABASE_URL` to a dedicated direct/session Postgres DB (never `:6543` transaction pooler or prod; `pnpm db:setup --reset` drops tables). Run `pnpm test:e2e --skip-build [suite]` (Chromium); real-media/STT tests require `VIRALITY_REAL_MEDIA_TESTS=1` / `VIRALITY_REAL_STT=1` plus local FFmpeg/Whisper ([docs/deployment.md](docs/deployment.md)).
 - **Doc contract**: `test/unit/docs-navigation.test.ts` caps `AGENTS.md` under 35 lines and verifies tracked Markdown links.
 
-## Workflow
-- **Custom subagents**: `implementer` (isolated worktree ticket), `merger` (branch integration), `code-reviewer` (post-implementation audit).
-- **Session handoffs**: `.handoff/` — local handoff notes (gitignored).
-
-## graphify
-
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
-
-When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
-
-Rules:
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+## Workflow & graphify
+- **Subagents & handoffs**: `implementer` (isolated worktree ticket), `merger` (branch integration), `code-reviewer` (post-implementation audit); local notes live in `.handoff/` (gitignored).
+- **Knowledge graph**: graphify-out/ holds god nodes, community structure, and cross-file relationships. When the user types `/graphify`, use the installed graphify skill or instructions first.
+- **Querying**: when graphify-out/graph.json exists, start codebase questions with `graphify query "<question>"` (`graphify path "<A>" "<B>"` for relationships, `graphify explain "<concept>"` for concepts; smaller than GRAPH_REPORT.md or raw grep). Dirty graphify-out/ files are expected after hooks/incremental updates; only skip if the task is about stale/incorrect graph output or the user opts out.
+- **Navigation & updates**: use graphify-out/wiki/index.md (if present) for broad navigation instead of raw source browsing, read graphify-out/GRAPH_REPORT.md only for broad architecture review or fallback, and run `graphify update .` (AST-only, no API cost) after modifying code.
