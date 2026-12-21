@@ -116,7 +116,7 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
       assert.equal(await footer.getByRole("link", { name: "Privacy" }).getAttribute("href"), "/privacy");
       assert.equal(await footer.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/login");
 
-      // Hero studio preview monitor & local surfer image loaded
+      // Hero studio preview monitor & local podcast image loaded
       const studioPreview = page.getByTestId("hero-studio-preview");
       await studioPreview.waitFor({ state: "visible" });
       assert.match((await studioPreview.textContent()) ?? "", /CLIP PREVIEW/);
@@ -154,6 +154,133 @@ export async function runLandingPageE2e(browser: Browser): Promise<void> {
         heroLayout.monitorRight <= heroLayout.containerRight + 1,
         `Expected clip preview to stay inside hero container (${heroLayout.monitorRight} <= ${heroLayout.containerRight})`
       );
+
+      // Interactive CLIP PREVIEW showcase: clip selection, draggable crop frame, draggable/trimmable timeline, caption presets, playback & reset
+      const cropFrame = studioPreview.getByTestId("clip-preview-crop-frame");
+      const cropReadout = studioPreview.getByTestId("clip-preview-crop-readout");
+      const durationBadge = studioPreview.getByTestId("clip-preview-duration");
+      const timeRangeLabel = studioPreview.getByTestId("clip-preview-time-range");
+      const activeTitle = studioPreview.getByTestId("clip-preview-active-title");
+
+      assert.equal((await activeTitle.textContent())?.trim(), "The moment chat lit up");
+      assert.equal((await durationBadge.textContent())?.trim(), "00:28");
+      assert.equal((await timeRangeLabel.textContent())?.trim(), "03:14 — 03:42");
+      assert.match((await cropReadout.textContent()) ?? "", /X 57%/);
+
+      // Select Clip 02 from candidate clips
+      await studioPreview.getByTestId("clip-preview-option-unexpected-take").click();
+      assert.equal((await activeTitle.textContent())?.trim(), "The take nobody expected");
+      assert.equal((await durationBadge.textContent())?.trim(), "00:22");
+      assert.equal((await timeRangeLabel.textContent())?.trim(), "01:52 — 02:14");
+      assert.match((await cropReadout.textContent()) ?? "", /X 35%/);
+      assert.match(
+        (await studioPreview.getByTestId("clip-preview-captions").textContent()) ?? "",
+        /I did not.*see that coming\./
+      );
+
+      // Drag 9:16 crop frame horizontally with pointer
+      const cropBoxBefore = await cropFrame.boundingBox();
+      assert.ok(cropBoxBefore, "Expected crop frame bounding box");
+      await page.mouse.move(
+        cropBoxBefore.x + cropBoxBefore.width / 2,
+        cropBoxBefore.y + cropBoxBefore.height / 2
+      );
+      await page.mouse.down();
+      await page.mouse.move(
+        cropBoxBefore.x + cropBoxBefore.width / 2 + 80,
+        cropBoxBefore.y + cropBoxBefore.height / 2,
+        { steps: 5 }
+      );
+      await page.mouse.up();
+
+      const cropBoxAfter = await cropFrame.boundingBox();
+      assert.ok(cropBoxAfter && cropBoxAfter.x > cropBoxBefore.x + 20, "Crop frame must move right on drag");
+      assert.notEqual((await cropReadout.textContent())?.trim(), "9:16 crop · X 35%");
+
+      // Keyboard arrow nudging on crop frame slider
+      const ariaValBefore = Number(await cropFrame.getAttribute("aria-valuenow"));
+      await cropFrame.focus();
+      await page.keyboard.press("ArrowLeft");
+      const ariaValAfter = Number(await cropFrame.getAttribute("aria-valuenow"));
+      assert.ok(ariaValAfter < ariaValBefore, "ArrowLeft on crop frame must decrease X position");
+
+      // Drag timeline selection window horizontally
+      const timelineSelection = studioPreview.getByTestId("clip-preview-timeline-selection");
+      const selBoxBefore = await timelineSelection.boundingBox();
+      assert.ok(selBoxBefore, "Expected timeline selection bounding box");
+      await page.mouse.move(
+        selBoxBefore.x + selBoxBefore.width / 2,
+        selBoxBefore.y + selBoxBefore.height / 2
+      );
+      await page.mouse.down();
+      await page.mouse.move(
+        selBoxBefore.x + selBoxBefore.width / 2 + 60,
+        selBoxBefore.y + selBoxBefore.height / 2,
+        { steps: 5 }
+      );
+      await page.mouse.up();
+      assert.notEqual((await timeRangeLabel.textContent())?.trim(), "01:52 — 02:14");
+      assert.equal((await durationBadge.textContent())?.trim(), "00:22");
+
+      // Drag right trim handle to extend clip duration
+      const trimEnd = studioPreview.getByTestId("clip-preview-trim-end");
+      const trimEndBox = await trimEnd.boundingBox();
+      assert.ok(trimEndBox, "Expected trim end handle bounding box");
+      await page.mouse.move(
+        trimEndBox.x + trimEndBox.width / 2,
+        trimEndBox.y + trimEndBox.height / 2
+      );
+      await page.mouse.down();
+      await page.mouse.move(
+        trimEndBox.x + trimEndBox.width / 2 + 40,
+        trimEndBox.y + trimEndBox.height / 2,
+        { steps: 5 }
+      );
+      await page.mouse.up();
+      assert.notEqual((await durationBadge.textContent())?.trim(), "00:22");
+
+      // Minimal caption style is leftmost and selected by default
+      const captionTabs = studioPreview.getByRole("tablist", { name: "Caption style preset" }).getByRole("tab");
+      assert.deepEqual(
+        await captionTabs.allTextContents(),
+        ["Minimal", "Lime", "Karaoke"]
+      );
+      assert.equal(
+        await studioPreview.getByTestId("clip-preview-caption-minimal").getAttribute("aria-selected"),
+        "true"
+      );
+
+      // Switch caption preset, toggle play/guides, then Reset back to preset defaults
+      await studioPreview.getByTestId("clip-preview-caption-karaoke").click();
+      assert.equal(
+        await studioPreview.getByTestId("clip-preview-caption-karaoke").getAttribute("aria-selected"),
+        "true"
+      );
+
+      const playToggle = studioPreview.getByTestId("clip-preview-play-toggle");
+      await playToggle.click();
+      assert.equal(await playToggle.getAttribute("aria-pressed"), "true");
+
+      const guidesToggle = studioPreview.getByTestId("clip-preview-guides-toggle");
+      await guidesToggle.click();
+      assert.equal(await guidesToggle.getAttribute("aria-pressed"), "false");
+      await guidesToggle.click();
+      assert.equal(await guidesToggle.getAttribute("aria-pressed"), "true");
+
+      await studioPreview.getByTestId("clip-preview-reset").click();
+      assert.equal((await durationBadge.textContent())?.trim(), "00:22");
+      assert.equal((await timeRangeLabel.textContent())?.trim(), "01:52 — 02:14");
+      assert.match((await cropReadout.textContent()) ?? "", /X 35%/);
+      assert.equal(
+        await studioPreview.getByTestId("clip-preview-caption-minimal").getAttribute("aria-selected"),
+        "true"
+      );
+      assert.equal(await playToggle.getAttribute("aria-pressed"), "false");
+
+      // Switch back to Clip 01
+      await studioPreview.getByTestId("clip-preview-option-chat-lit-up").click();
+      assert.equal((await activeTitle.textContent())?.trim(), "The moment chat lit up");
+      assert.equal((await durationBadge.textContent())?.trim(), "00:28");
 
       // InteractiveDemoSlot is removed from /
       assert.equal(await page.getByTestId("interactive-demo-slot").count(), 0);

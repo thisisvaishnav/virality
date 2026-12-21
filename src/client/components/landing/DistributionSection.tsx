@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from "react";
-import heroSurferImg from "../../assets/hero-surfer.jpg";
+import heroPodcastImg from "../../assets/hero-podcast.jpg";
 import {
   AnimatedRadialConnectors,
   GlassSheen,
@@ -79,7 +79,7 @@ function RadialClipCard({
           }}
         >
           <img
-            src={heroSurferImg}
+            src={heroPodcastImg}
             alt={alt}
             style={{
               width: "100%",
@@ -158,9 +158,9 @@ export function DistributionSection() {
                 platform="YouTube Shorts"
                 iconName="play_arrow"
                 duration="00:28"
-                caption="Wait for the wave."
+                caption="Chat caught it first."
                 objectPosition="68% 48%"
-                alt="YouTube Shorts 9:16 clip preview showing surfer riding wave"
+                alt="YouTube Shorts 9:16 clip preview from a group podcast"
               />
               <RadialClipCard
                 cardRef={blRef}
@@ -169,9 +169,9 @@ export function DistributionSection() {
                 platform="Instagram Reels"
                 iconName="movie"
                 duration="00:19"
-                caption="Catch every swell."
+                caption="The room went quiet."
                 objectPosition="66% 52%"
-                alt="Instagram Reels 9:16 clip preview showing surfer on wave"
+                alt="Instagram Reels 9:16 clip preview from a group podcast"
               />
             </div>
 
@@ -202,8 +202,8 @@ export function DistributionSection() {
                     }}
                   >
                     <img
-                      src={heroSurferImg}
-                      alt="Full 16:9 YouTube source video"
+                      src={heroPodcastImg}
+                      alt="Full 16:9 group podcast source video"
                       style={{
                         width: "100%",
                         height: "100%",
@@ -245,7 +245,7 @@ export function DistributionSection() {
 
                 <div style={{ paddingInline: 2 }}>
                   <Typography as="p" variant="title-md" tone="default">
-                    Winter Swell — Full Session
+                    Creator Roundtable — Full Episode
                   </Typography>
                   <Typography
                     as="p"
@@ -287,9 +287,9 @@ export function DistributionSection() {
                 platform="YouTube Shorts"
                 iconName="play_arrow"
                 duration="00:34"
-                caption="Reading the break."
+                caption="That answer changed everything."
                 objectPosition="70% 50%"
-                alt="YouTube Shorts 9:16 clip preview showing surfer on wave"
+                alt="YouTube Shorts 9:16 clip preview from a creator podcast"
               />
               <RadialClipCard
                 cardRef={brRef}
@@ -298,9 +298,9 @@ export function DistributionSection() {
                 platform="Instagram Reels"
                 iconName="movie"
                 duration="00:41"
-                caption="Into the barrel."
+                caption="Clip the best part."
                 objectPosition="72% 46%"
-                alt="Instagram Reels 9:16 clip preview showing surfer riding barrel"
+                alt="Instagram Reels 9:16 clip preview from a creator podcast"
               />
             </div>
           </div>

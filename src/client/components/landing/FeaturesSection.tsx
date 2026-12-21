@@ -124,7 +124,7 @@ export function FeaturesSection() {
                 tone="muted"
                 style={{ lineHeight: 1.625 }}
               >
-                &ldquo;You don&apos;t paddle for the first wave —{" "}
+                &ldquo;The best clip isn&apos;t always the loudest moment —{" "}
                 <span
                   className="skeuo-btn-lime"
                   style={{
@@ -133,9 +133,9 @@ export function FeaturesSection() {
                     padding: "2px 6px"
                   }}
                 >
-                  wait for the clean set
+                  find the line that changes the room
                 </span>{" "}
-                and let the pocket carry you.&rdquo;
+                and let the conversation carry it.&rdquo;
               </Typography>
             </RecessedWell>
 
