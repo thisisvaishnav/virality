@@ -18,6 +18,6 @@
   "vars": {
     "NODE_ENV": "production",
     "APP_URL": "https://virality-pre-main.vaishnavxwork.workers.dev",
-    "NATIVE_BACKEND_ORIGIN": "https://165.22.221.133:8443"
+    "NATIVE_BACKEND_ORIGIN": "https://media.vaishnav.site:8443"
   }
 }
