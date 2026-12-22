@@ -30,15 +30,17 @@ describe("Cloudflare Worker fetch entry", () => {
       }
     });
     const result = await handler.fetch(new Request("https://app.example/api/projects/p/render?selected=1", {
-      method: "POST", headers: { authorization: "Bearer test-session", "content-type": "application/json", host: "app.example" },
+      method: "POST", headers: { authorization: "Bearer test-session", "content-type": "application/json", host: "app.example", "CF-Connecting-IP": "203.0.113.7", "X-Virality-Origin-Token": "client-spoof", "X-Virality-Client-IP": "client-spoof" },
       body: '{"topN":1}'
-    }), { NODE_ENV: "production", NATIVE_BACKEND_ORIGIN: "https://native.example" }, ctx);
+    }), { NODE_ENV: "production", NATIVE_BACKEND_ORIGIN: "https://native.example", NATIVE_BACKEND_TOKEN: "worker-only-secret" }, ctx);
     expect(result.status).toBe(200);
     expect(await result.arrayBuffer()).toEqual(new Uint8Array([0, 1, 2, 3]).buffer);
     expect(result.headers.get("cache-control")).toBe("private, no-store");
     expect(received?.url).toBe("https://native.example/api/projects/p/render?selected=1");
     expect(received?.headers.get("authorization")).toBe("Bearer test-session");
     expect(received?.headers.get("host")).toBe("native.example");
+    expect(received?.headers.get("X-Virality-Origin-Token")).toBe("worker-only-secret");
+    expect(received?.headers.get("X-Virality-Client-IP")).toBe("203.0.113.7");
     expect(received?.redirect).toBe("manual");
     expect(await received?.text()).toBe('{"topN":1}');
   });

@@ -21,6 +21,7 @@ export interface WorkerEnv {
   APP_URL?: string;
   NODE_ENV?: string;
   NATIVE_BACKEND_ORIGIN?: string;
+  NATIVE_BACKEND_TOKEN?: string;
   VIRALITY_NO_TRAINING_VERIFIED?: string;
   ASSETS?: AssetsFetcher;
 }
@@ -106,6 +107,13 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
           const target = new URL(path.pathname + path.search, origin);
           const upstream = new Request(target, request);
           upstream.headers.set("Host", target.host);
+          upstream.headers.delete("X-Virality-Origin-Token");
+          upstream.headers.delete("X-Virality-Client-IP");
+          if (env.NATIVE_BACKEND_TOKEN) {
+            upstream.headers.set("X-Virality-Origin-Token", env.NATIVE_BACKEND_TOKEN);
+            const clientIp = request.headers.get("CF-Connecting-IP");
+            if (clientIp) upstream.headers.set("X-Virality-Client-IP", clientIp);
+          }
           const forwarded = new Request(upstream, { redirect: "manual" });
           return await (deps.nativeFetch ?? fetch)(forwarded);
         } catch { return unavailable(); }
