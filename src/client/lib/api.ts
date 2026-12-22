@@ -661,9 +661,10 @@ export const api = {
     );
   },
 
-  getProjectClips(projectId: string): Promise<ProjectClipsResultDto> {
+  getProjectClips(projectId: string, signal?: AbortSignal): Promise<ProjectClipsResultDto> {
     return requestJson<ProjectClipsResultDto>(
-      `/api/projects/${encodeURIComponent(projectId)}/clips`
+      `/api/projects/${encodeURIComponent(projectId)}/clips`,
+      { signal }
     );
   },
 

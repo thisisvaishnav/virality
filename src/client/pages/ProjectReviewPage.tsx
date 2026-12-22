@@ -30,6 +30,7 @@ import { ApiClientError, api } from "../lib/api.js";
 import { useAuth } from "../lib/auth-context.js";
 import { formatDuration } from "../lib/format.js";
 import { navigate } from "../lib/router.js";
+import { startSequentialPolling } from "../lib/polling.js";
 import "./review-board.css";
 
 /**
@@ -111,15 +112,10 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     if (!hasPendingRenders) {
       return;
     }
-    const timer = window.setInterval(() => {
-      void api
-        .getProjectClips(projectId)
-        .then((res) => setClipsData(res))
-        .catch(() => {
-          // Ignore transient polling errors
-        });
-    }, 200);
-    return () => window.clearInterval(timer);
+    return startSequentialPolling(async (signal) => {
+      const result = await api.getProjectClips(projectId, signal);
+      if (!signal.aborted) setClipsData(result);
+    }, 1_000);
   }, [hasPendingRenders, projectId]);
 
   const allDisplayMoments = [
