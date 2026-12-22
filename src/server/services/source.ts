@@ -308,6 +308,13 @@ export class SourceService {
     return this.mediaUpload.maxOriginalBytes;
   }
 
+  async exportCapabilities(sourceId: string, userId: string): Promise<{ supports4k: boolean }> {
+    const source = await this.getSourceById(sourceId, userId);
+    await this.trial.assertSourceNotExpiredOrDeleted(sourceId, userId);
+    return { supports4k: source.kind === "youtube" && Boolean(source.youtubeVideoId &&
+      await this.youtubeMetadata.supports4k?.(source.youtubeVideoId)) };
+  }
+
   async resolveSourcePreview(
     sourceId: string,
     userId: string
@@ -345,7 +352,7 @@ export class SourceService {
 
     const videoId = source.youtubeVideoId;
     const allowsLinkedSource = async () => Boolean(videoId && this.stagedYouTube &&
-      await allowsPublisher() && await this.stagedYouTube.permission.isVideoPermitted(videoId));
+      (this.stagedYouTube.publicSections === true || await allowsPublisher()) && await this.stagedYouTube.permission.isVideoPermitted(videoId));
     const remoteYouTube = source.kind === "youtube" && !this.youtubeMetadata.acquireMedia;
     if (remoteYouTube && !(await allowsLinkedSource())) throw unsupported();
     if (!remoteYouTube) await this.assertMediaAvailable(sourceId, userId);

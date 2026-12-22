@@ -45,6 +45,7 @@ export type YouTubeMetadataResult =
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
   captions?(videoId: string, language: string): Promise<TranscriptCue[]>;
+  supports4k?(videoId: string): Promise<boolean>;
   /** Acquire a public recording into private storage, only after workspace authorization. */
   acquireMedia?(videoId: string, signal?: AbortSignal): Promise<MediaUploadResult>;
 }
@@ -54,6 +55,8 @@ export interface YouTubeSourcePermission {
 }
 
 export interface StagedYouTubeIngest {
+  /** Explicit native section provider: public metadata, no full-video storage. */
+  publicSections?: true;
   /** Optional alternative identity for explicitly trusted publisher URLs. */
   resolveSourceUrl?(url: URL): { videoId: string; canonicalUrl: string } | null;
   metadata: Pick<YouTubeMetadataPort, "inspectUrl">;
@@ -208,11 +211,17 @@ export type SourceFramePort = (input: SourceFrameInput) => Promise<
 
 export interface YouTubeRenderSegment {
   path: string;
-  inputFormat: "matroska";
+  inputFormat: "mov" | "matroska";
   sourceTimeAtLocalZeroSec: number;
   durationSec: number;
   dispose(): Promise<void>;
 }
+
+export type YouTubeSectionFetcher = (input: YouTubeRenderAccess & {
+  startSec: number; endSec: number; language: string; desiredResolution?: 480 | 720 | 1080 | 2160;
+  signal?: AbortSignal; tempRoot?: string; lockFds?: readonly number[];
+  maxInputBytes?: number; timeoutMs?: number; onTransferRetry?: () => Promise<void>;
+}) => Promise<YouTubeRenderSegment>;
 
 export interface YouTubeSegmentRenderPort {
   authorize(input: YouTubeRenderAccess): Promise<boolean>;

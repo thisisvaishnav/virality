@@ -48,6 +48,42 @@ processing is paused; restart it only after stopping production, or after
 implementing and verifying independent worker leases. Its branch, static site,
 and isolated data remain available for future releases.
 
+## Authenticated section-only YouTube (native opt-in)
+
+Set `VIRALITY_YOUTUBE_COOKIE_FILE` to an absolute private Netscape cookie file
+containing only YouTube-domain records. The seed must be a regular file owned by
+root or the native service user, mode0600; its parent should be private. Install
+it outside Git and never put cookie values in environment variables or logs.
+This selects authenticated sections instead of full-source video acquisition.
+The pinned yt-dlp/Deno/FFmpeg toolchain remains required. Do not combine it with
+the authorized catalog or trusted-publisher configuration.
+
+The app persists source metadata with no full-video file. Analysis obtains
+only audio excerpts, at most180seconds each. Reference frames/previews and
+exports obtain only bounded video sections, at most60seconds each. Incoming encrypted bytes are counted through a short-lived loopback CONNECT
+tunnel with approved YouTube hosts, public pinned IPv4 addresses and no TLS
+decryption. Transfers stop at their input budget independently of output limits.
+Each operation uses its own private cookie copy; temporary sections and cookies are removed on
+success, failure and cancellation. Sections are re-encoded at their requested
+boundaries to avoid misaligned keyframe padding. yt-dlp/FFmpeg may fetch container
+indexes and nearby media data to seek; retained source-video storage is zero.
+
+The application checks account/workspace ownership before and after acquisition.
+Only public/unlisted completed videos are accepted; a signed-in session must not
+expose private or membership-only videos. Anonymous metadata does not use the
+session. Expired/rejected sessions fail without consuming analysis minutes and
+must be renewed by the operator using a protected cookie file.
+
+Paid normal exports retain the existing1080p policy; trial exports retain720p
+watermark/limits. With `VIRALITY_ENABLE_4K_EXPORTS=1`, the review page offers4K only
+when source metadata reports an original4Ktrack. Acquisition and rendering
+independently verify delivered dimensions;1080p is never relabeled as4K.
+4K framing rejects any camera crop that would need enlargement, including portrait crops of landscape originals. Rotated or non-square-pixel sources and background layouts are currently rejected for 4K. Use matching framing or 1080p.
+4K exports retain the existing60second limit and host-wide native render slot.
+Benchmark the worker under its memory/CPU limits before enabling this flag. The
+host lock directory `/run/lock/virality-host-4k-v1` must exist, be owned by the
+native user, mode0700, be writable in its systemd sandbox, and be recreated at boot.
+
 ## Runtime configuration
 
 - Bind `ASSETS` and `HYPERDRIVE` as defined in [`wrangler.jsonc`](../wrangler.jsonc). The production Worker does not fall back to `DATABASE_URL`.

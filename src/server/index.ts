@@ -9,6 +9,8 @@ import { createApp } from "./app.js";
 import { createPublisherCanaryScope, getHostedPublisherCanary } from "./adapters/hosted-publisher-canary.js";
 import { createTrustedPublisher } from "./adapters/trusted-publisher.js";
 import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
+import { AuthenticatedYouTubeSections } from "./adapters/node-youtube-sections.js";
+import type { YouTubeMetadataPort } from "./adapters/ports.js";
 import { NodeYouTubeMetadataAdapter } from "./adapters/node-youtube-import.js";
 import { FileSourceMediaStorage } from "./adapters/node-source-media.js";
 import { isAbsolute } from "node:path";
@@ -67,8 +69,15 @@ const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
 const youtubeBinary = process.env.VIRALITY_YTDLP_BIN;
 const youtubeDeno = process.env.VIRALITY_DENO_BIN;
 const mediaRoot = hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media");
-let youtubeMetadata: NodeYouTubeMetadataAdapter | undefined;
-if (speechToText && !authorizedYouTube && youtubeBinary) {
+const youtubeCookieFile = process.env.VIRALITY_YOUTUBE_COOKIE_FILE;
+if (youtubeCookieFile && authorizedYouTube) throw new Error("Select one YouTube acquisition provider.");
+if (youtubeCookieFile && (!speechToText || !youtubeBinary || !youtubeDeno)) throw new Error("Authenticated sections require the complete native toolchain.");
+const youtubeSections = youtubeCookieFile && youtubeBinary ? new AuthenticatedYouTubeSections({
+  binary: youtubeBinary, denoPath: youtubeDeno, cookieFile: youtubeCookieFile, speech: speechToText, shutdownSignal: lifetime.signal
+}) : undefined;
+if (youtubeSections) await youtubeSections.verifySessionFile();
+let youtubeMetadata: YouTubeMetadataPort | undefined = youtubeSections;
+if (speechToText && !authorizedYouTube && youtubeBinary && !youtubeSections) {
   if (!isAbsolute(youtubeBinary) || !youtubeDeno || !isAbsolute(youtubeDeno)) {
     throw new Error("YouTube imports require absolute VIRALITY_YTDLP_BIN and VIRALITY_DENO_BIN paths.");
   }
@@ -85,6 +94,12 @@ const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
   ...authorizedYouTube,
   youtubeMetadata,
+  ...(youtubeSections ? {
+    stagedYouTube: { publicSections: true as const, metadata: youtubeSections, permission: youtubeSections, audio: youtubeSections },
+    youtubeSectionFetch: (input: Parameters<import("./adapters/ports.js").YouTubeSectionFetcher>[0]) => youtubeSections.fetchSection({
+      ...input, quality: input.desiredResolution ?? 1080
+    })
+  } : {}),
   publisherCanary,
   recordYouTubeTransfer: authorizedYouTube ? event => console.info(JSON.stringify({ type: "authorized_media_transfer", ...event })) : undefined,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",

@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { NativeJobLimiter } from "./native-job-limiter.js";
 import { createRenderScratch, runLockedMediaCommand } from "./native-render-files.js";
-import type { createNodeYouTubeMomentSource } from "./node-source-media.js";
+import type { YouTubeRenderSegment, YouTubeSectionFetcher } from "./ports.js";
 import type { makeAuthorizedYouTubeSourceLookup, makeNodeSourceResolver } from "./node-source-resolver.js";
 import { SegmentError } from "./node-youtube-segment.js";
 import { SOURCE_REFERENCE_FRAME_MAX_BYTES, type SourceFramePort } from "./ports.js";
@@ -44,7 +44,8 @@ function uploadSeekTime(probe: TimingProbe, fraction: number): number | null {
 /** A single upright, square-pixel JPEG; no playback, billing, or saved media. */
 export function makeNodeSourceReferenceFrame(options: {
   resolveSource: ReturnType<typeof makeNodeSourceResolver>;
-  youtubeMoments?: ReturnType<typeof createNodeYouTubeMomentSource>;
+  youtubeMoments?: YouTubeSectionFetcher;
+  timeoutMs?: number;
   resolveAuthorizedSource?: ReturnType<typeof makeAuthorizedYouTubeSourceLookup>;
   limiter: NativeJobLimiter;
   scratchRoot: string;
@@ -52,7 +53,7 @@ export function makeNodeSourceReferenceFrame(options: {
   shutdownSignal?: AbortSignal;
 }): SourceFramePort {
   return async (input) => {
-    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(30_000),
+    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(options.timeoutMs ?? 30_000),
       ...(options.shutdownSignal ? [options.shutdownSignal] : [])]);
     const unavailable = { ok: false, code: "unavailable" } as const;
     if (input.kind === "youtube" && (!options.youtubeMoments || !options.resolveAuthorizedSource)) {
@@ -62,14 +63,15 @@ export function makeNodeSourceReferenceFrame(options: {
       return await options.limiter.run(async () => {
         const scratch = await createRenderScratch(options.scratchRoot);
         const lockFds = scratch.fd === undefined ? [] : [scratch.fd];
+        let section: YouTubeRenderSegment | undefined;
         try {
           let media: { path: string; inputFormat: string; sourceTimeAtLocalZeroSec: number };
           let target = input.timestampSec;
           if (input.kind === "youtube") {
-            media = await options.youtubeMoments!({
-              ...input, signal, tempRoot: scratch.path, lockFds, desiredResolution: 480,
+            media = section = await options.youtubeMoments!({
+              ...input, language: "auto", signal, tempRoot: scratch.path, lockFds, desiredResolution: 480,
               startSec: input.timestampSec, endSec: Math.min(input.timestampSec + 1, input.durationSec),
-              maxInputBytes: maxRemoteInputBytes, timeoutMs: 22_000
+              maxInputBytes: maxRemoteInputBytes, timeoutMs: options.timeoutMs ?? 22_000
             });
           } else {
             const local = await options.resolveSource(input).catch(() => null);
@@ -110,7 +112,7 @@ export function makeNodeSourceReferenceFrame(options: {
           const bytes = await readFile(out, { signal });
           return { ok: true, bytes, timestampSec };
         } finally {
-          await scratch.dispose();
+          try { await section?.dispose(); } finally { await scratch.dispose(); }
         }
       }, signal);
     } catch (error) {

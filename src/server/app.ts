@@ -160,7 +160,9 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
   const publisherCanary = env.NODE_ENV === "production" && overrides.stagedYouTube?.resolveSourceUrl &&
     overrides.render?.authorizeYouTubeSource
     ? overrides.publisherCanary : undefined;
-  const stagedYouTube = (env.NODE_ENV !== "production" || publisherCanary) && mediaGenerationAvailable &&
+  const publicSections = overrides.stagedYouTube?.publicSections === true && overrides.youtubeMetadata === overrides.stagedYouTube.metadata &&
+    !overrides.youtubeMetadata.acquireMedia;
+  const stagedYouTube = publicSections && mediaGenerationAvailable ? overrides.stagedYouTube : (env.NODE_ENV !== "production" || publisherCanary) && mediaGenerationAvailable &&
     !youtubeGenerationAvailable ? overrides.stagedYouTube : undefined;
   const activePublisherCanary = stagedYouTube ? publisherCanary : undefined;
   const unavailableYouTube = (): never => {
@@ -257,8 +259,8 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     analytics,
     trial,
     email,
-    pg && stagedYouTube?.captions && transcriptionScoring.supportsYouTubeTranscripts ? {
-      captions: stagedYouTube.captions,
+    pg && stagedYouTube && (stagedYouTube.captions || stagedYouTube.audio) && transcriptionScoring.supportsYouTubeTranscripts ? {
+      captions: stagedYouTube.captions ?? { getCaptions: async () => null },
       audio: stagedYouTube.audio,
       resolve: makeAuthorizedYouTubeSourceLookup(pg, stagedYouTube.permission, () => clock.now(), publisherCanary?.allowsAccount)
     } : undefined
@@ -390,7 +392,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   // Reject before parsing an upload, creating a project, editing a clip, or reserving minutes.
   // Unavailable adapters above also protect any work already queued on this deployment.
-  if (!youtubeGenerationAvailable || youtubeMetadata.acquireMedia) {
+  if (!youtubeGenerationAvailable || youtubeMetadata.acquireMedia || publicSections) {
     app.post("/api/public/youtube-metadata", () => unavailableYouTube());
   }
   if (!youtubeGenerationAvailable) {

@@ -61,6 +61,11 @@ export function createSourceRoutes(
     return c.json({ publisherSourceAvailable: await allowsPublisher(c) });
   });
 
+  router.get("/:id/export-capabilities", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json(await sourceService.exportCapabilities(c.req.param("id"), c.get("auth").user.id));
+  });
+
   router.post("/youtube/inspect", async (c) => {
     await requirePublisherIfScoped(c);
     const rawBody = await c.req.json().catch(() => null);

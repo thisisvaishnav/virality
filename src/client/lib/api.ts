@@ -661,6 +661,10 @@ export const api = {
     );
   },
 
+  getSourceExportCapabilities(sourceId: string): Promise<{ supports4k: boolean }> {
+    return requestJson(`/api/sources/${encodeURIComponent(sourceId)}/export-capabilities`);
+  },
+
   getProjectClips(projectId: string, signal?: AbortSignal): Promise<ProjectClipsResultDto> {
     return requestJson<ProjectClipsResultDto>(
       `/api/projects/${encodeURIComponent(projectId)}/clips`,

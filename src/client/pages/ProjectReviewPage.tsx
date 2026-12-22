@@ -56,6 +56,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
   const [clipsData, setClipsData] = useState<ProjectClipsResultDto | null>(null);
   const [startingRender, setStartingRender] = useState(false);
   const [export4kAvailable, setExport4kAvailable] = useState(false);
+  const [source4kAvailable, setSource4kAvailable] = useState(false);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -103,6 +104,17 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
     }).catch(() => {});
     return () => { current = false; loadVersion.current++; };
   }, [projectId]);
+
+  useEffect(() => {
+    let current = true;
+    setSource4kAvailable(data?.source.kind === "upload");
+    if (data?.source.kind === "youtube") {
+      void api.getSourceExportCapabilities(data.source.id).then(capabilities => {
+        if (current) setSource4kAvailable(capabilities.supports4k);
+      }).catch(() => {});
+    }
+    return () => { current = false; };
+  }, [data?.source.id, data?.source.kind]);
 
   const hasPendingRenders = Boolean(
     clipsData && (clipsData.summary.queued > 0 || clipsData.summary.rendering > 0)
@@ -445,7 +457,7 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
           </Banner>
         ) : null}
 
-        {export4kAvailable && (session?.user.plan === "pro" || session?.user.plan === "agency") && activeMoment ? (
+        {export4kAvailable && source4kAvailable && (session?.user.plan === "pro" || session?.user.plan === "agency") && activeMoment ? (
           <div className="sv-stack-xs">
             <div>
               <SkeuoButton variant="ghost" size="sm"

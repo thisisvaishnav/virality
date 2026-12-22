@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { NativeJobLimiter } from "./native-job-limiter.js";
 import { createRenderScratch, runLockedMediaCommand } from "./native-render-files.js";
-import type { createNodeYouTubeMomentSource } from "./node-source-media.js";
+import type { YouTubeRenderSegment, YouTubeSectionFetcher } from "./ports.js";
 import { SegmentError } from "./node-youtube-segment.js";
 import type { YouTubePreviewInput, YouTubePreviewResult } from "./ports.js";
 
@@ -11,14 +11,15 @@ const maxPreviewOutput = 8 * 1024 ** 2;
 
 /** Low-resolution source preview only; no export record, billing, or retained media. */
 export function makeNodeYouTubePreview(options: {
-  youtubeMoments: ReturnType<typeof createNodeYouTubeMomentSource>;
+  youtubeMoments: YouTubeSectionFetcher;
+  timeoutMs?: number;
   scratchRoot: string;
   ffmpegThreads?: number;
   limiter: NativeJobLimiter;
   shutdownSignal?: AbortSignal;
 }) {
   return async (input: YouTubePreviewInput): Promise<YouTubePreviewResult> => {
-    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(30_000),
+    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(options.timeoutMs ?? 30_000),
       ...(options.shutdownSignal ? [options.shutdownSignal] : [])]);
     try {
       return await options.limiter.run(async () => {
@@ -27,10 +28,11 @@ export function makeNodeYouTubePreview(options: {
         const run = (exe: string, args: string[]) => runLockedMediaCommand(exe, args, {
           signal, lockFds, maxBuffer: 4096
         });
+        let section: YouTubeRenderSegment | undefined;
         try {
-          const source = await options.youtubeMoments({
+          const source = section = await options.youtubeMoments({
             ...input, signal, tempRoot: scratch.path, lockFds, desiredResolution: 480,
-            maxInputBytes: maxPreviewInput, timeoutMs: 22_000
+            maxInputBytes: maxPreviewInput, timeoutMs: options.timeoutMs ?? 22_000
           });
           const start = input.startSec - source.sourceTimeAtLocalZeroSec;
           const duration = input.endSec - input.startSec;
@@ -54,7 +56,7 @@ export function makeNodeYouTubePreview(options: {
           }
           return { ok: true, mediaBytes: await readFile(out) };
         } finally {
-          await scratch.dispose();
+          try { await section?.dispose(); } finally { await scratch.dispose(); }
         }
       }, signal);
     } catch (error) {

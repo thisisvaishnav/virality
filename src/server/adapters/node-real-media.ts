@@ -1,6 +1,6 @@
 import type { AppInstance, AppOverrides } from "../app.js";
 import type { PgSql } from "../db/pg-client.js";
-import type { Clock, StagedYouTubeIngest, YouTubeMetadataPort } from "./ports.js";
+import type { Clock, StagedYouTubeIngest, YouTubeMetadataPort, YouTubeSectionFetcher } from "./ports.js";
 import {
   createNodeYouTubeMomentSource, FileSourceMediaStorage, NodeMediaUploadAdapter, NodeYouTubeAudioAdapter,
   type YouTubeAudioProvider, type YouTubeMomentProvider
@@ -47,6 +47,7 @@ interface NodeMediaOptions {
   speechToText?: SpeechToTextPort;
   stagedYouTube?: StagedYouTubeIngest;
   youtubeMetadata?: YouTubeMetadataPort;
+  youtubeSectionFetch?: YouTubeSectionFetcher;
   youtubeAudioProvider?: YouTubeAudioProvider;
   youtubeMomentProvider?: YouTubeMomentProvider;
   allowYouTubeSegmentOrigin?: (url: URL) => boolean;
@@ -71,7 +72,7 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const mediaUpload = new NodeMediaUploadAdapter(storage, {
     maxOriginalBytes: options.originalUploadMaxBytes, shutdownSignal: options.shutdownSignal
   });
-  if (options.youtubeMetadata && (!options.youtubeMetadata.acquireMedia || options.stagedYouTube)) {
+  if (options.youtubeMetadata && !options.stagedYouTube?.publicSections && (!options.youtubeMetadata.acquireMedia || options.stagedYouTube)) {
     throw new Error("Select one complete YouTube media provider per worker.");
   }
   const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date(),
@@ -108,14 +109,25 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
       throw error;
     }
   });
+  const sections: YouTubeSectionFetcher | undefined = options.youtubeSectionFetch && resolveAuthorizedSource
+    ? async input => {
+      const before = await resolveAuthorizedSource(input);
+      if (before?.videoId !== input.videoId || input.endSec > before.durationSec) throw new Error("YouTube source access is unavailable.");
+      const segment = await options.youtubeSectionFetch!(input);
+      try {
+        const after = await resolveAuthorizedSource(input);
+        if (after?.videoId !== input.videoId) throw new Error("YouTube source access expired.");
+        return segment;
+      } catch (error) { await segment.dispose(); throw error; }
+    } : youtubeMoments;
   const ffmpegThreads = nativeFfmpegThreads(options.ffmpegThreads?.toString());
   const scratchRoot = options.renderScratchRoot ?? options.segmentTempRoot ?? defaultRenderScratchRoot;
   const renderer = new NodeClipRenderAdapter({
     scratchRoot, ffmpegThreads, maxConcurrent4k: options.maxConcurrent4k, host4kRoot: options.host4kRoot,
     resolveSource, allow8k: options.allow8k, allow4kExport: options.allow4kExport, shutdownSignal: options.shutdownSignal,
-    youtube: youtubeMoments && resolveAuthorizedSource ? {
+    youtube: sections && resolveAuthorizedSource ? {
       authorize: async (access) => (await resolveAuthorizedSource(access))?.videoId === access.videoId,
-      fetch: ({ resolution, ...input }) => youtubeMoments({
+      fetch: ({ resolution, ...input }) => sections({
         ...input, desiredResolution: resolution === "2160p" ? 2160 : resolution === "720p" ? 720 : 1080
       })
     } : undefined,
@@ -123,8 +135,8 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   });
   const nativeBudget = lowConcurrency ? new NativeJobLimiter() : null;
   const previewBudget = nativeBudget ?? new NativeJobLimiter(4);
-  const preview = youtubeMoments ? makeNodeYouTubePreview({
-    youtubeMoments, scratchRoot, ffmpegThreads, limiter: previewBudget,
+  const preview = sections ? makeNodeYouTubePreview({
+    youtubeMoments: sections, timeoutMs: options.youtubeSectionFetch ? 90_000 : undefined, scratchRoot, ffmpegThreads, limiter: previewBudget,
     shutdownSignal: options.shutdownSignal
   }) : undefined;
   const transcribeExcerpt = options.speechToText?.transcribeExcerpt?.bind(options.speechToText);
@@ -139,14 +151,14 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     youtubeMetadata: options.youtubeMetadata,
     stagedYouTube: options.stagedYouTube ? {
       ...options.stagedYouTube,
-      audio: audio && nativeBudget ? {
-        transcribe: (input) => nativeBudget.run(() => audio.transcribe(input), input.signal)
-      } : audio
+      audio: (audio ?? options.stagedYouTube.audio) && nativeBudget ? {
+        transcribe: (input) => nativeBudget.run(() => (audio ?? options.stagedYouTube!.audio!).transcribe(input), input.signal)
+      } : audio ?? options.stagedYouTube.audio
     } : undefined,
     allowFixtureIntegrations: false,
     mediaUpload,
     sourceFrame: makeNodeSourceReferenceFrame({
-      resolveSource, youtubeMoments, resolveAuthorizedSource, scratchRoot, ffmpegThreads,
+      resolveSource, youtubeMoments: sections, resolveAuthorizedSource, timeoutMs: options.youtubeSectionFetch ? 90_000 : undefined, scratchRoot, ffmpegThreads,
       limiter: previewBudget, shutdownSignal: options.shutdownSignal
     }),
     transcriptionScoring: nativeBudget ? {

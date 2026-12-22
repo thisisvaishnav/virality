@@ -58,6 +58,8 @@ interface OriginalVideoTrack {
   disposition?: { default?: number };
   avg_frame_rate?: string;
   r_frame_rate?: string;
+  sample_aspect_ratio?: string;
+  side_data_list?: Array<{ rotation?: number }>;
 }
 
 export function selectOriginalVideoTrack(streams: readonly OriginalVideoTrack[], maxPixels = MAX_8K_INPUT_PIXELS): OriginalVideoTrack | undefined {
@@ -82,7 +84,7 @@ async function probeOriginalVideoTrack(path: string, format: "mov" | "matroska",
   const { stdout } = await runLockedMediaCommand("ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-f", format,
     ...(format === "mov" ? ["-enable_drefs", "0", "-use_absolute_path", "0"] : []),
-    "-select_streams", "V", "-show_entries", "stream=index,width,height,avg_frame_rate,r_frame_rate:stream_disposition=default", "-of", "json", path
+    "-select_streams", "V", "-show_entries", "stream=index,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio:stream_side_data=rotation:stream_disposition=default", "-of", "json", path
   ], { timeoutMs: 10_000, maxBuffer: 16_384, signal, lockFds });
   const { streams = [] } = JSON.parse(stdout) as { streams?: OriginalVideoTrack[] };
   const track = selectOriginalVideoTrack(streams, maxPixels);
@@ -222,6 +224,20 @@ export function asAss(
     lines.push(`Dialogue: 1,0:00:00.00,${timeStamp(duration, true)},Watermark,,0,0,0,,VIRALITY`);
   }
   return lines.join("\n") + "\n";
+}
+
+export function cropPreservesDetail(sourceWidth: number, sourceHeight: number, width: number, height: number, region?: CameraRegion, rotation = 0): boolean {
+  if (rotation !== 0) return false;
+  const even = (value: number) => Math.max(2, 2 * Math.trunc(value / 2));
+  const cropW = even(sourceWidth * Number((region?.width ?? 1).toFixed(6)));
+  const cropH = even(sourceHeight * Number((region?.height ?? 1).toFixed(6)));
+  if (region?.fit === "free") {
+    const outW = even(Math.min(width, height * cropW / cropH));
+    const outH = even(Math.min(height, width * cropH / cropW));
+    return outW <= cropW && outH <= cropH;
+  }
+  return even(Math.min(cropW, cropH * width / height)) >= width &&
+    even(Math.min(cropH, cropW * height / width)) >= height;
 }
 
 function regionSlotFilter(region: CameraRegion, width: number, height: number): string {
@@ -406,6 +422,16 @@ export class NodeClipRenderAdapter implements RenderPort {
       const topShare = layout?.ratio === "70:30" ? 0.7 : layout?.ratio === "60:40" ? 0.6 : 0.5;
       const topH = Math.round(height * topShare / 2) * 2;
       const bottomH = height - topH;
+      if (is4k && videoTrack) {
+        const squarePixels = !videoTrack.sample_aspect_ratio || videoTrack.sample_aspect_ratio === "1:1";
+        const panes = isStacked && validatedFraming
+          ? [[getCameraRegion(validatedFraming, "cam2"), topH], [getCameraRegion(validatedFraming, "cam1"), bottomH]] as const
+          : [[validatedFraming && getCameraRegion(validatedFraming, "cam1"), height]] as const;
+        if (layout || !squarePixels || panes.some(([region, paneHeight]) =>
+          !cropPreservesDetail(videoTrack.width, videoTrack.height, width, paneHeight, region || undefined, videoTrack.side_data_list?.find(data => data.rotation)?.rotation ?? 0))) {
+          return { ok: false, retryable: false, reason: "This framing would upscale source detail. Use a wider crop, a matching aspect ratio, or 1080p." };
+        }
+      }
       const bannerLines = isStacked && input.bannerEnabled
         ? truncateBannerToTwoLines(input.bannerText)
         : [];
