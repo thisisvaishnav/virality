@@ -266,11 +266,16 @@ export class SourceService {
       return { ok: false, code: "invalid_url", reason: this.stagedYouTube.resolveSourceUrl
         ? "Enter a YouTube link or a supported publisher source URL." : "Enter a valid HTTPS YouTube link." };
     }
+    // Public-section discovery distinguishes provider access failures from a denied source grant.
+    const canonicalUrl = publisher?.canonicalUrl ?? `https://www.youtube.com/watch?v=${videoId}`;
+    let result = this.stagedYouTube.publicSections
+      ? await this.stagedYouTube.metadata.inspectUrl(canonicalUrl) : undefined;
+    if (result && !result.ok) return result;
     if (!publisher && !(await this.stagedYouTube.permission.isVideoPermitted(videoId))) {
       return { ok: false, code: "not_permitted", reason: "This video isn’t approved for import. Upload the original to continue." };
     }
     // The URL is canonicalized by the configured provider, never used as an arbitrary fetch target.
-    const result = await this.stagedYouTube.metadata.inspectUrl(publisher?.canonicalUrl ?? `https://www.youtube.com/watch?v=${videoId}`);
+    result ??= await this.stagedYouTube.metadata.inspectUrl(canonicalUrl);
     if (result.ok && (result.videoId !== videoId || !Number.isSafeInteger(result.durationSec) ||
         result.durationSec <= 0 || result.durationSec > 86_400 || !result.title.trim() ||
         !URL.canParse(result.thumbnailUrl) || new URL(result.thumbnailUrl).protocol !== "https:")) {

@@ -379,7 +379,7 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
       const original = join(directory, "original.mp4");
       const output = join(directory, "download.mp4");
       await exec("ffmpeg", [
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=6:d=4",
+        "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2160x3840:r=6:d=4",
         "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264",
         "-threads:v", "1", "-preset", "ultrafast", "-crf", "34", "-c:a", "aac", original
       ], { timeout: 30_000 });
@@ -393,6 +393,11 @@ describe("Progressive clip rendering, failure recovery, and lightweight editor",
       expect((await config.json() as { export4kAvailable: boolean }).export4kAvailable).toBe(true);
       await harness.ctx.sql`UPDATE accounts SET plan = 'pro' WHERE id = ${owner.userId}`;
       const { projectId, momentIds } = await createAnalyzedProject(harness, owner.headers);
+      const projectDetails = await harness.instance.services.source.getProjectDetails(projectId, owner.userId);
+      await harness.instance.services.source.updateProjectConfig({ projectId, userId: owner.userId,
+        patch: { ...projectDetails.config, framingTemplate: { version: 1, layout: "single", tracking: "off",
+          regions: [{ id: "cam1", x: 0, y: 0, width: 1, height: 1, fit: "slot" }] } }
+      });
       await harness.ctx.sql`UPDATE candidate_moments SET start_sec = 0.5, end_sec = 2.5 WHERE id = ${momentIds[0]!}`;
       const headers = { ...owner.headers, "content-type": "application/json" };
       const requestRender = (resolution?: string) => harness!.instance.app.request(`/api/projects/${projectId}/render`, {

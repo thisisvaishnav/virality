@@ -7,6 +7,7 @@ import { z } from "zod";
 import { createYouTubeTransferProxy } from "./youtube-transfer-proxy.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
+import { classifyDiscoveryFailure, MediaProviderFailure } from "./media-provider-failure.js";
 import type { SpeechToTextPort } from "./node-media-analysis.js";
 import type { TranscriptInterval, YouTubeAudioTranscriptionPort, YouTubeMetadataPort, YouTubeRenderSegment } from "./ports.js";
 
@@ -30,7 +31,9 @@ interface Options { binary: string; cookieFile: string; denoPath?: string; tempR
 export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTubeAudioTranscriptionPort {
   private readonly metadataBudget = new NativeJobLimiter(2);
   private readonly mediaBudget = new NativeJobLimiter(1);
-  private readonly cache = new Map<string, { value: Metadata; until: number }>();
+  private readonly cache = new Map<string, { value: Metadata; until: number; sessionVersion: string }>();
+  private readonly discoveries = new Map<string, Promise<Metadata>>();
+  private accessFailure?: { failure: MediaProviderFailure; until: number; sessionVersion: string };
   constructor(private readonly options: Options) {
     if (![options.binary, options.cookieFile, ...(options.denoPath ? [options.denoPath] : [])].every(isAbsolute)) {
       throw new Error("YouTube section configuration requires absolute private paths.");
@@ -70,23 +73,38 @@ export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTub
   private command(binary: string, args: string[], signal: AbortSignal, maxBuffer = 1024 * 1024): Promise<string> {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const child = spawn(binary, args, { shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] });
-      const parts: Buffer[] = []; let bytes = 0; let stopped = false;
+      const child = spawn(binary, args, { shell: false, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      const parts: Buffer[] = []; let bytes = 0; let stopped = false; let stderr = "";
       const kill = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* Already exited. */ } };
       const stop = () => { stopped = true; kill(); };
       signal.addEventListener("abort", stop, { once: true }); if (signal.aborted) stop();
       const cleanup = () => { signal.removeEventListener("abort", stop); kill(); };
       child.stdout.on("data", (part: Buffer) => { bytes += part.length; if (bytes > maxBuffer) stop(); else parts.push(part); });
-      child.once("error", () => { cleanup(); reject(new Error("YouTube acquisition process is unavailable.")); });
-      child.once("close", code => { cleanup(); if (code !== 0 || stopped) reject(new Error("YouTube access or section acquisition failed. The session may need renewal."));
+      child.stderr.on("data", (part: Buffer) => { stderr = (stderr + part.toString("utf8")).slice(-16_384); });
+      child.once("error", error => { cleanup(); reject(classifyDiscoveryFailure(error)); });
+      child.once("close", code => { cleanup(); if (code !== 0 || stopped) reject(signal.aborted
+        ? signal.reason : stopped ? new MediaProviderFailure("metadata_unavailable") : classifyDiscoveryFailure({ stderr }));
         else resolve(Buffer.concat(parts).toString("utf8")); });
     });
   }
   private async metadata(id: string, request?: AbortSignal, fresh = false): Promise<Metadata> {
     if (!idPattern.test(id)) throw new Error("Invalid YouTube video identifier.");
-    const cached = this.cache.get(id); if (!fresh && cached && cached.until > Date.now()) return cached.value;
+    const file = await stat(this.options.cookieFile, { bigint: true });
+    const sessionVersion = `${file.dev}:${file.ino}:${file.mtimeNs}:${file.ctimeNs}:${file.size}`;
+    const checkAccess = () => {
+      if (this.accessFailure?.sessionVersion === sessionVersion && this.accessFailure.until > Date.now()) {
+        throw this.accessFailure.failure;
+      }
+    };
+    checkAccess();
+    const cached = this.cache.get(id);
+    if (!fresh && cached?.sessionVersion === sessionVersion && cached.until > Date.now()) return cached.value;
+    const discoveryKey = `${sessionVersion}:${id}`;
+    const existing = !fresh && this.discoveries.get(discoveryKey);
+    if (existing) return existing;
     const signal = this.signal(request, 45_000);
-    return this.metadataBudget.run(async () => {
+    const discovery = this.metadataBudget.run(async () => {
+      checkAccess();
       const session = await this.session();
       let proxy: Awaited<ReturnType<typeof createYouTubeTransferProxy>> | undefined;
       try {
@@ -98,9 +116,19 @@ export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTub
         const value = metadataSchema.parse({ ...raw, formats: raw.formats ?? JSON.parse(lines[1] ?? "[]") });
         if (value.id !== id) throw new Error("Provider returned another video.");
         if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!);
-        this.cache.set(id, { value, until: Date.now() + 60_000 }); return value;
+        this.cache.set(id, { value, until: Date.now() + 60_000, sessionVersion }); return value;
+      } catch (error) {
+        this.cache.delete(id);
+        const failure = classifyDiscoveryFailure(error);
+        if (failure.code === "provider_access_rejected" && failure.scope === "session") {
+          this.accessFailure = { failure, until: Date.now() + 30_000, sessionVersion };
+        }
+        throw failure;
       } finally { await proxy?.close(); await session.dispose(); }
     }, signal);
+    if (!fresh) this.discoveries.set(discoveryKey, discovery);
+    try { return await discovery; }
+    finally { if (this.discoveries.get(discoveryKey) === discovery) this.discoveries.delete(discoveryKey); }
   }
   async inspectUrl(raw: string) {
     let id: string | null;
@@ -109,7 +137,10 @@ export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTub
     catch { return { ok: false, code: "invalid_url", reason: "Enter a valid HTTPS YouTube link." } as const; }
     try { const value = await this.metadata(id); return { ok: true, videoId: id, title: value.title,
       durationSec: Math.ceil(value.duration), thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` } as const; }
-    catch { return { ok: false, code: "provider_access_rejected", reason: "YouTube access is unavailable. The server session may need renewal." } as const; }
+    catch (error) {
+      const failure = classifyDiscoveryFailure(error);
+      return { ok: false, code: failure.code, reason: failure.message } as const;
+    }
   }
   async isVideoPermitted(id: string) { try { await this.metadata(id); return true; } catch { return false; } }
   async supports4k(id: string) {

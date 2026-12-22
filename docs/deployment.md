@@ -74,6 +74,22 @@ expose private or membership-only videos. Anonymous metadata does not use the
 session. Expired/rejected sessions fail without consuming analysis minutes and
 must be renewed by the operator using a protected cookie file.
 
+Concurrent inspections of the same video share one discovery operation. An explicit
+expired-cookie or bot-verification response pauses new discovery attempts for 30 seconds; replacing or updating
+the configured private cookie file allows immediate retry without a service restart.
+Network failures are reported separately and do not require session replacement.
+Fresh permission checks still run before and after section acquisition. Failed fresh
+checks invalidate cached metadata. The pause limits repeated failures; it does not
+renew a YouTube login or establish a throughput guarantee.
+Source-specific rejections, such as country restrictions or a generic HTTP 403,
+do not pause discovery of other videos.
+
+`YOUTUBE_PROVIDER_ACCESS_REJECTED` means that the provider rejected discovery from
+the native worker. `YOUTUBE_SOURCE_NOT_PERMITTED` remains the result of a source
+permission denial. A rejected login must not be presented as a request for per-video
+approval. Keep raw provider diagnostics private; application errors never include
+cookie values, signed media URLs, or subprocess stderr.
+
 Paid normal exports retain the existing1080p policy; trial exports retain720p
 watermark/limits. With `VIRALITY_ENABLE_4K_EXPORTS=1`, the review page offers4K only
 when source metadata reports an original4Ktrack. Acquisition and rendering

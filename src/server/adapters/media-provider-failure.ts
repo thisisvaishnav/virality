@@ -12,14 +12,17 @@ const messages = {
 } satisfies Record<DiscoveryCode, string>;
 
 export class MediaProviderFailure extends Error {
-  constructor(readonly code: DiscoveryCode) { super(messages[code]); }
+  constructor(readonly code: DiscoveryCode, readonly scope: "source" | "session" = "source") { super(messages[code]); }
 }
 
 export function classifyDiscoveryFailure(failure: unknown): MediaProviderFailure {
   if (failure instanceof MediaProviderFailure) return failure;
   const details = (failure ?? {}) as { stderr?: unknown; code?: unknown; name?: unknown };
   const stderr = typeof details.stderr === "string" ? details.stderr.slice(-16_384) : "";
-  if (/sign in to confirm you|HTTP Error (?:401|403|451)\b|not available in your country|login required/iu.test(stderr)) {
+  if (/sign in to confirm you|cookies?.*(?:no longer valid|expired)/iu.test(stderr)) {
+    return new MediaProviderFailure("provider_access_rejected", "session");
+  }
+  if (/HTTP Error (?:401|403|451)\b|not available in your country|login required/iu.test(stderr)) {
     return new MediaProviderFailure("provider_access_rejected");
   }
   if (/HTTP Error (?:429|50[0234])\b|temporarily unavailable|too many requests/iu.test(stderr)) {

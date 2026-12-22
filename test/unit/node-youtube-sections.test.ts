@@ -10,6 +10,12 @@ async function fixture() {
   const f = await createYouTubeSectionsFixture(); roots.push(f.root); return f;
 }
 
+async function rejectDiscovery(f: Awaited<ReturnType<typeof fixture>>, stderr: string) {
+  const original = await readFile(f.binary);
+  await writeFile(f.binary, `#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(${JSON.stringify(f.calls)},JSON.stringify(process.argv.slice(2))+'\\n');process.stderr.write(${JSON.stringify(stderr)});process.exit(1);\n`, { mode: 0o700 });
+  return original;
+}
+
 it("acquires only an exact bounded section with isolated cookies, then removes scratch", async () => {
   const f = await fixture();
   const segment = await f.provider.fetchSection({ videoId: "BaW_jenozKc", startSec: 5, endSec: 10, quality: 1080, signal: new AbortController().signal });
@@ -45,6 +51,72 @@ it("validates public source metadata and reports the actual 4K capability", asyn
   expect(await f.provider.supports4k("BaW_jenozKc")).toBe(false);
 });
 
+it.each([
+  ["The provided YouTube account cookies are no longer valid.", "provider_access_rejected"],
+  ["HTTP Error 429: Too Many Requests", "provider_temporary_outage"],
+  ["Unable to download webpage: connection refused", "provider_network_failure"],
+  ["Video unavailable", "unsupported_video"]
+] as const)("preserves the safe discovery category for %s", async (stderr, code) => {
+  const f = await fixture();
+  await writeFile(f.binary, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(stderr + " https://example.test/?token=PRIVATE_TEST_SECRET")});process.exit(1);\n`, { mode: 0o700 });
+  const result = await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc");
+  expect(result).toMatchObject({ ok: false, code });
+  expect(JSON.stringify(result)).not.toContain("PRIVATE_TEST_SECRET");
+  expect((await readdir(f.root)).filter(name => name.startsWith("youtube-section-"))).toEqual([]);
+});
+
+it("shares discovery across concurrent callers instead of exhausting the provider queue", async () => {
+  const f = await fixture();
+  const results = await Promise.all(Array.from({ length: 10 }, () => f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")));
+  expect(results.every(result => result.ok)).toBe(true);
+  expect((await readFile(f.calls, "utf8")).trim().split("\n")).toHaveLength(1);
+});
+
+it("suppresses repeated provider access failures for thirty seconds", async () => {
+  const f = await fixture();
+  await rejectDiscovery(f, "The provided YouTube account cookies are no longer valid.");
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: false, code: "provider_access_rejected" });
+    expect(await f.provider.inspectUrl("https://youtu.be/anDdQrdE7KE")).toMatchObject({ ok: false, code: "provider_access_rejected" });
+    now += 29_999;
+    await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc");
+    expect((await readFile(f.calls, "utf8")).trim().split("\n")).toHaveLength(1);
+    now += 1;
+    await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc");
+    expect((await readFile(f.calls, "utf8")).trim().split("\n")).toHaveLength(2);
+  } finally { clock.mockRestore(); }
+});
+
+it("recovers immediately when the private session file is replaced", async () => {
+  const f = await fixture();
+  const original = await rejectDiscovery(f, "The provided YouTube account cookies are no longer valid.");
+  expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: false, code: "provider_access_rejected" });
+  await writeFile(f.binary, original);
+  expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: false, code: "provider_access_rejected" });
+  await writeFile(f.cookieFile, (await readFile(f.cookieFile, "utf8")) + "# renewed session\n");
+  expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: true });
+});
+
+it("does not require session replacement after a transient network failure", async () => {
+  const f = await fixture();
+  const original = await rejectDiscovery(f, "Unable to download webpage: connection refused");
+  expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: false, code: "provider_network_failure" });
+  await writeFile(f.binary, original);
+  expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: true });
+});
+
+it.each(["HTTP Error 403: Forbidden", "This video is not available in your country"])(
+  "does not pause unrelated sources after %s", async stderr => {
+    const f = await fixture();
+    const original = await rejectDiscovery(f, stderr);
+    expect(await f.provider.inspectUrl("https://youtu.be/anDdQrdE7KE")).toMatchObject({ ok: false, code: "provider_access_rejected" });
+    await writeFile(f.binary, original);
+    expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: true });
+  }
+);
+
 it("rejects broad cookie permissions and cookies belonging to other sites", async () => {
   const f = await fixture();
   await chmod(f.cookieFile, 0o644);
@@ -59,6 +131,7 @@ it.each([2, 3])("rejects newly private metadata before or after acquisition (%s)
   const f = await createYouTubeSectionsFixture(privateAt); roots.push(f.root);
   expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: true });
   await expect(f.provider.fetchSection({ videoId: "BaW_jenozKc", startSec: 5, endSec: 6, quality: 1080 })).rejects.toThrow();
+  expect(await f.provider.inspectUrl("https://youtu.be/BaW_jenozKc")).toMatchObject({ ok: false });
   expect((await readdir(f.root)).filter(n => n.startsWith("youtube-section-"))).toEqual([]);
   const calls = (await readFile(f.calls, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
   expect(calls.filter(a => a.includes("--download-sections"))).toHaveLength(privateAt === 2 ? 0 : 1);
