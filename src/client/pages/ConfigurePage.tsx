@@ -1083,7 +1083,7 @@ export function ConfigurePage({
                   disabled={loadingSource || youtubeUnavailable}
                 >
                   {loadingSource
-                    ? "Inspecting..."
+                    ? "Importing video..."
                     : publisherSourceAvailable
                       ? "Load video"
                       : "Load YouTube video"}

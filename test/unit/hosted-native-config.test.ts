@@ -16,6 +16,9 @@ it("allows a private hosted volume with real auth configuration and certificate-
     expect(await getHostedNativeConfig(env, db)).toEqual({
       appUrl: "https://clip.example.test", authUrl: "https://auth.example.test", mediaDirectory: root
     });
+    const preMain = { ...env, VIRALITY_DATABASE_SCHEMA: "virality_pre_main", SUPABASE_SECRET_KEY: "" };
+    expect(await getHostedNativeConfig(preMain, db)).toMatchObject({ mediaDirectory: root });
+    await expect(getHostedNativeConfig({ ...preMain, SUPABASE_SECRET_KEY: "production-secret" }, db)).rejects.toThrow("admin");
     await expect(getHostedNativeConfig({ ...env, NODE_ENV: "development" }, db)).rejects.toThrow("production");
     await expect(getHostedNativeConfig({ ...env, NODE_TLS_REJECT_UNAUTHORIZED: "0" }, db)).rejects.toThrow("TLS");
     await expect(getHostedNativeConfig({ ...env, APP_URL: "http://clip.example.test" }, db)).rejects.toThrow("APP_URL");

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   getDatabaseUrl,
+  getDatabaseSchema,
   getSupabasePublicConfig,
   getSupabaseSecretKey,
   getTestDatabaseUrl,
@@ -39,6 +40,13 @@ describe("Postgres environment configuration", () => {
     }
   });
 
+  it("selects an isolated application schema without accepting SQL fragments", () => {
+    expect(getDatabaseSchema({})).toBe("public");
+    expect(getDatabaseSchema({ VIRALITY_DATABASE_SCHEMA: "virality_pre_main" })).toBe("virality_pre_main");
+    for (const value of ["", "public,auth", "public; DROP SCHEMA public", "../public", "auth"]) {
+      expect(() => getDatabaseSchema({ VIRALITY_DATABASE_SCHEMA: value })).toThrow();
+    }
+  });
   it("reads direct DATABASE_URL and TEST_DATABASE_URL and rejects :6543 pooler URLs", () => {
     expect(
       getDatabaseUrl({

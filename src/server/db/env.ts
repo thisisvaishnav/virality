@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { assertValidSchemaName } from "./pg-client.js";
 
 /**
  * Loads environment variables from a `.env` file when present without
@@ -40,8 +41,16 @@ function validateDirectPostgresUrl(rawUrl: string | undefined, varName: string):
 }
 
 /**
- * Returns the configured direct Postgres `DATABASE_URL` (`:5432`).
+ * Select the application-owned namespace without allowing managed Supabase schemas.
  */
+export function getDatabaseSchema(env: NodeJS.ProcessEnv = process.env): string {
+  const schema = assertValidSchemaName(env.VIRALITY_DATABASE_SCHEMA ?? "public");
+  if (schema !== "public" && !schema.startsWith("virality_")) {
+    throw new Error("Application database schemas must be public or start with virality_.");
+  }
+  return schema;
+}
+
 export function getDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return validateDirectPostgresUrl(env.DATABASE_URL, "DATABASE_URL");
 }

@@ -140,9 +140,8 @@ export class NodeMediaAnalysisAdapter implements TranscriptionScoringPort {
 
   async analyze(input: TranscriptionScoringInput & Partial<SourceLookup>): Promise<TranscriptionScoringResult> {
     const lookup = { sourceId: input.sourceId, accountId: input.accountId, workspaceId: input.workspaceId };
-    if (input.youtubeVideoId) {
+    if (input.youtubeTranscript) {
       const transcript = input.youtubeTranscript;
-      if (!transcript) throw new Error("Local Node mode only analyzes uploaded videos without authorized captions.");
       input.signal?.throwIfAborted();
       const start = Math.max(0, input.timeframeStartSec);
       const end = Math.min(input.timeframeEndSec, transcript.durationSec);

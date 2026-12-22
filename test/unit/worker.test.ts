@@ -19,6 +19,46 @@ function createTestCtx() {
 }
 
 describe("Cloudflare Worker fetch entry", () => {
+  it("routes authenticated API bodies and private media to the configured native origin", async () => {
+    const { ctx } = createTestCtx();
+    let received: Request | undefined;
+    const handler = createWorkerHandler({
+      createPg: () => { throw new Error("Native requests must not use the Worker database."); },
+      nativeFetch: async (request) => {
+        received = request;
+        return new Response(new Uint8Array([0, 1, 2, 3]), { headers: { "content-type": "video/mp4", "cache-control": "private, no-store" } });
+      }
+    });
+    const result = await handler.fetch(new Request("https://app.example/api/projects/p/render?selected=1", {
+      method: "POST", headers: { authorization: "Bearer test-session", "content-type": "application/json", host: "app.example" },
+      body: '{"topN":1}'
+    }), { NODE_ENV: "production", NATIVE_BACKEND_ORIGIN: "https://native.example" }, ctx);
+    expect(result.status).toBe(200);
+    expect(await result.arrayBuffer()).toEqual(new Uint8Array([0, 1, 2, 3]).buffer);
+    expect(result.headers.get("cache-control")).toBe("private, no-store");
+    expect(received?.url).toBe("https://native.example/api/projects/p/render?selected=1");
+    expect(received?.headers.get("authorization")).toBe("Bearer test-session");
+    expect(received?.headers.get("host")).toBe("native.example");
+    expect(received?.redirect).toBe("manual");
+    expect(await received?.text()).toBe('{"topN":1}');
+  });
+  it("fails without a fallback database when the native origin is unavailable", async () => {
+    const { ctx } = createTestCtx();
+    const handler = createWorkerHandler({ nativeFetch: async () => { throw new Error("private upstream details"); } });
+    const result = await handler.fetch(new Request("https://app.example/api/public/config"), {
+      NATIVE_BACKEND_ORIGIN: "https://native.example"
+    }, ctx);
+    expect(result.status).toBe(503);
+    expect(await result.text()).not.toContain("private upstream details");
+  });
+  it("rejects insecure or credentialed native origin settings before forwarding credentials", async () => {
+    const { ctx } = createTestCtx();
+    for (const origin of ["http://native.example", "https://user:password@native.example", "https://native.example/path", "https://native.example?token=secret"]) {
+      const handler = createWorkerHandler({ nativeFetch: async () => { throw new Error("Must not forward"); } });
+      const result = await handler.fetch(new Request("https://app.example/api/public/config"), { NATIVE_BACKEND_ORIGIN: origin }, ctx);
+      expect(result.status).toBe(503);
+    }
+  });
   it("handles GET /api/health", async () => {
     const { ctx, pending } = createTestCtx();
     const res = await worker.fetch(new Request("https://virality.example/api/health"), {}, ctx);

@@ -9,11 +9,14 @@ import { createApp } from "./app.js";
 import { createPublisherCanaryScope, getHostedPublisherCanary } from "./adapters/hosted-publisher-canary.js";
 import { createTrustedPublisher } from "./adapters/trusted-publisher.js";
 import { loadAuthorizedYouTubeProvider } from "./adapters/authorized-youtube-provider.js";
+import { NodeYouTubeMetadataAdapter } from "./adapters/node-youtube-import.js";
+import { FileSourceMediaStorage } from "./adapters/node-source-media.js";
+import { isAbsolute } from "node:path";
 import { nativeFfmpegThreads } from "./adapters/node-clip-render.js";
 import { getHostedNativeConfig } from "./adapters/hosted-native-config.js";
 import { native4kConcurrency } from "./adapters/native-render-files.js";
 import { acquireNativeWorkerLease } from "./adapters/native-worker-lease.js";
-import { getAppUrl, getDatabaseUrl, getSupabasePublicConfig, loadDotEnv } from "./db/env.js";
+import { getAppUrl, getDatabaseUrl, getDatabaseSchema, getSupabasePublicConfig, loadDotEnv } from "./db/env.js";
 import { createPgClient } from "./db/pg-client.js";
 
 loadDotEnv();
@@ -61,13 +64,27 @@ if ((catalog || publisherBase) && !canary && mode !== "staging" && mode !== "nod
 const authorizedYouTube = catalog ? await loadAuthorizedYouTubeProvider(
   catalog, process.env.VIRALITY_YTDLP_BIN ?? "", process.env.VIRALITY_DENO_BIN ?? "", lifetime.signal
 ) : publisherBase ? createTrustedPublisher({ descriptorBase: publisherBase, shutdownSignal: lifetime.signal }) : undefined;
+const youtubeBinary = process.env.VIRALITY_YTDLP_BIN;
+const youtubeDeno = process.env.VIRALITY_DENO_BIN;
+const mediaRoot = hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media");
+let youtubeMetadata: NodeYouTubeMetadataAdapter | undefined;
+if (speechToText && !authorizedYouTube && youtubeBinary) {
+  if (!isAbsolute(youtubeBinary) || !youtubeDeno || !isAbsolute(youtubeDeno)) {
+    throw new Error("YouTube imports require absolute VIRALITY_YTDLP_BIN and VIRALITY_DENO_BIN paths.");
+  }
+  const exec = promisify(execFile);
+  await Promise.all([youtubeBinary, youtubeDeno].map(bin => exec(bin, ["--version"], { timeout: 5000, maxBuffer: 4096 })));
+  youtubeMetadata = new NodeYouTubeMetadataAdapter({ binary: youtubeBinary, denoPath: youtubeDeno,
+    storage: new FileSourceMediaStorage(mediaRoot), shutdownSignal: lifetime.signal });
+}
 const mediaRequests = process.env.VIRALITY_MEDIA_FETCH_CONCURRENCY ?? "1";
 if (mediaRequests !== "1" && mediaRequests !== "2") throw new Error("VIRALITY_MEDIA_FETCH_CONCURRENCY must be 1 or 2.");
-const pg = createPgClient(databaseUrl);
+const pg = createPgClient(databaseUrl, { schema: getDatabaseSchema() });
 const publisherCanary = canary ? createPublisherCanaryScope(pg, canary) : undefined;
 const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   speechToText,
   ...authorizedYouTube,
+  youtubeMetadata,
   publisherCanary,
   recordYouTubeTransfer: authorizedYouTube ? event => console.info(JSON.stringify({ type: "authorized_media_transfer", ...event })) : undefined,
   allow8k: process.env.VIRALITY_ENABLE_8K === "1",
@@ -78,7 +95,7 @@ const nodeMedia = speechToText ? makeNodeMediaAdapters(pg, {
   host4kRoot: hosted ? "/run/lock/virality-host-4k-v1" : undefined,
   originalUploadMaxBytes,
   shutdownSignal: lifetime.signal,
-  rootDir: hosted?.mediaDirectory ?? resolve(process.env.VIRALITY_MEDIA_ROOT ?? "tmp/source-media")
+  rootDir: mediaRoot
 }) : undefined;
 
 const instance = createApp({

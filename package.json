@@ -18,7 +18,8 @@
     "benchmark": "tsx src/server/benchmark/run.ts",
     "db:setup": "tsx src/server/db/setup.ts",
     "worktree:create": "tsx scripts/worktrees.ts create",
-    "worktree:clean": "tsx scripts/worktrees.ts clean"
+    "worktree:clean": "tsx scripts/worktrees.ts clean",
+    "deploy:pre-main": "wrangler deploy --config wrangler.pre-main.jsonc"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

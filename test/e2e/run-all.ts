@@ -88,6 +88,8 @@ async function main(): Promise<void> {
     ];
 
     if (process.env.VIRALITY_REAL_MEDIA_TESTS === "1") {
+      const { runYouTubeImportE2e } = await import("./youtube-import.e2e.js");
+      suites.push({ name: "youtube-import", run: () => runYouTubeImportE2e(browser) });
       suites.push({ name: "native-framing", run: () => runNativeFramingE2e(browser) });
       const { runRealClippingE2e } = await import("./real-clipping.e2e.js");
       suites.push({ name: "real-clipping", run: () => runRealClippingE2e(browser) });

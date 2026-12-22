@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getDatabaseUrl, loadDotEnv } from "./env.js";
+import { getDatabaseUrl, getDatabaseSchema, loadDotEnv } from "./env.js";
 import { assertValidSchemaName, createPgClient } from "./pg-client.js";
 import { applyPgSchema, PG_TABLE_NAMES, resetPgSchema } from "./pg-schema.js";
 
@@ -27,7 +27,7 @@ export async function runSchemaSetup(
     loadDotEnv();
   }
   const databaseUrl = options.databaseUrl ?? getDatabaseUrl();
-  const schema = assertValidSchemaName(options.schema ?? "public");
+  const schema = assertValidSchemaName(options.schema ?? getDatabaseSchema());
   const reset = options.reset ?? false;
 
   const sql = createPgClient(databaseUrl, { schema, max: 2 });

@@ -1,6 +1,6 @@
 import type { AppInstance, AppOverrides } from "../app.js";
 import type { PgSql } from "../db/pg-client.js";
-import type { Clock, StagedYouTubeIngest } from "./ports.js";
+import type { Clock, StagedYouTubeIngest, YouTubeMetadataPort } from "./ports.js";
 import {
   createNodeYouTubeMomentSource, FileSourceMediaStorage, NodeMediaUploadAdapter, NodeYouTubeAudioAdapter,
   type YouTubeAudioProvider, type YouTubeMomentProvider
@@ -46,6 +46,7 @@ interface NodeMediaOptions {
   clock?: Clock;
   speechToText?: SpeechToTextPort;
   stagedYouTube?: StagedYouTubeIngest;
+  youtubeMetadata?: YouTubeMetadataPort;
   youtubeAudioProvider?: YouTubeAudioProvider;
   youtubeMomentProvider?: YouTubeMomentProvider;
   allowYouTubeSegmentOrigin?: (url: URL) => boolean;
@@ -70,7 +71,11 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
   const mediaUpload = new NodeMediaUploadAdapter(storage, {
     maxOriginalBytes: options.originalUploadMaxBytes, shutdownSignal: options.shutdownSignal
   });
-  const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date());
+  if (options.youtubeMetadata && (!options.youtubeMetadata.acquireMedia || options.stagedYouTube)) {
+    throw new Error("Select one complete YouTube media provider per worker.");
+  }
+  const resolveSource = makeNodeSourceResolver(pg, storage, () => options.clock?.now() ?? new Date(),
+    options.youtubeMetadata?.acquireMedia ? { isVideoPermitted: async () => true } : undefined);
   const analysis = new NodeMediaAnalysisAdapter({ resolveSource, speechToText: options.speechToText });
   const lowConcurrency = Boolean(options.allow8k || options.allow4kExport);
   const resolveAuthorizedSource = options.stagedYouTube
@@ -130,7 +135,8 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     : undefined;
   const overrides = {
     mediaGenerationAvailable: true,
-    youtubeGenerationAvailable: false,
+    youtubeGenerationAvailable: options.youtubeMetadata ? undefined : false,
+    youtubeMetadata: options.youtubeMetadata,
     stagedYouTube: options.stagedYouTube ? {
       ...options.stagedYouTube,
       audio: audio && nativeBudget ? {

@@ -50,6 +50,7 @@ import { PgClipMediaStorageAdapter } from "./services/pg-clip-storage.js";
 import { QueueService, type QueueOptions } from "./services/queue.js";
 import { PublishingService } from "./services/publishing.js";
 import { RenderService } from "./services/render.js";
+import { protectSharedAuthIdentities, preproductionIdentityReadOnly } from "./adapters/preproduction-auth.js";
 import { SourceService } from "./services/source.js";
 import { TrialService } from "./services/trial.js";
 import { WorkspaceService } from "./services/workspace.js";
@@ -166,7 +167,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     if (!mediaGenerationAvailable) return unavailableMedia();
     throw new AppError(503, "YOUTUBE_CLIPPING_UNAVAILABLE", YOUTUBE_CLIPPING_UNAVAILABLE_MESSAGE, { manualUploadFallback: true });
   };
-  const youtubeMetadata = youtubeGenerationAvailable
+  const youtubeMetadata: YouTubeMetadataPort = youtubeGenerationAvailable
     ? overrides.youtubeMetadata ?? new StubYouTubeMetadataAdapter()
     : { inspectUrl: async () => unavailableYouTube() };
   const mediaUpload = mediaGenerationAvailable
@@ -202,11 +203,14 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       ? createSupabaseJwtVerifier(supabaseConfig.url)
       : new StubJwtVerifier());
   const supabaseSecretKey = getSupabaseSecretKey(env);
-  const authAdmin: AuthAdminPort | null =
+  const sharedIdentitiesReadOnly = Boolean(env.VIRALITY_DATABASE_SCHEMA && env.VIRALITY_DATABASE_SCHEMA !== "public");
+  const configuredAuthAdmin: AuthAdminPort | null =
     overrides.authAdmin ??
     (supabaseConfig.url && supabaseSecretKey
       ? new SupabaseAuthAdminAdapter(supabaseConfig.url, supabaseSecretKey)
       : null);
+  const authAdmin = sharedIdentitiesReadOnly && configuredAuthAdmin
+    ? protectSharedAuthIdentities(configuredAuthAdmin) : configuredAuthAdmin;
   const pgAuth = pg ? new PgAuthService(pg, clock, authAdmin) : null;
   const clipMediaStorage =
     overrides.clipMediaStorage ?? new PgClipMediaStorageAdapter(pg);
@@ -386,8 +390,10 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
 
   // Reject before parsing an upload, creating a project, editing a clip, or reserving minutes.
   // Unavailable adapters above also protect any work already queued on this deployment.
-  if (!youtubeGenerationAvailable) {
+  if (!youtubeGenerationAvailable || youtubeMetadata.acquireMedia) {
     app.post("/api/public/youtube-metadata", () => unavailableYouTube());
+  }
+  if (!youtubeGenerationAvailable) {
     if (!stagedYouTube) {
       for (const route of ["/api/sources/youtube/inspect", "/api/sources/youtube"]) {
         app.post(route, () => unavailableYouTube());
@@ -405,6 +411,11 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
     ];
     for (const route of mediaPostRoutes) app.post(route, () => unavailableMedia());
     app.patch("/api/clips/:id", () => unavailableMedia());
+  }
+
+  if (sharedIdentitiesReadOnly) {
+    app.on("DELETE", ["/api/account", "/api/account/"], () => preproductionIdentityReadOnly());
+    app.on(["POST", "DELETE"], ["/api/workspaces/seats", "/api/workspaces/seats/*"], () => preproductionIdentityReadOnly());
   }
 
   const authDeps = { jwtVerifier, pgAuth };

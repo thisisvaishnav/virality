@@ -7,10 +7,10 @@ Virality turns long videos into short, captioned clips. Upload an original, revi
 | Environment | What to expect |
 | --- | --- |
 | Cloudflare Worker | Serves the web app and API. This checkout disables clip generation in the Worker; a visible upload or YouTube field does not mean it can process footage. |
-| Local Node with native media | Processes original uploads with FFmpeg and local Whisper transcription. Use this to test discovery, review and export from end to end. |
+| Local Node with native media | Processes original uploads and configured YouTube imports with FFmpeg and local Whisper transcription. Use this to test discovery, review and export from end to end. |
 | Hosted Node | Runs native media on a separate Linux host. Eligible accounts can select 4K only when the worker enables it and the source supports it. 1080p remains the normal paid export; trial exports are watermarked 720p. |
 
-Pasting a public YouTube URL does not automatically grant access to the footage. The authorized publisher workflow requires a configured source provider and accessible original media; it is not arbitrary YouTube downloading. See the [deployment guide](docs/deployment.md) for the exact supported modes and release checks.
+Native YouTube imports require configured yt-dlp and Deno binaries, and YouTube must permit access from the host. Public availability does not grant permission to edit the footage. The separate publisher workflow uses approved indexed media. See the [deployment guide](docs/deployment.md) for supported modes and release checks.
 
 ## Start locally
 

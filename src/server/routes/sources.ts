@@ -84,7 +84,8 @@ export function createSourceRoutes(
     const result = await sourceService.ingestYouTube({
       userId: auth.user.id,
       workspaceId: parsed.data.workspaceId ?? auth.activeWorkspace.id,
-      url: parsed.data.url
+      url: parsed.data.url,
+      signal: c.req.raw.signal
     });
 
     return c.json(result, 201);

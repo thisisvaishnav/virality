@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, lstat } from "node:fs/promises";
 import { isAbsolute, parse } from "node:path";
+import { getDatabaseSchema } from "../db/env.js";
 
 function httpsOrigin(raw: string | undefined, name: string): string {
   let url: URL;
@@ -17,7 +18,11 @@ export async function getHostedNativeConfig(env: NodeJS.ProcessEnv, databaseUrl:
   }
   const appUrl = httpsOrigin(env.APP_URL, "APP_URL");
   const authUrl = httpsOrigin(env.SUPABASE_URL, "SUPABASE_URL");
-  if (!env.SUPABASE_PUBLISHABLE_KEY?.trim() || !env.SUPABASE_SECRET_KEY?.trim()) {
+  const preproduction = getDatabaseSchema(env) !== "public";
+  if (preproduction && env.SUPABASE_SECRET_KEY?.trim()) {
+    throw new Error("Pre-production must not receive a shared Supabase admin secret.");
+  }
+  if (!env.SUPABASE_PUBLISHABLE_KEY?.trim() || (!preproduction && !env.SUPABASE_SECRET_KEY?.trim())) {
     throw new Error("Hosted native media requires configured Supabase authentication.");
   }
   const database = new URL(databaseUrl);

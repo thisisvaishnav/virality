@@ -20,11 +20,13 @@ export interface WorkerEnv {
   SUPABASE_SECRET_KEY?: string;
   APP_URL?: string;
   NODE_ENV?: string;
+  NATIVE_BACKEND_ORIGIN?: string;
   VIRALITY_NO_TRAINING_VERIFIED?: string;
   ASSETS?: AssetsFetcher;
 }
 
 export interface WorkerHandlerDeps {
+  nativeFetch?: (request: Request) => Promise<Response>;
   createPg?: (
     connectionString: string,
     options?: { isHyperdrive?: boolean }
@@ -92,6 +94,22 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       env: WorkerEnv,
       ctx: WorkerExecutionContext
     ): Promise<Response> {
+      const path = new URL(request.url);
+      if (env.NATIVE_BACKEND_ORIGIN && path.pathname.startsWith("/api/")) {
+        const unavailable = () => Response.json({ error: {
+          code: "MEDIA_BACKEND_UNAVAILABLE", message: "The media service is temporarily unavailable. Please retry shortly."
+        } }, { status: 503, headers: { "Cache-Control": "no-store" } });
+        try {
+          const origin = new URL(env.NATIVE_BACKEND_ORIGIN);
+          if (origin.protocol !== "https:" || origin.username || origin.password ||
+              origin.pathname !== "/" || origin.search || origin.hash) return unavailable();
+          const target = new URL(path.pathname + path.search, origin);
+          const upstream = new Request(target, request);
+          upstream.headers.set("Host", target.host);
+          const forwarded = new Request(upstream, { redirect: "manual" });
+          return await (deps.nativeFetch ?? fetch)(forwarded);
+        } catch { return unavailable(); }
+      }
       const stringEnv = toStringEnv(env);
       const dbTarget = resolveWorkerDatabase(env, stringEnv);
       if (env.ASSETS) {

@@ -45,6 +45,8 @@ export type YouTubeMetadataResult =
 export interface YouTubeMetadataPort {
   inspectUrl(url: string): Promise<YouTubeMetadataResult>;
   captions?(videoId: string, language: string): Promise<TranscriptCue[]>;
+  /** Acquire a public recording into private storage, only after workspace authorization. */
+  acquireMedia?(videoId: string, signal?: AbortSignal): Promise<MediaUploadResult>;
 }
 
 export interface YouTubeSourcePermission {

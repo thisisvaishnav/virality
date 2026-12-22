@@ -7,6 +7,30 @@
 - **Vercel:** Not part of the repository’s GitHub Actions. A Vercel status or deployment originates from the Vercel project’s Git connection, which can be disconnected in that project’s Settings → Git without uninstalling the account-wide app.
 - **Check a rollout:** Open the Cloudflare Workers Builds result for the merged Git SHA, then verify the live site. A green dry run or preview does not mean production was updated.
 
+## Pre-production (`pre-main`)
+
+- `main` remains the production branch. Put pre-production changes on `pre-main`.
+- The separate Worker is `virality-pre-main`, using [its own configuration](../wrangler.pre-main.jsonc).
+  Its public URL is `https://virality-pre-main.vaishnavxwork.workers.dev`.
+- Build the checked-out `pre-main` revision with `pnpm build`, deploy that same
+  revision to the native pre-production service, then run `pnpm deploy:pre-main`.
+  This command never targets the production Worker. CI verifies pushes to
+  `pre-main` and pull requests to either branch; it does not deploy automatically.
+- Native pre-production uses `VIRALITY_DATABASE_SCHEMA=virality_pre_main`, a
+  restricted schema-owning database role, its own Linux user/media directory,
+  and its own service behind HTTPS port 8443. Create the application schema
+  before applying `db:setup` with that setting. Never reset `public` for staging.
+- Sign-in uses the existing Supabase Auth project. The pre-production service
+  must receive **no Supabase secret/admin key**. Verified JWTs establish the
+  shared identity; account deletion, seat invitations and identity administration
+  are disabled to prevent changing production identities.
+- The native database lease allows one worker per database. Stop pre-production
+  before starting the production native service against this database. The
+  production Cloudflare-only app can remain online during pre-production tests.
+- YouTube access from DigitalOcean is currently rejected by the provider.
+  Pre-production exposes that error and the original-upload fallback; an enabled
+  native backend does not guarantee that the provider will accept a given URL.
+
 ## Runtime configuration
 
 - Bind `ASSETS` and `HYPERDRIVE` as defined in [`wrangler.jsonc`](../wrangler.jsonc). The production Worker does not fall back to `DATABASE_URL`.
@@ -20,8 +44,8 @@
 The Cloudflare Worker does not run FFmpeg or Whisper. Keep its media, billing
 and publishing gates disabled until the real hosted integrations are verified.
 The local Node process runs on loopback only and refuses native mode when
-`NODE_ENV=production`. Native mode accepts original video uploads; it does not
-offer YouTube clipping or use fixture checkout/publishing.
+`NODE_ENV=production`. Native mode accepts original video uploads and can import public YouTube recordings
+when the provider below is configured. It does not use fixture checkout/publishing.
 
 Install FFmpeg with the subtitles filter, ffprobe, and whisper.cpp. Use a local
 Whisper model you can read and a private media directory (mode 0700). For example,
@@ -54,13 +78,13 @@ The browser test uploads a bounded extract, checks a timed transcript and trim,
 then decodes the downloaded MP4 locally. It does not contact YouTube or prove
 a hosted production worker.
 
-## Hosted native exports (upload-only)
+## Hosted native media
 
 Run the Node app on a dedicated Linux host behind an HTTPS reverse proxy.
 This is a **different runtime** from the existing Cloudflare Worker; do not
 route production traffic to it until a private staging deployment has passed.
-Keep the managed Worker’s capability flags unchanged. The hosted Node profile
-does not enable YouTube import, Dodo checkout or social publishing.
+Keep the managed Worker’s capability flags unchanged. The hosted Node profile needs the explicit provider setup below for YouTube imports.
+Dodo checkout and social publishing remain unavailable without their own providers.
 
 Use one replica and a direct PostgreSQL connection, not a transaction pooler.
 Prepare a separate staging database and real staging Supabase Auth, provision
@@ -205,6 +229,67 @@ original. Preview bytes are returned privately and are not retained or
 charged as processing minutes. A missing index or quality is shown in
 Review, with manual upload as the fallback. Standard and explicit 4K
 exports retain their existing worker and plan limits.
+
+### Public YouTube URL imports on the native backend
+
+The native Node backend can import public and unlisted YouTube recordings directly,
+without an operator-maintained publisher catalog. Configure `VIRALITY_MEDIA_MODE=node`
+for local development or `VIRALITY_MEDIA_MODE=hosted` for the production native origin.
+Keep the existing FFmpeg, FFprobe, Whisper model, database, and Supabase settings.
+Set these **absolute executable paths** before starting the server:
+
+```sh
+VIRALITY_YTDLP_BIN=/opt/virality/bin/yt-dlp
+VIRALITY_DENO_BIN=/opt/virality/bin/deno
+```
+
+Install a current, verified yt-dlp distribution including its EJS dependency
+(`yt-dlp[default]` for Python installations), and Deno. Startup verifies both
+executables. An absent `VIRALITY_YTDLP_BIN` leaves general YouTube imports disabled.
+The authorized catalog/trusted publisher configuration takes precedence and keeps
+its existing restrictions; each worker uses one source provider.
+
+A signed-in workspace member pastes a YouTube URL, selects **Load YouTube video**,
+then waits for import before configuring framing and choosing **Make shorts**.
+Import reads metadata and downloads the selected video/audio tracks into private
+storage, keeping the source's YouTube identity. Existing local transcription,
+reference frames, clip generation, MP4 downloads, source deletion and retention
+then use those stored bytes. The metadata-only inspect route is authenticated;
+anonymous metadata acquisition stays disabled for this provider.
+
+Limits are four hours per recording, 1080p acquisition, 1 GiB combined downloaded
+tracks, 1 GiB stored output, a ten-minute acquisition deadline, and one import
+at a time per Node process. Extra imports receive a retryable busy response.
+Reserve disk space on both temporary and persistent media volumes. Imports use
+canonical YouTube video identities, ignore local yt-dlp configurations/plugins,
+and never pass remote URLs to FFmpeg. Private, live, encrypted, inaccessible, or
+oversized recordings fail with an upload fallback; a public URL does not guarantee
+that YouTube will permit server-side acquisition. Import only media you have
+permission to edit. Acquisition itself does not reserve processing minutes;
+existing analysis jobs account for the selected processing interval.
+
+For the hosted app, route the browser's same-origin `/api` requests to the native
+Node origin, or serve the app from that origin. The Cloudflare-only Worker still
+cannot execute yt-dlp, FFmpeg, or Whisper and continues reporting generation as
+unavailable. Do not enable a capability flag on the Worker to simulate this path.
+Allow the import deadline through the reverse proxy and keep the media directory
+persistent, service-owned, and mode `0700`.
+
+The existing Cloudflare frontend can keep its URL after native acceptance by
+setting the Worker's `NATIVE_BACKEND_ORIGIN` to the native backend's verified
+HTTPS origin. This forwards all `/api/` requests, including auth, config, uploads,
+job polling and downloads, to that single backend. Static frontend assets remain
+on Cloudflare. Upstream redirects are not followed with bearer credentials;
+upstream failures return `503 MEDIA_BACKEND_UNAVAILABLE` without replaying the
+request against the Worker's database. Leave the binding unset until native
+sign-in, database access, actual YouTube acquisition, and export pass from the
+host. Removing the binding restores the previous Worker API routing.
+
+Run `VIRALITY_REAL_MEDIA_TESTS=1 pnpm exec vitest run test/integration/youtube-import-flow.test.ts`
+and `VIRALITY_REAL_MEDIA_TESTS=1 pnpm test:e2e youtube-import` with working native
+binaries and the isolated test database. Those tests replace only the external
+YouTube process and speech transcription boundaries; they exercise real private
+storage, frame extraction, analysis, rendering, and decodable MP4 downloads.
 
 ### Authorized indexed acquisition (native staging only)
 

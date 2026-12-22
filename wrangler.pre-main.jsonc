@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "virality-pre-main",
+  "main": "src/server/worker.ts",
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "APP_URL": "https://virality-pre-main.vaishnavxwork.workers.dev",
+    "NATIVE_BACKEND_ORIGIN": "https://165.22.221.133:8443"
+  }
+}
