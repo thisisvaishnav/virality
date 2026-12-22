@@ -1,6 +1,6 @@
 # Virality deployment
 
-- **Validation:** GitHub Actions runs once per pull request update targeting `main` and again after a push to `main`. A newer pull request commit supersedes an older check.
+- **Validation:** GitHub Actions verifies pull requests targeting `main` or `pre-main`, and pushes to `pre-main`. A newer pull request commit supersedes an older check.
 - **Production:** Cloudflare Workers Builds owns production deployment from `main`. Keep the repository root, build command `pnpm build`, and production deploy command `pnpm deploy` in the Worker’s Build settings.
 - **Worker check:** CI bundles the Worker and built assets with Wrangler's dry run. It does not upload or deploy, use production credentials, or check runtime services.
 - **Previews:** Use a separate Cloudflare preview configuration with isolated credentials and bindings if previews are needed. Don't target the production Worker from a preview command.
@@ -18,7 +18,11 @@
   `pre-main` and pull requests to either branch; it does not deploy automatically.
 - Native pre-production uses `VIRALITY_DATABASE_SCHEMA=virality_pre_main`, a
   restricted schema-owning database role, its own Linux user/media directory,
-  and its own service behind HTTPS port 8443. Create the application schema
+  and its own service behind `https://media.vaishnav.site:8443`. The existing
+  HTTPS service on port 443 is unchanged. Store `NATIVE_BACKEND_TOKEN` as a
+  secret on the pre-production Worker and require that same token in the
+  origin proxy; reject requests without it. Never commit the token.
+  Create the application schema
   before applying `db:setup` with that setting. Never reset `public` for staging.
 - Sign-in uses the existing Supabase Auth project. The pre-production service
   must receive **no Supabase secret/admin key**. Verified JWTs establish the
