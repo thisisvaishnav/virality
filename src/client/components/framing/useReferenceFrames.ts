@@ -45,18 +45,16 @@ export function useReferenceFrames(source: SourceDto | null, saved: ReferenceFra
           urls.push(url);
           frames[fraction] = { url, timeSec: result.timeSec };
           setState({ key, frames: { ...frames }, pending: true, error });
+          setSelection(current => current?.key === key && frames[current.fraction]
+            ? current : { key, fraction });
         } catch (cause) {
           if (controller.signal.aborted) return;
           error = cause instanceof Error ? cause.message : "Source frame could not be loaded.";
-          if (cause instanceof ApiClientError && [401, 403, 404, 409, 422].includes(cause.status)) break;
+          if (cause instanceof ApiClientError && [401, 403, 404, 409].includes(cause.status)) break;
         }
       }
       if (!controller.signal.aborted) {
         setState({ key, frames: { ...frames }, pending: false, error });
-        const available = order.find(fraction => frames[fraction]);
-        if (!frames[preferred] && available !== undefined) {
-          setSelection(current => current?.key === key ? current : { key, fraction: available });
-        }
       }
     })();
     return () => {

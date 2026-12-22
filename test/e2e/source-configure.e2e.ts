@@ -688,6 +688,43 @@ export async function runNativeFramingE2e(browser: Browser): Promise<void> {
         return image?.complete && image.naturalWidth > 0 && image.dataset.sourceId && image.dataset.sourceId !== oldId;
       }, originalSourceId);
       assert.equal(await page.getByTestId("framing-seek-36").getAttribute("aria-pressed"), "true");
+
+      // A failed preferred still must not lock cropping behind a later slow seek.
+      for (const failureStatus of [503, 422]) {
+        let releaseFrames!: () => void;
+        const heldFrames = new Promise<void>(resolve => { releaseFrames = resolve; });
+        await page.route("**/reference-frame?fraction=*", async route => {
+          const fraction = Number(new URL(route.request().url()).searchParams.get("fraction"));
+          if (fraction === 0.36) {
+            await route.fulfill({ status: failureStatus, contentType: "application/json", body: JSON.stringify({
+              error: { code: "REFERENCE_FRAME_RETRYABLE", message: "Frame temporarily unavailable." }
+            }) });
+          } else {
+            if (fraction !== 0.12) await heldFrames;
+            await route.continue();
+          }
+        });
+        try {
+          await review.evaluate(image => {
+            sessionStorage.setItem(`virality.reference-frame.${image.getAttribute("data-source-id")}`, "0.36");
+          });
+          await page.reload();
+          await page.getByTestId("framing-seek-12").locator("img").waitFor();
+          await page.getByTestId("framing-box-cam1").waitFor({ timeout: 2000 });
+          assert.equal(await page.getByTestId("framing-seek-12").getAttribute("aria-pressed"), "true",
+            "Use an available real still while other seek points are pending");
+          await page.getByTestId("framing-layout-stacked-btn").click();
+          await page.getByTestId("framing-box-cam2").waitFor();
+          await page.getByTestId("framing-layout-single-btn").click();
+        } finally {
+          releaseFrames();
+          await page.unrouteAll({ behavior: "wait" });
+        }
+        await page.getByRole("button", { name: "Retry", exact: true }).click();
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll<HTMLButtonElement>("[data-testid^='framing-seek-']")]
+            .filter(button => !button.disabled).length === 4);
+      }
     } finally {
       await context.close();
       await server.close();
