@@ -3,17 +3,25 @@
   "name": "virality",
   "main": "src/server/worker.ts",
   "compatibility_date": "2026-12-06",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "none",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": [
+      "/api/*"
+    ]
   },
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
       "id": "753d9c0d2fc7424283e22c2110b62ddc"
     }
-  ]
+  ],
+  "vars": {
+    "APP_URL": "https://virality.vaishnavxwork.workers.dev",
+    "NATIVE_BACKEND_ORIGIN": "https://media.vaishnav.site:8443"
+  }
 }

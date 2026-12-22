@@ -35,6 +35,19 @@
   Pre-production exposes that error and the original-upload fallback; an enabled
   native backend does not guarantee that the provider will accept a given URL.
 
+## Active native deployment
+
+Production `virality` now proxies API requests to the authenticated native origin
+at `https://media.vaishnav.site:8443`, using its own `NATIVE_BACKEND_TOKEN` secret.
+The origin maps that token exclusively to production port 3090 and the public
+application schema. The pre-production token maps exclusively to port 3091 and
+its isolated schema. Unknown tokens are rejected before proxying.
+
+Production owns the single database-wide native-worker lease. Pre-production
+processing is paused; restart it only after stopping production, or after
+implementing and verifying independent worker leases. Its branch, static site,
+and isolated data remain available for future releases.
+
 ## Runtime configuration
 
 - Bind `ASSETS` and `HYPERDRIVE` as defined in [`wrangler.jsonc`](../wrangler.jsonc). The production Worker does not fall back to `DATABASE_URL`.
