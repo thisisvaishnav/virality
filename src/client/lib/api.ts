@@ -567,7 +567,8 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify({ ...(overrides ?? {}), requestId, async: true }),
-        signal: AbortSignal.timeout(30_000)
+        // Remote authentication and the durable enqueue transaction may exceed 30 seconds.
+        signal: AbortSignal.timeout(90_000)
       }
     );
   },
