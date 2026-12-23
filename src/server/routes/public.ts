@@ -31,6 +31,7 @@ export interface PublicRouteDeps {
   export4kAvailable?: boolean;
   framingStudioAvailable?: boolean;
   referenceFramesAvailable?: boolean;
+  framingVideoPreviewAvailable?: boolean;
   supabaseConfig: {
     url: string;
     publishableKey: string;
@@ -56,6 +57,7 @@ export function createPublicRoutes(deps: PublicRouteDeps): Hono {
       ...(deps.export4kAvailable ? { export4kAvailable: true } : {}),
       ...(deps.framingStudioAvailable !== undefined ? { framingStudioAvailable: deps.framingStudioAvailable } : {}),
       ...(deps.referenceFramesAvailable ? { referenceFramesAvailable: true } : {}),
+      ...(deps.framingVideoPreviewAvailable ? { framingVideoPreviewAvailable: true } : {}),
       ...(deps.maxUploadBytes !== undefined ? { maxUploadBytes: deps.maxUploadBytes } : {}),
       ...(deps.originalUploadMaxBytes !== undefined ? { originalUploadMaxBytes: deps.originalUploadMaxBytes } : {})
     };

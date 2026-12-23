@@ -84,6 +84,7 @@ export function ConfigurePage({
     youtubeUnavailable,
     publisherSourceAvailable,
     referenceFramesAvailable,
+    framingVideoPreviewAvailable,
     maxUploadBytes,
     originalUploadMaxBytes
   } = useMediaAvailability(true);
@@ -1244,6 +1245,9 @@ export function ConfigurePage({
         {/* Core 3-card studio matching the reference screenshot */}
         <FramingSetupPanel
           source={loadingSource || uploadingFile ? null : loadedSource}
+          projectPreview={framingVideoPreviewAvailable && !mediaUnavailable && loadedProject && !loadedProject.isExpired
+            && loadedSource?.id === loadedProject.sourceId && loadedProject.workspaceId === ws.id
+            ? { projectId: loadedProject.id, startSec: timeframeStartSec } : undefined}
           onReferenceReady={setReadyReferenceSource}
           aspectRatio={aspectRatio}
           framingTemplate={framingTemplate}

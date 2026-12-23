@@ -323,10 +323,25 @@ export class RenderService {
     if (!moment || job?.status !== "completed") {
       throw new AppError(404, "MOMENT_NOT_FOUND", "This moment is not available for preview.");
     }
+    return this.previewSourceWindow({ source, project, userId, language: config.language,
+      startSec: moment.startSec, endSec: Math.min(moment.startSec + 60, moment.endSec), signal });
+  }
+
+  async previewSourceWindow({ source, project, userId, language, startSec, endSec, signal }: {
+    source: RenderSource; project: ProjectMomentsResultDto["project"]; userId: string; language: string;
+    startSec: number; endSec: number; signal: AbortSignal;
+  }) {
+    if (!this.canPreviewMoment(source)) {
+      throw new AppError(409, "PREVIEW_UNAVAILABLE", "Video preview is unavailable. Upload an accessible original or try again.");
+    }
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec || endSec > source.durationSec || endSec - startSec > 60) {
+      throw new AppError(400, "VALIDATION_ERROR", "Choose a valid source preview interval.");
+    }
+    await this.trial.assertProjectNotExpired(project.id, userId);
     await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
-    const youtube = await this.requireRenderSource(source, config.language, userId, project.workspaceId);
+    const youtube = await this.requireRenderSource(source, language, userId, project.workspaceId);
     const access = { sourceId: source.id, accountId: userId, workspaceId: project.workspaceId,
-      language: config.language, startSec: moment.startSec, endSec: Math.min(moment.startSec + 60, moment.endSec), signal };
+      language, startSec, endSec, signal };
     const result = youtube ? await this.renderPort.previewYouTubeMoment!({ ...access, videoId: youtube.videoId })
       : await this.renderPort.previewStoredMoment!(access);
     if (!result.ok) {
@@ -334,8 +349,13 @@ export class RenderService {
       throw new AppError(status, `PREVIEW_${result.code.toUpperCase()}`, result.message, { fallbackAction: "manual_upload" });
     }
     // Do not deliver bytes if retention or source permission changed in flight.
+    await this.trial.assertProjectNotExpired(project.id, userId);
     await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
-    await this.requireRenderSource(source, config.language, userId, project.workspaceId);
+    const current = await this.sourceService.getProjectAndSource(project.id, userId);
+    if (current.project.workspaceId !== project.workspaceId || current.source.id !== source.id || !this.canPreviewMoment(current.source)) {
+      throw new AppError(409, "PREVIEW_UNAVAILABLE", "The source is no longer available for preview.");
+    }
+    await this.requireRenderSource(current.source, language, userId, current.project.workspaceId);
     signal.throwIfAborted();
     return result.mediaBytes;
   }

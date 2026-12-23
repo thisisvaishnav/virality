@@ -43,6 +43,8 @@ Open [localhost:5173](http://localhost:5173). Vite proxies `/api` to the app on 
 
 ## Try the 540 × 960 browser preview locally
 
+In the signed-in app, load a YouTube link or upload an original in **Configure**. On a supported native media backend, enter the preview start second and choose **Play framed preview**. Choose **Two cams** and drag the camera boxes while the 540 × 960 preview updates. **Frame this moment** captures the displayed source frame for cropping. The existing **Make shorts** flow saves the framing and generates captions and final-quality exports after analysis.
+
 With the native YouTube tools and private cookie file configured, use the loopback-only browser lab:
 
 ```sh
@@ -51,6 +53,8 @@ pnpm preview:local
 
 Open `http://127.0.0.1:5174/preview-540.html`, paste a public YouTube URL, and enter a 1–60 second interval. **Play original** starts the official YouTube player without performing extraction. **Preview 540 × 960** prepares a bounded excerpt and composites it in the browser. **Generate captions** transcribes the same cached excerpt afterward. The lab does not connect to the application database. Some videos cannot be embedded or fetched; the original playback and the cropped preview are distinct.
 
+To try a stacked two-camera preview, choose **Frame this moment** on the framed player and select **Two cams** in **Frame it**. Drag green Cam 2 to the top subject and blue Cam 1 to the bottom subject; select a camera and drag an edge or corner to resize. **Free resize** lets you adjust the width and height independently. Both panes update immediately from the same cached excerpt, without rendering another video. These are two crops of one source, not separate video tracks. Local lab framing is temporary and does not save project configuration.
+
 For an entirely offline preview using an included sample or local file:
 
 ```sh
@@ -58,7 +62,7 @@ pnpm preview:540
 open dist/preview-540.html  # macOS; otherwise open the file in your browser
 ```
 
-The standalone page uses the production moment preview player with sample footage or a local video file. Try playback, seeking, source/framed view, sample captions, and the split-screen background. It needs no server, authentication, FFmpeg, or network connection. It does not run transcription, YouTube extraction, or final export; use the full app below for those flows.
+The standalone page uses the production moment preview player with sample footage or a local video file. Try playback, seeking, source/framed view, sample captions, two-camera framing, and the split-screen background. It needs no server, authentication, FFmpeg, or network connection. It does not run transcription, YouTube extraction, or final export; use the full app below for those flows.
 
 To test a real YouTube URL using the same bounded native section acquisition and preview remux as the full app, install yt-dlp (including EJS), Deno, FFmpeg and ffprobe. Supply a private local YouTube-only session file as documented in the [authenticated section configuration](docs/deployment.md#authenticated-section-only-youtube-native-opt-in). Use media you have permission to edit.
 

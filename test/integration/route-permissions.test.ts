@@ -58,6 +58,7 @@ const ROUTES = [
   "POST /api/clips/:id/retry",
   "POST /api/jobs/waiting-game/hide",
   "POST /api/projects/:id/analyze",
+  "POST /api/projects/:id/framing-preview",
   "POST /api/projects/:id/moments/:momentId/preview",
   "POST /api/projects/:id/moments/bulk",
   "POST /api/projects/:id/render",

@@ -25,6 +25,8 @@
   min-width: 0;
 }
 
+.sv-framing-studio.sv-framing-studio-local { grid-template-columns: minmax(0, 1fr); }
+
 .sv-framing-card { min-width: 0; }
 
 .sv-framing-card-head {

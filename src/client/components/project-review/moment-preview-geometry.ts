@@ -1,8 +1,19 @@
-import type { CameraRegion } from "../../../shared/framing.js";
+import { getCameraRegion, type CameraRegion, type FramingTemplateV1 } from "../../../shared/framing.js";
 import type { AspectRatio } from "../../../shared/types.js";
 
 export function previewDimensions(aspect: AspectRatio): [number, number] {
   return aspect === "9:16" ? [540, 960] : aspect === "16:9" ? [960, 540] : [540, 540];
+}
+
+/** The stacked canvas uses the same top/bottom camera ordering as final export. */
+export function previewCameraPanes(height: number, framing?: FramingTemplateV1) {
+  const cam1 = framing && getCameraRegion(framing, "cam1");
+  const cam2 = framing && getCameraRegion(framing, "cam2");
+  if (framing?.layout === "stacked" && cam2) {
+    const top = Math.round(height / 2);
+    return [{ y: 0, height: top, region: cam2 }, { y: top, height: height - top, region: cam1 }];
+  }
+  return [{ y: 0, height, region: cam1 }];
 }
 
 export function previewRect(sourceWidth: number, sourceHeight: number, width: number, height: number,

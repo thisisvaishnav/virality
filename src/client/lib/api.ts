@@ -608,6 +608,12 @@ export const api = {
     return (await request(url, { method: "POST", signal })).blob();
   },
 
+  async previewProjectFraming(projectId: string, startSec: number, signal: AbortSignal): Promise<Blob> {
+    return (await request(`/api/projects/${encodeURIComponent(projectId)}/framing-preview`, {
+      method: "POST", body: JSON.stringify({ startSec }), signal
+    })).blob();
+  },
+
   updateMoment(
     projectId: string,
     momentId: string,

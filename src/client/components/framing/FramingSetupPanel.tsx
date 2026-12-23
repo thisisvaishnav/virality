@@ -30,6 +30,8 @@ import {
   type SourceDto
 } from "../../../shared/types.js";
 import { useReferenceFrames } from "./useReferenceFrames.js";
+import { ProjectFramingPreview } from "./ProjectFramingPreview.js";
+import type { PreviewReferenceFrame } from "../project-review/MomentPreviewPlayer.js";
 import { REFERENCE_FRAME_FRACTIONS } from "../../lib/reference-frame.js";
 import { formatDuration } from "../../lib/format.js";
 import {
@@ -45,6 +47,9 @@ import "./framing-studio.css";
 
 export interface FramingSetupPanelProps {
   source: SourceDto | null;
+  /** Local playback supplies a decoded source frame instead of requesting server stills. */
+  localReference?: { sourceKey: string; frame: { url: string; timeSec: number } | null };
+  projectPreview?: { projectId: string; startSec: number };
   aspectRatio: AspectRatio;
   framingTemplate: FramingTemplateV1;
   captionEnabled: boolean;
@@ -329,6 +334,8 @@ export function FramingBoundsControls({
  */
 export function FramingSetupPanel({
   source,
+  localReference,
+  projectPreview,
   aspectRatio,
   framingTemplate,
   captionEnabled,
@@ -354,21 +361,25 @@ export function FramingSetupPanel({
   const dragRef = useRef<DragState | null>(null);
 
   const [activeCam, setActiveCam] = useState<CameraRegionId>("cam1");
-  const references = useReferenceFrames(source, framingTemplate.referenceFrame?.sourceId === source?.id ? framingTemplate.referenceFrame?.fraction : undefined);
+  const references = useReferenceFrames(localReference ? null : source, framingTemplate.referenceFrame?.sourceId === source?.id ? framingTemplate.referenceFrame?.fraction : undefined);
+  const [playbackReference, setPlaybackReference] = useState<{ sourceId: string; frame: PreviewReferenceFrame } | null>(null);
+  const captured = playbackReference?.sourceId === source?.id ? playbackReference?.frame : undefined;
+  const frame = localReference ? localReference.frame : captured ?? references.frame;
+  const sourceKey = localReference?.sourceKey ?? source?.id;
   const [sourceAspect, setSourceAspect] = useState<number>(16 / 9);
   const [decodedUrl, setDecodedUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const currentFrame = useRef<string | undefined>(undefined);
-  currentFrame.current = references.frame?.url;
-  const frameReady = Boolean(references.frame && decodedUrl === references.frame.url);
-  const imageFailed = Boolean(references.frame && failedUrl === references.frame.url);
+  currentFrame.current = frame?.url;
+  const frameReady = Boolean(frame && decodedUrl === frame.url);
+  const imageFailed = Boolean(frame && failedUrl === frame.url);
   useEffect(() => { onReferenceReady?.(frameReady ? source?.id ?? null : null); }, [frameReady, source?.id, onReferenceReady]);
   useEffect(() => {
     const drag = dragRef.current;
     dragRef.current = null;
     const stage = stageRef.current;
     if (drag && stage?.hasPointerCapture(drag.pointerId)) stage.releasePointerCapture(drag.pointerId);
-  }, [source?.id, references.frame?.url]);
+  }, [sourceKey, frame?.url]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -432,7 +443,7 @@ export function FramingSetupPanel({
 
   const handleSetLayout = (nextLayout: FramingLayout) => {
     if (nextLayout === framingTemplate.layout) return;
-    const sourceId = source?.id ?? null;
+    const sourceId = sourceKey ?? null;
     if (layoutDrafts.current.sourceId !== sourceId) layoutDrafts.current = { sourceId, layouts: {} };
     layoutDrafts.current.layouts[framingTemplate.layout] = framingTemplate;
     const nextTemplate = layoutDrafts.current.layouts[nextLayout] ?? defaultEditableFramingTemplate(
@@ -564,309 +575,14 @@ export function FramingSetupPanel({
     }
   };
 
-  const displayAspect = source?.id && initializedSource.current === source.id ? sourceAspect : 16 / 9;
+  const displayAspect = sourceKey && initializedSource.current === sourceKey ? sourceAspect : 16 / 9;
   const stageAspect = Math.max(0.8, Math.min(16 / 9, displayAspect));
   const previewMedia = frameReady ? stillRef.current : null;
   const drawRevision = `${decodedUrl ?? "empty"}-${aspectRatio}-${JSON.stringify(framingTemplate)}`;
   const bannerLines = isStacked && bannerEnabled ? truncateBannerToTwoLines(bannerSampleText) : [];
   const usesFixedPalette = hasFixedCaptionPalette(captionStyle);
 
-  return (
-    <div className="sv-framing-studio">
-      <div className="sv-framing-left-rail">
-      <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-framing-card" aria-label="Frame it">
-        <div className="sv-framing-card-head">
-          <Typography as="h2" variant="title-lg">Frame it</Typography>
-          <Typography as="p" variant="body-md" tone="muted" className="sv-framing-copy">
-            {isStacked
-              ? "Drag the green box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Select either camera, then pull any edge or corner. Use Free resize to change width and height independently."
-              : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize, or choose Free resize for independent width and height."}
-          </Typography>
-        </div>
-
-        <div className="sv-framing-editor-controls" aria-disabled={!frameReady}>
-          {isStacked ? (
-            <div className="sv-framing-mode-row" role="group" aria-label="Select camera crop">
-              <SkeuoButton type="button" size="sm" variant={effectiveActiveCam === "cam1" ? "tab-active" : "tab"}
-                aria-pressed={effectiveActiveCam === "cam1"} onClick={() => setActiveCam("cam1")}>Cam 1 (Bottom)</SkeuoButton>
-              <SkeuoButton type="button" size="sm" variant={effectiveActiveCam === "cam2" ? "tab-active" : "tab"}
-                aria-pressed={effectiveActiveCam === "cam2"} onClick={() => setActiveCam("cam2")}>Cam 2 (Top)</SkeuoButton>
-            </div>
-          ) : null}
-          <div className="sv-framing-mode-row" role="group" aria-label="Crop resize mode">
-            <SkeuoButton type="button" size="sm" variant={activeRegion.fit !== "free" ? "tab-active" : "tab"}
-              disabled={!frameReady} aria-pressed={activeRegion.fit !== "free"} onClick={() => setCropFit("slot")}>Fit to slot</SkeuoButton>
-            <SkeuoButton type="button" size="sm" variant={activeRegion.fit === "free" ? "tab-active" : "tab"}
-              disabled={!frameReady} aria-pressed={activeRegion.fit === "free"} onClick={() => setCropFit("free")}>Free resize</SkeuoButton>
-            <SkeuoButton type="button" size="sm" variant="tab" disabled={!frameReady} onClick={resetCrop}>Reset crop</SkeuoButton>
-          </div>
-        </div>
-
-        <div className="sv-framing-source-stage" data-testid="framing-source-stage" style={{ aspectRatio: stageAspect }}>
-          <div
-            ref={stageRef}
-            className="sv-framing-source-content"
-            data-testid="framing-source-content"
-            style={{
-              width: `${Math.min(100, displayAspect / stageAspect * 100)}%`,
-              height: `${Math.min(100, stageAspect / displayAspect * 100)}%`
-            }}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishDrag}
-            onPointerCancel={cancelDrag}
-            onLostPointerCapture={cancelDrag}
-          >
-          {references.frame && !imageFailed ? (
-            <img
-              key={references.frame.url}
-              ref={stillRef}
-              src={references.frame.url}
-              alt={`Reference frame from ${source?.title ?? "source video"}`}
-              data-testid="framing-reference-image"
-              data-source-id={source?.id}
-              data-frame-time={references.frame.timeSec}
-              className="sv-framing-source-media"
-              onError={() => { if (currentFrame.current === references.frame?.url) setFailedUrl(references.frame!.url); }}
-              onLoad={(event) => {
-                const image = event.currentTarget;
-                if (image.src !== currentFrame.current || image.src !== references.frame?.url || !image.naturalWidth || !image.naturalHeight) return;
-                const actualAspect = image.naturalWidth / image.naturalHeight;
-                setSourceAspect(actualAspect);
-                setDecodedUrl(references.frame.url);
-                if (source) {
-                  let template = framingTemplate;
-                  if (initializedSource.current !== source.id) {
-                    initializedSource.current = source.id;
-                    const initial = defaultFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
-                    const editable = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
-                    if (!framingTemplate.referenceFrame && (framingTemplatesEqual(framingTemplate, initial) || framingTemplatesEqual(framingTemplate, editable))) {
-                      template = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking, actualAspect);
-                    }
-                  }
-                  const referenceFrame = { sourceId: source.id, timestampSec: references.frame.timeSec,
-                    fraction: references.selected, previewWidth: image.naturalWidth, previewHeight: image.naturalHeight };
-                  if (!framingTemplatesEqual(framingTemplate, { ...template, referenceFrame })) {
-                    onChangeFraming({ ...template, referenceFrame });
-                  }
-                }
-              }}
-            />
-          ) : null}
-          {!frameReady ? (
-            <div className="sv-reference-empty" role="status" data-testid="framing-reference-status">
-              {!source ? "Load a video to choose its actual frame." : references.pending && !imageFailed ? "Loading a frame from your video…" : "Reference frame unavailable. Upload an accessible original or retry."}
-              {source && (!references.pending || imageFailed) ? (
-                <SkeuoButton type="button" size="sm" variant="tab" onClick={references.retry}>Retry frame</SkeuoButton>
-              ) : null}
-            </div>
-          ) : null}
-
-          {frameReady && framingTemplate.regions.map((region) => {
-            const isSelected = effectiveActiveCam === region.id;
-            const tabText = region.id === "cam2" ? "CAM 2" : "CAM 1";
-            const ariaLabel =
-              region.id === "cam2"
-                ? "Cam 2 (Top) framing box — arrow keys to move, Shift+arrow to resize"
-                : isStacked
-                  ? "Cam 1 (Bottom) framing box — arrow keys to move, Shift+arrow to resize"
-                  : "Cam 1 framing box — arrow keys to move, Shift+arrow to resize";
-
-            return (
-              <div
-                key={region.id}
-                role="button"
-                tabIndex={0}
-                aria-label={ariaLabel}
-                data-testid={`framing-box-${region.id}`}
-                data-camera-id={region.id}
-                data-active={isSelected ? "true" : "false"}
-                data-near-top={region.y < 0.08 ? "true" : "false"}
-                className="sv-framing-box"
-                style={{
-                  left: `${region.x * 100}%`,
-                  top: `${region.y * 100}%`,
-                  width: `${region.width * 100}%`,
-                  height: `${region.height * 100}%`
-                }}
-                onPointerDown={(e) => handlePointerDown(e, region.id, "move")}
-                onFocus={() => setActiveCam(region.id)}
-                onKeyDown={(e) => handleBoxKeyDown(e, region.id)}
-              >
-                <span className="sv-framing-box-label">{tabText}</span>
-                {RESIZE_HANDLES.map((handle) => (
-                  <span
-                    key={handle}
-                    className="sv-framing-handle"
-                    data-handle={handle}
-                    data-testid={`framing-resize-${region.id}-${handle}`}
-                    aria-hidden="true"
-                    onPointerDown={(e) => handlePointerDown(e, region.id, handle)}
-                  />
-                ))}
-              </div>
-            );
-          })}
-          </div>
-        </div>
-
-        <div className="sv-framing-thumbs-block">
-          <div className="sv-framing-seek-thumbs" role="group" aria-label="Source frame seek points">
-            {REFERENCE_FRAME_FRACTIONS.map((fraction) => {
-              const thumb = references.frames[fraction];
-              return (
-                <button
-                  key={fraction}
-                  type="button"
-                  className="sv-framing-seek-thumb"
-                  disabled={!thumb}
-                  aria-pressed={Boolean(thumb && references.selected === fraction && frameReady)}
-                  aria-label={thumb ? `Jump to frame at ${formatDuration(thumb.timeSec)}` : "Reference frame unavailable"}
-                  data-testid={`framing-seek-${Math.round(fraction * 100)}`}
-                  onClick={() => { if (fraction !== references.selected) onReferenceReady?.(null); references.select(fraction); }}
-                >
-                  {thumb ? <img src={thumb.url} alt="" /> : <span className="sv-reference-thumb-empty">{references.pending ? "Loading…" : "—"}</span>}
-                  {thumb ? <span className="sv-framing-thumb-time">{formatDuration(thumb.timeSec)}</span> : null}
-                </button>
-              );
-            })}
-          </div>
-          <p className="sv-framing-helper-note">{frameReady ? `Reference at ${formatDuration(references.frame!.timeSec)} · Draw on the frame you like best` : "Crop controls unlock after a real reference frame loads."}</p>
-          {references.error && frameReady ? <p className="sv-framing-helper-note" role="status">Some seek frames could not load. <SkeuoButton type="button" variant="ghost" size="sm" onClick={references.retry}>Retry</SkeuoButton></p> : null}
-        </div>
-
-        <Switch
-          id="framing-tracking-input"
-          label="Follow the faces"
-          description="Flag scene changes for review while keeping your selected camera crops in place."
-          aria-label="Follow the faces"
-          checked={framingTemplate.tracking === "face"}
-          data-testid="framing-tracking-toggle"
-          wrapperClassName="sv-framing-face-row"
-          onChange={(event) =>
-            onChangeFraming({
-              ...framingTemplate,
-              tracking: event.target.checked ? "face" : "off"
-            })
-          }
-        />
-      </HardwareChassis>
-
-        {background && hasBackground ? (
-        <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-stack-sm" data-testid="split-screen-preset-controls" aria-label="Background motion library">
-          <Typography as="h2" variant="title-md">Motion library</Typography>
-          <div className="sv-framing-background-library" role="group" aria-label="Background motion clips">
-            {SPLIT_SCREEN_PRESETS.map(preset => {
-              const url = getBackgroundVideo(preset.id);
-              const poster = backgroundPosters[`../../assets/backgrounds/${preset.id}.webp`];
-              return (
-                <SkeuoButton
-                  key={preset.id}
-                  type="button"
-                  variant={background.preset === preset.id ? "tab-active" : "tab"}
-                  className="sv-framing-background-tile"
-                  aria-pressed={background.preset === preset.id}
-                  data-testid={`background-preset-${preset.id}`}
-                  disabled={!url}
-                  onClick={() => background.onChangePreset(preset.id)}
-                >
-                  {poster ? <img loading="lazy" decoding="async" alt="" src={poster} /> : null}
-                  <span>{preset.label}</span>
-                </SkeuoButton>
-              );
-            })}
-          </div>
-          <div className="sv-stack-xs" role="group" aria-label="Split ratio">
-            <Typography variant="label-md" tone="muted">Split ratio · speaker / background</Typography>
-            <div className="sv-framing-mode-row">
-              {SPLIT_RATIOS.map(ratio => (
-                <SkeuoButton key={ratio} type="button" size="sm"
-                  variant={background.ratio === ratio ? "tab-active" : "tab"}
-                  aria-pressed={background.ratio === ratio}
-                  onClick={() => background.onChangeRatio(ratio)}>{ratio}</SkeuoButton>
-              ))}
-            </div>
-          </div>
-        </HardwareChassis>
-      ) : null}
-      </div>
-
-      {/* Right column: Setup card + optional How many shorts card */}
-      <div className="sv-framing-right-rail">
-        <HardwareChassis
-          as="section"
-          className="sv-card-pad sv-dashboard-panel sv-framing-card sv-framing-setup-stack"
-          data-testid="configure-section-look"
-          aria-label="Format, banner, captions, and preview"
-        >
-          <div role="group" aria-label="Layout options" data-testid="configure-background-video-section" className="sv-stack-sm">
-            <Typography as="h2" variant="title-md">Layout options</Typography>
-            <div className="sv-framing-format-grid" role="group" aria-label="Camera layout format">
-              <SkeuoButton
-                type="button"
-                className="sv-framing-format-card"
-                variant={isStacked || hasBackground ? "tab" : "tab-active"}
-                aria-pressed={!isStacked && !hasBackground}
-                data-testid="framing-layout-single-btn"
-                onClick={() => { background?.onChangeEnabled(false); handleSetLayout("single"); }}
-              >
-                <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
-                  <rect
-                    x="3"
-                    y="2"
-                    width="18"
-                    height="24"
-                    rx="4"
-                    fill="var(--framing-cam1)"
-                    fillOpacity="0.22"
-                    stroke="var(--framing-cam1)"
-                    strokeWidth="2"
-                  />
-                </svg>
-                <span className="sv-framing-format-name">One cam</span>
-                <span className="sv-framing-format-sub">Cam 1 + captions</span>
-              </SkeuoButton>
-
-              <SkeuoButton
-                type="button"
-                className="sv-framing-format-card"
-                variant={isStacked ? "tab-active" : "tab"}
-                aria-pressed={isStacked}
-                data-testid="framing-layout-stacked-btn"
-                onClick={() => handleSetLayout("stacked")}
-              >
-                <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
-                  <rect
-                    x="3"
-                    y="2"
-                    width="18"
-                    height="24"
-                    rx="4"
-                    fill="none"
-                    stroke="var(--framing-cam2)"
-                    strokeWidth="2"
-                  />
-                  <rect x="5" y="4" width="14" height="9" rx="2" fill="var(--framing-cam2)" fillOpacity="0.55" />
-                  <rect x="5" y="15" width="14" height="9" rx="2" fill="var(--framing-cam1)" fillOpacity="0.55" />
-                </svg>
-                <span className="sv-framing-format-name">Two cams</span>
-                <span className="sv-framing-format-sub">Cam 2 on top, Cam 1 below</span>
-              </SkeuoButton>
-            </div>
-            {background ? <>
-              <Switch
-                id="framing-background-input"
-                label="Background split"
-                aria-label="Background split"
-                description="Use a 9:16 canvas with the speaker on top and a muted motion loop below."
-                checked={hasBackground}
-                onChange={(event) => {
-                  if (event.target.checked) handleSetLayout("single");
-                  background.onChangeEnabled(event.target.checked);
-                }}
-              />
-            </> : null}
-          </div>
-
+  const stillPreview = (
           <div className="sv-framing-phone-wrap" data-testid="configure-look-preview">
             <div className="sv-framing-phone-bezel">
               <div
@@ -955,6 +671,327 @@ export function FramingSetupPanel({
               </div>
             </div>
           </div>
+  );
+
+  return (
+    <div className={`sv-framing-studio${localReference ? " sv-framing-studio-local" : ""}`}>
+      <div className="sv-framing-left-rail">
+      <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-framing-card" aria-label="Frame it">
+        <div className="sv-framing-card-head">
+          <Typography as="h2" variant="title-lg">Frame it</Typography>
+          <Typography as="p" variant="body-md" tone="muted" className="sv-framing-copy">
+            {isStacked
+              ? "Drag the green box (Cam 2) over what goes on top and the blue box (Cam 1) over what goes below. Select either camera, then pull any edge or corner. Use Free resize to change width and height independently."
+              : "Drag the blue box (Cam 1) over your subject. Pull any edge or corner to resize, or choose Free resize for independent width and height."}
+          </Typography>
+        </div>
+
+        {localReference && <div className="sv-framing-mode-row" role="group" aria-label="Camera layout format">
+          <SkeuoButton type="button" size="sm" variant={!isStacked ? "tab-active" : "tab"}
+            aria-pressed={!isStacked} data-testid="framing-layout-single-btn" onClick={() => { background?.onChangeEnabled(false); handleSetLayout("single"); }}>One cam</SkeuoButton>
+          <SkeuoButton type="button" size="sm" variant={isStacked ? "tab-active" : "tab"}
+            aria-pressed={isStacked} data-testid="framing-layout-stacked-btn" onClick={() => { background?.onChangeEnabled(false); handleSetLayout("stacked"); }}>Two cams</SkeuoButton>
+        </div>}
+
+        <div className="sv-framing-editor-controls" aria-disabled={!frameReady}>
+          {isStacked ? (
+            <div className="sv-framing-mode-row" role="group" aria-label="Select camera crop">
+              <SkeuoButton type="button" size="sm" variant={effectiveActiveCam === "cam1" ? "tab-active" : "tab"}
+                aria-pressed={effectiveActiveCam === "cam1"} onClick={() => setActiveCam("cam1")}>Cam 1 (Bottom)</SkeuoButton>
+              <SkeuoButton type="button" size="sm" variant={effectiveActiveCam === "cam2" ? "tab-active" : "tab"}
+                aria-pressed={effectiveActiveCam === "cam2"} onClick={() => setActiveCam("cam2")}>Cam 2 (Top)</SkeuoButton>
+            </div>
+          ) : null}
+          <div className="sv-framing-mode-row" role="group" aria-label="Crop resize mode">
+            <SkeuoButton type="button" size="sm" variant={activeRegion.fit !== "free" ? "tab-active" : "tab"}
+              disabled={!frameReady} aria-pressed={activeRegion.fit !== "free"} onClick={() => setCropFit("slot")}>Fit to slot</SkeuoButton>
+            <SkeuoButton type="button" size="sm" variant={activeRegion.fit === "free" ? "tab-active" : "tab"}
+              disabled={!frameReady} aria-pressed={activeRegion.fit === "free"} onClick={() => setCropFit("free")}>Free resize</SkeuoButton>
+            <SkeuoButton type="button" size="sm" variant="tab" disabled={!frameReady} onClick={resetCrop}>Reset crop</SkeuoButton>
+          </div>
+        </div>
+
+        <div className="sv-framing-source-stage" data-testid="framing-source-stage" style={{ aspectRatio: stageAspect }}>
+          <div
+            ref={stageRef}
+            className="sv-framing-source-content"
+            data-testid="framing-source-content"
+            style={{
+              width: `${Math.min(100, displayAspect / stageAspect * 100)}%`,
+              height: `${Math.min(100, stageAspect / displayAspect * 100)}%`
+            }}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishDrag}
+            onPointerCancel={cancelDrag}
+            onLostPointerCapture={cancelDrag}
+          >
+          {frame && !imageFailed ? (
+            <img
+              key={frame.url}
+              ref={stillRef}
+              src={frame.url}
+              alt={`Reference frame from ${source?.title ?? "source video"}`}
+              data-testid="framing-reference-image"
+              data-source-id={source?.id}
+              data-frame-time={frame.timeSec}
+              className="sv-framing-source-media"
+              onError={() => { if (currentFrame.current === frame.url) setFailedUrl(frame.url); }}
+              onLoad={(event) => {
+                const image = event.currentTarget;
+                if (image.src !== currentFrame.current || image.src !== frame.url || !image.naturalWidth || !image.naturalHeight) return;
+                const actualAspect = image.naturalWidth / image.naturalHeight;
+                setSourceAspect(actualAspect);
+                setDecodedUrl(frame.url);
+                if (localReference) {
+                  if (initializedSource.current !== localReference.sourceKey) {
+                    initializedSource.current = localReference.sourceKey;
+                    const editable = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
+                    if (framingTemplatesEqual(framingTemplate, editable)) {
+                      onChangeFraming(defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking, actualAspect));
+                    }
+                  }
+                } else if (source && frame) {
+                  let template = framingTemplate;
+                  if (initializedSource.current !== source.id) {
+                    initializedSource.current = source.id;
+                    const initial = defaultFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
+                    const editable = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking);
+                    if (!framingTemplate.referenceFrame && (framingTemplatesEqual(framingTemplate, initial) || framingTemplatesEqual(framingTemplate, editable))) {
+                      template = defaultEditableFramingTemplate(framingTemplate.layout, aspectRatio, framingTemplate.tracking, actualAspect);
+                    }
+                  }
+                  const referenceFrame = { sourceId: source.id, timestampSec: frame.timeSec,
+                    fraction: references.selected, previewWidth: image.naturalWidth, previewHeight: image.naturalHeight };
+                  if (!framingTemplatesEqual(framingTemplate, { ...template, referenceFrame })) {
+                    onChangeFraming({ ...template, referenceFrame });
+                  }
+                }
+              }}
+            />
+          ) : null}
+          {!frameReady ? (
+            <div className="sv-reference-empty" role="status" data-testid="framing-reference-status">
+              {localReference ? "Play the preview and choose a frame to position the camera crops." : !source ? "Load a video to choose its actual frame." : references.pending && !imageFailed ? "Loading a frame from your video…" : "Reference frame unavailable. Upload an accessible original or retry."}
+              {source && (!references.pending || imageFailed) ? (
+                <SkeuoButton type="button" size="sm" variant="tab" onClick={() => { setPlaybackReference(null); references.retry(); }}>Retry frame</SkeuoButton>
+              ) : null}
+            </div>
+          ) : null}
+
+          {frameReady && framingTemplate.regions.map((region) => {
+            const isSelected = effectiveActiveCam === region.id;
+            const tabText = region.id === "cam2" ? "CAM 2" : "CAM 1";
+            const ariaLabel =
+              region.id === "cam2"
+                ? "Cam 2 (Top) framing box — arrow keys to move, Shift+arrow to resize"
+                : isStacked
+                  ? "Cam 1 (Bottom) framing box — arrow keys to move, Shift+arrow to resize"
+                  : "Cam 1 framing box — arrow keys to move, Shift+arrow to resize";
+
+            return (
+              <div
+                key={region.id}
+                role="button"
+                tabIndex={0}
+                aria-label={ariaLabel}
+                data-testid={`framing-box-${region.id}`}
+                data-camera-id={region.id}
+                data-active={isSelected ? "true" : "false"}
+                data-near-top={region.y < 0.08 ? "true" : "false"}
+                className="sv-framing-box"
+                style={{
+                  left: `${region.x * 100}%`,
+                  top: `${region.y * 100}%`,
+                  width: `${region.width * 100}%`,
+                  height: `${region.height * 100}%`
+                }}
+                onPointerDown={(e) => handlePointerDown(e, region.id, "move")}
+                onFocus={() => setActiveCam(region.id)}
+                onKeyDown={(e) => handleBoxKeyDown(e, region.id)}
+              >
+                <span className="sv-framing-box-label">{tabText}</span>
+                {RESIZE_HANDLES.map((handle) => (
+                  <span
+                    key={handle}
+                    className="sv-framing-handle"
+                    data-handle={handle}
+                    data-testid={`framing-resize-${region.id}-${handle}`}
+                    aria-hidden="true"
+                    onPointerDown={(e) => handlePointerDown(e, region.id, handle)}
+                  />
+                ))}
+              </div>
+            );
+          })}
+          </div>
+        </div>
+
+        {localReference ? <p className="sv-framing-helper-note">{frameReady && frame ? `Reference at ${formatDuration(frame.timeSec)} · Changes update the live preview` : "Waiting for a decoded source frame."}</p> : <div className="sv-framing-thumbs-block">
+          <div className="sv-framing-seek-thumbs" role="group" aria-label="Source frame seek points">
+            {REFERENCE_FRAME_FRACTIONS.map((fraction) => {
+              const thumb = references.frames[fraction];
+              return (
+                <button
+                  key={fraction}
+                  type="button"
+                  className="sv-framing-seek-thumb"
+                  disabled={!thumb}
+                  aria-pressed={Boolean(thumb && !captured && references.selected === fraction && frameReady)}
+                  aria-label={thumb ? `Jump to frame at ${formatDuration(thumb.timeSec)}` : "Reference frame unavailable"}
+                  data-testid={`framing-seek-${Math.round(fraction * 100)}`}
+                  onClick={() => { if (captured || fraction !== references.selected) onReferenceReady?.(null); setPlaybackReference(null); references.select(fraction); }}
+                >
+                  {thumb ? <img src={thumb.url} alt="" /> : <span className="sv-reference-thumb-empty">{references.pending ? "Loading…" : "—"}</span>}
+                  {thumb ? <span className="sv-framing-thumb-time">{formatDuration(thumb.timeSec)}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+          <p className="sv-framing-helper-note">{frameReady && frame ? `Reference at ${formatDuration(frame.timeSec)} · ${captured ? "Changes update the live preview" : "Draw on the frame you like best"}` : "Crop controls unlock after a real reference frame loads."}</p>
+          {references.error && frameReady ? <p className="sv-framing-helper-note" role="status">Some seek frames could not load. <SkeuoButton type="button" variant="ghost" size="sm" onClick={references.retry}>Retry</SkeuoButton></p> : null}
+        </div>}
+
+        {!localReference && <Switch
+          id="framing-tracking-input"
+          label="Follow the faces"
+          description="Flag scene changes for review while keeping your selected camera crops in place."
+          aria-label="Follow the faces"
+          checked={framingTemplate.tracking === "face"}
+          data-testid="framing-tracking-toggle"
+          wrapperClassName="sv-framing-face-row"
+          onChange={(event) =>
+            onChangeFraming({
+              ...framingTemplate,
+              tracking: event.target.checked ? "face" : "off"
+            })
+          }
+        />}
+      </HardwareChassis>
+
+        {!localReference && background && hasBackground ? (
+        <HardwareChassis as="section" className="sv-card-pad sv-dashboard-panel sv-stack-sm" data-testid="split-screen-preset-controls" aria-label="Background motion library">
+          <Typography as="h2" variant="title-md">Motion library</Typography>
+          <div className="sv-framing-background-library" role="group" aria-label="Background motion clips">
+            {SPLIT_SCREEN_PRESETS.map(preset => {
+              const url = getBackgroundVideo(preset.id);
+              const poster = backgroundPosters[`../../assets/backgrounds/${preset.id}.webp`];
+              return (
+                <SkeuoButton
+                  key={preset.id}
+                  type="button"
+                  variant={background.preset === preset.id ? "tab-active" : "tab"}
+                  className="sv-framing-background-tile"
+                  aria-pressed={background.preset === preset.id}
+                  data-testid={`background-preset-${preset.id}`}
+                  disabled={!url}
+                  onClick={() => background.onChangePreset(preset.id)}
+                >
+                  {poster ? <img loading="lazy" decoding="async" alt="" src={poster} /> : null}
+                  <span>{preset.label}</span>
+                </SkeuoButton>
+              );
+            })}
+          </div>
+          <div className="sv-stack-xs" role="group" aria-label="Split ratio">
+            <Typography variant="label-md" tone="muted">Split ratio · speaker / background</Typography>
+            <div className="sv-framing-mode-row">
+              {SPLIT_RATIOS.map(ratio => (
+                <SkeuoButton key={ratio} type="button" size="sm"
+                  variant={background.ratio === ratio ? "tab-active" : "tab"}
+                  aria-pressed={background.ratio === ratio}
+                  onClick={() => background.onChangeRatio(ratio)}>{ratio}</SkeuoButton>
+              ))}
+            </div>
+          </div>
+        </HardwareChassis>
+      ) : null}
+      </div>
+
+      {/* Right column: Setup card + optional How many shorts card */}
+      {!localReference && <div className="sv-framing-right-rail">
+        <HardwareChassis
+          as="section"
+          className="sv-card-pad sv-dashboard-panel sv-framing-card sv-framing-setup-stack"
+          data-testid="configure-section-look"
+          aria-label="Format, banner, captions, and preview"
+        >
+          <div role="group" aria-label="Layout options" data-testid="configure-background-video-section" className="sv-stack-sm">
+            <Typography as="h2" variant="title-md">Layout options</Typography>
+            <div className="sv-framing-format-grid" role="group" aria-label="Camera layout format">
+              <SkeuoButton
+                type="button"
+                className="sv-framing-format-card"
+                variant={isStacked || hasBackground ? "tab" : "tab-active"}
+                aria-pressed={!isStacked && !hasBackground}
+                data-testid="framing-layout-single-btn"
+                onClick={() => { background?.onChangeEnabled(false); handleSetLayout("single"); }}
+              >
+                <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
+                  <rect
+                    x="3"
+                    y="2"
+                    width="18"
+                    height="24"
+                    rx="4"
+                    fill="var(--framing-cam1)"
+                    fillOpacity="0.22"
+                    stroke="var(--framing-cam1)"
+                    strokeWidth="2"
+                  />
+                </svg>
+                <span className="sv-framing-format-name">One cam</span>
+                <span className="sv-framing-format-sub">Cam 1 + captions</span>
+              </SkeuoButton>
+
+              <SkeuoButton
+                type="button"
+                className="sv-framing-format-card"
+                variant={isStacked ? "tab-active" : "tab"}
+                aria-pressed={isStacked}
+                data-testid="framing-layout-stacked-btn"
+                onClick={() => handleSetLayout("stacked")}
+              >
+                <svg width="24" height="28" viewBox="0 0 24 28" fill="none" aria-hidden="true">
+                  <rect
+                    x="3"
+                    y="2"
+                    width="18"
+                    height="24"
+                    rx="4"
+                    fill="none"
+                    stroke="var(--framing-cam2)"
+                    strokeWidth="2"
+                  />
+                  <rect x="5" y="4" width="14" height="9" rx="2" fill="var(--framing-cam2)" fillOpacity="0.55" />
+                  <rect x="5" y="15" width="14" height="9" rx="2" fill="var(--framing-cam1)" fillOpacity="0.55" />
+                </svg>
+                <span className="sv-framing-format-name">Two cams</span>
+                <span className="sv-framing-format-sub">Cam 2 on top, Cam 1 below</span>
+              </SkeuoButton>
+            </div>
+            {background ? <>
+              <Switch
+                id="framing-background-input"
+                label="Background split"
+                aria-label="Background split"
+                description="Use a 9:16 canvas with the speaker on top and a muted motion loop below."
+                checked={hasBackground}
+                onChange={(event) => {
+                  if (event.target.checked) handleSetLayout("single");
+                  background.onChangeEnabled(event.target.checked);
+                }}
+              />
+            </> : null}
+          </div>
+
+          {projectPreview && source && source.status === "ready" && !source.isExpired ? (
+            <ProjectFramingPreview key={`${projectPreview.projectId}:${source.id}`} projectId={projectPreview.projectId} source={source}
+              config={{ aspectRatio, framingTemplate, captionEnabled: false, bannerEnabled,
+                splitScreenEnabled: hasBackground, splitScreenPreset: background?.preset ?? null, splitRatio: background?.ratio ?? "50:50" }}
+              initialStartSec={projectPreview.startSec} onReferenceFrame={(captured) => {
+                if (captured.timeSec < source.durationSec) setPlaybackReference({ sourceId: source.id, frame: captured });
+              }}>{stillPreview}</ProjectFramingPreview>
+          ) : stillPreview}
 
           <Switch
             id="framing-banner-input"
@@ -1014,7 +1051,7 @@ export function FramingSetupPanel({
         </HardwareChassis>
 
         {rightFooter}
-      </div>
+      </div>}
     </div>
   );
 }

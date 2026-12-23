@@ -650,6 +650,7 @@ export interface PublicConfigDto {
   export4kAvailable?: boolean;
   framingStudioAvailable?: boolean;
   referenceFramesAvailable?: boolean;
+  framingVideoPreviewAvailable?: boolean;
 }
 
 export const STRENGTH_LABELS = ["strong", "medium", "weak"] as const;

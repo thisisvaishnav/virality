@@ -1,3 +1,4 @@
+import "./moment-preview-player.css";
 import { youtubeSourceEmbedUrl } from "../../lib/youtube-source-preview.js";
 
 export function YouTubeSourcePlayer({ videoId, startSec, endSec }: { videoId: string; startSec: number; endSec: number }) {

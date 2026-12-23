@@ -3,13 +3,19 @@ import { getCameraRegion, type CameraRegion } from "../../../shared/framing.js";
 import type { ProjectConfigDto, TranscriptCueDto } from "../../../shared/types.js";
 import { formatDuration } from "../../lib/format.js";
 import { SkeuoButton, Typography } from "../ui/index.js";
-import { previewDimensions, previewRect } from "./moment-preview-geometry.js";
+import { previewCameraPanes, previewDimensions, previewRect } from "./moment-preview-geometry.js";
+import "./moment-preview-player.css";
 
 const backgrounds = import.meta.glob<string>("../../assets/backgrounds/*.mp4", { eager: true, import: "default", query: "?url" });
 
-export function MomentPreviewPlayer({ url, config, cues, startSec, draftStart, draftEnd, summary, onError }: {
-  url: string; config: ProjectConfigDto; cues: readonly TranscriptCueDto[]; startSec: number;
+export interface PreviewReferenceFrame { url: string; timeSec: number; width: number; height: number }
+export type MomentPreviewConfig = Pick<ProjectConfigDto, "aspectRatio" | "framingTemplate" | "splitScreenEnabled" |
+  "splitScreenPreset" | "splitRatio" | "bannerEnabled" | "captionEnabled">;
+
+export function MomentPreviewPlayer({ url, config, cues, startSec, draftStart, draftEnd, summary, onError, onReferenceFrame }: {
+  url: string; config: MomentPreviewConfig; cues: readonly TranscriptCueDto[]; startSec: number;
   draftStart: number; draftEnd: number; summary: string; onError: () => void;
+  onReferenceFrame?: (frame: PreviewReferenceFrame) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const background = useRef<HTMLVideoElement>(null);
@@ -18,13 +24,26 @@ export function MomentPreviewPlayer({ url, config, cues, startSec, draftStart, d
   const [duration, setDuration] = useState(0);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [referenceReady, setReferenceReady] = useState(false);
   const [width, height] = previewDimensions(config.aspectRatio);
-  const backgroundUrl = config.splitScreenEnabled && config.splitScreenPreset
+  const backgroundUrl = config.framingTemplate?.layout !== "stacked" && config.splitScreenEnabled && config.splitScreenPreset
     ? backgrounds[`../../assets/backgrounds/${config.splitScreenPreset}.mp4`] : undefined;
   const low = Math.max(0, Math.min(duration, draftStart - startSec));
   const high = Math.max(low, Math.min(duration, draftEnd - startSec));
   const canTrim = duration > 0 && draftStart >= startSec && draftEnd <= startSec + duration + .35 && high > low;
   const from = canTrim ? low : 0, to = canTrim ? high : duration;
+
+  function captureReference(media: HTMLVideoElement) {
+    if (!onReferenceFrame || media.readyState < 2 || !media.videoWidth || !media.videoHeight) return;
+    const still = document.createElement("canvas");
+    const scale = Math.min(1, 960 / Math.max(media.videoWidth, media.videoHeight));
+    still.width = Math.round(media.videoWidth * scale); still.height = Math.round(media.videoHeight * scale);
+    const context = still.getContext("2d"); if (!context) return;
+    try {
+      context.drawImage(media, 0, 0, still.width, still.height);
+      onReferenceFrame({ url: still.toDataURL("image/jpeg", .85), timeSec: startSec + media.currentTime, width: still.width, height: still.height });
+    } catch { /* A frame is only available for readable local media. */ }
+  }
 
   useEffect(() => {
     const media = video.current, stage = canvas.current, backdrop = background.current;
@@ -41,21 +60,21 @@ export function MomentPreviewPlayer({ url, config, cues, startSec, draftStart, d
       };
       const framing = config.framingTemplate;
       const camera1 = framing && getCameraRegion(framing, "cam1");
-      const camera2 = framing && getCameraRegion(framing, "cam2");
       if (sourceView) pane(media, 0, height, undefined, true);
       else if (backgroundUrl) {
         const top = Math.round(height * (config.splitRatio === "70:30" ? .7 : config.splitRatio === "60:40" ? .6 : .5));
         pane(media, 0, top, camera1);
         if (background.current) pane(background.current, top, height - top);
-      } else if (framing?.layout === "stacked" && camera2) {
-        const top = Math.round(height / 2);
-        pane(media, 0, top, camera2); pane(media, top, height - top, camera1);
-        if (config.bannerEnabled) {
+      } else {
+        const panes = previewCameraPanes(height, framing);
+        panes.forEach(({ y, height: paneHeight, region }) => pane(media, y, paneHeight, region));
+        if (panes.length === 2 && config.bannerEnabled) {
+          const top = panes[1]!.y;
           ctx.fillStyle = "#000"; ctx.fillRect(0, top - 19, width, 38);
           ctx.fillStyle = "#fff"; ctx.font = "bold 19px sans-serif"; ctx.textAlign = "center";
           ctx.fillText(summary.slice(0, 120), width / 2, top + 7, width - 24);
         }
-      } else pane(media, 0, height, camera1);
+      }
       if (!sourceView && config.captionEnabled !== false) {
         const sourceTime = startSec + media.currentTime;
         const cue = cues.find(c => c.startSec <= sourceTime && c.endSec > sourceTime);
@@ -118,6 +137,7 @@ export function MomentPreviewPlayer({ url, config, cues, startSec, draftStart, d
       <video ref={video} className="sv-moment-preview-source" data-testid="moment-preview-video" src={url}
         autoPlay playsInline preload="auto" aria-hidden="true" onError={onError}
         onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
+        onLoadedData={event => { setReferenceReady(true); captureReference(event.currentTarget); }}
         onPlay={() => { setPlaying(true); if (background.current) void background.current.play().catch(() => {}); }}
         onPause={() => { setPlaying(false); background.current?.pause(); }}
         onTimeUpdate={event => {
@@ -136,6 +156,9 @@ export function MomentPreviewPlayer({ url, config, cues, startSec, draftStart, d
       }}>{playing ? "Pause" : "Play"}</SkeuoButton>
       <Typography variant="label-sm" tone="muted" tabularNums>{formatDuration(startSec + time)}</Typography>
       <SkeuoButton size="sm" variant="tab" onClick={() => setSourceView(value => !value)}>{sourceView ? "Show framing" : "Show source"}</SkeuoButton>
+      {onReferenceFrame && <SkeuoButton size="sm" variant="tab" disabled={!referenceReady} onClick={() => {
+        const media = video.current; if (!media) return; media.pause(); captureReference(media); setSourceView(false);
+      }}>Frame this moment</SkeuoButton>}
     </div>
     <input type="range" aria-label="Seek preview" min={from} max={to || 1} step="0.05" value={Math.min(to || 1, Math.max(from, time))}
       disabled={!duration} onChange={event => { if (video.current) video.current.currentTime = Number(event.target.value); }} />

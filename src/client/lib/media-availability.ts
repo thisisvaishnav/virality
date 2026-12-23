@@ -8,9 +8,10 @@ export function useMediaAvailability(authenticated = false) {
     youtubeUnavailable: boolean;
     publisherSourceAvailable: boolean;
     referenceFramesAvailable: boolean;
+    framingVideoPreviewAvailable: boolean;
     maxUploadBytes?: number;
     originalUploadMaxBytes?: number;
-  }>({ mediaUnavailable: false, youtubeUnavailable: false, publisherSourceAvailable: false, referenceFramesAvailable: false });
+  }>({ mediaUnavailable: false, youtubeUnavailable: false, publisherSourceAvailable: false, referenceFramesAvailable: false, framingVideoPreviewAvailable: false });
 
   useEffect(() => {
     let active = true;
@@ -22,6 +23,7 @@ export function useMediaAvailability(authenticated = false) {
       setAvailability({
         mediaUnavailable,
         referenceFramesAvailable: cfg.referenceFramesAvailable === true,
+        framingVideoPreviewAvailable: cfg.framingVideoPreviewAvailable === true,
         publisherSourceAvailable: authenticated && (cfg.publisherSourceAvailable === true || canaryAvailable),
         youtubeUnavailable: mediaUnavailable || (cfg.youtubeGenerationAvailable === false &&
           !(authenticated && (cfg.authorizedYouTubeGenerationAvailable === true || canaryAvailable))),

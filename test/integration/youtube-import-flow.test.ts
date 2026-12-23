@@ -42,7 +42,7 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("YouTube URL to na
     const { root, h, owner, other, post, cleanup, storage } = await setup();
     try {
       const capability = await h.instance.app.request("/api/public/config");
-      expect(await capability.json()).toMatchObject({ youtubeGenerationAvailable: true, referenceFramesAvailable: true });
+      expect(await capability.json()).toMatchObject({ youtubeGenerationAvailable: true, referenceFramesAvailable: true, framingVideoPreviewAvailable: true });
       const denied = await post("/api/sources/youtube", { url: "https://youtu.be/BaW_jenozKc" }, {} as typeof owner.headers);
       expect(denied.status).toBe(401);
       const imported = await post("/api/sources/youtube", { url: "https://youtu.be/BaW_jenozKc" });
@@ -60,6 +60,21 @@ describe.runIf(process.env.VIRALITY_REAL_MEDIA_TESTS === "1")("YouTube URL to na
       const preview = await h.instance.app.request(`/api/sources/${source.id}/preview-media`, { headers: { ...owner.headers, range: "bytes=0-63" } });
       expect(preview.status).toBe(206);
       expect((await preview.arrayBuffer()).byteLength).toBe(64);
+      const framingPath = `/api/projects/${project.id}/framing-preview`;
+      expect((await post(framingPath, { startSec: 5 }, other.headers)).status).toBe(404);
+      expect((await post(framingPath, { startSec: -1 })).status).toBe(400);
+      expect((await post(framingPath, { startSec: 30 })).status).toBe(400);
+      const framingPreview = await post(framingPath, { startSec: 5 });
+      expect(framingPreview.status, await framingPreview.clone().text()).toBe(200);
+      expect(framingPreview.headers.get("content-type")).toBe("video/mp4");
+      expect(framingPreview.headers.get("cache-control")).toBe("private, no-store");
+      const framingPathOnDisk = join(root, "configure-preview.mp4");
+      await writeFile(framingPathOnDisk, Buffer.from(await framingPreview.arrayBuffer()));
+      const probe = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", framingPathOnDisk]);
+      expect(Number(probe.stdout)).toBeCloseTo(15, 0);
+      const beforeAnalysis = await h.instance.services.source.getProjectDetails(project.id, owner.userId);
+      expect(beforeAnalysis.project.status).toBe("configuring");
+      expect(beforeAnalysis.balance.remainingMinutes).toBe(10);
       const details = await h.instance.services.source.getProjectDetails(project.id, owner.userId);
       await h.instance.services.source.updateProjectConfig({ projectId: project.id, userId: owner.userId,
         patch: { ...details.config, durationMode: "custom", durationMinSec: 15, durationMaxSec: 25 } });

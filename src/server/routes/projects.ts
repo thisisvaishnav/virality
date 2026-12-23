@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { framingTemplateSchema } from "../../shared/framing.js";
+import { framingPreviewWindow } from "../../shared/framing-preview.js";
 import {
   ASPECT_RATIOS,
   CLIP_TYPES,
@@ -51,6 +52,8 @@ const updateMomentBodySchema = z.object({
   applySuggestedFix: z.boolean().optional(),
   selected: z.boolean().optional()
 });
+
+const framingPreviewBodySchema = z.object({ startSec: z.number().int().nonnegative() });
 
 const bulkMomentsBodySchema = z.discriminatedUnion("action", [
   z.object({
@@ -147,6 +150,19 @@ export function createProjectRoutes(
     const projectId = c.req.param("id");
     const details = await sourceService.getProjectDetails(projectId, auth.user.id);
     return c.json(details, 200);
+  });
+
+  router.post("/:id/framing-preview", async (c) => {
+    const auth = c.get("auth");
+    const parsed = framingPreviewBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new AppError(400, "VALIDATION_ERROR", "Choose a valid preview start time.");
+    const { project, source } = await sourceService.getProjectAndSource(c.req.param("id"), auth.user.id);
+    if (project.workspaceId !== auth.activeWorkspace.id) throw new AppError(404, "PROJECT_NOT_FOUND", "Project not found in the active workspace.");
+    const window = framingPreviewWindow(source.durationSec, parsed.data.startSec);
+    if (!window) throw new AppError(400, "VALIDATION_ERROR", "Choose a preview start inside the source video.");
+    const bytes = await renderService.previewSourceWindow({ project, source, userId: auth.user.id,
+      language: "auto", ...window, signal: c.req.raw.signal });
+    return c.body(Uint8Array.from(bytes), 200, { "Content-Type": "video/mp4", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
   });
 
   router.delete("/:id", async (c) => {

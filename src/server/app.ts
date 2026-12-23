@@ -407,6 +407,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       "/api/sources/upload",
       "/api/sources/upload-original",
       "/api/projects/:id/analyze",
+      "/api/projects/:id/framing-preview",
       "/api/projects/:id/render",
       "/api/clips/:id/retry",
       "/api/clips/:id/rerender"
@@ -440,6 +441,7 @@ export function createApp(overrides: AppOverrides = {}): AppInstance {
       export4kAvailable: render.supports4k,
       framingStudioAvailable: mediaGenerationAvailable,
       referenceFramesAvailable: mediaGenerationAvailable && Boolean(overrides.sourceFrame) && !allowFixtureIntegrations,
+      framingVideoPreviewAvailable: mediaGenerationAvailable && Boolean(render.previewStoredMoment || render.previewYouTubeMoment),
       pg,
       clock
     })

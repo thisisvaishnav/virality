@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ProjectConfigDto, TranscriptCueDto } from "../../shared/types.js";
-import { MomentPreviewPlayer } from "../components/project-review/MomentPreviewPlayer.js";
+import { defaultEditableFramingTemplate, type FramingTemplateV1 } from "../../shared/framing.js";
+import { MomentPreviewPlayer, type PreviewReferenceFrame } from "../components/project-review/MomentPreviewPlayer.js";
+import { FramingSetupPanel } from "../components/framing/FramingSetupPanel.js";
 import { YouTubeSourcePlayer } from "../components/project-review/YouTubeSourcePlayer.js";
 import { extractYouTubeVideoId } from "../../shared/youtube.js";
 import sampleVideo from "../assets/look-preview/podcast-studio.mp4?url";
@@ -22,6 +24,20 @@ declare const __LOCAL_YOUTUBE_PREVIEW_SERVER__: boolean;
 const localServer = typeof __LOCAL_YOUTUBE_PREVIEW_SERVER__ !== "undefined" && __LOCAL_YOUTUBE_PREVIEW_SERVER__;
 
 type Selection = { url: string; videoId: string; startSec: number; endSec: number };
+
+function LocalCameraEditor({ config, framing, sourceKey, referenceFrame, onChangeFraming, toggleSplit }: {
+  config: ProjectConfigDto; framing: FramingTemplateV1; sourceKey: string; referenceFrame: PreviewReferenceFrame | null;
+  onChangeFraming: (next: FramingTemplateV1) => void; toggleSplit: (enabled: boolean) => void;
+}) {
+  return <FramingSetupPanel key={sourceKey} source={null} localReference={{ sourceKey, frame: referenceFrame }}
+    aspectRatio={config.aspectRatio} framingTemplate={framing} captionEnabled={config.captionEnabled ?? false}
+    captionStyle={config.captionStyle} bannerEnabled={config.bannerEnabled ?? false}
+    fontFamily={config.fontFamily} primaryColor={config.primaryColor} accentColor={config.accentColor}
+    background={{ enabled: config.splitScreenEnabled, preset: config.splitScreenPreset ?? "kinetic_abstract",
+      ratio: config.splitRatio, onChangeEnabled: toggleSplit, onChangePreset: () => {}, onChangeRatio: () => {} }}
+    onChangeFraming={onChangeFraming} onChangeCaptionEnabled={() => {}} onChangeCaptionStyle={() => {}} onChangeBannerEnabled={() => {}} />;
+}
+
 function LocalYouTubeLab({ config, toggleCaptions, toggleSplit }: {
   config: ProjectConfigDto; toggleCaptions: (value: boolean) => void; toggleSplit: (value: boolean) => void;
 }) {
@@ -29,6 +45,9 @@ function LocalYouTubeLab({ config, toggleCaptions, toggleSplit }: {
   const [start, setStart] = useState("120"), [end, setEnd] = useState("150");
   const [selected, setSelected] = useState<Selection>();
   const [mediaUrl, setMediaUrl] = useState<string>();
+  const [framing, setFraming] = useState<FramingTemplateV1>(() => defaultEditableFramingTemplate());
+  const [referenceFrame, setReferenceFrame] = useState<PreviewReferenceFrame | null>(null);
+  const framedConfig = useMemo(() => ({ ...config, framingTemplate: framing, splitScreenEnabled: framing.layout !== "stacked" && config.splitScreenEnabled }), [config, framing]);
   const [view, setView] = useState<"source" | "framed">("source");
   const [cues, setCues] = useState<TranscriptCueDto[]>([]);
   const [busy, setBusy] = useState<"preview" | "transcript">();
@@ -45,7 +64,8 @@ function LocalYouTubeLab({ config, toggleCaptions, toggleSplit }: {
     }
     const value = { url: `https://www.youtube.com/watch?v=${videoId}`, videoId, startSec, endSec };
     if (selected?.url !== value.url || selected.startSec !== startSec || selected.endSec !== endSec) {
-      setMediaUrl(undefined); setCues([]); setSelected(value);
+      setMediaUrl(undefined); setCues([]); setSelected(value); setReferenceFrame(null);
+      setFraming(current => defaultEditableFramingTemplate(current.layout));
     }
     setError(undefined); setView("source"); return value;
   };
@@ -78,14 +98,14 @@ function LocalYouTubeLab({ config, toggleCaptions, toggleSplit }: {
     <header className="local-preview-header"><div><h1>Virality preview</h1><p>540 × 960 · Browser rendering</p></div><span className="local-preview-status">Local test</span></header>
     <div className="local-preview-grid">
       <section className="local-preview-player" aria-label="Preview player">
-        {selected && view === "framed" && mediaUrl ? <MomentPreviewPlayer url={mediaUrl} config={config} cues={cues} startSec={selected.startSec}
-          draftStart={selected.startSec} draftEnd={selected.endSec} summary="YouTube preview" onError={() => { setError("The extracted video could not play."); setView("source"); }} />
+        {selected && view === "framed" && mediaUrl ? <MomentPreviewPlayer key={mediaUrl} url={mediaUrl} config={framedConfig} cues={cues} startSec={selected.startSec}
+          draftStart={selected.startSec} draftEnd={selected.endSec} summary="YouTube preview" onReferenceFrame={setReferenceFrame} onError={() => { setError("The extracted video could not play."); setView("source"); }} />
           : selected ? <><p>Original playback · no extraction required</p><YouTubeSourcePlayer videoId={selected.videoId} startSec={selected.startSec} endSec={selected.endSec} /></>
           : <p>Paste a YouTube URL to play the selected moment.</p>}
         {busy && <p role="status">{busy === "preview" ? "Preparing the 540 × 960 framing preview…" : "Transcribing the extracted clip…"}</p>}
         {error && <p role="alert" className="local-preview-error">{error}</p>}
       </section>
-      <section className="local-preview-controls" aria-label="Preview settings">
+      <div className="local-preview-editor-column"><section className="local-preview-controls" aria-label="Preview settings">
         <h2>YouTube source</h2>
         <label className="local-preview-file">Video URL<input type="url" value={input} disabled={!!busy} onChange={event => setInput(event.target.value)} /></label>
         <div className="local-preview-range"><label>Start (sec)<input type="number" min="0" value={start} disabled={!!busy} onChange={event => setStart(event.target.value)} /></label>
@@ -95,9 +115,12 @@ function LocalYouTubeLab({ config, toggleCaptions, toggleSplit }: {
         {mediaUrl && selected && <button type="button" disabled={!!busy} onClick={() => void post(selected, "transcript")}>{cues.length ? "Refresh captions" : "Generate captions"}</button>}
         <h2>Framed preview settings</h2>
         <label><input type="checkbox" checked={config.captionEnabled ?? false} onChange={event => toggleCaptions(event.target.checked)} /> Captions</label>
-        <label><input type="checkbox" checked={config.splitScreenEnabled} onChange={event => toggleSplit(event.target.checked)} /> Split-screen background</label>
+        <label><input type="checkbox" checked={framedConfig.splitScreenEnabled} disabled={framing.layout === "stacked"} onChange={event => toggleSplit(event.target.checked)} /> Split-screen background</label>
         <p className="local-preview-note">YouTube's player displays the original immediately. The framed preview uses a bounded, cached video excerpt; captions are generated separately on request.</p>
       </section>
+      {mediaUrl && selected && view === "framed" && <LocalCameraEditor config={framedConfig} framing={framing} referenceFrame={referenceFrame}
+        sourceKey={`${selected.videoId}:${selected.startSec}:${selected.endSec}`} onChangeFraming={setFraming} toggleSplit={toggleSplit} />}
+      </div>
     </div>
   </main>;
 }
@@ -107,10 +130,14 @@ function PreviewSandbox() {
   const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [captionEnabled, setCaptionEnabled] = useState(true);
   const [splitScreenEnabled, setSplitScreenEnabled] = useState(false);
+  const [framing, setFraming] = useState<FramingTemplateV1>(() => defaultEditableFramingTemplate());
+  const [referenceFrame, setReferenceFrame] = useState<PreviewReferenceFrame | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
+    setReferenceFrame(null);
+    setFraming(current => defaultEditableFramingTemplate(current.layout));
     if (!file) { setLocalUrl(null); return; }
     const url = URL.createObjectURL(file);
     setLocalUrl(url);
@@ -129,6 +156,7 @@ function PreviewSandbox() {
   const url = file ? localUrl : initialPreview?.mediaUrl ?? sampleVideo;
   const cues = file ? noCues : initialPreview?.cues ?? sampleCues;
   const startSec = file ? 0 : initialPreview?.startSec ?? 0;
+  const framedConfig = useMemo(() => ({ ...config, framingTemplate: framing, splitScreenEnabled: framing.layout !== "stacked" && config.splitScreenEnabled }), [config, framing]);
 
   if (localServer) return <LocalYouTubeLab config={config} toggleCaptions={setCaptionEnabled} toggleSplit={setSplitScreenEnabled} />;
 
@@ -139,12 +167,12 @@ function PreviewSandbox() {
     </header>
     <div className="local-preview-grid">
       <section className="local-preview-player" aria-label="Preview player">
-        {url && <MomentPreviewPlayer key={url} url={url} config={config}
+        {url && <MomentPreviewPlayer key={url} url={url} config={framedConfig}
           cues={cues} startSec={startSec} draftStart={startSec}
-          draftEnd={file ? Number.MAX_SAFE_INTEGER : initialPreview?.endSec ?? Number.MAX_SAFE_INTEGER} summary="Local preview" onError={() => setFailed(true)} />}
+          draftEnd={file ? Number.MAX_SAFE_INTEGER : initialPreview?.endSec ?? Number.MAX_SAFE_INTEGER} summary="Local preview" onReferenceFrame={setReferenceFrame} onError={() => setFailed(true)} />}
         {failed && <p role="alert">This video could not be decoded. Try an H.264 MP4 or a browser-compatible WebM.</p>}
       </section>
-      <section className="local-preview-controls" aria-label="Preview settings">
+      <div className="local-preview-editor-column"><section className="local-preview-controls" aria-label="Preview settings">
         <h2>Source</h2>
         <p>{file?.name ?? initialPreview?.title ?? "Sample podcast footage"}</p>
         <label className="local-preview-file">Choose your own video
@@ -154,11 +182,14 @@ function PreviewSandbox() {
         <h2>Preview settings</h2>
         <label><input type="checkbox" checked={captionEnabled} disabled={!cues.length}
           onChange={event => setCaptionEnabled(event.target.checked)} /> {initialPreview ? "Transcript captions" : "Sample captions"}</label>
-        <label><input type="checkbox" checked={splitScreenEnabled}
+        <label><input type="checkbox" checked={framedConfig.splitScreenEnabled} disabled={framing.layout === "stacked"}
           onChange={event => setSplitScreenEnabled(event.target.checked)} /> Split-screen background</label>
         <p className="local-preview-note">{file ? "Your file stays on this device. Transcription is not run by this offline test." : initialPreview ? "This is a bounded YouTube excerpt. Playback uses the local extracted video; no additional download or encode is needed." : "Sample footage is silent and captions are illustrative."}</p>
         <p className="local-preview-note">Playback, seeking and framing use the same canvas player as the moment review screen. No upload or export is needed.</p>
       </section>
+      {url && <LocalCameraEditor config={framedConfig} framing={framing} referenceFrame={referenceFrame}
+        sourceKey={file ? localUrl ?? "local-file" : initialPreview ? "youtube-excerpt" : "sample"} onChangeFraming={setFraming} toggleSplit={setSplitScreenEnabled} />}
+      </div>
     </div>
   </main>;
 }
