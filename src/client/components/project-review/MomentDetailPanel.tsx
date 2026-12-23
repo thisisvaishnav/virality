@@ -1,10 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useMemo, type FormEvent } from "react";
 import type {
   AspectRatio,
   CandidateMomentDto,
+  ProjectConfigDto,
   TranscriptCueDto
 } from "../../../shared/types.js";
-import { YouTubeMomentPreview } from "./YouTubeMomentPreview.js";
+import { MomentPreviewCache } from "../../lib/moment-preview-cache.js";
+import { MomentVideoPreview } from "./MomentVideoPreview.js";
+import { YouTubeSourcePlayer } from "./YouTubeSourcePlayer.js";
 import { formatDuration } from "../../lib/format.js";
 import {
   Field,
@@ -21,10 +24,12 @@ import {
 export interface MomentDetailPanelProps {
   activeMoment: CandidateMomentDto;
   aspectRatio: AspectRatio;
+  config: ProjectConfigDto;
   totalDuration: number;
   transcriptCues: readonly TranscriptCueDto[];
   savingBoundaries: boolean;
-  youtubePreviewProjectId?: string;
+  previewProjectId?: string;
+  youtubeVideoId?: string;
   onSaveBoundaries: (momentId: string, startSec: number, endSec: number) => Promise<void>;
 }
 
@@ -34,12 +39,19 @@ export interface MomentDetailPanelProps {
 export function MomentDetailPanel({
   activeMoment,
   aspectRatio,
+  config,
   totalDuration,
   transcriptCues,
   savingBoundaries,
-  youtubePreviewProjectId,
+  previewProjectId,
+  youtubeVideoId,
   onSaveBoundaries
 }: MomentDetailPanelProps) {
+  const previewCache = useMemo(() => new MomentPreviewCache(), [previewProjectId]);
+  useEffect(() => {
+    const timer = window.setInterval(() => previewCache.sweep(), 15_000);
+    return () => { window.clearInterval(timer); previewCache.clear(); };
+  }, [previewCache]);
   const [editStartSec, setEditStartSec] = useState<number>(activeMoment.startSec);
   const [editEndSec, setEditEndSec] = useState<number>(activeMoment.endSec);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
@@ -53,7 +65,7 @@ export function MomentDetailPanel({
   }, [activeMoment.id, activeMoment.startSec, activeMoment.endSec]);
 
   useEffect(() => {
-    if (!isPlayingPreview) {
+    if (!isPlayingPreview || youtubeVideoId) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -64,9 +76,9 @@ export function MomentDetailPanel({
         }
         return prev + 1;
       });
-    }, 500);
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [isPlayingPreview, activeMoment]);
+  }, [isPlayingPreview, activeMoment, youtubeVideoId]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -104,7 +116,7 @@ export function MomentDetailPanel({
             <SkeuoBadge variant="tab" size="sm">
               {aspectRatio}
             </SkeuoBadge>
-            {!youtubePreviewProjectId ? (
+            {!previewProjectId && !youtubeVideoId ? (
               <Typography variant="label-sm" tone="muted" tabularNums>
                 Transcript playhead: {formatDuration(previewSec)} / {formatDuration(activeMoment.endSec)}
               </Typography>
@@ -118,13 +130,27 @@ export function MomentDetailPanel({
           >
             {activeMoment.transcriptExcerpt}
           </Typography>
-          {youtubePreviewProjectId ? (
-            <YouTubeMomentPreview
-              key={`${youtubePreviewProjectId}:${activeMoment.id}:${activeMoment.startSec}:${activeMoment.endSec}`}
-              projectId={youtubePreviewProjectId}
+          {previewProjectId ? (
+            <MomentVideoPreview
+              key={`${previewProjectId}:${activeMoment.id}:${activeMoment.startSec}:${activeMoment.endSec}`}
+              projectId={previewProjectId}
               momentId={activeMoment.id}
+              startSec={activeMoment.startSec}
+              endSec={activeMoment.endSec}
               partial={activeMoment.endSec - activeMoment.startSec > 60}
+              config={config}
+              cues={transcriptCues}
+              draftStart={editStartSec}
+              draftEnd={editEndSec}
+              summary={activeMoment.summary}
+              cache={previewCache}
+              youtubeVideoId={youtubeVideoId}
             />
+          ) : youtubeVideoId ? (
+            isPlayingPreview ? <div className="sv-stack-xs sv-w-full">
+              <YouTubeSourcePlayer videoId={youtubeVideoId} startSec={activeMoment.startSec} endSec={activeMoment.endSec} />
+              <SkeuoButton variant="tab" size="sm" onClick={() => setIsPlayingPreview(false)}>Hide source</SkeuoButton>
+            </div> : <SkeuoButton variant="tab" size="sm" onClick={() => setIsPlayingPreview(true)}>Play original now</SkeuoButton>
           ) : (
             <SkeuoButton variant="tab" size="sm" onClick={() => setIsPlayingPreview((prev) => !prev)}>
               <Icon name="play_arrow" size={15} />

@@ -309,10 +309,14 @@ export class RenderService {
       !source.isExpired && source.status === "ready");
   }
 
-  async previewYouTubeMoment(review: ProjectMomentsResultDto, momentId: string, userId: string, signal: AbortSignal) {
+  canPreviewMoment(source: RenderSource): boolean {
+    if (this.describeYouTubeSource(source, "auto")) return this.canPreviewYouTubeMoment(source);
+    return Boolean(this.renderPort.previewStoredMoment && !source.isExpired && source.status === "ready");
+  }
+
+  async previewMoment(review: ProjectMomentsResultDto, momentId: string, userId: string, signal: AbortSignal) {
     const { source, project, config, job } = review;
-    const preview = this.renderPort.previewYouTubeMoment;
-    if (!preview || !this.canPreviewYouTubeMoment(source)) {
+    if (!this.canPreviewMoment(source)) {
       throw new AppError(409, "PREVIEW_UNAVAILABLE", "Video preview is unavailable. Export a clip or upload the original.");
     }
     const moment = [...review.moments, ...review.weakerMoments].find(candidate => candidate.id === momentId);
@@ -321,12 +325,10 @@ export class RenderService {
     }
     await this.trial.assertSourceNotExpiredOrDeleted(source.id, userId);
     const youtube = await this.requireRenderSource(source, config.language, userId, project.workspaceId);
-    if (!youtube) throw new AppError(409, "PREVIEW_UNAVAILABLE", "Video preview is unavailable.");
-    const access = { sourceId: source.id, accountId: userId, workspaceId: project.workspaceId, videoId: youtube.videoId };
-    const result = await preview({
-      ...access, language: config.language, startSec: moment.startSec, endSec: Math.min(moment.startSec + 60, moment.endSec),
-      signal
-    });
+    const access = { sourceId: source.id, accountId: userId, workspaceId: project.workspaceId,
+      language: config.language, startSec: moment.startSec, endSec: Math.min(moment.startSec + 60, moment.endSec), signal };
+    const result = youtube ? await this.renderPort.previewYouTubeMoment!({ ...access, videoId: youtube.videoId })
+      : await this.renderPort.previewStoredMoment!(access);
     if (!result.ok) {
       const status = result.code === "budget_exceeded" ? 413 : result.code === "retryable" ? 503 : 422;
       throw new AppError(status, `PREVIEW_${result.code.toUpperCase()}`, result.message, { fallbackAction: "manual_upload" });

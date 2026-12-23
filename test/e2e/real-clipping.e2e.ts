@@ -124,6 +124,14 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
         return video?.videoHeight === 480 && video.currentTime > 0 && Math.abs(video.duration - 30) < .3;
       });
       assert.deepEqual(reads, ["/97/480", "/97/audio"]);
+      const canvas = page.getByTestId("moment-preview-canvas");
+      assert.equal(await canvas.getAttribute("width"), "540");
+      assert.equal(await canvas.getAttribute("height"), "960");
+      await page.getByTestId("moment-card-2").getByRole("button", { name: "Candidate 1", exact: true }).click();
+      await page.getByTestId("moment-card-1").getByRole("button", { name: "Candidate 0", exact: true }).click();
+      await page.getByRole("button", { name: "Preview moment", exact: true }).click();
+      await page.getByTestId("moment-preview-video").waitFor();
+      assert.deepEqual(reads, ["/97/480", "/97/audio"], "Returning to the same moment uses the mounted preview cache.");
       assert.equal((await server.pgCtx.sql`SELECT id FROM clips`).length, 0);
       assert.deepEqual(await server.pgCtx.sql`SELECT id FROM minute_ledger ORDER BY id`, ledgerBefore);
       assert.ok(!(await readdir(root)).some(name => name.startsWith("virality-render-")));
@@ -146,7 +154,9 @@ export async function runRealClippingE2e(browser: Browser): Promise<void> {
       await failure.getByRole("link", { name: "Upload original" }).waitFor();
       assert.equal(reads.length, 6, "Unavailable quality must not fetch lower-quality media.");
       assert.equal(await ready.count(), 2);
-      // Re-enter the same moment to request a fresh preview, then force preflight exhaustion.
+      // Reload clears the session-local cache, so fault injection exercises fresh requests.
+      await page.reload();
+      await page.getByTestId("moment-card-2").waitFor();
       await page.getByTestId("moment-card-2").getByRole("button", { name: "Candidate 1", exact: true }).click();
       previewFault = "budget";
       await page.getByRole("button", { name: "Preview moment", exact: true }).click();

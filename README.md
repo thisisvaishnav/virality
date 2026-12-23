@@ -41,6 +41,36 @@ pnpm dev
 
 Open [localhost:5173](http://localhost:5173). Vite proxies `/api` to the app on port 3001. The default development media mode uses stubs; it does not prove real clipping. With real sign-in, allow the local app origin in your development Auth redirect settings.
 
+## Try the 540 × 960 browser preview locally
+
+With the native YouTube tools and private cookie file configured, use the loopback-only browser lab:
+
+```sh
+pnpm preview:local
+```
+
+Open `http://127.0.0.1:5174/preview-540.html`, paste a public YouTube URL, and enter a 1–60 second interval. **Play original** starts the official YouTube player without performing extraction. **Preview 540 × 960** prepares a bounded excerpt and composites it in the browser. **Generate captions** transcribes the same cached excerpt afterward. The lab does not connect to the application database. Some videos cannot be embedded or fetched; the original playback and the cropped preview are distinct.
+
+For an entirely offline preview using an included sample or local file:
+
+```sh
+pnpm preview:540
+open dist/preview-540.html  # macOS; otherwise open the file in your browser
+```
+
+The standalone page uses the production moment preview player with sample footage or a local video file. Try playback, seeking, source/framed view, sample captions, and the split-screen background. It needs no server, authentication, FFmpeg, or network connection. It does not run transcription, YouTube extraction, or final export; use the full app below for those flows.
+
+To test a real YouTube URL using the same bounded native section acquisition and preview remux as the full app, install yt-dlp (including EJS), Deno, FFmpeg and ffprobe. Supply a private local YouTube-only session file as documented in the [authenticated section configuration](docs/deployment.md#authenticated-section-only-youtube-native-opt-in). Use media you have permission to edit.
+
+```sh
+export VIRALITY_YOUTUBE_COOKIE_FILE="/absolute/path/to/private/cookies.txt"
+export WHISPER_MODEL_PATH="/absolute/path/to/ggml-base.en.bin" # optional captions
+pnpm preview:youtube "https://www.youtube.com/watch?v=YOUR_VIDEO_ID" 120 150
+open dist/youtube-preview-540.html
+```
+
+The command times extraction of the selected 30-second window, optionally transcribes its audio locally, and builds an offline preview. It does not use the application database, sign-in, processing credits, or full-source downloads. It tests a specified window, not automatic moment discovery or final export. YouTube availability depends on session and provider access. The generated HTML contains the excerpt; keep it private and remove it when finished.
+
 ## Generate a real clip locally
 
 1. Install FFmpeg with subtitles support, FFprobe, whisper.cpp and a Whisper model. Linux also needs `flock`. Use a separate private media directory and loopback endpoints for the app, database and Auth.

@@ -273,3 +273,36 @@
   border-radius: var(--sv-radius-sm);
   background: #000;
 }
+
+.sv-moment-preview-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #000;
+  border-radius: var(--sv-radius-sm);
+}
+
+.sv-moment-preview-source {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sv-moment-preview-stage canvas {
+  position: relative;
+  object-fit: contain;
+  height: auto;
+}
+
+.sv-youtube-source-player {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 200px;
+  border: 0;
+  border-radius: var(--sv-radius-sm);
+  background: #000;
+}

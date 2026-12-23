@@ -214,6 +214,8 @@ export interface YouTubeRenderSegment {
   inputFormat: "mov" | "matroska";
   sourceTimeAtLocalZeroSec: number;
   durationSec: number;
+  /** Exact, watermarked H.264/AAC preview encoded during acquisition. */
+  previewPrepared?: true;
   dispose(): Promise<void>;
 }
 
@@ -221,6 +223,7 @@ export type YouTubeSectionFetcher = (input: YouTubeRenderAccess & {
   startSec: number; endSec: number; language: string; desiredResolution?: 480 | 720 | 1080 | 2160;
   signal?: AbortSignal; tempRoot?: string; lockFds?: readonly number[];
   maxInputBytes?: number; timeoutMs?: number; onTransferRetry?: () => Promise<void>;
+  purpose?: "preview";
 }) => Promise<YouTubeRenderSegment>;
 
 export interface YouTubeSegmentRenderPort {
@@ -283,12 +286,14 @@ export type YouTubePreviewInput = YouTubeRenderAccess & {
   language: string;
   signal: AbortSignal;
 };
+export type StoredMomentPreviewInput = Omit<YouTubePreviewInput, "videoId">;
 export type YouTubePreviewResult =
   | { ok: true; mediaBytes: Uint8Array }
   | { ok: false; code: "unavailable" | "budget_exceeded" | "retryable"; message: string };
 
 export interface RenderPort {
   readonly previewYouTubeMoment?: (input: YouTubePreviewInput) => Promise<YouTubePreviewResult>;
+  readonly previewStoredMoment?: (input: StoredMomentPreviewInput) => Promise<YouTubePreviewResult>;
   readonly supports4k?: boolean;
   readonly authorizeYouTubeSource?: YouTubeSegmentRenderPort["authorize"];
   renderClip(input: RenderClipInput): Promise<RenderClipOutput>;

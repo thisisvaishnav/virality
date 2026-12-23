@@ -10,6 +10,7 @@ import { NativeJobLimiter } from "./native-job-limiter.js";
 import { classifyDiscoveryFailure, MediaProviderFailure } from "./media-provider-failure.js";
 import type { SpeechToTextPort } from "./node-media-analysis.js";
 import type { TranscriptInterval, YouTubeAudioTranscriptionPort, YouTubeMetadataPort, YouTubeRenderSegment } from "./ports.js";
+import { SegmentError } from "./node-youtube-segment.js";
 
 const idPattern = /^[A-Za-z0-9_-]{11}$/u;
 const metadataSchema = z.object({
@@ -23,9 +24,14 @@ type Metadata = z.infer<typeof metadataSchema>;
 export interface YouTubeSectionRequest {
   videoId: string; startSec: number; endSec: number; quality: 480 | 720 | 1080 | 2160;
   signal?: AbortSignal; audioOnly?: boolean; maxBytes?: number; maxInputBytes?: number; timeoutMs?: number;
+  purpose?: "preview";
 }
+type SectionStage = "access-check" | "transfer" | "verify-section" | "access-recheck";
+type SectionDiagnostic = { stage: SectionStage; status: "started" | "completed" | "failed"; elapsedMs: number;
+  reason?: string; incomingBytes?: number };
 interface Options { binary: string; cookieFile: string; denoPath?: string; tempRoot?: string;
-  shutdownSignal?: AbortSignal; speech?: SpeechToTextPort; }
+  shutdownSignal?: AbortSignal; speech?: SpeechToTextPort;
+  onDiagnostic?: (event: SectionDiagnostic) => void; }
 
 /** Standard yt-dlp interoperability; neither cookies nor provider URLs leave the native process. */
 export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTubeAudioTranscriptionPort {
@@ -150,47 +156,94 @@ export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTub
   }
   async fetchSection(input: YouTubeSectionRequest): Promise<YouTubeRenderSegment> {
     const { startSec, endSec, videoId } = input;
+    const preview = input.purpose === "preview";
+    if (preview && (input.audioOnly || input.quality !== 480)) throw new Error("Invalid preview section.");
     if (!idPattern.test(videoId) || !Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec ||
         endSec - startSec > (input.audioOnly ? 180 : 60) || ![480, 720, 1080, 2160].includes(input.quality)) throw new Error("Invalid bounded YouTube section.");
     if (input.timeoutMs !== undefined && (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs <= 0 || input.timeoutMs > 300_000)) throw new Error("Invalid section timeout.");
     const signal = this.signal(input.signal, input.timeoutMs ?? 300_000); signal.throwIfAborted();
     return this.mediaBudget.run(async () => {
+      let stage: SectionStage = "access-check";
+      let started = performance.now();
+      let receivedBytes: number | undefined;
+      let validationFailure: string | undefined;
+      const report = (status: SectionDiagnostic["status"], detail: Pick<SectionDiagnostic, "reason" | "incomingBytes"> = {}) => {
+        try { this.options.onDiagnostic?.({ stage, status, elapsedMs: Math.round(performance.now() - started), ...detail }); }
+        catch { /* Local diagnostics must not change acquisition. */ }
+      };
+      const advance = (next: SectionStage, incomingBytes?: number) => {
+        report("completed", { incomingBytes }); stage = next; started = performance.now(); report("started");
+      };
+      const failureReason = (error: unknown) => signal.aborted ? "deadline_or_cancellation"
+        : error instanceof MediaProviderFailure ? error.diagnosticHint ?? error.code
+        : error instanceof SegmentError ? validationFailure ?? error.code
+        : (error as { code?: unknown })?.code === "ENOENT" ? "missing_output_or_executable" : "section_validation_or_io_failed";
+      report("started");
+      try {
       const metadata = await this.metadata(videoId, signal, true);
       if (endSec > Math.ceil(metadata.duration)) throw new Error("The section is outside the source.");
       if (input.quality === 2160 && !await this.supports4k(videoId)) throw new Error("4K requires an original 4K source.");
-      const maxBytes = Math.min(input.maxBytes ?? (input.audioOnly ? 32 : 256) * 1024 ** 2, 256 * 1024 ** 2);
+      const maxBytes = Math.min(input.maxBytes ?? (preview ? 8 : input.audioOnly ? 32 : 256) * 1024 ** 2, (preview ? 8 : 256) * 1024 ** 2);
       if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("Invalid section byte limit.");
       const inputLimit = input.maxInputBytes ?? (input.audioOnly ? 64 : 256) * 1024 ** 2;
       if (!Number.isSafeInteger(inputLimit) || inputLimit <= 0 || inputLimit > 512 * 1024 ** 2) throw new Error("Invalid incoming transfer limit.");
       const session = await this.session(); const path = join(session.directory, "section.mkv");
       let proxy: Awaited<ReturnType<typeof createYouTubeTransferProxy>> | undefined;
       try {
+        advance("transfer");
         proxy = await createYouTubeTransferProxy({ maxBytes: inputLimit, signal });
         const disk = await statfs(session.directory); if (disk.bavail * disk.bsize < maxBytes + 512 * 1024 ** 2) throw new Error("Insufficient section scratch storage.");
         const format = input.audioOnly ? "ba[ext=m4a]/ba" : input.quality === 2160
           ? "bv[width>=2160][height>=2160][width<=4096][height<=4096]+ba"
           : `bv[width<=${input.quality * 2}][height<=${input.quality * 2}]+ba/b[height<=${input.quality}]`;
+        const encode = preview
+          ? `ffmpeg_o:-threads 2 -filter_threads 1 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -vf "fps=24,drawtext=text=Virality Preview:x=12:y=h-th-12:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.65" -b:v 700k -maxrate 800k -bufsize 1600k -c:a aac -b:a 64k -fs ${maxBytes}`
+          : `ffmpeg_o:-threads 2 -filter_threads 1 -c:v libx264 -preset ultrafast -b:v ${input.quality === 2160 ? "16000k" : "6000k"} -maxrate ${input.quality === 2160 ? "20000k" : "8000k"} -bufsize ${input.quality === 2160 ? "20000k" : "8000k"} -c:a aac -fs ${maxBytes}`;
         await this.command(this.options.binary, [...this.args(session.cookie), "--proxy", proxy.url,
           "--match-filters", "!is_live & !has_drm & availability=public",
           "--match-filters", "!is_live & !has_drm & availability=unlisted", "--download-sections", `*${startSec}-${endSec}`,
           "--force-keyframes-at-cuts", "--format", format, "--format-sort", `res:${input.quality}`,
-          "--merge-output-format", "mkv", "--downloader-args", `ffmpeg_o:-threads 2 -filter_threads 1 -c:v libx264 -preset ultrafast -b:v ${input.quality === 2160 ? "16000k" : "6000k"} -maxrate ${input.quality === 2160 ? "20000k" : "8000k"} -bufsize ${input.quality === 2160 ? "20000k" : "8000k"} -c:a aac -fs ${maxBytes}`,
+          "--merge-output-format", "mkv", ...(preview ? ["--downloader", "ffmpeg"] : []), "--downloader-args", encode,
           "-o", path, "--", `https://www.youtube.com/watch?v=${videoId}`], signal);
-        if (proxy.exceeded()) throw new Error("YouTube section exceeded the incoming transfer limit.");
-        const size = (await stat(path)).size; if (size <= 0 || size >= maxBytes) throw new Error("Section exceeded its output budget.");
-        const raw = await this.command("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-show_entries", "stream=codec_type,width,height:format=duration,format_name", "-of", "json", path], signal, 8192);
-        const probe = JSON.parse(raw) as { streams?: Array<{ codec_type: string; width?: number; height?: number }>; format?: { duration: string; format_name?: string } };
+        if (proxy.exceeded()) throw new SegmentError("budget_exceeded", "YouTube section exceeded the incoming transfer limit.");
+        receivedBytes = proxy.incomingBytes();
+        advance("verify-section", receivedBytes);
+        const size = (await stat(path)).size; if (size <= 0 || size >= maxBytes) throw new SegmentError("budget_exceeded", "Section exceeded its output budget.");
+        const raw = await this.command("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-show_entries", "stream=codec_type,codec_name,width,height:format=duration,format_name", "-of", "json", path], signal, 8192);
+        const probe = JSON.parse(raw) as { streams?: Array<{ codec_type: string; codec_name?: string; width?: number; height?: number }>; format?: { duration: string; format_name?: string } };
         const formats = probe.format?.format_name?.split(",") ?? [];
         const inputFormat: YouTubeRenderSegment["inputFormat"] = formats.includes("matroska") ? "matroska" : "mov";
-        if (!formats.includes("matroska") && !formats.includes("mov")) throw new Error("Unsupported section container.");
+        if (!formats.includes("matroska") && !formats.includes("mov")) {
+          validationFailure = "unsupported_container"; throw new SegmentError("media_invalid", "Unsupported section container.");
+        }
         const duration = Number(probe.format?.duration); const video = probe.streams?.find(s => s.codec_type === "video");
-        if (!Number.isFinite(duration) || Math.abs(duration - (endSec - startSec)) > 0.35 ||
-            !probe.streams?.some(s => s.codec_type === "audio") || (input.audioOnly ? Boolean(video) : !video)) throw new Error("The media does not cover the requested section.");
+        if (!Number.isFinite(duration) || Math.abs(duration - (endSec - startSec)) > 0.35) {
+          validationFailure = "duration_mismatch"; throw new SegmentError("media_invalid", "The media does not cover the requested section.");
+        }
+        if (!probe.streams?.some(s => s.codec_type === "audio") || (input.audioOnly ? Boolean(video) : !video)) {
+          validationFailure = "unexpected_streams"; throw new SegmentError("media_invalid", "The media does not cover the requested section.");
+        }
         if (input.quality === 2160 && (!video?.width || !video.height || Math.min(video.width, video.height) < 2160 || Math.max(video.width, video.height) < 3840)) throw new Error("4K source detail was not delivered.");
+        if (preview && (video?.codec_name !== "h264" || !probe.streams?.some(s => s.codec_type === "audio" && s.codec_name === "aac"))) {
+          validationFailure = "unexpected_preview_codecs";
+          throw new SegmentError("media_invalid", "Unexpected preview codecs.");
+        }
+        advance("access-recheck");
         await this.metadata(videoId, signal, true);
-        return { path, inputFormat, sourceTimeAtLocalZeroSec: startSec, durationSec: duration, dispose: session.dispose };
-      } catch (error) { await session.dispose(); throw error; }
+        report("completed");
+        return { path, inputFormat, sourceTimeAtLocalZeroSec: startSec, durationSec: duration,
+          ...(preview ? { previewPrepared: true as const } : {}), dispose: session.dispose };
+      } catch (error) {
+        receivedBytes = proxy?.incomingBytes() ?? receivedBytes;
+        await session.dispose();
+        // The tunnel closes the connections when the limit is reached, so yt-dlp may
+        // fail before its exit status can be followed by the normal budget check.
+        if (proxy?.exceeded()) throw new SegmentError("budget_exceeded", "YouTube section exceeded the incoming transfer limit.",
+          { incomingBytes: proxy.incomingBytes(), socketBytes: proxy.incomingBytes() });
+        throw error;
+      }
       finally { await proxy?.close(); }
+      } catch (error) { report("failed", { reason: failureReason(error), incomingBytes: receivedBytes }); throw error; }
     }, signal);
   }
   async transcribe(input: Parameters<YouTubeAudioTranscriptionPort["transcribe"]>[0]): Promise<TranscriptInterval[]> {
@@ -201,15 +254,34 @@ export class AuthenticatedYouTubeSections implements YouTubeMetadataPort, YouTub
     const total = input.windows.reduce((sum, w) => sum + w.endSec - w.startSec, 0); let done = 0;
     for (const window of input.windows) {
       const windowCues: TranscriptInterval["cues"] = [];
-      for (let start = window.startSec; start < window.endSec; start += 180) {
-        const end = Math.min(window.endSec, start + 180);
-        const segment = await this.fetchSection({ videoId: input.source.videoId, startSec: start, endSec: end, quality: 480, audioOnly: true, signal });
-        try {
-          const cues = await this.options.speech.transcribeExcerpt({ sourceId: input.sourceId, path: segment.path, inputFormat: segment.inputFormat,
-            sourceStartSec: start, sourceEndSec: end, language: input.language, signal,
-            onProgress: input.onProgress ? fraction => input.onProgress!((done + (end - start) * fraction) / total) : undefined });
-          windowCues.push(...cues); done += end - start;
-        } finally { await segment.dispose(); }
+      // One bounded lookahead: download the next audio-only excerpt while Whisper
+      // processes the current one. Never queue the full source or parallelize STT.
+      const lookahead = new AbortController();
+      const fetchSignal = AbortSignal.any([signal, lookahead.signal]);
+      const acquire = (start: number) => this.fetchSection({ videoId: input.source.videoId, startSec: start,
+        endSec: Math.min(window.endSec, start + 180), quality: 480, audioOnly: true, signal: fetchSignal })
+        .then(segment => ({ ok: true as const, segment }), error => ({ ok: false as const, error }));
+      let pending: ReturnType<typeof acquire> | undefined = acquire(window.startSec);
+      try {
+        for (let start = window.startSec; start < window.endSec; start += 180) {
+          const end = Math.min(window.endSec, start + 180);
+          const fetched = await pending!;
+          pending = undefined;
+          if (!fetched.ok) throw fetched.error;
+          const { segment } = fetched;
+          try {
+            signal.throwIfAborted();
+            if (end < window.endSec) pending = acquire(end);
+            const cues = await this.options.speech.transcribeExcerpt({ sourceId: input.sourceId, path: segment.path, inputFormat: segment.inputFormat,
+              sourceStartSec: start, sourceEndSec: end, language: input.language, signal,
+              onProgress: input.onProgress ? fraction => input.onProgress!((done + (end - start) * fraction) / total) : undefined });
+            windowCues.push(...cues); done += end - start;
+          } finally { await segment.dispose(); }
+        }
+      } finally {
+        lookahead.abort();
+        const abandoned = await pending;
+        if (abandoned?.ok) await abandoned.segment.dispose();
       }
       result.push({ ...window, cues: windowCues });
     }

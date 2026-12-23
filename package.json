@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web \"PORT=3001 tsx watch src/server/index.ts\" \"vite\"",
+    "preview:540": "node scripts/build-preview-540.mjs",
+    "preview:youtube": "node --import tsx scripts/preview-youtube.mjs",
+    "preview:local": "node --import tsx scripts/serve-preview-540.mjs",
     "start": "tsx src/server/index.ts",
     "build": "vite build && tsc --noEmit",
     "deploy": "wrangler deploy",

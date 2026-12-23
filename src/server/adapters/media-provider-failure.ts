@@ -12,7 +12,8 @@ const messages = {
 } satisfies Record<DiscoveryCode, string>;
 
 export class MediaProviderFailure extends Error {
-  constructor(readonly code: DiscoveryCode, readonly scope: "source" | "session" = "source") { super(messages[code]); }
+  constructor(readonly code: DiscoveryCode, readonly scope: "source" | "session" = "source",
+    readonly diagnosticHint?: "format_unavailable" | "ffmpeg_failed" | "section_unsupported") { super(messages[code]); }
 }
 
 export function classifyDiscoveryFailure(failure: unknown): MediaProviderFailure {
@@ -35,6 +36,15 @@ export function classifyDiscoveryFailure(failure: unknown): MediaProviderFailure
   }
   if (/video unavailable|video is private|has been removed|unsupported url|not a supported video/iu.test(stderr)) {
     return new MediaProviderFailure("unsupported_video");
+  }
+  if (/requested format is not available|no video formats found/iu.test(stderr)) {
+    return new MediaProviderFailure("metadata_unavailable", "source", "format_unavailable");
+  }
+  if (/cannot be partially downloaded/iu.test(stderr)) {
+    return new MediaProviderFailure("metadata_unavailable", "source", "section_unsupported");
+  }
+  if (/ffmpeg exited with code|error opening input|error initializing output stream|error applying option|error while filtering|conversion failed/iu.test(stderr)) {
+    return new MediaProviderFailure("metadata_unavailable", "source", "ffmpeg_failed");
   }
   return new MediaProviderFailure("metadata_unavailable");
 }

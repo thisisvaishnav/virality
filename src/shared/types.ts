@@ -762,6 +762,7 @@ export interface QualityFramingDto {
 }
 
 export interface ProjectMomentsResultDto {
+  momentPreviewAvailable?: boolean;
   youtubeMomentPreviewAvailable?: boolean;
   projectFramingRevision?: number;
   needsRerenderCount?: number;

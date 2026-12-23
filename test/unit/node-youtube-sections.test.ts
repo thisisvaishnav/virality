@@ -161,3 +161,38 @@ it("keeps requested transcript coverage intact across bounded audio chunks", asy
   expect(fetch.mock.calls.map(([input]) => [input.startSec, input.endSec])).toEqual([[5, 185], [185, 365], [365, 366]]);
   expect(dispose).toHaveBeenCalledTimes(3);
 });
+
+it("prepares a bounded watermarked H.264/AAC preview during section acquisition", async () => {
+  const f = await fixture();
+  const segment = await f.provider.fetchSection({ videoId: "BaW_jenozKc", startSec: 5, endSec: 7, quality: 480, purpose: "preview" });
+  try {
+    expect(segment.previewPrepared).toBe(true);
+    const calls = (await readFile(f.calls, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
+    const download = calls.find(a => a.includes("--download-sections"))!;
+    expect(download[download.indexOf("--downloader") + 1]).toBe("ffmpeg");
+    expect(download[download.indexOf("--downloader-args") + 1]).toContain("drawtext=text=Virality Preview");
+    expect(download[download.indexOf("--downloader-args") + 1]).toContain("-b:v 700k");
+  } finally { await segment.dispose(); }
+});
+
+it("overlaps one audio fetch with speech processing and disposes both if speech fails", async () => {
+  const f = await fixture();
+  const disposed: number[] = [];
+  let releaseSpeech!: () => void;
+  const speechStarted = new Promise<void>(resolve => { releaseSpeech = resolve; });
+  let fetchedNext!: () => void;
+  const nextFetched = new Promise<void>(resolve => { fetchedNext = resolve; });
+  const provider = new AuthenticatedYouTubeSections({ binary: f.binary, cookieFile: f.cookieFile, tempRoot: f.root,
+    speech: { transcribe: async () => [], transcribeExcerpt: async () => {
+      releaseSpeech(); await nextFetched; throw new Error("speech failed");
+    } } });
+  const fetch = vi.spyOn(provider, "fetchSection").mockImplementation(async input => {
+    if (input.startSec === 180) { await speechStarted; fetchedNext(); }
+    return { path: "/unused", inputFormat: "mov", durationSec: input.endSec - input.startSec,
+      sourceTimeAtLocalZeroSec: input.startSec, dispose: async () => { disposed.push(input.startSec); } };
+  });
+  await expect(provider.transcribe({ sourceId: "source", source: { kind: "youtube", videoId: "BaW_jenozKc", durationSec: 500 },
+    language: "auto", windows: [{ startSec: 0, endSec: 500 }] })).rejects.toThrow("speech failed");
+  expect(fetch.mock.calls.map(([input]) => input.startSec)).toEqual([0, 180]);
+  expect(disposed.sort((a, b) => a - b)).toEqual([0, 180]);
+});

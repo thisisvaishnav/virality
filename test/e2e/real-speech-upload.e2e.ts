@@ -99,6 +99,12 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
         const analyzeMs = performance.now() - analyzeStart;
         await openCompletedClips(page);
         await page.getByTestId("moment-card-1").waitFor({ state: "visible" });
+        const previewResponse = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/preview"));
+        await page.getByRole("button", { name: "Preview moment", exact: true }).click();
+        assert.equal((await previewResponse).status(), 200);
+        await page.getByTestId("moment-preview-canvas").waitFor({ state: "visible" });
+        assert.equal(await page.getByTestId("moment-preview-canvas").getAttribute("width"), "540");
+        assert.equal(await page.getByTestId("moment-preview-canvas").getAttribute("height"), "960");
         await page.getByLabel("Top N:").fill("1");
         const renderStart = performance.now();
         await page.getByTestId("generate-top-n-btn").click();
@@ -158,7 +164,7 @@ export async function runRealSpeechUploadE2e(browser: Browser): Promise<void> {
         await ready.waitFor({ state: "visible" });
         assert.equal(await captions(), edited, "Reopening an existing uploaded project preserves edited captions.");
         assert.equal(await page.getByTestId("moment-preview-video").count(), 0,
-          "Uploaded projects must not use the staged YouTube preview.");
+          "Reopening a project must not fetch any video until preview is requested.");
         if ("restart" in server) {
           const digest = (buffer: Buffer) => createHash("sha256").update(buffer).digest("hex");
           const before = digest(await readFile(mp4));

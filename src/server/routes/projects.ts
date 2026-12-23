@@ -278,14 +278,15 @@ export function createProjectRoutes(
     const auth = c.get("auth");
     const projectId = c.req.param("id");
     const result = await analysisService.getProjectMoments(projectId, auth.user.id);
-    return c.json({ ...result, ...(renderService.canPreviewYouTubeMoment(result.source)
+    return c.json({ ...result, ...(renderService.canPreviewMoment(result.source) ? { momentPreviewAvailable: true } : {}),
+      ...(renderService.canPreviewYouTubeMoment(result.source)
       ? { youtubeMomentPreviewAvailable: true } : {}) }, 200);
   });
 
   router.post("/:id/moments/:momentId/preview", async (c) => {
     const { user } = c.get("auth");
     const review = await analysisService.getProjectMoments(c.req.param("id"), user.id);
-    const bytes = await renderService.previewYouTubeMoment(review, c.req.param("momentId"), user.id, c.req.raw.signal);
+    const bytes = await renderService.previewMoment(review, c.req.param("momentId"), user.id, c.req.raw.signal);
     return c.body(Uint8Array.from(bytes), 200, {
       "Content-Type": "video/mp4",
       "Cache-Control": "private, no-store"

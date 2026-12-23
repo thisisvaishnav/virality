@@ -581,11 +581,14 @@ export function ProjectReviewPage({ projectId }: { projectId: string }) {
 
             {activeMoment ? (
               <MomentDetailPanel
+                key={`${projectId}:${session?.actor.authUserId ?? session?.actor.seatId ?? session?.actor.userId}:${session?.activeWorkspace.id}:${isExpired}`}
+                config={config}
                 activeMoment={activeMoment}
                 aspectRatio={config.aspectRatio}
                 totalDuration={totalDuration}
                 transcriptCues={transcriptCues}
-                youtubePreviewProjectId={data.youtubeMomentPreviewAvailable && !isExpired ? projectId : undefined}
+                previewProjectId={(data.momentPreviewAvailable || data.youtubeMomentPreviewAvailable) && !source.isExpired && !isExpired && session?.activeWorkspace.id === project.workspaceId ? projectId : undefined}
+                youtubeVideoId={!source.isExpired && !isExpired && session?.activeWorkspace.id === project.workspaceId && source.kind === "youtube" ? source.youtubeVideoId ?? undefined : undefined}
                 savingBoundaries={savingBoundaries}
                 onSaveBoundaries={handleSaveBoundaries}
               />

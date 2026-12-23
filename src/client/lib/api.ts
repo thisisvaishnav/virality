@@ -603,7 +603,7 @@ export const api = {
     return readReferenceFrame(await request(url, { signal }));
   },
 
-  async previewYouTubeMoment(projectId: string, momentId: string, signal: AbortSignal): Promise<Blob> {
+  async previewMoment(projectId: string, momentId: string, signal: AbortSignal): Promise<Blob> {
     const url = `/api/projects/${encodeURIComponent(projectId)}/moments/${encodeURIComponent(momentId)}/preview`;
     return (await request(url, { method: "POST", signal })).blob();
   },

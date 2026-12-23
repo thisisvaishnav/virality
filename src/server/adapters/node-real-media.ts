@@ -10,7 +10,7 @@ import { NodeMediaAnalysisAdapter, type SpeechToTextPort } from "./node-media-an
 import { nativeFfmpegThreads, NodeClipRenderAdapter } from "./node-clip-render.js";
 import { defaultRenderScratchRoot, reapRenderScratch } from "./native-render-files.js";
 import { SegmentError } from "./node-youtube-segment.js";
-import { makeNodeYouTubePreview } from "./node-youtube-preview.js";
+import { makeNodeStoredMomentPreview, makeNodeYouTubePreview } from "./node-youtube-preview.js";
 import { makeNodeSourceReferenceFrame } from "./node-source-reference-frame.js";
 import { NativeJobLimiter } from "./native-job-limiter.js";
 
@@ -167,6 +167,8 @@ export function makeNodeMediaAdapters(pg: PgSql, options: NodeMediaOptions) {
     } : analysis,
     render: {
       previewYouTubeMoment: preview,
+      previewStoredMoment: makeNodeStoredMomentPreview({ resolveSource, scratchRoot, ffmpegThreads, limiter: previewBudget,
+        shutdownSignal: options.shutdownSignal }),
       supports4k: renderer.supports4k,
       authorizeYouTubeSource: renderer.authorizeYouTubeSource,
       renderClip: (input) => !nativeBudget || input.resolution === "2160p" ? renderer.renderClip(input)

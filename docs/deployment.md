@@ -286,16 +286,24 @@ Do not enable it on the public worker until staging has verified resource
 usage and downloads on the intended hardware. This does not enable fetching
 from YouTube or affect uploaded-original retention.
 
-### On-demand YouTube review preview (isolated staging)
+### On-demand moment review preview
 
 Review lists scored moments without waiting for media or previous exports.
-In the injected authorized YouTube configuration, selecting **Preview
-moment** requests up to the first 60 seconds of that moment from verified
-360p/480p tracks. This source preview is watermarked; it is not the final
-vertical cut. The worker caps the input at 16 MiB and the response at 8 MiB,
-with a 30-second total deadline, and never falls back to the complete
-original. Preview bytes are returned privately and are not retained or
-charged as processing minutes. A missing index or quality is shown in
+Selecting **Preview moment** requests up to the first 60 seconds of that
+moment from a private stored original or verified 360p/480p YouTube tracks.
+Authenticated section acquisition prepares the watermarked H.264/AAC preview
+and the worker remuxes exact prepared sections to MP4 without a second video
+encode. Indexed sections and stored originals use one bounded preview encode.
+The browser composes a 540 × 960 vertical canvas (or a 540-pixel short edge
+for other aspects) with live framing, captions, source playback and in/out
+seeking; this is an approximation, not the final export. The YouTube input is
+capped at 16 MiB, the response at 8 MiB, and the total deadline is 30 seconds
+(90 seconds for authenticated sections). A section-only source never falls
+back to downloading the complete original. Preview bytes are returned privately; the
+server retains no preview or temporary section and charges no processing minutes.
+The mounted review may reuse up to 24 MiB of delivered watermarked previews for
+60 seconds, keyed by exact moment boundaries, and clears them on leaving the
+review or changing account/workspace. A missing index or quality is shown in
 Review, with manual upload as the fallback. Standard and explicit 4K
 exports retain their existing worker and plan limits.
 
