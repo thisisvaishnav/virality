@@ -51,5 +51,8 @@
 
 - [x] Run `pnpm check`, real-media reference/section/4K tests and relevant browser suites with working FFmpeg.
 - [x] Run five independent read-only security reviews and resolve blocking findings.
-- [ ] Prepare a separate server candidate; verify both supplied URLs through real clipping and authenticated download, including 4K for capable source/crop combinations. Await secure session renewal if required.
-- [ ] Run `graphify update .`, fetch/rebase latest main, rerun affected checks, and push only after acceptance. Record any blocked acceptance explicitly.
+- [x] Renew the operator session securely and activate the reviewed native candidate without changing sandbox/origin protections.
+- [x] Verify live imports, four reference frames and local transcription for both supplied URLs. Verify complete application rendering/download for the second source, and a separately labeled native range-render control for the montage source. Record its zero-AI-moment limitation explicitly.
+- [x] Verify exact source-resolution rejection for both non-4K sources and acquire/render/decode a genuine 4K section from a capable public control source.
+- [x] Audit owned test-identity deletion and remove temporary credential copies, server proof files and test scripts.
+- [x] Run `graphify update .`, fetch latest main, rerun required checks, and prepare the verified import-reliability release with the remaining automatic-montage limitation documented. Push directly to main as authorized.

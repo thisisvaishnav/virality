@@ -9,3 +9,10 @@ Correct the distinction between source permission denial and provider access fai
 Alternatives considered: buying an acquisition API violates the requested scope; retrying the same rejected credentials adds traffic without restoring access. Public unauthenticated acquisition was tested on the production host and is also rejected for both supplied links.
 
 Acceptance requires real import, reference frames, transcription, selected-section rendering and authenticated download. Local fixture success must be reported separately. Check decoded input/output dimensions, audio and duration; do not upscale a lower-resolution crop and claim genuine 4K. A missing valid session must be reported as a blocker. Do not push a purported complete fix before live acceptance succeeds.
+
+Live testing after session renewal verified both imports and references. The second
+source passed the complete application export/download flow. The first source's
+film-montage window returned zero AI candidates; only its separately labeled native
+operator-selected range render was verified. Ship the independently verified import
+repair with that limitation explicit. Manual-export UI and automatic montage
+selection remain separate product work; neither is claimed as implemented here.

@@ -1,22 +1,36 @@
 # Self-hosted YouTube reliability verification
 
-## Acceptance status: blocked
+## Production result and limits
 
-The supplied production URLs are `anDdQrdE7KE` and `4kRLILJEwbw`. Both currently fail
-real metadata discovery on the native host. Protected diagnostics identified expired
-YouTube cookies and a sign-in/bot-verification requirement. Testing without cookies
-also failed for both. The installed yt-dlp `2026.12.12` matches the latest stable
-release checked during this task. No paid APIs, replacement accounts or credentials
-were acquired.
+The operator renewed the YouTube session through the existing browser extension.
+Only YouTube-domain records were accepted. The local export was restricted to 0600,
+transferred over SSH using private staging, and atomically installed as the native
+service user's 0600 cookie file under its 0700 directory. Cookie contents were never
+printed. Temporary copies and the expired backup were removed; the operator's
+original export remains protected 0600. Browser sessions can still expire or be revoked.
 
-The candidate is prepared separately at
-`/var/lib/virality-native/releases/youtube-reliability-30b605b-candidate`.
-It has not replaced the production service. Direct candidate discovery correctly
-returns `provider_access_rejected`; the second supplied URL observes the 30-second
-session-failure cooldown instead of launching another failed acquisition. A renewed
-private operator session is required before real import, reference-frame, Whisper,
-clip-render and authenticated-download acceptance can be completed for these URLs.
-Their source resolutions and 4K eligibility have not been verified.
+Production now runs the reviewed native release `7c8d3ae`. Its versioned directory
+and systemd override preserve existing origin authentication, database schema,
+CPU/memory limits and sandboxing. No active jobs/renders were interrupted, and the
+service remained healthy with zero unexpected restarts. No paid media APIs were used.
+
+| Source | Live result |
+| --- | --- |
+| `anDdQrdE7KE` | Import and four real 640x480 JPEG references passed. Local Whisper analysis of 30–150 seconds completed but returned no eligible/reviewable moments. A separate operator-selected 30–50 second range was acquired and rendered to a decoded 1080x1920 H.264/AAC file, 20.010 seconds and 10,244,627 bytes. This is native pipeline evidence, not an AI-discovered clip or a new manual-export UI. |
+| `4kRLILJEwbw` | Complete production API flow passed: import, four real 640x358 references, analysis of 120–240 seconds, 23 transcript cues, one moment 129.58–153.5 seconds, stacked-camera rendering, authenticated HTTP 200 download and decode. Output 1080x1920 H.264/AAC, 23.935167 seconds and 3,390,804 bytes. |
+
+Neither supplied link exposes an eligible 4K track to this worker. Independent live
+provider tests for both asserted the exact rejection `4K requires an original 4K
+source.` The second source's requested 4K variant failed, its download returned
+409 `CLIP_NOT_READY`, and its existing 1080p download remained byte-identical.
+The renderer's generic failure alone is not treated as proof of the 4K source guard.
+
+The montage's zero-AI-moment result is a remaining product limitation. Automatic
+montage clipping or a manual range-export interface has not been added. Both temporary
+acceptance Auth identities were deleted in `finally`; database audits found zero
+remaining accounts/projects/sources for those identities. Idle job/render counts and
+YouTube-section scratch counts were zero after testing. No 100-user throughput
+certification is claimed.
 
 ## Implemented and locally verified
 
@@ -36,6 +50,8 @@ cooldown; two failing regressions were added and passed after limiting the coold
 to explicit session-wide responses. No other findings were reported.
 
 `pnpm check`: 446 passed, 62 skipped; lint, dependency audit, typecheck and build passed.
+Local runs use `/opt/homebrew/opt/ffmpeg-full/bin` first in PATH; the default
+Homebrew FFmpeg is broken by a missing libx265 dependency.
 The focused discovery/permission suite passed 32 tests. The Configure, native-framing,
 and YouTube-import browser suites passed using controlled providers; these are not live
 YouTube acceptance results.
@@ -54,5 +70,16 @@ and decoded it with FFmpeg `-xerror`. It completed successfully in about 11 seco
 and removed its scratch files. This proves the candidate's server encoder path;
 it does not prove either supplied YouTube URL can be acquired.
 
-Production activation and the requested working-import push remain pending live
-acceptance. No deployment or complete import fix is claimed.
+## Real YouTube 4K acquisition and rendering
+
+The renewed session also acquired the real public 4K source `aqz-KE-bpKQ`, selected
+120–125 seconds only. The delivered section was 5.021 seconds. The native renderer
+produced a decoded 3840x2160 H.264/AAC file, 5.013 seconds and 12,283,436 bytes, without
+upscaling the source crop. It was transferred over SSH and verified again locally.
+The source section, server proof file and temporary test scripts were removed.
+
+This separate control used CPUQuota=50% and MemoryMax=1100M while the application
+continued its acceptance workload. Acquisition/render/decode took about 230 seconds;
+the transient service reported 581.2MiB peak memory and no swap. It establishes a
+five-second real 4K path, not long-video or concurrent 4K capacity. No Whisper moment
+selection or authenticated application download is claimed for this control source.
